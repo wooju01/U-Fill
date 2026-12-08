@@ -7,6 +7,9 @@ os.environ.update(
     {
         "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
         "USE_MOCK": "true",
+        # .env에 USE_MOCK_LLM=false 등이 있어도 테스트는 항상 mock
+        "USE_MOCK_LLM": "true",
+        "USE_MOCK_WEB": "true",
         "LLM_BASE_URL": "http://localhost:8080/v1",
         "CHAT_MODEL": "medgemma",
         "EMBED_MODEL": "bge-m3",

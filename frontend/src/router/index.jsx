@@ -7,6 +7,7 @@ import MyMeds from '../pages/MyMeds.jsx'
 import EnvelopeUpload from '../pages/EnvelopeUpload.jsx'
 import Interactions from '../pages/Interactions.jsx'
 import Schedule from '../pages/Schedule.jsx'
+import Chat from '../pages/Chat.jsx'
 
 // 화면 라우팅. 경로 문자열은 constants/routes.js와 맞춘다.
 export default function AppRouter() {
@@ -20,6 +21,7 @@ export default function AppRouter() {
         <Route path="envelope" element={<EnvelopeUpload />} />
         <Route path="interactions" element={<Interactions />} />
         <Route path="schedule" element={<Schedule />} />
+        <Route path="chat" element={<Chat />} />
       </Route>
     </Routes>
   )

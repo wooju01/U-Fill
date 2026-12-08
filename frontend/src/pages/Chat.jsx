@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { sendChat } from '../api'
+import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
+import WarningBadge from '../components/common/WarningBadge.jsx'
+import { ROUTES } from '../constants/routes.js'
+import { buttonClass, inputClass } from '../styles/classes.js'
+
+// 서버에 보낼 지난 대화 수 (백엔드 최대 20개)
+const MAX_HISTORY = 20
+
+const EXAMPLES = ['와파린 먹을 때 조심할 거 있어?', '아세트아미노펜은 어떤 약이야?', '비타민C 하루에 어떻게 먹어?']
+
+// 말풍선 하나. AI 답변에는 근거 약 정보 링크를 붙인다.
+function Bubble({ message }) {
+  const isUser = message.role === 'user'
+  return (
+    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
+      <div
+        className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 ${
+          isUser ? 'bg-emerald-600 text-white' : message.emergency ? 'border border-red-300 bg-red-50 text-red-900' : 'bg-white text-slate-800 shadow-sm'
+        }`}
+      >
+        {message.emergency && <WarningBadge level="danger">응급 안내</WarningBadge>}
+        <p className="whitespace-pre-wrap">{message.content}</p>
+        {message.sources?.length > 0 && (
+          <div className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
+            <p className="mb-1">근거</p>
+            <ul className="space-y-0.5">
+              {message.sources.map((s, i) => (
+                <li key={i}>
+                  <Link to={ROUTES.drugDetail(s.kind, s.drug_id)} className="hover:underline">
+                    {s.product_name} · {s.section_type}
+                  </Link>{' '}
+                  <span className="text-slate-400">({s.source})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {message.webSources?.length > 0 && (
+          <div className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
+            <p className="mb-1">
+              <WarningBadge level="warning">확인되지 않은 웹 정보</WarningBadge>
+            </p>
+            <p className="mb-1">우리 약 정보에 없어 웹 검색 결과로 답했어요. 아래 링크를 직접 확인하세요.</p>
+            <ul className="space-y-0.5">
+              {message.webSources.map((w, i) => (
+                <li key={i}>
+                  <a href={w.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                    {w.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function Chat() {
+  const [messages, setMessages] = useState([])
+  const [input, setInput] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(null)
+  const bottomRef = useRef(null)
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, loading])
+
+  async function send(text) {
+    const question = text.trim()
+    if (!question || loading) return
+    const next = [...messages, { role: 'user', content: question }]
+    setMessages(next)
+    setInput('')
+    setError(null)
+    setLoading(true)
+    try {
+      // 서버에는 role·content만 보낸다
+      const history = next.slice(-MAX_HISTORY).map(({ role, content }) => ({ role, content }))
+      const res = await sendChat(history)
+      setMessages([...next, { role: 'assistant', content: res.reply, sources: res.sources, webSources: res.web_sources, emergency: res.emergency }])
+    } catch (err) {
+      setError(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="flex h-[calc(100vh-12rem)] flex-col">
+      <PageTitle feature="F07">AI 채팅</PageTitle>
+      <p className="mb-3 text-xs text-slate-500">
+        등록된 약 정보를 근거로 답하고, 없으면 웹 검색 결과로 보충합니다(확인되지 않은 정보로 표시). 대화 내용은 서버에 저장하지 않습니다.
+      </p>
+
+      <div className="flex-1 space-y-3 overflow-y-auto rounded-lg bg-slate-100 p-4">
+        {messages.length === 0 && (
+          <div className="space-y-2 text-sm text-slate-500">
+            <p>약에 대해 궁금한 점을 물어보세요. 예:</p>
+            {EXAMPLES.map((q) => (
+              <button key={q} onClick={() => send(q)} className="block rounded-full bg-white px-3 py-1 text-left text-emerald-700 hover:bg-emerald-50">
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+        {messages.map((m, i) => <Bubble key={i} message={m} />)}
+        {loading && <p className="text-sm text-slate-500">답변을 만드는 중… (AI 모델을 바꾸는 중이면 몇 초 더 걸립니다)</p>}
+        <div ref={bottomRef} />
+      </div>
+
+      <ErrorMessage error={error} />
+
+      <form onSubmit={(e) => { e.preventDefault(); send(input) }} className="mt-3 flex gap-2">
+        <input
+          className={`${inputClass} flex-1`}
+          value={input}
+          maxLength={2000}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="예: 와파린이랑 같이 먹으면 안 되는 약 있어?"
+          disabled={loading}
+        />
+        <button className={buttonClass} disabled={loading || !input.trim()}>보내기</button>
+        {messages.length > 0 && (
+          <button type="button" onClick={() => { setMessages([]); setError(null) }} className="text-sm text-slate-500 hover:text-slate-700">
+            새 대화
+          </button>
+        )}
+      </form>
+    </div>
+  )
+}

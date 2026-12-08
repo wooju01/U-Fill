@@ -13,6 +13,7 @@ from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.mock import MOCK_DRUGS
+from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import MockRetriever, PgVectorRetriever, Retriever
 from app.repositories.my_meds import InMemoryMyMedsRepository, MyMedsRepository, SqlMyMedsRepository, demo_seed
 from app.repositories.ocr_jobs import InMemoryOcrJobsRepository, OcrJobsRepository, SqlOcrJobsRepository
@@ -41,6 +42,10 @@ def ocr_dep(settings: Settings = Depends(get_settings)) -> OCRProvider:
 
 def public_data_dep(settings: Settings = Depends(get_settings)) -> PublicDataClient:
     return factory.make_public_data(settings)
+
+
+def web_search_dep(settings: Settings = Depends(get_settings)) -> WebSearchProvider:
+    return factory.make_web_search(settings)
 
 
 def retriever_dep(settings: Settings = Depends(get_settings)) -> Retriever:

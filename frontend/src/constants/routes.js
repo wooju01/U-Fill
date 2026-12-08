@@ -7,11 +7,13 @@ export const ROUTES = {
   envelope: '/envelope',
   interactions: '/interactions',
   schedule: '/schedule',
+  chat: '/chat',
 }
 
 export const NAV_ITEMS = [
   { to: ROUTES.home, label: '홈', end: true },
   { to: ROUTES.search, label: '약 검색', desc: '사람 약·동물용 약·건강기능식품 (F02~F04, F06)' },
+  { to: ROUTES.chat, label: 'AI 채팅', desc: '약 정보를 근거로 묻고 답하기 (F07)' },
   { to: ROUTES.myMeds, label: '내 약 목록', desc: '복용 중인 약 등록·조회 (F01)' },
   { to: ROUTES.envelope, label: '약 봉투 사진', desc: '사진에서 약 이름 추출 (F05)' },
   { to: ROUTES.interactions, label: '조합 확인', desc: '병용금기·효능군 중복 (F08, F09)' },

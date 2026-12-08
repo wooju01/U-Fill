@@ -5,6 +5,7 @@ import uuid
 from fastapi import FastAPI, Request
 
 from app.routers import (
+    chat,
     drugs_animal,
     drugs_human,
     drugs_plant,
@@ -31,6 +32,7 @@ ROUTERS = [
     supplements.router,  # F04
     ocr_envelope.router,  # F05
     search.router,  # F06
+    chat.router,  # F07
     interactions.router,  # F08, F09
     foods.router,  # F10
     schedule.router,  # F11

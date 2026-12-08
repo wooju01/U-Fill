@@ -56,7 +56,9 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        return _error_response(request, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422, exc.errors())
+        # field_validator가 던진 ValueError 같은 예외 객체가 details에 섞이면 JSON으로 못 바꾸므로 문자열로 바꾼다
+        details = jsonable_encoder(exc.errors(), custom_encoder={Exception: str})
+        return _error_response(request, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422, details)
 
     @app.exception_handler(Exception)
     async def _unexpected_error(request: Request, exc: Exception) -> JSONResponse:

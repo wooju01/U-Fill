@@ -6,13 +6,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # env_ignore_empty: `USE_MOCK_LLM=`처럼 값이 비어 있으면 없는 것으로 보고 기본값을 쓴다
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True)
 
     # DB 접속 문자열 (필수)
     database_url: str
 
     # true면 LLM·임베딩·OCR·공공데이터 API를 모두 mock으로 사용
     use_mock: bool
+    # LLM·임베딩만 따로 정한다. 비우면 USE_MOCK을 따른다.
+    # 예: USE_MOCK=true + USE_MOCK_LLM=false → 공공데이터는 mock, AI는 실제 llama.cpp
+    use_mock_llm: bool | None = None
+    # 채팅 답변 최대 토큰 수
+    chat_max_tokens: int = 512
 
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
     llm_base_url: str
@@ -20,6 +26,13 @@ class Settings(BaseSettings):
     chat_model: str
     embed_model: str
     embedding_dim: int
+
+    # 웹 검색(DuckDuckGo MCP)만 따로 정한다. 비우면 USE_MOCK을 따른다.
+    use_mock_web: bool | None = None
+    # MCP 서버 실행 명령 (stdio)
+    web_search_mcp_command: str = "uvx duckduckgo-mcp-server"
+    # 채팅 근거로 쓸 웹 검색 결과 수
+    web_search_max_results: int = 3
 
     # 공공데이터포털 API 키 (mock 모드에서는 비어 있어도 됨)
     data_go_kr_api_key: str = ""
@@ -31,6 +44,17 @@ class Settings(BaseSettings):
 
     # 확장 기능: 식물용 약 정보 (기본 비활성화)
     enable_plant: bool = False
+
+
+    @property
+    def llm_mock(self) -> bool:
+        """LLM·임베딩을 mock으로 쓸지 (USE_MOCK_LLM이 없으면 USE_MOCK)."""
+        return self.use_mock if self.use_mock_llm is None else self.use_mock_llm
+
+    @property
+    def web_mock(self) -> bool:
+        """웹 검색을 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
+        return self.use_mock if self.use_mock_web is None else self.use_mock_web
 
 
 @lru_cache

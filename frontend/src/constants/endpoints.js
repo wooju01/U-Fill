@@ -9,6 +9,7 @@ export const ENDPOINTS = {
   },
   ocrEnvelope: '/api/v1/ocr/envelope', // F05
   search: '/api/v1/search', // F06
+  chat: '/api/v1/chat', // F07
   interactions: '/api/v1/interactions', // F08, F09
   foods: '/api/v1/foods', // F10
   schedule: '/api/v1/schedule', // F11

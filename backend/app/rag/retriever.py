@@ -25,7 +25,9 @@ class MockRetriever(Retriever):
         for d in self.drugs:
             if kind and d.kind != kind:
                 continue
-            name_match = q in d.product_name or any(q in i for i in d.ingredients)
+            # 질문이 이름의 일부이거나, 문장 속에 성분명·제품명(첫 단어)이 들어 있으면 일치로 본다
+            keywords = [*d.ingredients, d.product_name.split(" ")[0]]
+            name_match = q in d.product_name or any(q in i or i in q for i in keywords)
             for s in d.sections:
                 if name_match or q in s.body:
                     hits.append(

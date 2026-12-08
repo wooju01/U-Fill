@@ -13,16 +13,21 @@ from app.providers.ocr.mock import MockOCR
 from app.providers.ocr.paddle import PaddleOCRProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.mock import MockPublicDataClient
+from app.providers.web_search.base import WebSearchProvider
+from app.providers.web_search.duckduckgo_mcp import DuckDuckGoMCPSearch
+from app.providers.web_search.mock import MockWebSearch
 
 
 def make_llm(settings: Settings) -> LLMProvider:
-    if settings.use_mock:
+    if settings.llm_mock:
         return MockLLM()
-    return LlamaCppLLM(settings.llm_base_url, settings.chat_model, settings.request_timeout_seconds)
+    return LlamaCppLLM(
+        settings.llm_base_url, settings.chat_model, settings.request_timeout_seconds, settings.chat_max_tokens
+    )
 
 
 def make_embedding(settings: Settings) -> EmbeddingProvider:
-    if settings.use_mock:
+    if settings.llm_mock:
         return MockEmbedding(settings.embedding_dim)
     return LlamaCppEmbedding(
         settings.llm_base_url, settings.embed_model, settings.embedding_dim, settings.request_timeout_seconds
@@ -40,3 +45,9 @@ def make_public_data(settings: Settings) -> PublicDataClient:
         return MockPublicDataClient()
     # TODO: 공공데이터포털 실제 클라이언트 (DATA_GO_KR_API_KEY 사용)
     raise NotImplementedYetError("공공데이터 API 연동은 아직 구현되지 않았습니다. USE_MOCK=true로 실행하세요.")
+
+
+def make_web_search(settings: Settings) -> WebSearchProvider:
+    if settings.web_mock:
+        return MockWebSearch()
+    return DuckDuckGoMCPSearch(settings.web_search_mcp_command, settings.request_timeout_seconds)

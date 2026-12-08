@@ -1,15 +1,42 @@
-"""llama.cpp llama-server (OpenAI 호환 API) 채팅 클라이언트 자리. 모델: MedGemma 4B GGUF."""
+"""llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: MedGemma 4B (CHAT_MODEL)."""
 
-from app.core.exceptions import NotImplementedYetError
-from app.providers.llm.base import LLMProvider
+import httpx
+
+from app.core.exceptions import AppError
+from app.providers.llamacpp_http import post_json
+from app.providers.llm.base import ChatTurn, LLMProvider
 
 
 class LlamaCppLLM(LLMProvider):
-    def __init__(self, base_url: str, model: str, timeout: float) -> None:
-        self.base_url = base_url  # LLM_BASE_URL (라우터, 포트 하나)
-        self.model = model  # CHAT_MODEL — 요청 본문의 "model" 값
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout: float,
+        max_tokens: int = 512,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")  # LLM_BASE_URL (라우터, 포트 하나)
+        self.model = model  # CHAT_MODEL — 라우터가 이 이름으로 모델을 골라 올린다
         self.timeout = timeout
+        self.max_tokens = max_tokens
+        self.transport = transport  # 테스트용 가짜 응답
 
-    def generate(self, system: str, user: str) -> str:
-        # TODO: httpx로 POST {base_url}/chat/completions 호출
-        raise NotImplementedYetError("llama.cpp 채팅 연동은 아직 구현되지 않았습니다. USE_MOCK=true로 실행하세요.")
+    def chat(self, system: str, turns: list[ChatTurn]) -> str:
+        messages = [{"role": "system", "content": system}]
+        messages += [{"role": t.role, "content": t.content} for t in turns]
+        data = post_json(
+            f"{self.base_url}/chat/completions",
+            {
+                "model": self.model,
+                "messages": messages,
+                "max_tokens": self.max_tokens,
+                "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
+            },
+            self.timeout,
+            self.transport,
+        )
+        try:
+            return data["choices"][0]["message"]["content"].strip()
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise AppError("LLM_BAD_RESPONSE", "AI 서버 응답 형식이 올바르지 않습니다.", 502) from exc

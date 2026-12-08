@@ -1,9 +1,23 @@
-"""LLM 인터페이스. AI는 규칙 엔진의 판정 결과를 설명하는 문장만 만든다."""
+"""LLM 인터페이스. 판정은 규칙 엔진이 하고, AI는 근거를 설명하는 문장만 만든다."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """대화 한 턴."""
+
+    role: Literal["user", "assistant"]
+    content: str
 
 
 class LLMProvider(ABC):
     @abstractmethod
+    def chat(self, system: str, turns: list[ChatTurn]) -> str:
+        """지난 대화를 포함해 다음 답변을 만든다. 마지막 턴은 사용자 질문이다."""
+
     def generate(self, system: str, user: str) -> str:
-        """시스템 지시문과 사용자 입력으로 설명 문장을 만든다."""
+        """대화 기록 없이 한 번 묻고 답을 받는다."""
+        return self.chat(system, [ChatTurn("user", user)])
