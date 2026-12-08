@@ -6,6 +6,6 @@
 - **2026-12-08** — 백엔드 `api/routes/` → `routers/`, `api/deps.py` → `dependencies.py`로 옮기고 `repositories/` 계층 추가. 프론트엔드는 `constants/ hooks/ layouts/ router/ styles/ components/{common,drug}`로 세분화. / 폴더 역할을 분명히 해서 여러 명이 나눠 작업하기 쉽게.
 - **2026-12-08** — 광고 문구 규칙 검사(F07) 삭제. F07 번호는 비워 두고 채팅 기능에 쓸 예정 (채팅은 아직 만들지 않음).
 - **2026-12-08** — Docker를 쓰지 않는다. PostgreSQL + pgvector는 로컬에 설치한다.
-- **2026-12-08** — 서비스 이름은 U-Fill (초기 명세의 "Medic AI" 대신).
+- **2026-12-08** — 서비스 이름은 U-Fill (초기 명세의 "Medic AI" 대신). DB 사용자·DB 이름도 `medic`/`medic_ai` → `ufill`/`ufill`.
 - **2026-12-08** — 지금 단계는 뼈대만: 모든 기능 mock, 실제 AI·OCR·공공 API 호출 없음.
 - **2026-12-08** — DB 종류 값(kind, section_type, rule_type, status)은 PostgreSQL ENUM 대신 VARCHAR + CHECK. / 값 추가가 쉬움.
