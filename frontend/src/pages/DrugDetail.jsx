@@ -1,9 +1,9 @@
 import { useParams } from 'react-router-dom'
-import { KIND_LABELS, getDrug } from '../api/drugs.js'
-import { getFoodCautions } from '../api/foods.js'
-import { useApi } from '../api/useApi.js'
-import WarningBadge from '../components/WarningBadge.jsx'
-import { ErrorMessage, Loading, PageTitle } from '../components/Status.jsx'
+import { useApi } from '../hooks/useApi.js'
+import WarningBadge from '../components/common/WarningBadge.jsx'
+import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
+import { getDrug, getFoodCautions } from '../api'
+import { KIND_LABELS } from '../constants/drugs.js'
 
 export default function DrugDetail() {
   const { kind, id } = useParams()

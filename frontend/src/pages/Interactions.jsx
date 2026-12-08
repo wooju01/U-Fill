@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { searchDrugs } from '../api/drugs.js'
-import { checkInteractions } from '../api/interactions.js'
-import { useApi } from '../api/useApi.js'
-import WarningBadge from '../components/WarningBadge.jsx'
-import { ErrorMessage, Loading, PageTitle, buttonClass } from '../components/Status.jsx'
+import { useApi } from '../hooks/useApi.js'
+import WarningBadge from '../components/common/WarningBadge.jsx'
+import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
+import { checkInteractions, searchDrugs } from '../api'
+import { buttonClass } from '../styles/classes.js'
 
 export default function Interactions() {
   const drugs = useApi(() => searchDrugs('human'))

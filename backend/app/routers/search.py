@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import embedding_dep, llm_dep, retriever_dep
+from app.dependencies import embedding_dep, llm_dep, retriever_dep
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.rag.retriever import Retriever

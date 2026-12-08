@@ -1,4 +1,5 @@
+import { ENDPOINTS } from '../constants/endpoints.js'
 import { request } from './client.js'
 
 // F06 통합 검색
-export const unifiedSearch = (q) => request('/api/v1/search', { params: { q } })
+export const unifiedSearch = (q) => request(ENDPOINTS.search, { params: { q } })

@@ -1,16 +1,11 @@
 import { Link } from 'react-router-dom'
-import { getHealth } from '../api/health.js'
-import { getSummary } from '../api/summary.js'
-import { useApi } from '../api/useApi.js'
-import { ErrorMessage, Loading } from '../components/Status.jsx'
+import { NAV_ITEMS } from '../constants/routes.js'
+import { useApi } from '../hooks/useApi.js'
+import { ErrorMessage, Loading } from '../components/common/Status.jsx'
+import { getHealth, getSummary } from '../api'
 
-const MENUS = [
-  { to: '/search', title: '약 검색', desc: '사람 약·동물용 약·건강기능식품 (F02~F04, F06)' },
-  { to: '/my-meds', title: '내 약 목록', desc: '복용 중인 약 등록·조회 (F01)' },
-  { to: '/envelope', title: '약 봉투 사진', desc: '사진에서 약 이름 추출 (F05)' },
-  { to: '/interactions', title: '조합 확인', desc: '병용금기·효능군 중복 (F08, F09)' },
-  { to: '/schedule', title: '하루 일정', desc: '처방대로 시간대 정리 (F11)' },
-]
+// 홈 카드 메뉴 = 상단 메뉴 중 설명이 있는 항목
+const MENUS = NAV_ITEMS.filter((item) => item.desc)
 
 export default function Home() {
   const summary = useApi(getSummary)
@@ -33,7 +28,7 @@ export default function Home() {
       <section className="grid gap-3 sm:grid-cols-2">
         {MENUS.map((m) => (
           <Link key={m.to} to={m.to} className="rounded-lg border border-slate-200 bg-white p-4 hover:border-emerald-400">
-            <p className="font-semibold">{m.title}</p>
+            <p className="font-semibold">{m.label}</p>
             <p className="text-sm text-slate-500">{m.desc}</p>
           </Link>
         ))}

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from app.api.deps import db_status_dep
+from app.dependencies import db_status_dep
 from app.core.config import Settings, get_settings
 from app.schemas.health import HealthResponse
 

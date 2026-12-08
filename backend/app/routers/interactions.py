@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import llm_dep, public_data_dep
+from app.dependencies import llm_dep, public_data_dep
 from app.providers.llm.base import LLMProvider
 from app.providers.public_data.base import PublicDataClient
 from app.schemas.interactions import InteractionRequest, InteractionResponse

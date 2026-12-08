@@ -1,6 +1,5 @@
 """DB 엔진·세션. 엔진은 처음 쓸 때 만든다 (DB 없이도 앱과 테스트가 뜨도록)."""
 
-from collections.abc import Iterator
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine, text
@@ -23,14 +22,6 @@ def get_engine() -> Engine:
 def get_sessionmaker() -> sessionmaker[Session]:
     return sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
 
-
-def get_session() -> Iterator[Session]:
-    """요청마다 세션 하나 (DB 저장소 구현 시 사용)."""
-    session = get_sessionmaker()()
-    try:
-        yield session
-    finally:
-        session.close()
 
 
 def check_db_connection() -> bool:

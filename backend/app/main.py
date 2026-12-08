@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import FastAPI, Request
 
-from app.api.routes import (
+from app.routers import (
     drugs_animal,
     drugs_human,
     drugs_plant,

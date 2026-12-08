@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { analyzeEnvelope } from '../api/ocr.js'
-import { ErrorMessage, Loading, PageTitle, buttonClass } from '../components/Status.jsx'
+import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
+import { analyzeEnvelope } from '../api'
+import { buttonClass } from '../styles/classes.js'
 
 export default function EnvelopeUpload() {
   const [file, setFile] = useState(null)

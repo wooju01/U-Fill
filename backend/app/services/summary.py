@@ -5,14 +5,14 @@ from app.providers.public_data.base import PublicDataClient
 from app.rules.interaction_rules import find_contraindications, find_efficacy_duplicates
 from app.schemas.summary import SummaryResponse
 from app.services.interactions import to_med_items
-from app.services.my_meds import MyMedsStore
+from app.repositories.my_meds import MyMedsRepository
 from app.services.schedule import SLOT_ORDER
 
 _SYSTEM = "복용 현황을 한 문장으로 부드럽게 정리하라. 의학적 판단은 하지 마라."
 
 
-def summarize(store: MyMedsStore, client: PublicDataClient, llm: LLMProvider, profile_id: str) -> SummaryResponse:
-    meds = store.list(profile_id)
+def summarize(repo: MyMedsRepository, client: PublicDataClient, llm: LLMProvider, profile_id: str) -> SummaryResponse:
+    meds = repo.list(profile_id)
     if not meds:
         return SummaryResponse(profile_id=profile_id, med_count=0, lines=["등록된 약이 없습니다."])
 

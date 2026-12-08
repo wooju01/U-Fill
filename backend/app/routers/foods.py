@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import public_data_dep
+from app.dependencies import public_data_dep
 from app.providers.public_data.base import PublicDataClient
 from app.schemas.foods import FoodsResponse
 from app.services import foods as service

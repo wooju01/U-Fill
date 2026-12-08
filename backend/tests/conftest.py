@@ -18,7 +18,7 @@ os.environ.update(
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.api.deps import db_status_dep  # noqa: E402
+from app.dependencies import db_status_dep  # noqa: E402
 from app.main import app  # noqa: E402
 from app.schemas.common import DISCLAIMER  # noqa: E402
 

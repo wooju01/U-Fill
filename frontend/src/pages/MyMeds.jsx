@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { searchDrugs } from '../api/drugs.js'
-import { TIME_SLOTS, addMyMed, listMyMeds } from '../api/myMeds.js'
-import { useApi } from '../api/useApi.js'
-import { ErrorMessage, Loading, PageTitle, buttonClass, inputClass } from '../components/Status.jsx'
+import { useApi } from '../hooks/useApi.js'
+import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
+import { addMyMed, listMyMeds, searchDrugs } from '../api'
+import { TIME_SLOTS } from '../constants/drugs.js'
+import { buttonClass, inputClass } from '../styles/classes.js'
 
 export default function MyMeds() {
   const meds = useApi(listMyMeds)

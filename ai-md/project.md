@@ -1,0 +1,41 @@
+# 프로젝트 개요
+
+**U-Fill** — 복약 정보 서비스. 사람 약·동물용 약·건강기능식품 정보를 찾아 보여주고, 복용 중인 약의 조합 경고와 하루 일정을 정리한다.
+모든 화면과 응답에 "의학적 조언이 아닌 정보 제공" 안내를 넣는다.
+
+## 현재 단계: 뼈대 (mock)
+
+- 모든 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- AI(llama.cpp), OCR(PaddleOCR), 공공데이터 API는 인터페이스와 mock만 있고 실제 호출은 없다.
+- DB(PostgreSQL + pgvector) 테이블은 Alembic 마이그레이션으로 정의돼 있지만, 앱은 아직 DB를 쓰지 않는다 (저장소는 메모리 구현).
+
+## 기술 스택
+
+- Backend: Python 3.12.10, FastAPI, Pydantic v2, pydantic-settings
+- DB: PostgreSQL + pgvector (로컬 설치, **Docker 안 씀**), SQLAlchemy 2.x, psycopg 3, Alembic
+- Frontend: React (Vite, **JavaScript — TypeScript 안 씀**), Tailwind CSS v4 (`@tailwindcss/vite`, `tailwind.config.js` 없음)
+- AI: llama.cpp `llama-server` (OpenAI 호환). 채팅 MedGemma 4B, 임베딩 bge-m3 — 포트 분리. OCR PaddleOCR
+
+## 기능 목록
+
+| 번호 | 기능 | API | 상태 |
+|---|---|---|---|
+| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | mock |
+| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | mock |
+| F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | mock |
+| F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
+| F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
+| F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | mock |
+| F07 | (비어 있음 — 채팅 기능 예정) | - | 예정 |
+| F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
+| F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
+| F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |
+| F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
+| F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | mock |
+| 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
+
+## 실행
+
+- Backend: `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload` → http://localhost:8000/docs
+- Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
+- 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)

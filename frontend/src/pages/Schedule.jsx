@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { TIME_SLOTS, listMyMeds } from '../api/myMeds.js'
-import { buildSchedule } from '../api/schedule.js'
-import { ErrorMessage, Loading, PageTitle, buttonClass, inputClass } from '../components/Status.jsx'
+import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
+import { buildSchedule, listMyMeds } from '../api'
+import { TIME_SLOTS } from '../constants/drugs.js'
+import { buttonClass, inputClass } from '../styles/classes.js'
 
 const emptyRow = () => ({ drug_name: '', time_slots: ['아침'], dose: '' })
 

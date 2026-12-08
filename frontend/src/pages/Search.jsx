@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { KIND_LABELS, searchDrugs } from '../api/drugs.js'
-import { unifiedSearch } from '../api/search.js'
-import DrugCard from '../components/DrugCard.jsx'
-import { ErrorMessage, Loading, PageTitle, buttonClass, inputClass } from '../components/Status.jsx'
+import DrugCard from '../components/drug/DrugCard.jsx'
+import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
+import { searchDrugs, unifiedSearch } from '../api'
+import { KIND_LABELS } from '../constants/drugs.js'
+import { buttonClass, inputClass } from '../styles/classes.js'
 
 // 탭: 사람 약(F02) / 동물용 약(F03) / 건강기능식품(F04) / 통합 검색(F06)
 const TABS = [...Object.entries(KIND_LABELS), ['all', '통합 검색']]

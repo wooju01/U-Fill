@@ -76,33 +76,38 @@ npm run dev                   # http://localhost:5173
 
 ## 폴더 구조
 
+자세한 계층 규칙은 [ai-md/architecture.md](ai-md/architecture.md)를 보세요.
+
 ```
 backend/
   app/
     main.py              앱 생성, 라우터 등록, request_id 미들웨어
-    core/                config.py(.env 읽기), errors.py(표준 오류 핸들러), exceptions.py(AppError), logging.py
-    api/deps.py          USE_MOCK에 따라 프로바이더를 골라 라우터에 주입
-    api/routes/          API 하나당 파일 하나 + health.py
-    schemas/             Pydantic 요청·응답 모델
-    services/            기능별 서비스 (순수 함수, FastAPI·DB 의존 없음)
-    rules/               interaction_rules.py, intake_limits.py (판정 담당)
-    providers/
-      llm/               base.py, llamacpp.py, mock.py
-      embedding/         base.py, llamacpp.py, mock.py
-      ocr/               base.py, paddle.py, mock.py
-      public_data/       base.py, mock.py (e약은요·낱알식별·동물용의약품·건강기능식품·DUR 자리)
-      factory.py         mock / 실제 구현 선택
+    dependencies.py      USE_MOCK에 따라 provider·repository 구현을 골라 주입
+    routers/             API 하나당 파일 하나 + health.py
+    services/            기능 로직 (순수 함수, FastAPI·DB 의존 없음)
+    repositories/        DB 읽기·쓰기 (Protocol + 메모리 구현 + SQL 구현 자리)
+    rules/               판정: interaction_rules.py, intake_limits.py
+    providers/           외부 연동: llm/, embedding/, ocr/, public_data/ + factory.py
     rag/                 chunker.py, indexer.py, retriever.py
+    schemas/             Pydantic 요청·응답 모델
     db/                  database.py, models.py, vector.py
+    core/                config.py(.env), errors.py(표준 오류), exceptions.py, logging.py
   alembic/               마이그레이션 (0001_initial: 테이블 + vector 확장)
   tests/                 API마다 mock 응답 테스트
 frontend/
   src/
+    api/                 기능별 API 호출 함수 + client.js(표준 오류 처리) + index.js
+    constants/           endpoints.js(API 경로), routes.js(화면 경로·메뉴), drugs.js, disclaimer.js
+    hooks/               useApi.js
+    router/              화면 라우팅
+    layouts/             MainLayout (헤더 + 안내 문구)
+    components/common/   DisclaimerBanner, Status, WarningBadge
+    components/drug/     DrugCard
     pages/               Home, Search, DrugDetail, MyMeds, EnvelopeUpload, Interactions, Schedule
-    components/          Layout, DisclaimerBanner, DrugCard, WarningBadge, Status
-    api/                 기능별 API 호출 함수, client.js(표준 오류 처리), useApi.js
+    styles/              index.css(Tailwind), classes.js
 scripts/start_llm.sh     llama-server 2개 실행 자리 (주석 처리)
-docs/, ai-md/            문서, AI용 컨텍스트
+ai-md/                   AI용 프로젝트 문서 (CLAUDE.md가 불러옴)
+docs/                    사람이 읽는 문서 (기획 등)
 ```
 
 ## 설계 규칙
@@ -110,14 +115,14 @@ docs/, ai-md/            문서, AI용 컨텍스트
 1. 모든 API 요청·응답은 Pydantic 모델로 정의하고, 성공 응답에는 `disclaimer` 필드가 항상 들어갑니다.
 2. 오류는 `{code, message, status, request_id, details}` 형식입니다. 응답 헤더 `X-Request-ID`와 같은 값입니다.
 3. 판정(약 조합 경고, 섭취량 합산)은 `rules/`가 맡고, AI는 설명 문장만 만듭니다.
-4. `services/`와 `rules/`는 FastAPI와 DB를 import하지 않습니다. 의존성은 함수 인자로 받습니다.
+4. `services/`와 `rules/`는 FastAPI와 DB를 import하지 않습니다. 저장소·외부 연동은 함수 인자로 받습니다. DB 코드는 `repositories/`에만 둡니다.
 5. 외부 연동은 `base.py`(인터페이스) + `mock.py`로 만들고 `USE_MOCK`으로 전환합니다. 실제 구현은 지금 `NOT_IMPLEMENTED`(501)를 돌려줍니다.
 
 ## 기능별 담당
 
 | 번호 | 기능 | API | 화면 | 주요 파일 | 담당 |
 |---|---|---|---|---|---|
-| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | 내 약 목록 | `services/my_meds.py` | |
+| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | 내 약 목록 | `services/my_meds.py`, `repositories/my_meds.py` | |
 | F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 약 검색·상세 | `services/drugs.py` | |
 | F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | 약 검색 (탭) | `services/drugs.py` | |
 | F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | 약 검색 (탭) | `services/drugs.py` | |
@@ -128,7 +133,8 @@ docs/, ai-md/            문서, AI용 컨텍스트
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | 약 상세 하단 | `services/foods.py` | |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | 하루 일정 | `services/schedule.py` | |
 | F12 | 복용 상태 요약 | `GET /api/v1/summary` | 홈 상단 카드 | `services/summary.py` | |
-| 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` (501) | - | `api/routes/drugs_plant.py` | |
+| F07 | (비어 있음 — 채팅 예정) | - | - | - | |
+| 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` (501) | - | `routers/drugs_plant.py` | |
 
 ## DB 테이블
 
