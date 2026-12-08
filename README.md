@@ -17,13 +17,13 @@
 
 ### 1. DB (로컬 PostgreSQL + pgvector)
 
-Docker는 쓰지 않습니다. 로컬에 PostgreSQL 17과 pgvector를 설치합니다.
+Docker는 쓰지 않습니다. 로컬에 **PostgreSQL 18**과 **pgvector**를 설치합니다. 팀 전체가 18(최신 안정 버전)로 맞춥니다.
 
 #### macOS (Homebrew)
 
 ```bash
-brew install postgresql@17 pgvector
-brew services start postgresql@17
+brew install postgresql@18 pgvector
+brew services start postgresql@18
 
 # backend/.env의 POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB 값과 맞춘다
 createuser -P medic
@@ -32,8 +32,8 @@ createdb -O medic medic_ai
 
 #### Windows
 
-1. [PostgreSQL 다운로드 페이지](https://www.postgresql.org/download/windows/)에서 EDB 설치 파일(PostgreSQL 17)을 받아 실행합니다. 설치 중 정한 `postgres` 슈퍼유저 비밀번호를 기억해 둡니다. (포트 `5432` 기본값 유지)
-2. 설치 마지막에 StackBuilder가 뜨면 실행 → PostgreSQL 17 선택 → Spatial Extensions → **pgvector**를 체크하고 설치합니다. (StackBuilder를 건너뛰었다면 시작 메뉴에서 `StackBuilder`를 직접 실행합니다.)
+1. [PostgreSQL 다운로드 페이지](https://www.postgresql.org/download/windows/)에서 EDB 설치 파일(**PostgreSQL 18**)을 받아 실행합니다. 설치 중 정한 `postgres` 슈퍼유저 비밀번호를 기억해 둡니다. (포트 `5432` 기본값 유지)
+2. pgvector를 설치합니다. → 아래 **pgvector 설치 › Windows (빌드해서 설치)** 참고
 3. SQL Shell(`psql`) 또는 pgAdmin으로 접속해 DB와 유저를 만듭니다. 아래는 SQL Shell 예시입니다. (`backend/.env`의 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` 값과 맞춘다)
 
 ```sql
@@ -41,7 +41,7 @@ CREATE USER medic WITH PASSWORD 'change_me';
 CREATE DATABASE medic_ai OWNER medic;
 ```
 
-4. `psql` 실행 파일 경로(`C:\Program Files\PostgreSQL\17\bin`)를 PATH에 추가하면 터미널에서 `psql`, `createdb` 명령을 바로 쓸 수 있습니다.
+4. `psql` 실행 파일 경로(`C:\Program Files\PostgreSQL\18\bin`)를 PATH에 추가하면 터미널에서 `psql`, `createdb` 명령을 바로 쓸 수 있습니다.
 
 > 마이그레이션이 `CREATE EXTENSION vector`를 실행합니다. 권한 오류가 나면 superuser(`postgres`)로 한 번만 실행하세요:
 > `psql -d medic_ai -c "CREATE EXTENSION IF NOT EXISTS vector;"`
@@ -55,19 +55,34 @@ PostgreSQL만 깔아서는 안 되고, pgvector 패키지를 따로 깔아야 `C
 #### macOS (Homebrew)
 
 ```bash
-brew install pgvector   # postgresql@17에 맞는 빌드가 함께 깔립니다
+brew install pgvector   # postgresql@18용 빌드가 함께 깔립니다
 psql -d medic_ai -c "CREATE EXTENSION IF NOT EXISTS vector;"
 ```
 
-#### Windows (수동 설치 — StackBuilder가 안 될 때)
+#### Windows (빌드해서 설치)
 
-1. [pgvector 릴리스](https://github.com/pgvector/pgvector/releases)에서 PostgreSQL 17용 Windows zip을 받습니다.
-2. 압축을 풀고 파일을 PostgreSQL 설치 폴더에 복사합니다. (`*.dll` → `C:\Program Files\PostgreSQL\17\lib`, `*.sql`·`*.control` → `C:\Program Files\PostgreSQL\17\share\extension`)
-3. SQL Shell 또는 pgAdmin에서 실행합니다.
+pgvector는 Windows용 설치 파일(zip·dll)을 제공하지 않습니다. 공식 방법은 Visual Studio C++ 도구로 직접 빌드하는 것입니다.
+
+1. [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)를 설치하면서 **"C++를 사용한 데스크톱 개발"**을 체크합니다. (Git도 필요합니다)
+2. 시작 메뉴에서 **`x64 Native Tools Command Prompt for VS`**를 **관리자 권한으로** 실행합니다. (일반 cmd·PowerShell에는 `nmake`가 없습니다)
+3. 아래 명령을 실행합니다.
+
+```bat
+set "PGROOT=C:\Program Files\PostgreSQL\18"
+cd %TEMP%
+git clone --branch v0.8.7 https://github.com/pgvector/pgvector.git
+cd pgvector
+nmake /F Makefile.win
+nmake /F Makefile.win install
+```
+
+4. SQL Shell 또는 pgAdmin에서 확인합니다.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
+
+> 문제가 생기면 [pgvector 공식 문서의 Windows 설치 노트](https://github.com/pgvector/pgvector#installation-notes---windows)를 보세요.
 
 #### 설치 확인 (공통)
 

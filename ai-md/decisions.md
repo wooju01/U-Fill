@@ -2,6 +2,7 @@
 
 새 결정은 맨 위에 추가한다. 형식: 날짜 — 결정 / 이유
 
+- **2026-12-08** — 팀 전체 로컬 DB를 PostgreSQL 18 + pgvector 0.8.7로 통일 (macOS: Homebrew, Windows: EDB 설치 + pgvector 소스 빌드). / 최신 안정 버전. 19는 19.0 첫 릴리스라 보류, 17은 Homebrew pgvector 미지원.
 - **2026-12-08** — 백엔드 `api/routes/` → `routers/`, `api/deps.py` → `dependencies.py`로 옮기고 `repositories/` 계층 추가. 프론트엔드는 `constants/ hooks/ layouts/ router/ styles/ components/{common,drug}`로 세분화. / 폴더 역할을 분명히 해서 여러 명이 나눠 작업하기 쉽게.
 - **2026-12-08** — 광고 문구 규칙 검사(F07) 삭제. F07 번호는 비워 두고 채팅 기능에 쓸 예정 (채팅은 아직 만들지 않음).
 - **2026-12-08** — Docker를 쓰지 않는다. PostgreSQL + pgvector는 로컬에 설치한다.

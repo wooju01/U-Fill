@@ -12,7 +12,7 @@
 ## 기술 스택
 
 - Backend: Python 3.12.10, FastAPI, Pydantic v2, pydantic-settings
-- DB: PostgreSQL + pgvector (로컬 설치, **Docker 안 씀**), SQLAlchemy 2.x, psycopg 3, Alembic
+- DB: PostgreSQL 18 + pgvector 0.8.7 (로컬 설치, 팀 전체 18로 통일, **Docker 안 씀**), SQLAlchemy 2.x, psycopg 3, Alembic
 - Frontend: React (Vite, **JavaScript — TypeScript 안 씀**), Tailwind CSS v4 (`@tailwindcss/vite`, `tailwind.config.js` 없음)
 - AI: llama.cpp `llama-server` (OpenAI 호환). 채팅 MedGemma 4B, 임베딩 bge-m3 — 포트 분리. OCR PaddleOCR
 
