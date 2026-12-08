@@ -30,3 +30,4 @@ def test_search_failure_returns_empty():
     # MCP 서버를 실행하지 못해도 오류 대신 빈 목록 (채팅은 계속 진행)
     web = DuckDuckGoMCPSearch("/nonexistent/mcp-server", timeout=5)
     assert web.search("타이레놀", 3) == []
+

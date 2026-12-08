@@ -40,6 +40,7 @@ def test_chat_falls_back_to_web(client):
     messages = [{"role": "user", "content": "타이레놀이 뭐야?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"][0]["url"].startswith("https://")
+    assert body["tools_used"] == ["약 정보 검색", "웹 검색"]
     assert body["reply"].startswith("[mock 답변]")
     # 안내 문구는 답변 글이 아니라 화면이 web_sources를 보고 표시한다 (대화 기록에 섞여 중복되지 않도록)
     assert "확인되지 않은" not in body["reply"]
@@ -73,14 +74,14 @@ def test_chat_last_message_must_be_user(client):
 
 
 def test_chat_follow_up_uses_previous_question(client):
-    # 이번 질문에 약 이름이 없어도 앞 질문의 약 이름으로 근거를 찾는다
+    # 이번 질문에 약 이름이 없어도 앞 질문의 약 이름으로 찾는다 (음식 질문 → 음식 주의 도구)
     messages = [
         {"role": "user", "content": "와파린 먹을 때 조심할 거 있어?"},
         {"role": "assistant", "content": "출혈에 주의하세요."},
         {"role": "user", "content": "그럼 술은 마셔도 돼?"},
     ]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    assert body["sources"] and body["sources"][0]["product_name"] == "항응고정 (예시)"
+    assert body["tools_used"] == ["음식 주의 정보"] and body["reply"].startswith("[mock 답변]")
 
 
 def test_chat_blocks_ungrounded_numbers(client):
@@ -97,3 +98,86 @@ def test_chat_blocks_ungrounded_numbers(client):
     messages = [{"role": "user", "content": "해열진통정 하루에 몇 알 먹어?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert "보여 드리지 않습니다" in body["reply"] and body["sources"]
+
+
+class _PlanningLLM:
+    """도구 고르기와 답변을 기록하는 가짜 LLM."""
+
+    def __init__(self, tool):
+        self.tool, self.systems = tool, []
+
+    def chat_json(self, system, turns, schema):
+        return {"tool": self.tool}
+
+    def chat(self, system, turns):
+        self.systems.append(system)
+        return "확인해 드릴게요."
+
+
+def _use_llm(llm):
+    from app.dependencies import llm_dep
+    from app.main import app
+
+    app.dependency_overrides[llm_dep] = lambda: llm
+
+
+def test_agent_checks_interactions_with_rules(client):
+    # 내 약(해열진통정·항응고정) + 질문의 약(소염진통정=아스피린) → 규칙이 와파린+아스피린 병용금기를 찾는다
+    llm = _PlanningLLM("check_interactions")
+    _use_llm(llm)
+    messages = [{"role": "user", "content": "소염진통정이랑 내 약 같이 먹어도 돼?"}]
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+    assert body["tools_used"] == ["같이 먹어도 되는지 확인"]
+    assert "병용금기" in llm.systems[-1] and "와파린" in llm.systems[-1]
+
+
+def test_agent_reads_my_meds(client):
+    llm = _PlanningLLM("get_my_meds")
+    _use_llm(llm)
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "내가 뭐 먹고 있지?"}]}))
+    assert body["tools_used"] == ["내 복약 목록"] and "항응고정 (예시)" in llm.systems[-1]
+
+
+def test_agent_small_talk_uses_no_tool(client):
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "안녕!"}]}))
+    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
+
+
+def test_agent_keyword_rule_comes_before_ai(client):
+    # 키워드 규칙에 걸리면 AI가 다른 도구를 골라도 규칙을 따른다
+    llm = _PlanningLLM("get_my_meds")
+    _use_llm(llm)
+    messages = [{"role": "user", "content": "항응고정 먹고 술 마셔도 돼?"}]
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+    assert body["tools_used"] == ["음식 주의 정보"]
+
+
+def test_agent_invalid_plan_falls_back_to_search(client):
+    # 규칙에 안 걸리고 AI가 없는 도구 이름을 고르면 약 정보 검색
+    llm = _PlanningLLM("없는_도구")
+    _use_llm(llm)
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "와파린 알려줘"}]}))
+    assert body["tools_used"] == ["약 정보 검색"] and body["sources"]
+
+
+def test_agent_adds_safety_note_to_overconfident_reply(client):
+    class SureLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            return "같이 드셔도 괜찮습니다."
+
+    _use_llm(SureLLM("check_interactions"))
+    messages = [{"role": "user", "content": "소염진통정이랑 내 약 같이 먹어도 돼?"}]
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+    assert "안전하다는 뜻은 아니에요" in body["reply"]
+
+
+def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
+    # 모르는 약(타이레놀)의 음식 질문에 내 약 정보로 대신 답하지 않는다
+    llm = _PlanningLLM("get_food_cautions")
+    _use_llm(llm)
+    messages = [{"role": "user", "content": "타이레놀 먹고 술 마셔도 돼?"}]
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+    # 음식 도구가 못 찾으면 약 정보 검색 → 웹 검색으로 이어진다 (mock 웹 결과)
+    assert body["tools_used"] == ["음식 주의 정보", "약 정보 검색", "웹 검색"] and body["web_sources"]

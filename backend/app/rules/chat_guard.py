@@ -38,6 +38,11 @@ UNGROUNDED_REPLY = (
     "아래 근거 약 정보를 직접 확인하고, 복용량은 의사 또는 약사와 상담하세요."
 )
 
+SAFETY_NOTE = "※ 등록된 정보에서 경고가 확인되지 않았다고 안전하다는 뜻은 아니에요. 드시기 전에 의사 또는 약사와 상담하세요."
+
+# AI가 "괜찮다·안전하다"고 단정하는 표현 (소형 모델이 지시를 어기고 자주 씀)
+_OVERCONFIDENT = re.compile(r"괜찮(습니다|아요|다)|안전(합니다|해요|하다)|문제\s*(없습니다|없어요|없다)|복용하셔도\s*됩니다")
+
 # 숫자 하나 (1, 500, 0.5, 1,000)
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -61,3 +66,8 @@ def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
     """
     allowed = {n.replace(",", "") for n in _NUMBER.findall(context)}
     return tuple(n for n in _NUMBER.findall(reply) if n.replace(",", "") not in allowed)
+
+
+def has_overconfident_claim(reply: str) -> bool:
+    """AI 답변이 '괜찮다·안전하다'고 단정하는지 확인한다. 이때 서비스가 SAFETY_NOTE를 붙인다."""
+    return bool(_OVERCONFIDENT.search(reply))

@@ -18,6 +18,13 @@ class LLMProvider(ABC):
     def chat(self, system: str, turns: list[ChatTurn]) -> str:
         """지난 대화를 포함해 다음 답변을 만든다. 마지막 턴은 사용자 질문이다."""
 
+    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict) -> dict | None:
+        """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기용).
+
+        지원하지 않거나 형식이 틀리면 None — 호출하는 쪽이 규칙 기반으로 대신 정한다.
+        """
+        return None
+
     def generate(self, system: str, user: str) -> str:
         """대화 기록 없이 한 번 묻고 답을 받는다."""
         return self.chat(system, [ChatTurn("user", user)])

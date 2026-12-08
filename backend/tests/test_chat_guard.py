@@ -13,3 +13,11 @@ def test_numbers_must_come_from_context():
     assert ungrounded_numbers("1회 1정 드세요. 500mg입니다.", context) == ()
     assert ungrounded_numbers("1일 3회, 12세 이상", context) == ("3", "12")
     assert ungrounded_numbers("1,000mg", "1000mg") == ()
+
+
+def test_overconfident_claim():
+    from app.rules.chat_guard import has_overconfident_claim
+
+    assert has_overconfident_claim("함께 복용하는 것은 괜찮습니다.")
+    assert has_overconfident_claim("같이 드셔도 안전해요.")
+    assert not has_overconfident_claim("등록된 정보에서는 확인된 경고가 없어요.")

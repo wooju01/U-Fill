@@ -1,5 +1,7 @@
 """llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: MedGemma 4B (CHAT_MODEL)."""
 
+import json
+
 import httpx
 
 from app.core.exceptions import AppError
@@ -40,3 +42,25 @@ class LlamaCppLLM(LLMProvider):
             return data["choices"][0]["message"]["content"].strip()
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
             raise AppError("LLM_BAD_RESPONSE", "AI 서버 응답 형식이 올바르지 않습니다.", 502) from exc
+
+    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict) -> dict | None:
+        # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
+        messages = [{"role": "system", "content": system}]
+        messages += [{"role": t.role, "content": t.content} for t in turns]
+        data = post_json(
+            f"{self.base_url}/chat/completions",
+            {
+                "model": self.model,
+                "messages": messages,
+                "max_tokens": 64,
+                "temperature": 0,
+                "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
+            },
+            self.timeout,
+            self.transport,
+        )
+        try:
+            parsed = json.loads(data["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None

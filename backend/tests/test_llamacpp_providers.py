@@ -65,3 +65,36 @@ def test_embedding_dim_mismatch():
     with pytest.raises(AppError) as err:
         emb.embed(["a"])
     assert err.value.code == "EMBEDDING_DIM_MISMATCH"
+
+
+def test_llm_chat_json_sends_schema_and_parses():
+    import json as _json
+
+    import httpx
+
+    from app.providers.llm.base import ChatTurn
+    from app.providers.llm.llamacpp import LlamaCppLLM
+
+    seen = {}
+
+    def handler(request):
+        seen.update(_json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"tool": "get_my_meds"}'}}]})
+
+    llm = LlamaCppLLM("http://x/v1", "medgemma", 5, transport=httpx.MockTransport(handler))
+    schema = {"type": "object", "properties": {"tool": {"type": "string"}}}
+    assert llm.chat_json("sys", [ChatTurn("user", "내 약")], schema) == {"tool": "get_my_meds"}
+    assert seen["response_format"]["json_schema"]["schema"] == schema
+
+
+def test_llm_chat_json_bad_json_returns_none():
+    import httpx
+
+    from app.providers.llm.base import ChatTurn
+    from app.providers.llm.llamacpp import LlamaCppLLM
+
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "도구는 get_my_meds"}}]})
+
+    llm = LlamaCppLLM("http://x/v1", "medgemma", 5, transport=httpx.MockTransport(handler))
+    assert llm.chat_json("sys", [ChatTurn("user", "내 약")], {}) is None

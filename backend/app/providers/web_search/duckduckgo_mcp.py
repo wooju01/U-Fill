@@ -54,11 +54,14 @@ class DuckDuckGoMCPSearch(WebSearchProvider):
         # MCP 서버의 경고 출력은 버린다 (실패는 이 클래스가 로그로 남김)
         with open(os.devnull, "w") as devnull:
             async with stdio_client(self._params, errlog=devnull) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    res = await session.call_tool(
-                        "search", {"query": query, "max_results": max_results, "region": self._region}
-                    )
-                    if res.is_error:
-                        return ""
-                    return "\n".join(c.text for c in res.content if c.type == "text")
+                return await self._search(read, write, query, max_results)
+
+    async def _search(self, read, write, query: str, max_results: int) -> str:
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            res = await session.call_tool(
+                "search", {"query": query, "max_results": max_results, "region": self._region}
+            )
+            if res.is_error:
+                return ""
+            return "\n".join(c.text for c in res.content if c.type == "text")

@@ -47,5 +47,7 @@ class ChatResponse(ApiResponse):
     sources: list[ChatSource]
     # 우리 약 데이터에 근거가 없어 웹 검색으로 보충했을 때만 채워진다
     web_sources: list[WebSource] = []
+    # 에이전트가 이번 답변에 쓴 도구 이름 (화면 표시용)
+    tools_used: list[str] = []
     # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
     emergency: bool
