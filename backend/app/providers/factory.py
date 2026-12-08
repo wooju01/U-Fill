@@ -1,0 +1,40 @@
+"""USE_MOCK 값에 따라 mock 또는 실제 구현을 고른다."""
+
+from app.core.config import Settings
+from app.core.exceptions import NotImplementedYetError
+from app.providers.embedding.base import EmbeddingProvider
+from app.providers.embedding.llamacpp import LlamaCppEmbedding
+from app.providers.embedding.mock import MockEmbedding
+from app.providers.llm.base import LLMProvider
+from app.providers.llm.llamacpp import LlamaCppLLM
+from app.providers.llm.mock import MockLLM
+from app.providers.ocr.base import OCRProvider
+from app.providers.ocr.mock import MockOCR
+from app.providers.ocr.paddle import PaddleOCRProvider
+from app.providers.public_data.base import PublicDataClient
+from app.providers.public_data.mock import MockPublicDataClient
+
+
+def make_llm(settings: Settings) -> LLMProvider:
+    if settings.use_mock:
+        return MockLLM()
+    return LlamaCppLLM(settings.chat_base_url, settings.request_timeout_seconds)
+
+
+def make_embedding(settings: Settings) -> EmbeddingProvider:
+    if settings.use_mock:
+        return MockEmbedding(settings.embedding_dim)
+    return LlamaCppEmbedding(settings.embed_base_url, settings.embedding_dim, settings.request_timeout_seconds)
+
+
+def make_ocr(settings: Settings) -> OCRProvider:
+    if settings.use_mock:
+        return MockOCR()
+    return PaddleOCRProvider()
+
+
+def make_public_data(settings: Settings) -> PublicDataClient:
+    if settings.use_mock:
+        return MockPublicDataClient()
+    # TODO: 공공데이터포털 실제 클라이언트 (DATA_GO_KR_API_KEY 사용)
+    raise NotImplementedYetError("공공데이터 API 연동은 아직 구현되지 않았습니다. USE_MOCK=true로 실행하세요.")
