@@ -77,6 +77,10 @@ def retriever_dep(settings: Settings = Depends(get_settings)) -> Iterator[Retrie
         yield from (PgVectorRetriever(s) for s in db_session_dep())
 
 
+# 공공 API에서 이미 찾아본 제품명 (서버 재시작 시 초기화)
+_looked_up_names: set[str] = set()
+
+
 def _embed_in_background(drugs, settings: Settings) -> None:
     """요청이 끝난 뒤 새로 받은 약을 임베딩한다. 실패해도 일괄 적재 스크립트가 나중에 채운다."""
     try:
@@ -101,8 +105,10 @@ def name_loader_dep(
     for session in db_session_dep():
 
         def load(name: str) -> int:
-            if not drug_loader.looks_like_product_name(name):
+            key = name.strip().lower()
+            if not drug_loader.looks_like_product_name(name) or key in _looked_up_names:
                 return 0
+            _looked_up_names.add(key)  # 같은 이름은 서버를 다시 켤 때까지 한 번만 API로 찾는다
             new = drug_loader.fetch_and_save_by_name(apis, SqlDrugsRepository(session), name)
             if new:
                 background.add_task(_embed_in_background, new, settings)
