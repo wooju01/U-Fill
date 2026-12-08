@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
-# llama.cpp llama-server 2개 실행 자리 (채팅 / 임베딩, 포트 분리)
-# 지금 단계에서는 USE_MOCK=true로 개발하므로 모두 주석 처리해 둔다.
-# 포트는 backend/.env의 CHAT_BASE_URL, EMBED_BASE_URL과 맞춘다.
+# llama.cpp llama-server를 라우터 모드로 실행한다 (포트 하나, 모델 교체 방식)
+#
+# - 모델 목록·옵션은 scripts/llm-models.ini에 있다 (medgemma = 채팅, bge-m3 = 임베딩)
+# - 요청의 "model" 값에 따라 필요한 모델을 자동으로 올린다
+# - LLM_MODELS_MAX=1(기본): 한 번에 하나만 올리고, 다른 모델 요청이 오면 교체한다
+#   느리면 LLM_MODELS_MAX=2로 실행해 두 모델을 모두 올려 둘 수 있다
+# - 포트는 backend/.env의 LLM_BASE_URL과 맞춘다 (기본 8080)
+#
+# 사용: ./scripts/start_llm.sh
+#       LLM_PORT=8080 LLM_MODELS_MAX=2 ./scripts/start_llm.sh
 set -euo pipefail
 
-# MODELS_DIR="${MODELS_DIR:-./models}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PORT="${LLM_PORT:-8080}"
+MODELS_MAX="${LLM_MODELS_MAX:-1}"
 
-# 채팅: MedGemma 4B GGUF → CHAT_BASE_URL (예: http://localhost:8080/v1)
-# llama-server -m "$MODELS_DIR/medgemma-4b.gguf" --port 8080 &
+if ! command -v llama-server >/dev/null 2>&1; then
+  echo "llama-server가 없습니다. macOS: brew install llama.cpp" >&2
+  exit 1
+fi
 
-# 임베딩: bge-m3 GGUF → EMBED_BASE_URL (예: http://localhost:8081/v1)
-# llama-server -m "$MODELS_DIR/bge-m3.gguf" --port 8081 --embedding &
-
-# wait
-
-echo "LLM 서버 실행은 아직 비활성화되어 있습니다. (USE_MOCK=true)"
+echo "llama-server 라우터 시작: http://127.0.0.1:${PORT} (동시에 올릴 모델 수: ${MODELS_MAX})"
+exec llama-server \
+  --models-preset "${SCRIPT_DIR}/llm-models.ini" \
+  --models-max "${MODELS_MAX}" \
+  --host 127.0.0.1 \
+  --port "${PORT}"

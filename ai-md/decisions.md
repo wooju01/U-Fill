@@ -2,6 +2,7 @@
 
 새 결정은 맨 위에 추가한다. 형식: 날짜 — 결정 / 이유
 
+- **2026-12-08** — LLM 서버는 llama.cpp `llama-server` **라우터 모드 하나, 포트 하나**로 띄우고 모델은 한 번에 하나만 올린다(`--models-max 1`). 요청의 `model` 값에 따라 bge-m3(임베딩) ↔ MedGemma 4B(채팅)를 교체하며 차례대로 처리한다 / 포트·메모리를 아낌. 대신 질문마다 모델 교체 시간(수 초)이 생김 — 느리면 `--models-max 2`로 바꿔 둘 다 올려 둘 수 있음.
 - **2026-12-08** — 패키지 관리는 uv로 통일 (`backend/pyproject.toml` + `uv.lock`, `requirements.txt` 삭제). `uv sync` 한 번이면 Python 3.12 가상환경·패키지가 준비됨 / activate·pip·버전 수동 관리가 필요 없음.
 - **2026-12-08** — DB Docker 사용을 허용한다 (네이티브 우선, 없으면 루트의 `docker-compose.yml`로 `pgvector/pgvector:pg18` 사용). 아래 "Docker를 쓰지 않는다" 결정은 폐기 / 네이티브가 없는 PC(특히 Windows)에서는 pgvector 직접 빌드보다 이미지가 확실함.
 

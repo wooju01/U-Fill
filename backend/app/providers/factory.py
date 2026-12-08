@@ -18,13 +18,15 @@ from app.providers.public_data.mock import MockPublicDataClient
 def make_llm(settings: Settings) -> LLMProvider:
     if settings.use_mock:
         return MockLLM()
-    return LlamaCppLLM(settings.chat_base_url, settings.request_timeout_seconds)
+    return LlamaCppLLM(settings.llm_base_url, settings.chat_model, settings.request_timeout_seconds)
 
 
 def make_embedding(settings: Settings) -> EmbeddingProvider:
     if settings.use_mock:
         return MockEmbedding(settings.embedding_dim)
-    return LlamaCppEmbedding(settings.embed_base_url, settings.embedding_dim, settings.request_timeout_seconds)
+    return LlamaCppEmbedding(
+        settings.llm_base_url, settings.embed_model, settings.embedding_dim, settings.request_timeout_seconds
+    )
 
 
 def make_ocr(settings: Settings) -> OCRProvider:

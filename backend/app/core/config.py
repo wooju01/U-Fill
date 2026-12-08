@@ -14,9 +14,11 @@ class Settings(BaseSettings):
     # true면 LLM·임베딩·OCR·공공데이터 API를 모두 mock으로 사용
     use_mock: bool
 
-    # llama.cpp llama-server 주소 (채팅/임베딩 분리)
-    chat_base_url: str
-    embed_base_url: str
+    # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
+    llm_base_url: str
+    # 요청의 "model" 값 = scripts/llm-models.ini의 섹션 이름. 이 값에 따라 라우터가 모델을 교체한다
+    chat_model: str
+    embed_model: str
     embedding_dim: int
 
     # 공공데이터포털 API 키 (mock 모드에서는 비어 있어도 됨)
