@@ -11,8 +11,8 @@
 
 ## 기술 스택
 
-- Backend: Python 3.12.10, FastAPI, Pydantic v2, pydantic-settings
-- DB: PostgreSQL 18 + pgvector 0.8.7 (로컬 설치, 팀 전체 18로 통일, **Docker 안 씀**), SQLAlchemy 2.x, psycopg 3, Alembic
+- Backend: Python 3.12 (`.python-version` + uv가 버전·패키지 관리, `uv sync` 한 번이면 준비 끝), FastAPI, Pydantic v2, pydantic-settings
+- DB: PostgreSQL 18 + pgvector 0.8.7 (네이티브 우선, 없으면 `docker compose up -d`로 pgvector 이미지 사용. 팀 전체 18로 통일), SQLAlchemy 2.x, psycopg 3, Alembic
 - Frontend: React (Vite, **JavaScript — TypeScript 안 씀**), Tailwind CSS v4 (`@tailwindcss/vite`, `tailwind.config.js` 없음)
 - AI: llama.cpp `llama-server` (OpenAI 호환). 채팅 MedGemma 4B, 임베딩 bge-m3 — 포트 분리. OCR PaddleOCR
 
@@ -36,6 +36,6 @@
 
 ## 실행
 
-- Backend: `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload` → http://localhost:8000/docs
+- Backend: `cd backend && uv run uvicorn app.main:app --reload` → http://localhost:8000/docs (최초 1회는 `uv sync`, DB 테이블은 `uv run alembic upgrade head`)
 - Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
 - 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)

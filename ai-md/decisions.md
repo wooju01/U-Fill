@@ -2,10 +2,13 @@
 
 새 결정은 맨 위에 추가한다. 형식: 날짜 — 결정 / 이유
 
+- **2026-12-08** — 패키지 관리는 uv로 통일 (`backend/pyproject.toml` + `uv.lock`, `requirements.txt` 삭제). `uv sync` 한 번이면 Python 3.12 가상환경·패키지가 준비됨 / activate·pip·버전 수동 관리가 필요 없음.
+- **2026-12-08** — DB Docker 사용을 허용한다 (네이티브 우선, 없으면 루트의 `docker-compose.yml`로 `pgvector/pgvector:pg18` 사용). 아래 "Docker를 쓰지 않는다" 결정은 폐기 / 네이티브가 없는 PC(특히 Windows)에서는 pgvector 직접 빌드보다 이미지가 확실함.
+
 - **2026-12-08** — 팀 전체 로컬 DB를 PostgreSQL 18 + pgvector 0.8.7로 통일 (macOS: Homebrew, Windows: EDB 설치 + pgvector 소스 빌드). / 최신 안정 버전. 19는 19.0 첫 릴리스라 보류, 17은 Homebrew pgvector 미지원.
 - **2026-12-08** — 백엔드 `api/routes/` → `routers/`, `api/deps.py` → `dependencies.py`로 옮기고 `repositories/` 계층 추가. 프론트엔드는 `constants/ hooks/ layouts/ router/ styles/ components/{common,drug}`로 세분화. / 폴더 역할을 분명히 해서 여러 명이 나눠 작업하기 쉽게.
 - **2026-12-08** — 광고 문구 규칙 검사(F07) 삭제. F07 번호는 비워 두고 채팅 기능에 쓸 예정 (채팅은 아직 만들지 않음).
-- **2026-12-08** — Docker를 쓰지 않는다. PostgreSQL + pgvector는 로컬에 설치한다.
+- **2026-12-08** — (폐기, 위 결정으로 변경) Docker를 쓰지 않는다. PostgreSQL + pgvector는 로컬에 설치한다.
 - **2026-12-08** — 서비스 이름은 U-Fill (초기 명세의 "Medic AI" 대신). DB 사용자·DB 이름도 `medic`/`medic_ai` → `ufill`/`ufill`.
 - **2026-12-08** — 지금 단계는 뼈대만: 모든 기능 mock, 실제 AI·OCR·공공 API 호출 없음.
 - **2026-12-08** — DB 종류 값(kind, section_type, rule_type, status)은 PostgreSQL ENUM 대신 VARCHAR + CHECK. / 값 추가가 쉬움.

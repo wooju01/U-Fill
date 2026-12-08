@@ -8,29 +8,54 @@
 
 | 영역 | 사용 기술 |
 |---|---|
-| Backend | Python 3.12.10, FastAPI, Pydantic v2, pydantic-settings |
+| Backend | Python 3.12 (uv가 버전·패키지 관리), FastAPI, Pydantic v2, pydantic-settings |
 | DB | PostgreSQL + pgvector, SQLAlchemy 2.x, psycopg 3, Alembic |
 | Frontend | React (Vite, JavaScript), Tailwind CSS v4 (`@tailwindcss/vite`) |
 | AI (예정) | llama.cpp `llama-server` — 채팅 MedGemma 4B, 임베딩 bge-m3 (포트 분리), OCR PaddleOCR |
 
 ## 실행 방법 (DB → backend → frontend)
 
-### 1. DB (로컬 PostgreSQL + pgvector)
+### 0. 준비물과 처음 1회 순서
 
-Docker는 쓰지 않습니다. 로컬에 **PostgreSQL 18**과 **pgvector**를 설치합니다. 팀 전체가 18(최신 안정 버전)로 맞춥니다.
+준비물: Git, [uv](https://docs.astral.sh/uv/)(Python 3.12 자동 설치), Node.js 20 이상 (`node --version`으로 확인), B안일 때만 Docker.
 
-#### macOS (Homebrew)
+```bash
+git clone <저장소 주소> U-Fill && cd U-Fill
+```
+
+처음 1회만 순서대로 하면 된다: ① DB 준비(1절) → ② backend `.env` + `uv sync` + 마이그레이션(2절) → ③ frontend `.env` + `npm install`(3절).
+둘째 날부터는 [매일 켤 때](#매일-켤-때요약)만 보면 된다.
+
+### 1. DB (PostgreSQL 18 + pgvector)
+
+이 PC에 PostgreSQL이 있으면 **그걸 먼저 씁니다 (A안)**. 없을 때만 Docker로 띄웁니다 (B안). 팀 전체가 18(최신 안정 버전)로 맞춥니다.
+자동으로 준비하려면 (A안·B안 자동 선택, 비밀번호는 로그에 남지 않음):
+
+```bash
+python3 scripts/setup_db.py            # DB 확인 후 없으면 Docker로 띄움
+python3 scripts/setup_db.py --check    # 상태만 확인
+python3 scripts/setup_db.py --dry-run  # 실행 없이 할 일만 출력
+```
+
+#### A안. 네이티브 PostgreSQL 사용
+
+##### macOS (Homebrew)
 
 ```bash
 brew install postgresql@18 pgvector
 brew services start postgresql@18
+
+# postgresql@18은 keg-only라 psql이 PATH에 안 잡힌다. 한 번만 등록:
+echo 'export PATH="$(brew --prefix)/opt/postgresql@18/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+psql --version   # 버전이 나오면 OK
 
 # backend/.env의 POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB 값과 맞춘다
 createuser -P ufill
 createdb -O ufill ufill
 ```
 
-#### Windows
+##### Windows
 
 1. [PostgreSQL 다운로드 페이지](https://www.postgresql.org/download/windows/)에서 EDB 설치 파일(**PostgreSQL 18**)을 받아 실행합니다. 설치 중 정한 `postgres` 슈퍼유저 비밀번호를 기억해 둡니다. (포트 `5432` 기본값 유지)
 2. pgvector를 설치합니다. → 아래 **pgvector 설치 › Windows (빌드해서 설치)** 참고
@@ -46,11 +71,34 @@ CREATE DATABASE ufill OWNER ufill;
 > 마이그레이션이 `CREATE EXTENSION vector`를 실행합니다. 권한 오류가 나면 superuser(`postgres`)로 한 번만 실행하세요:
 > `psql -d ufill -c "CREATE EXTENSION IF NOT EXISTS vector;"`
 
+#### B안. Docker로 띄우기 (A안이 안 될 때만)
+
+루트의 `docker-compose.yml`이 pgvector가 들어있는 `pgvector/pgvector:pg18` 이미지를 쓴다. pgvector 별도 설치가 필요 없다.
+
+```bash
+docker compose up -d                     # B안으로 띄우기
+docker exec ufill-db pg_isready -U ufill # "accepting connections"이면 정상
+docker compose down                      # 내리기 (데이터는 ufill-pgdata 볼륨에 유지)
+```
+
+> Windows PowerShell은 줄 끝의 `\` 대신 `` ` `` (백틱)을 씁니다.
+>
+> **`port is already allocated` / `address already in use` 오류**: 네이티브 PostgreSQL이 5432를 쓰는 경우입니다.
+> 이 경우 B안을 쓰지 말고 네이티브를 그대로 쓰세요. 그래도 Docker로 띄워야 하면 앞쪽 포트만 바꿔 다시 띄운 뒤,
+> `.env`의 `DATABASE_URL` 포트도 같은 번호(`…@localhost:5434/ufill`)로 적으세요. 다른 설정은 그대로입니다.
+>
+> ```bash
+> docker compose down
+> POSTGRES_PORT=5434 docker compose up -d
+> ```
+>
+> B안은 pgvector가 이미지에 들어있어 아래 **pgvector 설치** 절을 건너뜁니다.
+
 DB가 꺼져 있어도 backend는 mock 모드로 동작합니다. 이때 `/health`의 `db`는 `"down"`입니다.
 
-### pgvector 설치
+### pgvector 설치 (A안만)
 
-PostgreSQL만 깔아서는 안 되고, pgvector 패키지를 따로 깔아야 `CREATE EXTENSION vector`가 동작합니다.
+PostgreSQL만 깔아서는 안 되고, pgvector 패키지를 따로 깔아야 `CREATE EXTENSION vector`가 동작합니다. B안(Docker)은 이미지에 들어있어 건너뜁니다.
 
 #### macOS (Homebrew)
 
@@ -95,30 +143,42 @@ psql -d ufill -c "SELECT * FROM pg_extension WHERE extname = 'vector';"
 
 > `extension "vector" is not available` 오류가 나면 패키지 설치가 안 된 것입니다. 위 OS별 설치를 먼저 하세요.
 
-### 2. Backend
+### 2. Backend (FastAPI)
 
 ```bash
 cd backend
-cp .env.example .env          # 값 수정
-python3.12 -m venv .venv      # 또는: uv venv --python 3.12.10 .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+cp .env.example .env    # 최초 1회. POSTGRES_*와 DATABASE_URL이 1절에서 만든 DB와 일치해야 한다
+uv sync                 # 최초 1회 (Python 3.12·패키지 자동 준비, activate·pip 불필요)
 
-alembic upgrade head          # 테이블 + vector 확장 생성 (DB 필요)
-uvicorn app.main:app --reload # http://localhost:8000/docs
-python -m pytest -q           # DB 없이 실행됨
+uv run alembic upgrade head           # 최초 1회 + 마이그레이션 추가될 때마다 (테이블 + vector 확장 생성)
+uv run uvicorn app.main:app --reload  # http://localhost:8000, 터미널을 차지하므로 켜 둔다
+uv run python -m pytest -q            # 테스트 (DB 없이 실행됨, 다른 터미널에서)
 ```
 
-### 3. Frontend
+확인: http://localhost:8000/docs (API 문서), http://localhost:8000/health (`db`가 `"up"`이면 DB 연결 정상).
+DB가 꺼져 있어도 backend는 mock 모드로 동작한다. 이때 `/health`의 `db`는 `"down"`이다.
+
+### 3. Frontend (React + Vite)
 
 ```bash
 cd frontend
-cp .env.example .env          # VITE_API_PROXY_TARGET=http://localhost:8000
-npm install
-npm run dev                   # http://localhost:5173
+cp .env.example .env  # 최초 1회 (VITE_API_PROXY_TARGET=http://localhost:8000, 백엔드 주소)
+npm install           # 최초 1회
+npm run dev            # http://localhost:5173, 터미널을 차지하므로 켜 둔다
 ```
 
-개발 서버가 `/api`, `/health` 요청을 백엔드로 프록시합니다.
+개발 서버가 `/api`, `/health` 요청을 백엔드(8000번)로 프록시하므로 CORS 설정 없이 그대로 호출한다.
+백엔드를 먼저 켜야 화면에 데이터가 나온다. 배포용 빌드가 필요하면 `npm run build` (결과물은 `dist/`).
+
+### 매일 켤 때(요약)
+
+```bash
+python3 scripts/setup_db.py --check                  # DB 살아있는지 (응답 없으면 1절 참고)
+cd backend && uv run uvicorn app.main:app --reload   # 터미널 1
+cd frontend && npm run dev                            # 터미널 2
+```
+
+→ http://localhost:5173 접속. API 문서는 http://localhost:8000/docs.
 
 ## 환경 변수 (`backend/.env`)
 
