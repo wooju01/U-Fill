@@ -1,8 +1,10 @@
-"""검색기 인터페이스 + mock + pgvector 자리."""
+"""검색기 인터페이스 + mock + pgvector 구현."""
 
 from abc import ABC, abstractmethod
 
-from app.core.exceptions import NotImplementedYetError
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from app.schemas.drugs import DrugDetail, DrugKind
 from app.schemas.search import SearchHit
 
@@ -37,14 +39,98 @@ class MockRetriever(Retriever):
                             snippet=s.body,
                             score=0.9 if name_match else 0.5,
                             source=s.source,
+                            match="name" if name_match else "semantic",
                         )
                     )
         return sorted(hits, key=lambda h: h.score, reverse=True)[:top_k]
 
 
 class PgVectorRetriever(Retriever):
-    """drug_chunks.embedding에 코사인 거리(<=>)로 검색하는 자리."""
+    """제품명 일치(오타 허용) 결과를 먼저, 그다음 drug_chunks.embedding 코사인 거리(<=>) 결과를 돌려준다.
+
+    약 하나당 결과는 하나. 제품명 일치는 임베딩이 아직 없는 약(막 받아 온 약)도 찾는다.
+    """
+
+    # pg_trgm word_similarity 기준 (0~1). '타이레롤' → '타이레놀정…' 이 0.6 정도
+    NAME_SIMILARITY = 0.5
+    # 제품명 일치 결과의 본문 미리보기 길이
+    SNIPPET_CHARS = 300
+    # 의미 검색에서 '효능' 항목에 주는 가산점(거리에서 뺌).
+    # '속이 쓰릴 때' 검색에 속쓰림이 '부작용'으로 적힌 약이 먼저 나오지 않게 한다.
+    EFFICACY_BOOST = 0.05
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
 
     def search(self, query: str, query_vector: list[float], kind: DrugKind | None, top_k: int) -> list[SearchHit]:
-        # TODO: SELECT ... ORDER BY embedding <=> :query_vector LIMIT :top_k
-        raise NotImplementedYetError("pgvector 검색은 아직 구현되지 않았습니다. USE_MOCK=true로 실행하세요.")
+        hits = self.search_by_name(query, kind, top_k)
+        seen = {h.drug_id for h in hits}
+        if len(hits) < top_k:
+            for h in self._search_by_vector(query_vector, kind, top_k + len(seen)):
+                if h.drug_id not in seen and len(hits) < top_k:
+                    hits.append(h)
+                    seen.add(h.drug_id)
+        return hits
+
+    def search_by_name(self, query: str, kind: DrugKind | None, top_k: int) -> list[SearchHit]:
+        q = query.strip()
+        if not q:
+            return []
+        kind_filter = "AND d.kind = :kind" if kind else ""
+        sql = text(
+            f"""
+            SELECT d.id AS drug_id, d.kind, d.product_name, s.section_type, s.source, s.body,
+                   CASE WHEN d.product_name ILIKE :name_like THEN 1.0
+                        ELSE word_similarity(:q, d.product_name) END AS name_score
+            FROM drugs d
+            JOIN LATERAL (
+                SELECT section_type, source, left(body, :snippet) AS body FROM drug_sections
+                WHERE drug_id = d.id ORDER BY (section_type = '효능') DESC, id LIMIT 1
+            ) s ON true
+            WHERE (d.product_name ILIKE :name_like OR word_similarity(:q, d.product_name) >= :min_sim) {kind_filter}
+            ORDER BY name_score DESC, length(d.product_name), d.product_name
+            LIMIT :top_k
+            """
+        )
+        params = {"q": q, "name_like": f"%{q}%", "min_sim": self.NAME_SIMILARITY,
+                  "snippet": self.SNIPPET_CHARS, "top_k": top_k}
+        if kind:
+            params["kind"] = kind
+        rows = self.session.execute(sql, params).mappings()
+        return [self._hit(r, round(float(r["name_score"]), 3), "name") for r in rows]
+
+    def _search_by_vector(self, query_vector: list[float], kind: DrugKind | None, limit: int) -> list[SearchHit]:
+        kind_filter = "AND d.kind = :kind" if kind else ""
+        sql = text(
+            f"""
+            WITH ranked AS (
+                SELECT d.id AS drug_id, d.kind, d.product_name, s.section_type, s.source, c.body,
+                       c.embedding <=> CAST(:qv AS vector) AS distance,
+                       (c.embedding <=> CAST(:qv AS vector))
+                         - CASE WHEN s.section_type = '효능' THEN :efficacy_boost ELSE 0 END AS rank_distance
+                FROM drug_chunks c
+                JOIN drug_sections s ON s.id = c.section_id
+                JOIN drugs d ON d.id = s.drug_id
+                WHERE c.embedding IS NOT NULL {kind_filter}
+            ), best AS (
+                SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, rank_distance
+            )
+            SELECT * FROM best ORDER BY rank_distance LIMIT :limit
+            """
+        )
+        params = {
+            "qv": "[" + ",".join(f"{v:.7f}" for v in query_vector) + "]",
+            "limit": limit,
+            "efficacy_boost": self.EFFICACY_BOOST,
+        }
+        if kind:
+            params["kind"] = kind
+        rows = self.session.execute(sql, params).mappings()
+        return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+
+    @staticmethod
+    def _hit(r, score: float, match: str) -> SearchHit:
+        return SearchHit(
+            drug_id=r["drug_id"], kind=r["kind"], product_name=r["product_name"],
+            section_type=r["section_type"], snippet=r["body"], score=score, source=r["source"], match=match,
+        )

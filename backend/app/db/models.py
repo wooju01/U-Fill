@@ -34,6 +34,10 @@ class Drug(Base):
     product_name: Mapped[str] = mapped_column(String(300), index=True)
     company_name: Mapped[str | None] = mapped_column(String(200))
     item_code: Mapped[str | None] = mapped_column(String(50), unique=True)  # 품목기준코드
+    image_url: Mapped[str | None] = mapped_column(String(500))  # 낱알 사진 주소 (e약은요 itemImage)
+    ingredients: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")  # DUR 성분
+    efficacy_group: Mapped[str | None] = mapped_column(String(200))  # 약효 분류 (DUR CLASS_NO)
+    etc_otc: Mapped[str | None] = mapped_column(String(20))  # 전문의약품 / 일반의약품
     source: Mapped[str] = mapped_column(String(100))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

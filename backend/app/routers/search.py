@@ -1,8 +1,10 @@
 """F06 임베딩 기반 통합 검색 (RAG, pgvector)."""
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, Query
 
-from app.dependencies import embedding_dep, llm_dep, retriever_dep
+from app.dependencies import embedding_dep, llm_dep, name_loader_dep, retriever_dep
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.rag.retriever import Retriever
@@ -21,5 +23,6 @@ def search(
     embedder: EmbeddingProvider = Depends(embedding_dep),
     retriever: Retriever = Depends(retriever_dep),
     llm: LLMProvider = Depends(llm_dep),
+    load_by_name: Callable[[str], int] | None = Depends(name_loader_dep),
 ) -> SearchResponse:
-    return service.unified_search(embedder, retriever, llm, q, kind, top_k)
+    return service.unified_search(embedder, retriever, llm, q, kind, top_k, load_by_name)

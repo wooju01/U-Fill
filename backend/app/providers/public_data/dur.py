@@ -1,0 +1,177 @@
+"""식약처 DUR 품목정보 API 클라이언트 (공공데이터포털 15059486, DURPrdlstInfoService03).
+
+e약은요에 없는 약(대부분 전문의약품, 약 2만 3천 건)을 보강한다.
+- 품목 목록(getDurPrdlstInfoList03): 제품명·업체·성분·약효 분류·보관법·DUR 유형
+- 유형별 상세(임부금기·노인주의 등): 성분과 금기 내용 → '주의사항' 항목
+병용금기(약 79만 건)는 조합 경고(F08)용이라 여기서는 받지 않는다.
+"""
+
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+
+import httpx
+
+from app.core.exceptions import AppError
+from app.providers.public_data.e_drug import FetchedDrug, clean_text
+from app.schemas.drugs import DrugSection
+
+SOURCE = "식약처 DUR"
+
+# 일시 오류 시 다시 시도하는 횟수
+_RETRIES = 4
+
+LIST_OP = "getDurPrdlstInfoList03"
+# 유형별 상세 오퍼레이션 (주의사항 문장을 만든다)
+DETAIL_OPS = [
+    "getPwnmTabooInfoList03",  # 임부금기
+    "getOdsnAtentInfoList03",  # 노인주의
+    "getSpcifyAgrdeTabooInfoList03",  # 특정연령대금기
+    "getCpctyAtentInfoList03",  # 용량주의
+    "getMdctnPdAtentInfoList03",  # 투여기간주의
+    "getEfcyDplctInfoList03",  # 효능군중복
+    "getSeobangjeongPartitnAtentInfoList03",  # 분할주의
+]
+
+
+@dataclass(frozen=True)
+class DurPage:
+    total_count: int
+    items: list[dict]
+
+
+def _get(item: dict, key: str) -> str:
+    """키 뒤에 공백이 붙어 오는 필드('TYPE_NAME  ')도 있어 공백을 무시하고 찾는다."""
+    for k, v in item.items():
+        if k.strip() == key:
+            return clean_text(v) if isinstance(v, str) else ("" if v is None else str(v))
+    return ""
+
+
+def parse_ingredients(material_name: str) -> list[str]:
+    """'에페드린염산염,,40,밀리그램,KP,/카페인,,…' → ['에페드린염산염', '카페인'] (순서 유지, 중복 제거)."""
+    names = [part.split(",")[0].strip() for part in material_name.split("/")]
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def parse_class_name(class_no: str) -> str | None:
+    """'[222]진해거담제' → '진해거담제'."""
+    name = re.sub(r"^\[[^\]]*\]\s*", "", class_no).strip()
+    return name or None
+
+
+def detail_sentence(row: dict) -> str:
+    """유형별 상세 한 줄 → '[임부금기] 아미노필린 성분. 동물실험에서 …'."""
+    type_name = _get(row, "TYPE_NAME")
+    ingr = _get(row, "INGR_NAME") or _get(row, "INGR_KOR_NAME")
+    parts = [f"[{type_name}]"]
+    if ingr:
+        parts.append(f"{ingr} 성분.")
+    effect = _get(row, "EFFECT_NAME")
+    if effect:
+        sers = _get(row, "SERS_NAME")
+        parts.append(f"효능군 '{effect}'{f'({sers})' if sers else ''} — 같은 효능군 약과 함께 먹지 않도록 주의.")
+    content = _get(row, "PROHBT_CONTENT")
+    if content:
+        parts.append(content)
+    return " ".join(parts)
+
+
+def build_drug(item: dict, details: list[str]) -> FetchedDrug:
+    """품목 한 건 + 유형별 상세 문장 → FetchedDrug (성분·약효 분류·전문/일반 포함)."""
+    ingredients = parse_ingredients(_get(item, "MATERIAL_NAME"))
+    class_name = parse_class_name(_get(item, "CLASS_NO"))
+    etc_otc = _get(item, "ETC_OTC_CODE") or None
+
+    sections: list[DrugSection] = []
+    efficacy = []
+    if class_name:
+        efficacy.append(f"약효 분류: {class_name}.")
+    if etc_otc:
+        efficacy.append(f"{etc_otc}.")
+    if ingredients:
+        efficacy.append(f"성분: {', '.join(ingredients)}.")
+    if efficacy:
+        sections.append(DrugSection(section_type="효능", body=" ".join(efficacy), source=SOURCE))
+
+    cautions = list(dict.fromkeys(details))
+    if not cautions and (types := _get(item, "TYPE_NAME")):
+        cautions = [f"DUR 주의 유형: {types.replace(',', ', ')}."]  # 상세가 없는 유형(첨가제주의 등)
+    if cautions:
+        sections.append(DrugSection(section_type="주의사항", body="\n".join(cautions), source=SOURCE))
+
+    storage = " ".join(x for x in [_get(item, "STORAGE_METHOD").rstrip(","), _get(item, "VALID_TERM")] if x)
+    if storage:
+        sections.append(DrugSection(section_type="보관법", body=storage, source=SOURCE))
+
+    return FetchedDrug(
+        item_code=_get(item, "ITEM_SEQ"),
+        product_name=_get(item, "ITEM_NAME") or _get(item, "ITEM_SEQ"),
+        company_name=_get(item, "ENTP_NAME") or None,
+        image_url=None,
+        updated_at=None,
+        sections=sections,
+        ingredients=ingredients,
+        efficacy_group=class_name,
+        etc_otc=etc_otc,
+    )
+
+
+class DurApiClient:
+    def __init__(self, base_url: str, api_key: str, timeout: float) -> None:
+        if not base_url or not api_key:
+            raise AppError("CONFIG_MISSING", "DUR_API_URL과 DUR_API_KEY를 .env에 설정하세요.", 500)
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.timeout = timeout
+
+    def fetch(self, op: str, page_no: int, num_of_rows: int = 100, item_name: str | None = None) -> DurPage:
+        params = {"serviceKey": self.api_key, "type": "json", "pageNo": page_no, "numOfRows": num_of_rows}
+        if item_name:
+            params["itemName"] = item_name  # 부분 일치
+        # 공공 API가 가끔 일시적인 오류(5xx)를 내서 잠깐 쉬고 몇 번 다시 시도한다
+        for attempt in range(_RETRIES):
+            try:
+                res = httpx.get(f"{self.base_url}/{op}", params=params, timeout=self.timeout)
+                res.raise_for_status()
+                payload = res.json()
+                break
+            except (httpx.HTTPError, ValueError) as e:
+                if attempt == _RETRIES - 1:
+                    raise AppError("PUBLIC_API_ERROR", f"DUR API 호출 실패({op}): {type(e).__name__}", 502) from e
+                time.sleep(2 * (attempt + 1))
+        header = payload.get("header", {})
+        if header.get("resultCode") != "00":
+            raise AppError("PUBLIC_API_ERROR", f"DUR API 오류({op}): {header.get('resultMsg')}", 502)
+        body = payload.get("body", {})
+        return DurPage(total_count=int(body.get("totalCount", 0)), items=body.get("items") or [])
+
+    def fetch_details(self, item_name: str | None = None, rows: int = 500) -> dict[str, list[str]]:
+        """유형별 상세를 모두 받아 품목기준코드 → 주의 문장 목록으로 모은다. item_name이 있으면 그 이름만."""
+        def fetch_op(op: str) -> list[dict]:
+            rows_all, page = [], 1
+            while True:
+                result = self.fetch(op, page, rows, item_name)
+                rows_all.extend(result.items)
+                if page * rows >= result.total_count or not result.items:
+                    return rows_all
+                page += 1
+
+        # 유형 7개를 동시에 받는다 (하나씩 받으면 검색 화면에서 수 초가 더 걸림)
+        with ThreadPoolExecutor(max_workers=len(DETAIL_OPS)) as pool:
+            results = list(pool.map(fetch_op, DETAIL_OPS))
+        details: dict[str, list[str]] = {}
+        for op_rows in results:
+            for row in op_rows:
+                details.setdefault(_get(row, "ITEM_SEQ"), []).append(detail_sentence(row))
+        return details
+
+    def search_by_name(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
+        """제품명(부분 일치)으로 품목과 상세를 받아 온다 (검색 화면의 즉시 조회용)."""
+        result = self.fetch(LIST_OP, 1, limit, item_name)
+        if not result.items:
+            return []
+        details = self.fetch_details(item_name, rows=100)
+        return [build_drug(i, details.get(_get(i, "ITEM_SEQ"), [])) for i in result.items]
+

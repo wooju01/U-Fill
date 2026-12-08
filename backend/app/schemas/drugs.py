@@ -23,6 +23,8 @@ class DrugSummary(BaseModel):
     product_name: str
     company_name: str | None = None
     item_code: str | None = None
+    image_url: str | None = None
+    etc_otc: str | None = None  # 전문의약품 / 일반의약품
     # 성분·효능군은 DUR 판정에 쓰인다 (공공 API에서 받아오는 값)
     ingredients: list[str] = []
     efficacy_group: str | None = None

@@ -9,13 +9,17 @@
 | `routers/` | HTTP 경로. API 하나당 파일 하나. 요청 검증 후 서비스 호출만 | FastAPI, services, schemas, dependencies |
 | `dependencies.py` | `USE_MOCK`에 따라 provider·repository 구현을 골라 라우터에 주입 | 전부 |
 | `services/` | 기능 로직. **순수 함수**, 필요한 것은 인자로 받음 | schemas, rules, repositories·providers의 *인터페이스* |
-| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현 | db, schemas |
+| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장 | db, schemas |
 | `rules/` | 판정 (DUR 조합 경고, 섭취량 합산). dataclass 기반 순수 함수 | 표준 라이브러리만 |
 | `providers/` | 외부 연동 (llm, embedding, ocr, public_data). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
 | `rag/` | 청크 분할, 인덱싱, 검색기 (mock / pgvector 자리) | providers, schemas |
 | `schemas/` | Pydantic 요청·응답 모델. 성공 응답은 모두 `ApiResponse`(disclaimer 포함) 상속 | pydantic |
 | `db/` | 엔진, SQLAlchemy 모델, pgvector 컬럼 | sqlalchemy |
-| `core/` | 설정(.env), 표준 오류, 로깅. `exceptions.py`는 FastAPI 비의존 | - |
+| `core/` | 설정(.env), 표준 오류, 로깅. `exceptions.py`는 FastAPI 비의존. `Settings.is_mock(part)`로 부분별 mock 판단 | - |
+
+`backend/scripts/` — 일회성 작업 스크립트. `ingest_e_drug.py`: e약은요 API(`providers/public_data/e_drug.py`) → `rag/indexer.py`(청킹·임베딩) → `repositories/drugs.py`(저장). `ingest_dur.py`: DUR 품목정보 API(`providers/public_data/dur.py`) → 같은 경로. 항목(`drug_sections`)은 출처(`source`)별로 저장하고, 같은 출처끼리만 덮어쓴다.
+
+검색 흐름(F06): ① 제품명 일치(ILIKE 또는 pg_trgm `word_similarity` ≥ 0.5, 오타 허용) 결과를 먼저 ② 남은 자리는 질문 임베딩과 `drug_chunks.embedding <=> 질문벡터`(코사인 거리)로 채운다. 약 하나당 결과 하나. ③ 제품명에 검색어가 그대로 들어간 약이 없고 검색어가 띄어쓰기 없는 짧은 단어면 `services/drug_loader.py`가 e약은요 → DUR 품목정보 API 순으로 그 이름을 받아 바로 저장하고(제품명 검색에 즉시 나옴), 청킹·임베딩은 FastAPI BackgroundTasks로 돌린다. 임베딩 입력은 `"제품명 · 항목: 본문"`, 저장 본문은 청크 원문.
 
 핵심 규칙:
 - `services/`와 `rules/`는 **FastAPI와 DB(sqlalchemy)를 import하지 않는다** — 나중에 Rust로 옮기기 쉽게.

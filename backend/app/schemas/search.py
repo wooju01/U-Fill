@@ -1,5 +1,7 @@
 """F06 통합 검색 모델."""
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 from app.schemas.common import ApiResponse
@@ -14,6 +16,8 @@ class SearchHit(BaseModel):
     snippet: str
     score: float
     source: str
+    # name: 제품명이 검색어와 일치(오타 허용) / semantic: 임베딩 의미 검색
+    match: Literal["name", "semantic"] = "semantic"
 
 
 class SearchResponse(ApiResponse):

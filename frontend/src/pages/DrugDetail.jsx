@@ -1,9 +1,19 @@
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useApi } from '../hooks/useApi.js'
 import WarningBadge from '../components/common/WarningBadge.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import { getDrug, getFoodCautions } from '../api'
 import { KIND_LABELS } from '../constants/drugs.js'
+import { lastSearchUrl } from '../hooks/searchCache.js'
+
+// 검색 목록으로 돌아가기 (마지막 검색어·결과·스크롤 위치 그대로)
+function BackToSearch() {
+  return (
+    <Link to={lastSearchUrl()} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+      ← 검색 목록으로
+    </Link>
+  )
+}
 
 export default function DrugDetail() {
   const { kind, id } = useParams()
@@ -11,23 +21,26 @@ export default function DrugDetail() {
   const foods = useApi(() => getFoodCautions(id), [id])
 
   if (drug.loading) return <Loading />
-  if (drug.error) return <ErrorMessage error={drug.error} />
+  if (drug.error) return <div className="space-y-3"><BackToSearch /><ErrorMessage error={drug.error} /></div>
   const item = drug.data.item
 
   return (
     <div className="space-y-6">
+      <BackToSearch />
       <div>
         <PageTitle feature={KIND_LABELS[kind]}>{item.product_name}</PageTitle>
         <p className="text-sm text-slate-500">
-          {item.company_name} · 품목기준코드 {item.item_code} · 성분 {item.ingredients.join(', ')}
+          {[item.etc_otc, item.company_name, item.efficacy_group, `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
+          {item.ingredients.length > 0 && ` · 성분 ${item.ingredients.join(', ')}`}
         </p>
+        {item.image_url && <img src={item.image_url} alt={item.product_name} className="mt-3 h-32 rounded" />}
       </div>
 
       <dl className="space-y-3">
-        {item.sections.map((s) => (
-          <div key={s.section_type} className="rounded-lg border border-slate-200 bg-white p-4">
+        {item.sections.map((s, i) => (
+          <div key={`${s.section_type}-${i}`} className="rounded-lg border border-slate-200 bg-white p-4">
             <dt className="font-semibold">{s.section_type}</dt>
-            <dd className="mt-1 text-sm text-slate-700">{s.body}</dd>
+            <dd className="mt-1 whitespace-pre-line text-sm text-slate-700">{s.body}</dd>
             <dd className="mt-1 text-xs text-slate-400">출처: {s.source}</dd>
           </div>
         ))}
@@ -47,6 +60,7 @@ export default function DrugDetail() {
           ))}
         </ul>
       </section>
+      <BackToSearch />
     </div>
   )
 }

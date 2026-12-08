@@ -5,9 +5,10 @@
 
 ## 현재 단계: 뼈대 (mock)
 
-- 모든 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
-- llama.cpp 라우터 서버는 띄울 수 있지만(`scripts/start_llm.sh`), 백엔드의 실제 호출 코드는 아직 없다. OCR(PaddleOCR), 공공데이터 API도 인터페이스와 mock만 있다.
-- DB(PostgreSQL + pgvector) 테이블은 Alembic 마이그레이션으로 정의돼 있지만, 앱은 아직 DB를 쓰지 않는다 (저장소는 메모리 구현).
+- 대부분 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- **예외: 약 검색(F02 사람 약, F06 통합 검색)** 은 실제로 동작한다. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
+- llama.cpp 라우터 서버는 띄울 수 있지만(`scripts/start_llm.sh`), 채팅 호출 코드는 아직 없다. OCR(PaddleOCR), 그 밖의 공공데이터 API도 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
+- 사람 약 데이터를 DB에서 읽으면 DB id와 mock 약 id(1~4 등)가 겹칠 수 있다. 복약 등록·조합 경고는 아직 mock 약 기준이다.
 
 ## 기술 스택
 
@@ -21,11 +22,11 @@
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
 | F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | mock |
-| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | mock |
+| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 실제 (DB) |
 | F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | mock |
 | F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
-| F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | mock |
+| F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
 | F07 | (비어 있음 — 채팅 기능 예정) | - | 예정 |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
@@ -39,3 +40,23 @@
 - Backend: `cd backend && uv run uvicorn app.main:app --reload` → http://localhost:8000/docs (최초 1회는 `uv sync`, DB 테이블은 `uv run alembic upgrade head`)
 - Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
 - 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)
+
+### 임베딩 서버 (bge-m3, llama.cpp `llama-server`)
+
+모델: `gpustack/bge-m3-GGUF:Q8_0` (약 635MB, 1024차원, 한국어 포함 다국어). 저장소 밖에 둔다.
+
+- 기본(팀 공통): `./scripts/start_llm.sh` — 라우터 모드, 포트 8080. 요청의 `model`=`bge-m3`이면 임베딩 모델을 올린다 (`scripts/llm-models.ini`).
+- 임베딩만 따로 띄우기 (Windows 등 `start_llm.sh`를 못 쓸 때): [llama.cpp 릴리스](https://github.com/ggml-org/llama.cpp/releases)의 `llama-*-bin-win-cpu-x64.zip`을 풀고
+  `llama-server.exe -m <경로>\bge-m3-Q8_0.gguf --embedding --pooling cls -c 8192 -b 8192 -ub 8192 --host 127.0.0.1 --port 8081`
+  → `backend/.env`의 `LLM_BASE_URL=http://127.0.0.1:8081/v1` (단독 서버는 `model` 값을 무시한다)
+- 확인: `curl http://127.0.0.1:<포트>/health` → `{"status":"ok"}`
+
+### e약은요 데이터 적재 (청킹 + 임베딩 + 저장)
+
+1. `backend/.env`에 `DATA_GO_KR_API_KEY`, `E_DRUG_API_URL`, `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`
+2. `cd backend && uv run alembic upgrade head`
+3. `uv run python -m scripts.ingest_e_drug` (전체 약 4,700건. CPU에서 수 시간 걸림, 멈춰도 다시 실행하면 이어서 진행)
+   - 일부만: `--pages 2` (200건), 제품명으로: `--name 타이레놀`, 다시 임베딩: `--force`
+4. DUR 품목정보: `.env`에 `DUR_API_URL`, `DUR_API_KEY` 후 `uv run python -m scripts.ingest_dur` (약 23,500건, 먼저 유형별 상세를 몇 분간 받은 뒤 적재. 이어하기 가능)
+   - 같은 품목기준코드면 한 약으로 합친다. e약은요가 기본 정보, DUR은 e약은요가 있는 약에는 '주의사항'(임부금기·노인주의 등)만 보탠다. e약은요가 없는 약은 DUR의 효능(약효 분류·성분)·주의사항·보관법을 쓴다.
+   - 병용금기(약 79만 건)는 아직 받지 않는다 (조합 경고 F08용, 추후 `interaction_rules`).
