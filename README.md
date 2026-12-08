@@ -17,7 +17,9 @@
 
 ### 1. DB (로컬 PostgreSQL + pgvector)
 
-Docker는 쓰지 않습니다. 로컬에 PostgreSQL과 pgvector를 설치합니다. 아래는 macOS Homebrew 예시입니다.
+Docker는 쓰지 않습니다. 로컬에 PostgreSQL 17과 pgvector를 설치합니다.
+
+#### macOS (Homebrew)
 
 ```bash
 brew install postgresql@17 pgvector
@@ -28,10 +30,55 @@ createuser -P medic
 createdb -O medic medic_ai
 ```
 
-> 마이그레이션이 `CREATE EXTENSION vector`를 실행합니다. 권한 오류가 나면 superuser로 한 번만 실행하세요:
+#### Windows
+
+1. [PostgreSQL 다운로드 페이지](https://www.postgresql.org/download/windows/)에서 EDB 설치 파일(PostgreSQL 17)을 받아 실행합니다. 설치 중 정한 `postgres` 슈퍼유저 비밀번호를 기억해 둡니다. (포트 `5432` 기본값 유지)
+2. 설치 마지막에 StackBuilder가 뜨면 실행 → PostgreSQL 17 선택 → Spatial Extensions → **pgvector**를 체크하고 설치합니다. (StackBuilder를 건너뛰었다면 시작 메뉴에서 `StackBuilder`를 직접 실행합니다.)
+3. SQL Shell(`psql`) 또는 pgAdmin으로 접속해 DB와 유저를 만듭니다. 아래는 SQL Shell 예시입니다. (`backend/.env`의 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` 값과 맞춘다)
+
+```sql
+CREATE USER medic WITH PASSWORD 'change_me';
+CREATE DATABASE medic_ai OWNER medic;
+```
+
+4. `psql` 실행 파일 경로(`C:\Program Files\PostgreSQL\17\bin`)를 PATH에 추가하면 터미널에서 `psql`, `createdb` 명령을 바로 쓸 수 있습니다.
+
+> 마이그레이션이 `CREATE EXTENSION vector`를 실행합니다. 권한 오류가 나면 superuser(`postgres`)로 한 번만 실행하세요:
 > `psql -d medic_ai -c "CREATE EXTENSION IF NOT EXISTS vector;"`
 
 DB가 꺼져 있어도 backend는 mock 모드로 동작합니다. 이때 `/health`의 `db`는 `"down"`입니다.
+
+### pgvector 설치
+
+PostgreSQL만 깔아서는 안 되고, pgvector 패키지를 따로 깔아야 `CREATE EXTENSION vector`가 동작합니다.
+
+#### macOS (Homebrew)
+
+```bash
+brew install pgvector   # postgresql@17에 맞는 빌드가 함께 깔립니다
+psql -d medic_ai -c "CREATE EXTENSION IF NOT EXISTS vector;"
+```
+
+#### Windows (수동 설치 — StackBuilder가 안 될 때)
+
+1. [pgvector 릴리스](https://github.com/pgvector/pgvector/releases)에서 PostgreSQL 17용 Windows zip을 받습니다.
+2. 압축을 풀고 파일을 PostgreSQL 설치 폴더에 복사합니다. (`*.dll` → `C:\Program Files\PostgreSQL\17\lib`, `*.sql`·`*.control` → `C:\Program Files\PostgreSQL\17\share\extension`)
+3. SQL Shell 또는 pgAdmin에서 실행합니다.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+#### 설치 확인 (공통)
+
+```bash
+# 패키지가 깔려 있는지 (한 줄이라도 나오면 OK)
+psql -d medic_ai -c "SELECT * FROM pg_available_extensions WHERE name = 'vector';"
+# DB에 활성화됐는지 (alembic upgrade head가 자동으로 해 줍니다)
+psql -d medic_ai -c "SELECT * FROM pg_extension WHERE extname = 'vector';"
+```
+
+> `extension "vector" is not available` 오류가 나면 패키지 설치가 안 된 것입니다. 위 OS별 설치를 먼저 하세요.
 
 ### 2. Backend
 
