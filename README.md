@@ -11,7 +11,7 @@
 | Backend | Python 3.12 (uv가 버전·패키지 관리), FastAPI, Pydantic v2, pydantic-settings |
 | DB | PostgreSQL + pgvector, SQLAlchemy 2.x, psycopg 3, Alembic |
 | Frontend | React (Vite, JavaScript), Tailwind CSS v4 (`@tailwindcss/vite`) |
-| AI (예정) | llama.cpp `llama-server` — 채팅 MedGemma 4B, 임베딩 bge-m3 (포트 분리), OCR PaddleOCR |
+| AI | llama.cpp `llama-server` 라우터 모드(포트 하나, 모델 교체) — 채팅 MedGemma 4B, 임베딩 bge-m3 / OCR PaddleOCR(예정) |
 
 ## 실행 방법 (DB → backend → frontend)
 
@@ -170,6 +170,20 @@ npm run dev            # http://localhost:5173, 터미널을 차지하므로 켜
 개발 서버가 `/api`, `/health` 요청을 백엔드(8000번)로 프록시하므로 CORS 설정 없이 그대로 호출한다.
 백엔드를 먼저 켜야 화면에 데이터가 나온다. 배포용 빌드가 필요하면 `npm run build` (결과물은 `dist/`).
 
+### 4. LLM 서버 (llama.cpp, 선택)
+
+지금 백엔드는 `USE_MOCK=true`라 LLM 서버 없이도 동작한다. 실제 AI를 붙여 볼 때만 켠다.
+
+```bash
+brew install llama.cpp      # 최초 1회 (macOS)
+./scripts/start_llm.sh      # http://127.0.0.1:8080, 터미널을 차지하므로 켜 둔다
+```
+
+- 라우터 모드로 **포트 하나(8080)** 만 쓴다. 요청의 `"model"` 값(`medgemma` = 채팅, `bge-m3` = 임베딩)에 따라 필요한 모델을 올린다.
+- 기본은 한 번에 모델 하나만 올리고 교체한다. 교체마다 수 초가 걸리며, 메모리가 넉넉하면 `LLM_MODELS_MAX=2 ./scripts/start_llm.sh`로 둘 다 올려 둔다.
+- 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 약 2.5GB + 이미지용 약 0.8GB, bge-m3 약 0.6GB).
+- 확인: `curl localhost:8080/models` (모델 목록과 `loaded`/`unloaded` 상태)
+
 ### 매일 켤 때(요약)
 
 ```bash
@@ -187,7 +201,8 @@ cd frontend && npm run dev                            # 터미널 2
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | DB 계정 정보 |
 | `DATABASE_URL` | `postgresql+psycopg://...` 접속 문자열 |
 | `USE_MOCK` | `true`면 LLM·임베딩·OCR·공공데이터 모두 mock |
-| `CHAT_BASE_URL`, `EMBED_BASE_URL` | llama-server 채팅 / 임베딩 주소 |
+| `LLM_BASE_URL` | llama-server 라우터 주소 (포트 하나, `scripts/start_llm.sh`) |
+| `CHAT_MODEL`, `EMBED_MODEL` | 라우터에 보낼 모델 이름 (`scripts/llm-models.ini`의 섹션 이름) |
 | `EMBEDDING_DIM` | 임베딩 차원 (`drug_chunks.embedding`) |
 | `DATA_GO_KR_API_KEY` | 공공데이터포털 API 키 |
 | `REQUEST_TIMEOUT_SECONDS` | 외부 호출 타임아웃 |
@@ -227,7 +242,8 @@ frontend/
     components/drug/     DrugCard
     pages/               Home, Search, DrugDetail, MyMeds, EnvelopeUpload, Interactions, Schedule
     styles/              index.css(Tailwind), classes.js
-scripts/start_llm.sh     llama-server 2개 실행 자리 (주석 처리)
+scripts/start_llm.sh     llama-server 라우터 실행 (포트 하나, 모델 교체)
+scripts/llm-models.ini   라우터 모델 프리셋 (medgemma, bge-m3)
 ai-md/                   AI용 프로젝트 문서 (CLAUDE.md가 불러옴)
 docs/                    사람이 읽는 문서 (기획 등)
 ```

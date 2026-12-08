@@ -6,7 +6,7 @@
 ## 현재 단계: 뼈대 (mock)
 
 - 모든 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
-- AI(llama.cpp), OCR(PaddleOCR), 공공데이터 API는 인터페이스와 mock만 있고 실제 호출은 없다.
+- llama.cpp 라우터 서버는 띄울 수 있지만(`scripts/start_llm.sh`), 백엔드의 실제 호출 코드는 아직 없다. OCR(PaddleOCR), 공공데이터 API도 인터페이스와 mock만 있다.
 - DB(PostgreSQL + pgvector) 테이블은 Alembic 마이그레이션으로 정의돼 있지만, 앱은 아직 DB를 쓰지 않는다 (저장소는 메모리 구현).
 
 ## 기술 스택
@@ -14,7 +14,7 @@
 - Backend: Python 3.12 (`.python-version` + uv가 버전·패키지 관리, `uv sync` 한 번이면 준비 끝), FastAPI, Pydantic v2, pydantic-settings
 - DB: PostgreSQL 18 + pgvector 0.8.7 (네이티브 우선, 없으면 `docker compose up -d`로 pgvector 이미지 사용. 팀 전체 18로 통일), SQLAlchemy 2.x, psycopg 3, Alembic
 - Frontend: React (Vite, **JavaScript — TypeScript 안 씀**), Tailwind CSS v4 (`@tailwindcss/vite`, `tailwind.config.js` 없음)
-- AI: llama.cpp `llama-server` (OpenAI 호환). 채팅 MedGemma 4B, 임베딩 bge-m3 — 포트 분리. OCR PaddleOCR
+- AI: llama.cpp `llama-server` 라우터 모드 (OpenAI 호환, 포트 하나, 모델 교체). 채팅 MedGemma 4B(`medgemma`), 임베딩 bge-m3(`bge-m3`) — `scripts/start_llm.sh`, `scripts/llm-models.ini`. OCR PaddleOCR
 
 ## 기능 목록
 

@@ -7,8 +7,9 @@ os.environ.update(
     {
         "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
         "USE_MOCK": "true",
-        "CHAT_BASE_URL": "http://localhost:8080/v1",
-        "EMBED_BASE_URL": "http://localhost:8081/v1",
+        "LLM_BASE_URL": "http://localhost:8080/v1",
+        "CHAT_MODEL": "medgemma",
+        "EMBED_MODEL": "bge-m3",
         "EMBEDDING_DIM": "8",
         "REQUEST_TIMEOUT_SECONDS": "1",
         "ENABLE_PLANT": "false",

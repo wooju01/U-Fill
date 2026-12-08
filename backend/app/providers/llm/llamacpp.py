@@ -5,8 +5,9 @@ from app.providers.llm.base import LLMProvider
 
 
 class LlamaCppLLM(LLMProvider):
-    def __init__(self, base_url: str, timeout: float) -> None:
-        self.base_url = base_url  # 예: CHAT_BASE_URL
+    def __init__(self, base_url: str, model: str, timeout: float) -> None:
+        self.base_url = base_url  # LLM_BASE_URL (라우터, 포트 하나)
+        self.model = model  # CHAT_MODEL — 요청 본문의 "model" 값
         self.timeout = timeout
 
     def generate(self, system: str, user: str) -> str:
