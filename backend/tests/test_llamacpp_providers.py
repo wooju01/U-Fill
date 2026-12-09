@@ -98,3 +98,26 @@ def test_llm_chat_json_bad_json_returns_none():
 
     llm = LlamaCppLLM("http://x/v1", "medgemma", 5, transport=httpx.MockTransport(handler))
     assert llm.chat_json("sys", [ChatTurn("user", "내 약")], {}) is None
+
+
+def test_embedding_sends_in_batches():
+    # 문장이 많으면 16개씩 나눠 보내고, 결과는 입력 순서대로 합친다
+    import json as _json
+
+    import httpx
+
+    from app.providers.embedding.llamacpp import LlamaCppEmbedding
+
+    sizes = []
+
+    def handler(request):
+        texts = _json.loads(request.content)["input"]
+        sizes.append(len(texts))
+        data = [{"index": i, "embedding": [float(len(t))] * 4} for i, t in enumerate(texts)]
+        return httpx.Response(200, json={"data": data})
+
+    emb = LlamaCppEmbedding("http://x/v1", "bge-m3", 4, 5, transport=httpx.MockTransport(handler))
+    texts = ["가" * (i % 5 + 1) for i in range(40)]
+    vectors = emb.embed(texts)
+    assert sizes == [16, 16, 8]
+    assert [v[0] for v in vectors] == [float(len(t)) for t in texts]

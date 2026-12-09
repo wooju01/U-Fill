@@ -33,6 +33,8 @@ def test_chat_without_any_sources_skips_ai(client):
     messages = [{"role": "user", "content": "오늘 날씨 어때?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"] == [] and not body["reply"].startswith("[mock")
+    # 위키백과를 찾아봤으면 0건이어도 사용한 도구에 보인다
+    assert body["tools_used"] == ["약 정보 검색", "위키백과 검색"]
 
 
 def test_chat_falls_back_to_web(client):
@@ -40,7 +42,7 @@ def test_chat_falls_back_to_web(client):
     messages = [{"role": "user", "content": "타이레놀이 뭐야?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"][0]["url"].startswith("https://")
-    assert body["tools_used"] == ["약 정보 검색", "웹 검색"]
+    assert body["tools_used"] == ["약 정보 검색", "위키백과 검색"]
     assert body["reply"].startswith("[mock 답변]")
     # 안내 문구는 답변 글이 아니라 화면이 web_sources를 보고 표시한다 (대화 기록에 섞여 중복되지 않도록)
     assert "확인되지 않은" not in body["reply"]
@@ -180,4 +182,4 @@ def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
     messages = [{"role": "user", "content": "타이레놀 먹고 술 마셔도 돼?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     # 음식 도구가 못 찾으면 약 정보 검색 → 웹 검색으로 이어진다 (mock 웹 결과)
-    assert body["tools_used"] == ["음식 주의 정보", "약 정보 검색", "웹 검색"] and body["web_sources"]
+    assert body["tools_used"] == ["음식 주의 정보", "약 정보 검색", "위키백과 검색"] and body["web_sources"]

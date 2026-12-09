@@ -1,4 +1,4 @@
-"""웹 검색 인터페이스 (F07 AI 채팅 보충용).
+"""웹 보충 검색 인터페이스 (F07 AI 채팅 보충용). 실제 구현: mcp_client.py → 위키백과 MCP 서버(app/mcp_servers/wikipedia.py) → wikipedia.py(공식 API).
 
 우리 약 데이터에서 근거를 못 찾았을 때만 쓴다. 웹 결과는 "확인되지 않은 정보"로 취급한다.
 """

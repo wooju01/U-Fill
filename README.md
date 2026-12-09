@@ -179,6 +179,15 @@ brew install llama.cpp      # 최초 1회 (macOS)
 ./scripts/start_llm.sh      # http://127.0.0.1:8080, 터미널을 차지하므로 켜 둔다
 ```
 
+Windows (PowerShell):
+
+```powershell
+winget install llama.cpp    # 최초 1회, 설치 후 터미널을 다시 연다
+.\scripts\start_llm.ps1      # http://127.0.0.1:8080
+```
+
+- 임베딩(bge-m3) 서버를 **따로 띄우지 않는다** (예: 8081 단독 서버 X). 약 검색 적재·검색도 같은 8080에 `"model": "bge-m3"`로 요청한다.
+
 - 라우터 모드로 **포트 하나(8080)** 만 쓴다. 요청의 `"model"` 값(`medgemma` = 채팅, `bge-m3` = 임베딩)에 따라 필요한 모델을 올린다.
 - 기본은 한 번에 모델 하나만 올리고 교체한다. 교체마다 수 초가 걸리며, 메모리가 넉넉하면 `LLM_MODELS_MAX=2 ./scripts/start_llm.sh`로 둘 다 올려 둔다.
 - 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 약 2.5GB + 이미지용 약 0.8GB, bge-m3 약 0.6GB).
@@ -271,7 +280,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | 약 상세 하단 | `services/foods.py` | |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | 하루 일정 | `services/schedule.py` | |
 | F12 | 복용 상태 요약 | `GET /api/v1/summary` | 홈 상단 카드 | `services/summary.py` | |
-| F07 | AI 채팅 (도구를 고르는 에이전트) | `POST /api/v1/chat` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `providers/web_search/duckduckgo_mcp.py` | 김우주 |
+| F07 | AI 채팅 (도구를 고르는 에이전트) | `POST /api/v1/chat` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `mcp_servers/wikipedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` (501) | - | `routers/drugs_plant.py` | |
 
 ## DB 테이블

@@ -27,10 +27,12 @@ class Settings(BaseSettings):
     embed_model: str
     embedding_dim: int
 
-    # 웹 검색(DuckDuckGo MCP)만 따로 정한다. 비우면 USE_MOCK을 따른다.
+    # 웹 보충 검색(위키백과 MCP 서버)만 따로 정한다. 비우면 USE_MOCK을 따른다.
     use_mock_web: bool | None = None
-    # MCP 서버 실행 명령 (stdio)
-    web_search_mcp_command: str = "uvx duckduckgo-mcp-server"
+    # 위키백과 API 주소
+    wiki_api_url: str = "https://ko.wikipedia.org/w/api.php"
+    # 위키미디어 정책상 필수: 앱 이름 + 연락처(URL 또는 이메일). 비우면 위키백과 검색을 하지 않는다
+    wiki_user_agent: str = ""
     # 채팅 근거로 쓸 웹 검색 결과 수
     web_search_max_results: int = 3
 
@@ -53,7 +55,7 @@ class Settings(BaseSettings):
 
     @property
     def web_mock(self) -> bool:
-        """웹 검색을 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
+        """웹 보충 검색(위키백과)을 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
         return self.use_mock if self.use_mock_web is None else self.use_mock_web
 
 

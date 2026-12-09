@@ -44,9 +44,9 @@ function Bubble({ message }) {
         {message.webSources?.length > 0 && (
           <div className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
             <p className="mb-1">
-              <WarningBadge level="warning">확인되지 않은 웹 정보</WarningBadge>
+              <WarningBadge level="warning">확인되지 않은 정보 (위키백과)</WarningBadge>
             </p>
-            <p className="mb-1">우리 약 정보에 없어 웹 검색 결과로 답했어요. 아래 링크를 직접 확인하세요.</p>
+            <p className="mb-1">우리 약 정보에 없어 위키백과 내용으로 답했어요. 복약 기준으로 확인된 정보가 아니니 아래 링크를 직접 확인하세요.</p>
             <ul className="space-y-0.5">
               {message.webSources.map((w, i) => (
                 <li key={i}>
@@ -98,7 +98,7 @@ export default function Chat() {
     <div className="flex h-[calc(100vh-12rem)] flex-col">
       <PageTitle feature="F07">AI 채팅</PageTitle>
       <p className="mb-3 text-xs text-slate-500">
-        질문에 맞는 도구(약 정보 검색·내 약·같이 먹어도 되는지·음식 주의)를 골라 그 결과로 답합니다. 약 정보가 없으면 웹 검색으로 보충합니다(확인되지 않은 정보로 표시). 대화 내용은 서버에 저장하지 않습니다.
+        질문에 맞는 도구(약 정보 검색·내 약·같이 먹어도 되는지·음식 주의)를 골라 그 결과로 답합니다. 약 정보가 없으면 위키백과로 보충합니다(확인되지 않은 정보로 표시). 대화 내용은 서버에 저장하지 않습니다.
       </p>
 
       <div className="flex-1 space-y-3 overflow-y-auto rounded-lg bg-slate-100 p-4">

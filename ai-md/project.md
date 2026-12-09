@@ -26,7 +26,7 @@
 | F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
 | F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | mock |
-| F07 | AI 채팅 — 도구를 고르는 에이전트 (약 정보 검색·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 DuckDuckGo MCP 웹 검색 보충, 응급 표현·근거 없는 숫자 차단) | `POST /api/v1/chat` | mock / 실제 llama.cpp (`USE_MOCK_LLM=false`) / 실제 웹 검색 (`USE_MOCK_WEB=false`) |
+| F07 | AI 채팅 — 도구를 고르는 에이전트 (약 정보 검색·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 위키백과 MCP 서버로 보충, 응급 표현·근거 없는 숫자 차단) | `POST /api/v1/chat` | mock / 실제 llama.cpp (`USE_MOCK_LLM=false`) / 실제 위키백과 (`USE_MOCK_WEB=false` + `WIKI_USER_AGENT`) |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |

@@ -14,8 +14,8 @@ from app.providers.ocr.paddle import PaddleOCRProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.mock import MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
-from app.providers.web_search.duckduckgo_mcp import DuckDuckGoMCPSearch
 from app.providers.web_search.mock import MockWebSearch
+from app.providers.web_search.mcp_client import MCPWebSearch, wikipedia_server_params
 
 
 def make_llm(settings: Settings) -> LLMProvider:
@@ -50,4 +50,5 @@ def make_public_data(settings: Settings) -> PublicDataClient:
 def make_web_search(settings: Settings) -> WebSearchProvider:
     if settings.web_mock:
         return MockWebSearch()
-    return DuckDuckGoMCPSearch(settings.web_search_mcp_command, settings.request_timeout_seconds)
+    # 위키백과 MCP 서버(app/mcp_servers/wikipedia.py)를 요청마다 stdio로 띄워 search_wikipedia 도구를 부른다
+    return MCPWebSearch(wikipedia_server_params(), "search_wikipedia", settings.request_timeout_seconds)
