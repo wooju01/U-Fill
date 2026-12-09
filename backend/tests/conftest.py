@@ -7,29 +7,51 @@ os.environ.update(
     {
         "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
         "USE_MOCK": "true",
+        "USE_MOCK_DB": "true",
         "CHAT_BASE_URL": "http://localhost:8080/v1",
         "EMBED_BASE_URL": "http://localhost:8081/v1",
         "EMBEDDING_DIM": "8",
         "REQUEST_TIMEOUT_SECONDS": "1",
         "ENABLE_PLANT": "false",
+        "JWT_SECRET_KEY": "test-only-secret-key-for-ufill-0123456789",
+        "JWT_EXPIRE_MINUTES": "60",
     }
 )
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.dependencies import db_status_dep  # noqa: E402
+from app.core.rate_limit import reset_for_tests  # noqa: E402
+from app.dependencies import db_status_dep, users_repo_dep  # noqa: E402
 from app.main import app  # noqa: E402
+from app.repositories.users import InMemoryUsersRepository  # noqa: E402
 from app.schemas.common import DISCLAIMER  # noqa: E402
 
 
 @pytest.fixture
 def client():
-    # DB가 꺼져 있는 상황으로 고정
+    # DB가 꺼져 있는 상황으로 고정 + 속도 제한 기록 초기화 (테스트끼리 횟수 공유 방지)
+    reset_for_tests()
     app.dependency_overrides[db_status_dep] = lambda: False
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def auth_headers(client):
+    """로그인된 사용자의 Authorization 헤더 (사용자 저장소는 테스트마다 분리)."""
+    repo = InMemoryUsersRepository()
+    app.dependency_overrides[users_repo_dep] = lambda: repo
+    try:
+        assert client.post(
+            "/api/v1/auth/signup", json={"login_id": "testuser", "password": "hongpass-2026"}
+        ).status_code == 201
+        res = client.post("/api/v1/auth/login", json={"login_id": "testuser", "password": "hongpass-2026"})
+        assert res.status_code == 200
+        yield {"Authorization": f"Bearer {res.json()['access_token']}"}
+    finally:
+        app.dependency_overrides.pop(users_repo_dep, None)
 
 
 def assert_ok(res, status: int = 200) -> dict:

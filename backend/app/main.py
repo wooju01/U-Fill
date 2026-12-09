@@ -2,16 +2,18 @@
 
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 
+from app.dependencies import current_user_dep
 from app.routers import (
+    auth,
+    medications,
     drugs_animal,
     drugs_human,
     drugs_plant,
     foods,
     health,
     interactions,
-    my_meds,
     ocr_envelope,
     schedule,
     search,
@@ -25,7 +27,8 @@ from app.schemas.common import DISCLAIMER
 
 ROUTERS = [
     health.router,
-    my_meds.router,  # F01
+    auth.router,  # 로그인
+    medications.router,  # F01
     drugs_human.router,  # F02
     drugs_animal.router,  # F03
     supplements.router,  # F04
@@ -56,7 +59,11 @@ def create_app() -> FastAPI:
 
     register_error_handlers(app)
     for router in ROUTERS:
-        app.include_router(router)
+        # health·로그인은 공개, 나머지 전 API는 로그인 필수
+        if router in (health.router, auth.router):
+            app.include_router(router)
+        else:
+            app.include_router(router, dependencies=[Depends(current_user_dep)])
     return app
 
 

@@ -225,7 +225,7 @@ frontend/
     layouts/             MainLayout (헤더 + 안내 문구)
     components/common/   DisclaimerBanner, Status, WarningBadge
     components/drug/     DrugCard
-    pages/               Home, Search, DrugDetail, MyMeds, EnvelopeUpload, Interactions, Schedule
+    pages/               Home, Search, DrugDetail, Medications, EnvelopeUpload, Interactions, Schedule
     styles/              index.css(Tailwind), classes.js
 scripts/start_llm.sh     llama-server 2개 실행 자리 (주석 처리)
 ai-md/                   AI용 프로젝트 문서 (CLAUDE.md가 불러옴)
@@ -244,7 +244,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 
 | 번호 | 기능 | API | 화면 | 주요 파일 | 담당 |
 |---|---|---|---|---|---|
-| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | 내 약 목록 | `services/my_meds.py`, `repositories/my_meds.py` | |
+| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications` | 내 약 목록 | `services/medications.py`, `repositories/medications.py` | |
 | F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 약 검색·상세 | `services/drugs.py` | |
 | F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | 약 검색 (탭) | `services/drugs.py` | |
 | F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | 약 검색 (탭) | `services/drugs.py` | |
@@ -265,6 +265,6 @@ docs/                    사람이 읽는 문서 (기획 등)
 | `drugs` | 약 기본 정보 (종류 human/animal/supplement/plant, 제품명, 업체명, 품목기준코드, 출처, 수정일) |
 | `drug_sections` | 약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법) |
 | `drug_chunks` | 검색용 청크 + `embedding vector(EMBEDDING_DIM)` |
-| `my_meds` | 사용자 복약 목록 (시연용 가짜 프로필 `demo`) |
+| `medications` | 사용자 복약 목록 (시연용 가짜 프로필 `demo`) |
 | `interaction_rules` | DUR 규칙 (병용금기 / 효능군중복) |
 | `ocr_jobs` | 봉투 사진 분석 기록 (원본 사진은 저장하지 않음) |

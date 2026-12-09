@@ -3,11 +3,11 @@
 **U-Fill** — 복약 정보 서비스. 사람 약·동물용 약·건강기능식품 정보를 찾아 보여주고, 복용 중인 약의 조합 경고와 하루 일정을 정리한다.
 모든 화면과 응답에 "의학적 조언이 아닌 정보 제공" 안내를 넣는다.
 
-## 현재 단계: 뼈대 (mock)
+## 현재 단계: 뼈대 (mock) + 실DB 저장
 
-- 모든 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
-- AI(llama.cpp), OCR(PaddleOCR), 공공데이터 API는 인터페이스와 mock만 있고 실제 호출은 없다.
-- DB(PostgreSQL + pgvector) 테이블은 Alembic 마이그레이션으로 정의돼 있지만, 앱은 아직 DB를 쓰지 않는다 (저장소는 메모리 구현).
+- 외부 연동(AI·OCR·공공데이터)은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- 저장소(사용자·복약·세션폐기·OCR기록)는 PostgreSQL을 쓴다 (`USE_MOCK_DB=false`, `alembic upgrade head`).
+- 약 카탈로그는 mock 시드 8종(0006)으로 채워져 있고, 공공데이터 연동 때 교체한다.
 
 ## 기술 스택
 
@@ -20,7 +20,7 @@
 
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
-| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | mock |
+| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications`, `POST /api/v1/medications/import` (편집 행 JSON 저장, 11컬럼 해시 중복 방지) | 로그인 필수 (사용자별 분리) |
 | F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | mock |
 | F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | mock |
 | F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
@@ -31,8 +31,9 @@
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
-| F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | mock |
+| F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
+| 인증 | 회원가입·로그인·내 정보·로그아웃 | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout` | 메모리 저장 (JWT, 세션별 폐기) |
 
 ## 실행
 
