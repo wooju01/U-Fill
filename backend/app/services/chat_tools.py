@@ -107,7 +107,9 @@ _DEFAULT_TOPICS = ("효능", "사용법", "부작용", "주의사항", "상호�
 _SECTION_LIMIT = 600
 # 약을 통째로 물을 때 항목마다 넘길 글자 수. 부작용·주의사항은 번호 항목마다 앞부분만 남겨서(compact_items)
 # 뒤쪽 항목까지 들어가게 한다 (실측: 앞 450자만 넘기면 심한 부작용 4개만 들어가고 흔한 발진·두통·구역은 잘림)
-_OVERVIEW_LIMITS = {"효능": 200, "사용법": 200, "부작용": 750, "주의사항": 750, "상호작용": 350}
+_OVERVIEW_LIMITS = {"효능": 200, "사용법": 200, "부작용": 750, "주의사항": 750, "상호작용": 400}
+# 번호 항목마다 앞부분만 남길 항목 (상호작용은 짧고, 뒤쪽 괄호에 약 이름이 있어 자르면 약 이름이 빠진다 — 실측)
+_COMPACT_TOPICS = {"부작용", "주의사항"}
 _OVERVIEW_ITEM = 80
 
 
@@ -184,7 +186,8 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
         body = label.section(section_type)
         if body:
             if overview:
-                text = shorten(compact_items(body), _OVERVIEW_LIMITS[section_type])
+                body = compact_items(body) if section_type in _COMPACT_TOPICS else body
+                text = shorten(body, _OVERVIEW_LIMITS[section_type])
             else:
                 text = shorten(body)
             lines.append(f"- {section_type}: {text}")

@@ -382,3 +382,41 @@ def test_summarize_overview_multi_drug_keeps_each_drug():
     summary = summarize_overview(one + "\n\n" + two)
     assert summary.startswith("[프라네어캡슐]\n기관지천식, 알레르기비염에 쓰는 약이에요.")
     assert "\n\n[다른약]\n알레르기비염에 쓰는 약이에요." in summary
+
+
+def test_compose_overview_cleans_copied_label_fragments():
+    # 실측: AI가 설명서 문장을 칸에 그대로 잘라 넣은 경우
+    from app.rules.chat_guard import compose_overview
+
+    context = _FRANE.replace(
+        "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n",
+        "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n"
+        "2. 다음 환자에는 신중히 투여할 것 이 약은 황색5호(Sunset Yellow FCF)를 함유하고 있으므로 이 성분에 과민한 환자\n"
+        "7. 소아에 대한 투여 저체중출생아, 신생아, 영아 또는 소아에 대한 안전성은 확립되어 있지 않다(사용경험이 많지 않다.).\n",
+    )
+    reply = compose_overview(
+        _frane_fields(
+            usage="성인 : 프란루카스트수화물로서 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다. 증상에 따라 적절히 증감한다",
+            avoid=["이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 환자", "황색5호 (Yellow 5)"],
+            caution=["황색5호 (Yellow 5)"],
+            common_side_effects=["이상반응", "발진"],
+            key_points=[
+                "이미 시작된 발작을 멈추는 약이 아니에요",
+                "대발작이 일어난 경우는 기관지확장제 또는 스테로이드제를",  # 칸 길이에 걸려 잘린 조각
+            ],
+            interactions=["CYP3A4를 저해하는 약물", "CYP3A4에 의해 대사되어"],  # 문장이 아닌 조각
+            special=["저체중출생아, 신생아, 영아 또는 소아에 대한 안전성은 확립되어 있지 않다(사용경험이 많지 않다.)"],
+        ),
+        context,
+    )
+    # 용법은 첫 문장에서 성분명·'경구투여한다'를 뺀다
+    assert '용법: 설명서에는 "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"라고' in reply
+    # 앞 이유·괄호 영어·'환자'를 다듬고, '신중히 투여' 쪽 황색5호는 먹으면 안 되는 사람에 넣지 않는다
+    assert "먹으면 안 되는 사람: 갈락토오스 불내성이 있는 사람\n" in reply
+    assert "조심할 사람: 황색5호" in reply and "Yellow" not in reply
+    assert "흔한 부작용: 발진 등" in reply
+    # 끝맺지 못한 조각은 빼고, '~않다'는 해요체로
+    assert "꼭 알아 둘 것: 이미 시작된 발작을 멈추는 약이 아니에요.\n" in reply
+    assert "안전성은 확립되어 있지 않아요." in reply and "사용경험" not in reply
+    # 상호작용 조각뿐이면 설명서 괄호 속 약 이름으로 안내한다
+    assert "같이 먹을 때 주의: 설명서에 이트라코나졸, 에리트로마이신 등과 함께 쓸 때 주의하라고 적혀 있어요." in reply

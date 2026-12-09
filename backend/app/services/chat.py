@@ -296,16 +296,16 @@ _OVERVIEW_SCHEMA = {
         "caution": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 2},
         "common_side_effects": {"type": "array", "items": {"type": "string", "maxLength": 15}, "maxItems": 6},
         "serious_side_effects": {"type": "array", "items": {"type": "string", "maxLength": 20}, "maxItems": 4},
-        "key_points": {"type": "array", "items": {"type": "string", "maxLength": 90}, "maxItems": 2},
-        "interactions": {"type": "array", "items": {"type": "string", "maxLength": 90}, "maxItems": 2},
-        "special": {"type": "array", "items": {"type": "string", "maxLength": 70}, "maxItems": 3},
+        "key_points": {"type": "array", "items": {"type": "string", "maxLength": 120}, "maxItems": 2},
+        "interactions": {"type": "array", "items": {"type": "string", "maxLength": 120}, "maxItems": 2},
+        "special": {"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 3},
     },
     "required": [
         "efficacy", "usage", "avoid", "caution", "common_side_effects",
         "serious_side_effects", "key_points", "interactions", "special",
     ],
 }
-_OVERVIEW_TOKENS = 700
+_OVERVIEW_TOKENS = 800
 # 식약처 결과 첫 줄 '[식약처 의약품 제품 허가정보] 프라네어캡슐(프란루카스트수화물) (에스케이케미칼(주))'
 _LABEL_HEAD = re.compile(r"^\[(식약처[^\]]*)\] (.+?) \(.*\)$", re.MULTILINE)
 

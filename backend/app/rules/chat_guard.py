@@ -602,11 +602,35 @@ def _grounded_phrase(phrase: str, plain_context: str) -> bool:
     return sum(w in plain_context for w in words) >= max(1, round(len(words) * _PHRASE_GROUNDED + 0.49))
 
 
+# 설명서의 '~다' 끝맺음을 해요체로 ('확립되어 있지 않다' → '확립되어 있지 않아요')
+_PLAIN_ENDINGS = (
+    (re.compile(r"않다$"), "않아요"),
+    (re.compile(r"있다$"), "있어요"),
+    (re.compile(r"없다$"), "없어요"),
+    (re.compile(r"된다$"), "돼요"),
+    (re.compile(r"한다$"), "해요"),
+    (re.compile(r"([가-힣])이다$"), r"\1이에요"),
+)
+# 문장 끝 괄호 덧말 ('(사용경험이 많지 않다.)')
+_TAIL_NOTE = re.compile(r"\s*\([^()]*\)\s*$")
+
+
+def _to_haeyo(text: str) -> str:
+    text = _TAIL_NOTE.sub("", text.strip()).rstrip(" .")
+    for pattern, repl in _PLAIN_ENDINGS:
+        text = pattern.sub(repl, text)
+    return soften_endings(text + ".")
+
+
 def _safe_sentence(text: str, context: str, prescription: bool) -> str | None:
-    """사용자에게 보여도 되는 문장으로 바꾼다. 의사용·단정·복용량 권유·근거 없는 숫자면 None."""
-    text = soften_endings(text.strip().rstrip(".") + ".")
-    text = to_patient_voice(text)
-    if text is None or has_overconfident_claim(text) or is_dose_advice(text) or ungrounded_numbers(text, context):
+    """사용자에게 보여도 되는 문장으로 바꾼다. 의사용·단정·복용량 권유·근거 없는 숫자, 끝맺지 못한 조각이면 None.
+
+    실측: 칸 길이에 걸려 '…스테로이드제를.'처럼 잘리거나 'CYP3A4를 저해하는 약물.' 같은 조각을 그대로 옮김.
+    """
+    text = to_patient_voice(_to_haeyo(text))
+    if text is None or not text.endswith("요."):
+        return None
+    if has_overconfident_claim(text) or is_dose_advice(text) or ungrounded_numbers(text, context):
         return None
     return no_self_stop(text) if prescription else text
 
@@ -622,9 +646,63 @@ def _overview_items(fields: dict, key: str, limit: int) -> list[str]:
     return out[:limit]
 
 
+# 증상이 아닌 제목 낱말 ('3. 이상반응')
+_NOT_SYMPTOM = {"이상반응", "부작용", "이상사례", "기타"}
+# 설명서의 '투여하지 말 것' / '신중히 투여할 것' 부분 (다음 '2. ' 같은 큰 번호 앞까지)
+_AVOID_PART = re.compile(r"(?:투여|복용|사용)하지\s*말\s*것(.*?)(?=\n\d{1,2}\.\s|\Z)", re.DOTALL)
+_CAUTION_PART = re.compile(r"(?:신중히\s*투여|상의할\s*것)(.*?)(?=\n\d{1,2}\.\s|\Z)", re.DOTALL)
+# 사람 칸 다듬기: 괄호 속 영어, '~하고 있으므로,' 같은 앞 이유, 끝의 '환자'
+_ENGLISH_PAREN = re.compile(r"\s*\([A-Za-z0-9 ,.-]*\)")
+_REASON_HEAD = re.compile(r"^.*?(?:므로|때문에)\s*,?\s*")
+_PATIENT_TAIL = re.compile(r"\s*환자(?:에게는|에게|에는|는)?$")
+
+
+def _person(item: str) -> str:
+    """'이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 환자' → '갈락토오스 불내성이 있는 사람'."""
+    item = _REASON_HEAD.sub("", _ENGLISH_PAREN.sub("", item)).strip(" ,.")
+    if _PATIENT_TAIL.search(item):
+        item = _PATIENT_TAIL.sub("", item)
+        last = item[-1:] if item else ""
+        josa = "이" if "가" <= last <= "힣" and _has_batchim(last) else "가"
+        item = f"{item}{josa} 있는 사람"
+    return item
+
+
+def _part(pattern: re.Pattern[str], context: str) -> str:
+    """설명서의 해당 부분. 찾지 못하면 근거 전체 (우리 약 정보처럼 번호가 없는 자료)."""
+    parts = [m.group(1) for m in pattern.finditer(context)]
+    return " ".join(parts) if parts else context
+
+
+def _usage(text: str) -> str:
+    """용법은 첫 문장에서 의사용 말을 뺀 앞부분만 ('성인 : …로서 1회 112.5 mg을 1일 2회 … 경구투여한다. 증상에 따라 …')."""
+    text = re.split(r"\.(?!\d)\s*", text, maxsplit=1)[0]
+    text = re.sub(r"\S+로서\s*", "", text)
+    text = re.sub(r"\s*:\s*", " ", text)
+    text = re.sub(r"\s*(?:경구)?(?:투여|복용)(?:한다|해요|하세요)?$", "", text)
+    return text.strip(" ,(")
+
+
+# 상호작용을 AI가 문장으로 쓰지 못하면 설명서 괄호 속 약 이름으로 만든다 ('저해하는 약물(이트라코나졸, 에리트로마이신 등)')
+_DRUG_LIST = re.compile(r"\(([가-힣A-Za-z]+(?:,\s*[가-힣A-Za-z]+)+)(?:\s*등)?\)")
+_INTERACTION_PART = re.compile(r"상호작용:?(.*?)(?=\n- |\Z)", re.DOTALL)
+
+
+def _interaction_fallback(context: str) -> str | None:
+    m = _INTERACTION_PART.search(context)
+    names = _DRUG_LIST.findall(m.group(1)) if m else []
+    if not names:
+        return None
+    drugs = ", ".join(x.strip() for x in names[0].split(",")[:4])
+    return f"설명서에 {drugs} 등과 함께 쓸 때 주의하라고 적혀 있어요. 다른 약을 먹고 있다면 의사나 약사에게 알리세요."
+
+
 def _overview_line(key: str, fields: dict, context: str, plain_context: str, prescription: bool) -> str | None:
     if key in ("efficacy", "common_side_effects", "serious_side_effects"):
-        terms = [t for t in _overview_items(fields, key, 6) if len(t) <= 30 and _grounded_term(t, plain_context)]
+        terms = [
+            t for t in _overview_items(fields, key, 6)
+            if len(t) <= 30 and t not in _NOT_SYMPTOM and _grounded_term(t, plain_context)
+        ]
         if not terms:
             return None
         if key == "efficacy":
@@ -633,17 +711,27 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
             return f"{', '.join(terms[:6])} 등"
         return f"{', '.join(terms[:4])} 등. {SERIOUS_NOTE}"
     if key == "usage":
-        usage = next(iter(_overview_items(fields, key, 1)), "")
+        usage = _usage(next(iter(_overview_items(fields, key, 1)), ""))
         if not usage or not re.search(r"\d", usage) or ungrounded_numbers(usage, context):
             return None
         if not _grounded_phrase(usage, plain_context):
             return None
         return f'설명서에는 "{usage}"라고 적혀 있어요. {USAGE_NOTE}'
     if key in ("avoid", "caution"):
-        people = [
-            p for p in _overview_items(fields, key, 3)
-            if _grounded_phrase(p, plain_context) and not ungrounded_numbers(p, context) and to_patient_voice(p) is not None
-        ]
+        # 먹으면 안 되는 사람은 '투여하지 말 것' 부분에, 조심할 사람은 '신중히 투여' 부분에 있어야 한다
+        # (실측: '신중히 투여' 쪽의 황색5호를 두 칸 모두에 넣음)
+        part = _plain(_part(_AVOID_PART if key == "avoid" else _CAUTION_PART, context))
+        people: list[str] = []
+        for item in _overview_items(fields, key, 3):
+            person = _person(item)
+            if (
+                len(person) >= 2
+                and person not in people
+                and _grounded_phrase(person, part)
+                and not ungrounded_numbers(person, context)
+                and to_patient_voice(person) is not None
+            ):
+                people.append(person)
         return ", ".join(people) if people else None
     limit = {"key_points": 2, "interactions": 2, "special": 3}[key]
     sentences = []
@@ -651,8 +739,10 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
         if not _grounded_phrase(item, plain_context):
             continue
         safe = _safe_sentence(item, context, prescription)
-        if safe:
+        if safe and safe not in sentences:
             sentences.append(safe)
+    if not sentences and key == "interactions":
+        return _interaction_fallback(context)
     return " ".join(sentences) if sentences else None
 
 
