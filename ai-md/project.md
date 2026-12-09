@@ -26,7 +26,7 @@
 | F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
 | F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | mock |
-| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, "요약해 줘"는 앞 답변을 규칙으로 줄임) | `POST /api/v1/chat`, `POST /api/v1/chat/stream`(진행 상황 실시간, NDJSON) | mock / 실제 llama.cpp (`USE_MOCK_LLM=false`) / 실제 식약처·백과사전 (`USE_MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
+| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, "요약해 줘"는 앞 답변을 규칙으로 줄임. 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음) | `POST /api/v1/chat`, `POST /api/v1/chat/stream`(진행 상황 실시간, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`USE_MOCK_LLM=false`) / 실제 식약처·백과사전 (`USE_MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |

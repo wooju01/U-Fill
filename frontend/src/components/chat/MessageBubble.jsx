@@ -1,5 +1,6 @@
 import { useTypewriter } from '../../hooks/useTypewriter.js'
 import AgentTrace from './AgentTrace.jsx'
+import PhotoConfirm from './PhotoConfirm.jsx'
 import SourceList from './SourceList.jsx'
 
 function Avatar() {
@@ -25,14 +26,20 @@ function Suggestions({ items, onPick }) {
   )
 }
 
-export default function MessageBubble({ message, onSuggest }) {
+export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
   const { shown, typing } = useTypewriter(message.content ?? '', message.animate)
 
   if (message.role === 'user') {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 text-sm leading-6 text-white shadow-sm">
-          {message.content}
+        <div className="flex max-w-[80%] flex-col items-end gap-1.5">
+          {/* 첨부한 사진은 이 화면에서만 보인다 (서버에 저장하지 않음) */}
+          {message.image && <img src={message.image} alt="첨부한 사진" className="max-h-48 rounded-2xl border border-slate-200 object-cover shadow-sm" />}
+          {message.content && (
+            <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 text-sm leading-6 text-white shadow-sm">
+              {message.content}
+            </div>
+          )}
         </div>
       </div>
     )
@@ -56,6 +63,7 @@ export default function MessageBubble({ message, onSuggest }) {
             {(typing || message.pending) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />}
           </p>
         )}
+        {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}
         {finished && <SourceList sources={message.sources} labelSources={message.labelSources} webSources={message.webSources} />}
       </div>

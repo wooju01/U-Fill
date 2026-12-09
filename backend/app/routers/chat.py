@@ -2,12 +2,13 @@
 
 - POST /api/v1/chat: 최종 답변만 한 번에
 - POST /api/v1/chat/stream: 진행 상황(생각 중·도구 호출·결과)을 한 줄씩 보내고 마지막 줄에 최종 답변 (NDJSON)
+- POST /api/v1/chat/photo: 사진에서 약 이름을 찾아 확인한다 (답변은 사용자가 이름을 확인한 뒤 글자 질문으로)
 """
 
 import logging
 from collections.abc import Callable, Iterator
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.core.config import Settings, get_settings
@@ -18,6 +19,7 @@ from app.dependencies import (
     embedding_dep,
     llm_dep,
     my_meds_repo_dep,
+    ocr_dep,
     profile_id_dep,
     public_data_dep,
     retriever_dep,
@@ -26,13 +28,16 @@ from app.dependencies import (
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
+from app.providers.ocr.base import OCRProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.my_meds import MyMedsRepository
-from app.schemas.chat import ChatEvent, ChatRequest, ChatResponse
+from app.routers._image import MAX_IMAGE_BYTES, check_image
+from app.schemas.chat import ChatEvent, ChatPhotoResponse, ChatRequest, ChatResponse
 from app.schemas.common import ErrorResponse
 from app.services import chat as service
+from app.services import chat_photo
 from app.services.chat_tools import ToolContext
 
 logger = logging.getLogger(__name__)
@@ -81,7 +86,7 @@ def chat(
     llm: LLMProvider = Depends(llm_dep),
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> ChatResponse:
-    return service.chat(embedder, llm, ctx_factory, body.messages)
+    return service.chat(embedder, llm, ctx_factory, body.messages, body.drug_names)
 
 
 @router.post(
@@ -97,7 +102,7 @@ def chat_stream(
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> StreamingResponse:
     request_id = get_request_id(request)
-    events = service.chat_events(embedder, llm, ctx_factory, body.messages)
+    events = service.chat_events(embedder, llm, ctx_factory, body.messages, body.drug_names)
 
     def lines() -> Iterator[str]:
         # 응답을 이미 보내기 시작해서 HTTP 상태 코드로 오류를 알릴 수 없다 → 마지막 줄에 표준 오류 형식으로 보낸다
@@ -114,3 +119,16 @@ def chat_stream(
 
     # 동기 제너레이터는 스레드에서 돌아가므로 LLM·외부 API 호출이 서버를 막지 않는다
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/photo", response_model=ChatPhotoResponse)
+def chat_photo_drugs(
+    image: UploadFile = File(..., description="약 봉투·처방전·약 상자 사진 (저장하지 않음)"),
+    ocr: OCRProvider = Depends(ocr_dep),
+    client: PublicDataClient = Depends(public_data_dep),
+    label: DrugLabelProvider = Depends(drug_label_dep),
+    web: WebSearchProvider = Depends(web_search_dep),
+) -> ChatPhotoResponse:
+    # 식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
+    data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
+    return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, client, label, web, data))

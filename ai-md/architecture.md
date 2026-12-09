@@ -6,7 +6,7 @@
 
 | 폴더 | 역할 | 의존해도 되는 것 |
 |---|---|---|
-| `routers/` | HTTP 경로. API 하나당 파일 하나. 요청 검증 후 서비스 호출만 | FastAPI, services, schemas, dependencies |
+| `routers/` | HTTP 경로. API 하나당 파일 하나. 요청 검증 후 서비스 호출만. 사진 업로드 검사는 `_image.py` 공통 | FastAPI, services, schemas, dependencies |
 | `dependencies.py` | `USE_MOCK`에 따라 provider·repository 구현을 골라 라우터에 주입 | 전부 |
 | `services/` | 기능 로직. **순수 함수**, 필요한 것은 인자로 받음 | schemas, rules, repositories·providers의 *인터페이스* |
 | `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현 | db, schemas |
@@ -37,7 +37,8 @@
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge` |
 | `components/drug/` | 약 관련 UI: `DrugCard` |
-| `components/chat/` | AI 채팅 UI: `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창) |
+| `components/chat/` | AI 채팅 UI: `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드) |
+| `utils/` | 화면과 무관한 도구 함수: `image.js`(사진을 보내기 전에 브라우저에서 줄이기) |
 | `pages/` | 화면 하나당 파일 하나 |
 | `styles/` | `index.css`(Tailwind import), `classes.js`(자주 쓰는 클래스 묶음) |
 

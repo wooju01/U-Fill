@@ -6,6 +6,7 @@ FastAPI·DB에 의존하지 않는 순수 함수만 둔다.
 """
 
 import re
+from difflib import SequenceMatcher
 from dataclasses import dataclass
 
 EMERGENCY_PATTERNS: tuple[str, ...] = (
@@ -219,12 +220,31 @@ def _has_batchim(char: str) -> bool:
     return (ord(char) - 0xAC00) % 28 != 0
 
 
+# 반말로 끝난 문장 ('~약이야.', '~있어.') — 반말로 물으면 4B가 따라서 반말로 답한다 (실측: '나프록센 성분의 약이야.')
+# 물음표로 끝난 말은 되묻는 말이라 그대로 둔다 ('마셔도 돼?'를 '마셔도 돼요?'로 바꾸면 단정 문장처럼 보인다)
+_SENT_END = r"(?=[.!]|\s*$)"
+_BANMAL_IYA = re.compile(r"([가-힣])이야" + _SENT_END, re.MULTILINE)
+_BANMAL_YA = re.compile(r"([가-힣])야" + _SENT_END, re.MULTILINE)
+_BANMAL_EO = re.compile(r"(있어|없어|돼|해|좋아|않아|같아|봐|줘)" + _SENT_END, re.MULTILINE)
+# '해야.', '먹어야.'처럼 '야'가 '~해야'의 끝인 말은 바꾸지 않는다
+_NOT_YA = set("해어아워와려")
+
+
+def _soften_banmal(reply: str) -> str:
+    reply = _BANMAL_IYA.sub(lambda m: m.group(1) + "이에요", reply)
+    reply = _BANMAL_YA.sub(
+        lambda m: m.group(0) if m.group(1) in _NOT_YA or _has_batchim(m.group(1)) else m.group(1) + "예요", reply
+    )
+    return _BANMAL_EO.sub(lambda m: m.group(1) + "요", reply)
+
+
 def soften_endings(reply: str) -> str:
-    """'~습니다', '~십시오'로 끝난 말을 친근한 '~요'로 바꾼다 (MedGemma가 해요체 지시를 자주 어김)."""
+    """'~습니다', '~십시오'·반말로 끝난 말을 친근한 '~요'로 바꾼다 (MedGemma가 해요체 지시를 자주 어김)."""
     for old, new in _ENDINGS:
         reply = re.sub(old + _END, new, reply)
     # '입니다'는 앞 글자 받침에 따라 '이에요'/'예요' ('약입니다' → '약이에요', '해열제입니다' → '해열제예요')
-    return _IPNIDA.sub(lambda m: m.group(1) + ("이에요" if _has_batchim(m.group(1)) else "예요"), reply)
+    reply = _IPNIDA.sub(lambda m: m.group(1) + ("이에요" if _has_batchim(m.group(1)) else "예요"), reply)
+    return _soften_banmal(reply)
 
 
 # 문단 나누기: 4B가 답을 한 덩어리로 붙여 써서 읽기 힘들다. 문장의 주제가 바뀌거나 한 문단이 길어지면 줄을 띄운다.
@@ -245,14 +265,21 @@ def sentence_topic(sentence: str) -> str | None:
 
 
 class ParagraphBreaker:
-    """문장을 하나씩 받아 그 문장 앞에 넣을 사이 글자('', ' ', 줄 띄움)를 정한다. 스트리밍과 최종 답변이 같이 쓴다."""
+    """문장을 하나씩 받아 그 문장 앞에 넣을 사이 글자('', ' ', 줄 띄움)를 정한다. 스트리밍과 최종 답변이 같이 쓴다.
 
-    def __init__(self) -> None:
+    names를 주면(여러 약 질문) 주제 대신 약 이름이 바뀔 때 문단을 나눈다 (약마다 한 문단).
+    """
+
+    def __init__(self, names: tuple[str, ...] | list[str] = ()) -> None:
+        self.names = tuple(names)
         self.topic: str | None = None
         self.count = 0
 
     def gap_before(self, sentence: str) -> str:
-        topic = sentence_topic(sentence)
+        if self.names:
+            topic = next((n for n in self.names if mentions_name(sentence, n)), None)
+        else:
+            topic = sentence_topic(sentence)
         if self.count == 0:
             gap = ""
         elif self.count >= PARAGRAPH_MAX_SENTENCES or (topic and self.topic and topic != self.topic):
@@ -266,9 +293,9 @@ class ParagraphBreaker:
         return gap
 
 
-def paragraphize(reply: str) -> str:
-    """답변을 주제별 짧은 문단(최대 3문장)으로 나눈다."""
-    breaker = ParagraphBreaker()
+def paragraphize(reply: str, names: tuple[str, ...] | list[str] = ()) -> str:
+    """답변을 주제별(여러 약이면 약별) 짧은 문단(최대 3문장)으로 나눈다."""
+    breaker = ParagraphBreaker(names)
     sentences = [s.strip() for s in _SENTENCE_GAP.split(reply)[::2] if s.strip()]
     return "".join(breaker.gap_before(s) + s for s in sentences)
 
@@ -442,3 +469,65 @@ def no_self_stop(sentence: str) -> str:
 def no_self_stop_all(reply: str) -> str:
     parts = _SENTENCE_GAP.split(reply)
     return "".join(no_self_stop(p) if i % 2 == 0 else p for i, p in enumerate(parts))
+
+
+# 여러 약 질문: 자료를 못 찾은 약을 AI가 자기 지식으로 설명하지 못하게 한다
+# (실측: 자료가 없는 '항응고정'·'소염진퉁정'을 "혈액 응고를 막는 약", "염증과 통증을 덜어주는 약"이라고 설명 — 숫자가 없어 숫자 검사로 못 막음)
+_NAME_WORD = re.compile(r"[가-힣A-Za-z0-9]+")
+_NAME_SIMILAR = 0.7
+
+
+def _plain_name(name: str) -> str:
+    return re.sub(r"\s+", "", name)
+
+
+def mentions_name(sentence: str, name: str) -> bool:
+    """문장이 그 약을 말하는지. AI가 오타를 고쳐 적은 이름('소염진퉁정' → '소염진통정')도 같은 약으로 본다."""
+    target = _plain_name(name)
+    if not target:
+        return False
+    if target in _plain_name(sentence):
+        return True
+    for word in _NAME_WORD.findall(sentence):
+        head = word[: len(target)]  # 뒤에 붙은 조사는 뗀다
+        if len(head) >= 3 and head[0] == target[0] and SequenceMatcher(None, head, target).ratio() >= _NAME_SIMILAR:
+            return True
+    return False
+
+
+def _topic_particle(name: str) -> str:
+    last = name.rstrip()[-1]
+    return "은" if "가" <= last <= "힣" and _has_batchim(last) else "는"
+
+
+def missing_drug_note(name: str) -> str:
+    return f"{name}{_topic_particle(name)} 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
+
+
+class MissingDrugGuard:
+    """자료를 못 찾은 약을 말하는 문장을 '찾은 자료가 없어요' 안내로 바꾼다 (약마다 한 번만). 스트리밍과 최종 답변이 같이 쓴다."""
+
+    def __init__(self, missing: tuple[str, ...] | list[str], found: tuple[str, ...] | list[str] = ()) -> None:
+        self.missing = tuple(missing)
+        self.found = tuple(found)
+        self.noted: set[str] = set()
+
+    def fix(self, sentence: str) -> str | None:
+        """바꾼 문장. 이미 안내한 약을 또 말하면 None (뺀다)."""
+        for name in self.missing:
+            # 찾은 약 이름이 그대로 들어 있으면 그 약 이야기다 ('항응고정'이 찾은 약이고 '항응고졍'이 못 찾은 약일 때)
+            if not mentions_name(sentence, name) or any(_plain_name(f) in _plain_name(sentence) for f in self.found if mentions_name(f, name)):
+                continue
+            if name in self.noted:
+                return None
+            self.noted.add(name)
+            return missing_drug_note(name)
+        return sentence
+
+
+def guard_missing_drugs(reply: str, missing: tuple[str, ...] | list[str], found: tuple[str, ...] | list[str] = ()) -> str:
+    guard = MissingDrugGuard(missing, found)
+    out = [fixed for s in _SENTENCE_GAP.split(reply)[::2] if s.strip() and (fixed := guard.fix(s.strip()))]
+    # AI가 그 약을 아예 말하지 않았어도 없다고 알려 준다
+    out += [missing_drug_note(n) for n in missing if n not in guard.noted]
+    return " ".join(out)

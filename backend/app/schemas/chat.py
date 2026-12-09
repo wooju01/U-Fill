@@ -1,6 +1,6 @@
 """F07 AI 채팅 모델. 대화 기록은 서버에 저장하지 않고 클라이언트가 매번 보낸다."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -16,6 +16,8 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     # 지난 대화 + 이번 질문 (마지막은 반드시 user)
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+    # 이번 질문의 약 이름들 (사진에서 사용자가 확인한 이름). 2개 이상이면 약마다 따로 찾는다
+    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
 
     @field_validator("messages")
     @classmethod
@@ -101,3 +103,20 @@ class ChatEvent(BaseModel):
     text: str | None = None
     response: ChatResponse | None = None
     error: ErrorResponse | None = None
+
+
+class PhotoDrug(BaseModel):
+    """사진에서 찾은 약 이름 하나. confirmed면 실제 약 이름과 맞춰 본 것, 아니면 사용자가 확인해야 한다."""
+
+    text: str  # 사진에서 읽은 글자 (OCR 결과)
+    confirmed: bool
+    name: str | None = None  # 확인된 제품명 (우리 약 정보·식약처)
+    ask_name: str | None = None  # 질문에 넣을 이름 (괄호 속 성분명 등을 뺀 것)
+    source: str | None = None  # 확인한 자료
+    suggestion: str | None = None  # 확인 못 했을 때 '혹시 이 약?' 후보
+
+
+class ChatPhotoResponse(ApiResponse):
+    """채팅 사진 첨부: 사진에서 찾은 약 이름들. 사진과 OCR 원문은 저장하지 않는다."""
+
+    drugs: list[PhotoDrug]

@@ -11,6 +11,7 @@ export const ENDPOINTS = {
   search: '/api/v1/search', // F06
   chat: '/api/v1/chat', // F07
   chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)
+  chatPhoto: '/api/v1/chat/photo', // F07 (사진에서 약 이름 찾기)
   interactions: '/api/v1/interactions', // F08, F09
   foods: '/api/v1/foods', // F10
   schedule: '/api/v1/schedule', // F11

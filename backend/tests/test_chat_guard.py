@@ -245,3 +245,37 @@ def test_emergency_reply_matches_situation():
     assert emergency_reply("약 먹고 입술이 부었어") == BODY_EMERGENCY_REPLY
     assert "109" not in BODY_EMERGENCY_REPLY
     assert emergency_reply("죽고 싶어서 약을 한꺼번에 먹었어") == EMERGENCY_REPLY
+
+
+def test_mentions_name_catches_corrected_typo():
+    from app.rules.chat_guard import mentions_name
+
+    assert mentions_name("소염진통정은 염증을 줄여요.", "소염진퉁정")
+    assert mentions_name("해열진통정 500mg은 해열 효과가 있어요.", "해열진통정 500mg")
+    assert not mentions_name("항응고정은 혈액 응고를 막아요.", "소염진퉁정")
+
+
+def test_guard_missing_drugs_replaces_and_adds_note():
+    from app.rules.chat_guard import guard_missing_drugs
+
+    reply = "가약정은 두통에 써요. 나약정은 염증을 줄여요. 나약정은 하루 한 번 먹어요."
+    assert guard_missing_drugs(reply, ["나약정"], ["가약정"]) == "가약정은 두통에 써요. 나약정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
+    # AI가 아예 말하지 않은 약도 없다고 알려 준다
+    assert guard_missing_drugs("가약정은 두통에 써요.", ["다약캡슐"], ["가약정"]).endswith("다약캡슐은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요.")
+
+
+def test_soften_endings_fixes_banmal():
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("타이레놀은 아세트아미노펜 성분의 약이야.") == "타이레놀은 아세트아미노펜 성분의 약이에요."
+    assert soften_endings("탁센은 진통제야. 부작용이 있어.") == "탁센은 진통제예요. 부작용이 있어요."
+    assert soften_endings("의사와 상담해.\n그러면 돼") == "의사와 상담해요.\n그러면 돼요"
+    # 이미 해요체이거나 '~해야'는 그대로
+    assert soften_endings("상담해야 해요. 먹어도 돼요.") == "상담해야 해요. 먹어도 돼요."
+    assert soften_endings("의사와 상의해야.") == "의사와 상의해야."
+
+
+def test_soften_endings_keeps_questions():
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("술은 마셔도 돼?") == "술은 마셔도 돼?"

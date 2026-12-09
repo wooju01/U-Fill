@@ -565,3 +565,100 @@ def test_thought_keeps_only_search_sentences():
     from app.services.chat import _clean_thought
 
     assert _clean_thought("탁센은 나프록센의 약칭이에요. 나프록센 정보를 찾을게요.", "lookup_drug_label") == "나프록센 정보를 찾을게요."
+
+
+def test_chat_multiple_drugs_searches_each_and_blocks_invented_ones(client):
+    # 사진에서 고른 약 3개: 약마다 따로 찾고, 자료를 못 찾은 약(소염진퉁정)을 AI가 설명하면 '찾은 자료가 없어요'로 바꾼다
+    from app.dependencies import web_search_dep
+    from app.main import app
+
+    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
+    llm = _StreamingLLM(
+        [
+            "해열진통정 500mg은 해열진통정 500mg (예시)의 효능 설명 자리예요. ",
+            "항응고정은 항응고정 (예시)의 효능 설명 자리예요. ",
+            "소염진통정은 염증과 통증을 덜어주는 약이에요. ",  # AI가 오타를 고쳐 적고 자료 없이 설명함
+            "의사·약사와 상담하세요.",
+        ]
+    )
+    _use_llm(llm)
+    names = ["해열진통정 500mg", "항응고정", "소염진퉁정"]
+    body = assert_ok(
+        client.post(
+            "/api/v1/chat",
+            json={"messages": [{"role": "user", "content": "해열진통정 500mg, 항응고정, 소염진퉁정 각각 어떤 약이야?"}], "drug_names": names},
+        )
+    )
+    assert llm.plans == []  # 약마다 AI에게 계획을 묻지 않는다
+    # 약마다 찾은 단계: 찾은 약은 우리 약에서 멈추고, 못 찾은 약은 세 자료를 모두 본다
+    assert [(s["query"], s["tool"], s["found"]) for s in body["steps"]] == [
+        ("해열진통정 500mg", "우리 약 정보 검색", True),
+        ("항응고정", "우리 약 정보 검색", True),
+        ("소염진퉁정", "우리 약 정보 검색", False),
+        ("소염진퉁정", "식약처 약 설명서", False),
+        ("소염진퉁정", "백과사전 검색", False),
+    ]
+    assert "염증과 통증" not in body["reply"]
+    assert "소염진퉁정은 찾은 자료가 없어요." in body["reply"]
+    # 약마다 문단을 나눈다
+    paragraphs = body["reply"].split("\n\n")
+    assert paragraphs[0].startswith("해열진통정") and paragraphs[1].startswith("항응고정") and paragraphs[2].startswith("소염진퉁정")
+    # 근거 자료에 두 약이 모두 있다
+    assert {s["product_name"] for s in body["sources"]} == {"해열진통정 500mg (예시)", "항응고정 (예시)"}
+
+
+def test_chat_request_rejects_too_many_drug_names(client):
+    names = [f"약{i}정" for i in range(7)]
+    res = client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "이 약들 뭐야?"}], "drug_names": names})
+    assert res.status_code == 422
+
+
+class _NamesLLM(_StreamingLLM):
+    """약 이름 뽑기 칸에는 정해 둔 이름을, 계획 칸에는 정해 둔 행동을 낸다."""
+
+    def __init__(self, names, pieces, *actions):
+        super().__init__(pieces, *actions)
+        self.names, self.extract_calls = names, 0
+
+    def chat_json(self, system, turns, schema):
+        if "drugs" in schema["properties"]:
+            self.extract_calls += 1
+            return {"drugs": self.names}
+        return super().chat_json(system, turns, schema)
+
+
+def test_typed_question_with_several_drugs_searches_each(client):
+    # '지어낸약정'은 질문에 없으므로 버린다. '항응고정이랑' → 조사를 뗀다
+    llm = _NamesLLM(["해열진통정", "항응고정이랑", "지어낸약정"], ["해열진통정은 해열진통정 500mg (예시)의 효능 설명 자리예요."])
+    _use_llm(llm)
+    body = _ask(client, "해열진통정이랑 항응고정 각각 무슨 약이야?")
+    assert llm.extract_calls == 1 and llm.plans == []
+    assert [s["query"] for s in body["steps"]] == ["해열진통정", "항응고정"]
+    # AI가 말하지 않은 약도 찾은 자료가 있으면 근거에 들어간다
+    assert {s["product_name"] for s in body["sources"]} == {"해열진통정 500mg (예시)", "항응고정 (예시)"}
+
+
+def test_single_drug_question_does_not_extract_names(client):
+    llm = _NamesLLM(["해열진통정"], ["해열진통정은 해열진통정 500mg (예시)의 효능 설명 자리예요."], ("search_our_drugs", "해열진통정"))
+    _use_llm(llm)
+    _ask(client, "해열진통정 부작용 알려줘")
+    assert llm.extract_calls == 0  # 약 이름 같은 낱말이 하나면 AI에게 묻지 않는다
+
+
+def test_interaction_question_keeps_interaction_tool(client):
+    # 병용 질문은 여러 약이 나와도 약마다 찾지 않고 병용 확인 도구가 맡는다
+    llm = _NamesLLM(["해열진통정", "항응고정"], ["확인된 경고를 알려 드려요."], ("check_interactions", "해열진통정 항응고정"))
+    _use_llm(llm)
+    body = _ask(client, "해열진통정이랑 항응고정 같이 먹어도 돼?")
+    assert llm.extract_calls == 0
+    assert body["tools_used"][0] == "같이 먹어도 되는지 확인"
+
+
+def test_extract_drug_names_keeps_longer_overlapping_name():
+    from app.services.chat import extract_drug_names
+
+    class _LLM(_NamesLLM):
+        pass
+
+    llm = _LLM(["타이레놀", "타이레놀정", "탁센"], [])
+    assert extract_drug_names(llm, "타이레놀정이랑 탁센 차이가 뭐야?") == ["타이레놀정", "탁센"]
