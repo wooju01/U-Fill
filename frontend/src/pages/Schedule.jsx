@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
-import { buildSchedule, listMyMeds } from '../api'
+import { buildSchedule, listMedications } from '../api'
 import { TIME_SLOTS } from '../constants/drugs.js'
 import { buttonClass, inputClass } from '../styles/classes.js'
 
@@ -17,8 +17,8 @@ export default function Schedule() {
   }
 
   // 내 약 목록(F01)으로 입력 칸 채우기
-  async function fillFromMyMeds() {
-    const res = await listMyMeds()
+  async function fillFromMedications() {
+    const res = await listMedications()
     setRows(res.items.map((m) => ({ drug_name: m.drug_name, time_slots: m.time_slots, dose: '' })))
   }
 
@@ -35,7 +35,7 @@ export default function Schedule() {
 
   return (
     <div className="space-y-4">
-      <PageTitle feature="F11">내 하루 일정</PageTitle>
+      <PageTitle>내 하루 일정</PageTitle>
       <p className="text-sm text-slate-500">입력한 처방대로 시간대별로 정리만 합니다. 복용 방법을 바꾸거나 추천하지 않습니다.</p>
       <form onSubmit={submit} className="space-y-3">
         {rows.map((row, i) => (
@@ -54,7 +54,7 @@ export default function Schedule() {
         ))}
         <div className="flex gap-2">
           <button type="button" className="text-sm text-emerald-700" onClick={() => setRows([...rows, emptyRow()])}>+ 약 추가</button>
-          <button type="button" className="text-sm text-emerald-700" onClick={fillFromMyMeds}>내 약 목록으로 채우기</button>
+          <button type="button" className="text-sm text-emerald-700" onClick={fillFromMedications}>내 약 목록으로 채우기</button>
         </div>
         <button className={buttonClass}>일정 정리</button>
       </form>

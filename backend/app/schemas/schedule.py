@@ -3,7 +3,7 @@
 from pydantic import BaseModel, Field
 
 from app.schemas.common import ApiResponse
-from app.schemas.my_meds import TimeSlot
+from app.schemas.medications import TimeSlot
 
 
 class ScheduleItemInput(BaseModel):

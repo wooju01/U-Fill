@@ -24,7 +24,7 @@ export default function Interactions() {
   const result = state.data
   return (
     <div className="space-y-4">
-      <PageTitle feature="F08·F09">약 조합 확인</PageTitle>
+      <PageTitle>약 조합 확인</PageTitle>
       {drugs.loading && <Loading />}
       <div className="space-y-1 text-sm">
         {drugs.data?.items.map((d) => (

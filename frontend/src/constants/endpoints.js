@@ -1,7 +1,14 @@
 // 백엔드 API 경로. 경로를 바꿀 때는 여기만 고친다.
 export const ENDPOINTS = {
   health: '/health',
-  myMeds: '/api/v1/my-meds', // F01
+  auth: {
+    signup: '/api/v1/auth/signup',
+    login: '/api/v1/auth/login',
+    me: '/api/v1/auth/me',
+    logout: '/api/v1/auth/logout',
+  },
+  medications: '/api/v1/medications', // F01
+  medicationsImport: '/api/v1/medications/import', // F01 심평원 엑셀 가져오기
   drugs: {
     human: '/api/v1/drugs/human', // F02
     animal: '/api/v1/drugs/animal', // F03
@@ -9,6 +16,10 @@ export const ENDPOINTS = {
   },
   ocrEnvelope: '/api/v1/ocr/envelope', // F05
   search: '/api/v1/search', // F06
+  chat: '/api/v1/chat', // F07
+  chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)
+  chatPhoto: '/api/v1/chat/photo', // F07 (사진에서 약 이름 찾기)
+  searchStream: '/api/v1/search/stream', // F06 공공 API 결과를 오는 대로 (NDJSON)
   interactions: '/api/v1/interactions', // F08, F09
   foods: '/api/v1/foods', // F10
   schedule: '/api/v1/schedule', // F11

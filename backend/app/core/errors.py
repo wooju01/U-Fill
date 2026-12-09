@@ -31,6 +31,33 @@ def get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", None) or uuid.uuid4().hex
 
 
+# 422 details에 입력값이 그대로 들어가므로 비밀 필드는 가린다.
+_SENSITIVE_FIELDS = frozenset({"password", "password_hash", "access_token", "token", "secret", "api_key"})
+
+
+def _redact_details(details: Any) -> Any:
+    """검증 오류 목록을 손본다: 비밀 필드 입력값은 [REDACTED]로, ctx의 예외 객체는 문자열로."""
+    if not isinstance(details, list):
+        return details
+    redacted = []
+    for item in details:
+        if not isinstance(item, dict):
+            redacted.append(item)
+            continue
+        loc = item.get("loc") or []
+        if any(isinstance(part, str) and part.lower() in _SENSITIVE_FIELDS for part in loc):
+            item = dict(item)
+            if "input" in item:
+                item["input"] = "[REDACTED]"
+        ctx = item.get("ctx")
+        # field_validator의 ValueError는 ctx.error에 예외 객체로 들어 있어 직렬화가 터진다.
+        if isinstance(ctx, dict) and isinstance(ctx.get("error"), Exception):
+            item = dict(item)
+            item["ctx"] = {**ctx, "error": str(ctx["error"])}
+        redacted.append(item)
+    return redacted
+
+
 def _error_response(request: Request, code: str, message: str, status: int, details: Any = None) -> JSONResponse:
     body = ErrorResponse(
         code=code,
@@ -56,7 +83,9 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        return _error_response(request, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422, exc.errors())
+        # 비밀 필드 입력값은 가리고, field_validator가 던진 예외 객체 등은 JSON으로 못 바꾸므로 문자열로 바꾼다
+        details = jsonable_encoder(_redact_details(exc.errors()), custom_encoder={Exception: str})
+        return _error_response(request, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422, details)
 
     @app.exception_handler(Exception)
     async def _unexpected_error(request: Request, exc: Exception) -> JSONResponse:

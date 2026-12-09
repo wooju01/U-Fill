@@ -1,15 +1,77 @@
-"""llama.cpp llama-server (OpenAI 호환 API) 채팅 클라이언트 자리. 모델: MedGemma 4B GGUF."""
+"""llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: MedGemma 4B (CHAT_MODEL)."""
 
-from app.core.exceptions import NotImplementedYetError
-from app.providers.llm.base import LLMProvider
+import json
+from collections.abc import Iterator
+
+import httpx
+
+from app.core.exceptions import AppError
+from app.providers.llamacpp_http import post_json, stream_events
+from app.providers.llm.base import ChatTurn, LLMProvider
 
 
 class LlamaCppLLM(LLMProvider):
-    def __init__(self, base_url: str, model: str, timeout: float) -> None:
-        self.base_url = base_url  # LLM_BASE_URL (라우터, 포트 하나)
-        self.model = model  # CHAT_MODEL — 요청 본문의 "model" 값
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout: float,
+        max_tokens: int = 512,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")  # LLM_BASE_URL (라우터, 포트 하나)
+        self.model = model  # CHAT_MODEL — 라우터가 이 이름으로 모델을 골라 올린다
         self.timeout = timeout
+        self.max_tokens = max_tokens
+        self.transport = transport  # 테스트용 가짜 응답
 
-    def generate(self, system: str, user: str) -> str:
-        # TODO: httpx로 POST {base_url}/chat/completions 호출
-        raise NotImplementedYetError("llama.cpp 채팅 연동은 아직 구현되지 않았습니다. USE_MOCK=true로 실행하세요.")
+    def _chat_payload(self, system: str, turns: list[ChatTurn]) -> dict:
+        messages = [{"role": "system", "content": system}]
+        messages += [{"role": t.role, "content": t.content} for t in turns]
+        return {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": self.max_tokens,
+            "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
+        }
+
+    def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:
+        # 답변을 만들어지는 대로 받는다 (OpenAI 호환 SSE: choices[0].delta.content)
+        url = f"{self.base_url}/chat/completions"
+        for data in stream_events(url, self._chat_payload(system, turns), self.timeout, self.transport):
+            try:
+                piece = data["choices"][0]["delta"].get("content")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if piece:
+                yield piece
+
+    def chat(self, system: str, turns: list[ChatTurn]) -> str:
+        data = post_json(f"{self.base_url}/chat/completions", self._chat_payload(system, turns), self.timeout, self.transport)
+        try:
+            return data["choices"][0]["message"]["content"].strip()
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise AppError("LLM_BAD_RESPONSE", "AI 서버 응답 형식이 올바르지 않습니다.", 502) from exc
+
+    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
+        # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
+        messages = [{"role": "system", "content": system}]
+        messages += [{"role": t.role, "content": t.content} for t in turns]
+        data = post_json(
+            f"{self.base_url}/chat/completions",
+            {
+                "model": self.model,
+                "messages": messages,
+                # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
+                "max_tokens": max_tokens or 192,
+                "temperature": 0,
+                "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
+            },
+            self.timeout,
+            self.transport,
+        )
+        try:
+            parsed = json.loads(data["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None

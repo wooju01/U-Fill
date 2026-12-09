@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ARRAY, CheckConstraint, DateTime, ForeignKey, String, Text, Uuid, func
+from sqlalchemy import ARRAY, CheckConstraint, DateTime, ForeignKey, String, Text, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.db.vector import embedding_type
@@ -18,7 +18,7 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 
 DRUG_KINDS = ("human", "animal", "supplement", "plant")
-SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법")
+SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법", "허가정보")
 RULE_TYPES = ("병용금기", "효능군중복")
 OCR_STATUSES = ("pending", "done", "failed")
 
@@ -34,12 +34,18 @@ class Drug(Base):
     product_name: Mapped[str] = mapped_column(String(300), index=True)
     company_name: Mapped[str | None] = mapped_column(String(200))
     item_code: Mapped[str | None] = mapped_column(String(50), unique=True)  # 품목기준코드
+    image_url: Mapped[str | None] = mapped_column(String(500))  # 낱알 사진 주소 (e약은요 itemImage)
+    ingredients: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")  # DUR 성분
+    efficacy_group: Mapped[str | None] = mapped_column(String(200))  # 약효 분류 (DUR CLASS_NO)
+    etc_otc: Mapped[str | None] = mapped_column(String(20))  # 전문의약품 / 일반의약품
+    # 동물용 약: '2023 허가 목록에 있음' / '2023 허가 목록에 없음'(허가 취소 가능성. 실제 취소 여부는 확인 못 함)
+    permit_status: Mapped[str | None] = mapped_column(String(30))
     source: Mapped[str] = mapped_column(String(100))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class DrugSection(Base):
-    """약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법)."""
+    """약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법/허가정보)."""
 
     __tablename__ = "drug_sections"
     __table_args__ = (CheckConstraint(_in("section_type", SECTION_TYPES), name="ck_drug_sections_type"),)
@@ -62,16 +68,46 @@ class DrugChunk(Base):
     embedding = mapped_column(embedding_type())
 
 
-class MyMed(Base):
-    """사용자 복약 목록. 시연용 가짜 프로필만 사용한다."""
+class User(Base):
+    """로그인 계정. 비밀번호는 해시만 저장한다."""
 
-    __tablename__ = "my_meds"
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    login_id: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(100))
+    nickname: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Medication(Base):
+    """사용자 복약 목록. 직접 등록 또는 심평원 가져오기(원본 11컬럼 + 행 해시)."""
+
+    __tablename__ = "medications"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "row_hash", name="uq_medications_profile_hash"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     profile_id: Mapped[str] = mapped_column(String(50), index=True)
-    drug_id: Mapped[int] = mapped_column(ForeignKey("drugs.id", ondelete="RESTRICT"))
-    time_slots: Mapped[list[str]] = mapped_column(ARRAY(String(10)))
+    drug_id: Mapped[int | None] = mapped_column(ForeignKey("drugs.id", ondelete="RESTRICT"), default=None)
+    # 표시용 이름 스냅샷 (카탈로그명이 바뀌어도 가져온 기록은 그대로 둔다)
+    drug_name: Mapped[str] = mapped_column(String(300), default="")
+    time_slots: Mapped[list[str]] = mapped_column(ARRAY(String(10)), default=list)
     memo: Mapped[str | None] = mapped_column(String(200))
+    dispense_date: Mapped[str] = mapped_column(String(20), default="")
+    prescriber: Mapped[str] = mapped_column(String(200), default="")
+    dispenser: Mapped[str] = mapped_column(String(200), default="")
+    product_name: Mapped[str] = mapped_column(String(300), default="")
+    efficacy_class: Mapped[str] = mapped_column(String(200), default="")
+    ingredient_text: Mapped[str] = mapped_column(String(500), default="")
+    item_code: Mapped[str] = mapped_column(String(50), default="")
+    unit: Mapped[str] = mapped_column(String(20), default="")
+    dose_once: Mapped[str] = mapped_column(String(50), default="")
+    doses_daily: Mapped[str] = mapped_column(String(20), default="")
+    days_total: Mapped[str] = mapped_column(String(20), default="")
+    # 직접 등록은 NULL (PostgreSQL UNIQUE는 NULL끼리 겹치지 않는다)
+    row_hash: Mapped[str | None] = mapped_column(String(64), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -87,6 +123,15 @@ class InteractionRule(Base):
     ingredient_b: Mapped[str] = mapped_column(String(200), index=True)
     description: Mapped[str] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(100))
+
+
+class RevokedSession(Base):
+    """로그아웃으로 폐기된 세션 id. 같은 sid 토큰을 모두 막는다."""
+
+    __tablename__ = "revoked_sessions"
+
+    sid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class OcrJob(Base):

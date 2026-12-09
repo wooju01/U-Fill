@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -8,6 +9,12 @@ export default defineConfig(({ mode }) => {
   const target = env.VITE_API_PROXY_TARGET
   return {
     plugins: [react(), tailwindcss()],
+    resolve: {
+      // office-crypto가 쓰는 bare import "crypto"를 브라우저용 구현으로 연결한다
+      alias: [{ find: /^crypto$/, replacement: fileURLToPath(new URL('./crypto-shim.js', import.meta.url)) }],
+    },
+
+
     server: {
       // 개발 중에는 백엔드로 프록시해서 CORS 설정 없이 호출한다
       proxy: target ? { '/api': target, '/health': target } : undefined,

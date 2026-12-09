@@ -1,0 +1,122 @@
+"""F07 AI 채팅 모델. 대화 기록은 서버에 저장하지 않고 클라이언트가 매번 보낸다."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.common import ApiResponse, ErrorResponse
+from app.schemas.drugs import DrugKind, SectionType
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatRequest(BaseModel):
+    # 지난 대화 + 이번 질문 (마지막은 반드시 user)
+    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+    # 이번 질문의 약 이름들 (사진에서 사용자가 확인한 이름). 2개 이상이면 약마다 따로 찾는다
+    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+
+    @field_validator("messages")
+    @classmethod
+    def last_is_user(cls, v: list[ChatMessage]) -> list[ChatMessage]:
+        if v[-1].role != "user":
+            raise ValueError("마지막 메시지는 사용자 질문이어야 합니다.")
+        return v
+
+
+class ChatSource(BaseModel):
+    """답변 근거로 쓴 약 정보."""
+
+    drug_id: int
+    kind: DrugKind
+    product_name: str
+    section_type: SectionType
+    source: str
+
+
+class LabelSource(BaseModel):
+    """답변 근거로 쓴 식약처 약 설명서 (e약은요·허가정보)."""
+
+    product_name: str
+    section_type: str
+    source: str
+    url: str
+
+
+class WebSource(BaseModel):
+    """답변 근거로 쓴 웹 검색 결과 (확인되지 않은 정보)."""
+
+    title: str
+    url: str
+
+
+class NameSuggestion(BaseModel):
+    """약 이름 제안: 질문 속 original을 name으로 바꿔 다시 물어볼 수 있다 (오타 대응)."""
+
+    original: str
+    name: str
+
+
+class AgentStep(BaseModel):
+    """에이전트가 한 단계에서 생각하고 부른 도구 (화면 표시용)."""
+
+    thought: str
+    tool: str  # 화면에 보여 줄 도구 이름
+    query: str
+    found: bool  # 도구가 결과를 찾았는지
+    by_rule: bool = False  # AI 대신 규칙이 정한 단계인지 (AI 형식 오류·결과 없이 멈춤 등)
+
+
+class ChatResponse(ApiResponse):
+    reply: str
+    sources: list[ChatSource]
+    # 우리 약 데이터에 근거가 없어 식약처 약 설명서로 답했을 때만 채워진다
+    label_sources: list[LabelSource] = []
+    # 우리 데이터·식약처 모두 없어 백과사전으로 보충했을 때만 채워진다
+    web_sources: list[WebSource] = []
+    # 에이전트가 이번 답변에 쓴 도구 이름 (화면 표시용)
+    tools_used: list[str] = []
+    # 에이전트가 단계마다 생각한 것과 부른 도구
+    steps: list[AgentStep] = []
+    # 아무 자료도 못 찾았을 때, 오타로 보이는 약 이름의 비슷한 실제 이름 ("혹시 이 약인가요?")
+    suggestions: list[NameSuggestion] = []
+    # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
+    emergency: bool
+
+
+class ChatEvent(BaseModel):
+    """POST /api/v1/chat/stream이 한 줄씩 보내는 진행 상황 (NDJSON).
+
+    status·thinking·answering: 지금 하는 일 / tool: 도구를 부르기 시작 / tool_done: 도구 결과
+    delta: 답변 문장 하나 (검사를 통과한 것만, text) /
+    done: 최종 답변(response, 마지막 줄) / error: 처리 중 오류(error, 마지막 줄, 표준 오류 형식)
+    """
+
+    type: Literal["status", "thinking", "tool", "tool_done", "answering", "delta", "done", "error"]
+    # 화면에 보여 줄 짧은 설명
+    message: str = ""
+    step: AgentStep | None = None
+    # delta: 이어 붙일 답변 문장
+    text: str | None = None
+    response: ChatResponse | None = None
+    error: ErrorResponse | None = None
+
+
+class PhotoDrug(BaseModel):
+    """사진에서 찾은 약 이름 하나. confirmed면 실제 약 이름과 맞춰 본 것, 아니면 사용자가 확인해야 한다."""
+
+    text: str  # 사진에서 읽은 글자 (OCR 결과)
+    confirmed: bool
+    name: str | None = None  # 확인된 제품명 (우리 약 정보·식약처)
+    ask_name: str | None = None  # 질문에 넣을 이름 (괄호 속 성분명 등을 뺀 것)
+    source: str | None = None  # 확인한 자료
+    suggestion: str | None = None  # 확인 못 했을 때 '혹시 이 약?' 후보
+
+
+class ChatPhotoResponse(ApiResponse):
+    """채팅 사진 첨부: 사진에서 찾은 약 이름들. 사진과 OCR 원문은 저장하지 않는다."""
+
+    drugs: list[PhotoDrug]

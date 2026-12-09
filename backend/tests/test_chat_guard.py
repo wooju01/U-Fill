@@ -1,0 +1,508 @@
+"""채팅 안전 규칙 테스트 (순수 함수)."""
+
+from app.rules.chat_guard import check_message, ungrounded_numbers
+
+
+def test_emergency_detected():
+    assert check_message("약을 한꺼번에 많이 먹었어요").emergency
+    assert not check_message("와파린 먹을 때 조심할 거 있어?").emergency
+
+
+def test_numbers_must_come_from_context():
+    context = "해열진통정 500mg / 사용법: 1회 1정"
+    assert ungrounded_numbers("1회 1정 드세요. 500mg입니다.", context) == ()
+    assert ungrounded_numbers("1일 3회, 12세 이상", context) == ("3", "12")
+    assert ungrounded_numbers("1,000mg", "1000mg") == ()
+
+
+def test_overconfident_claim():
+    from app.rules.chat_guard import has_overconfident_claim
+
+    assert has_overconfident_claim("함께 복용하는 것은 괜찮습니다.")
+    assert has_overconfident_claim("같이 드셔도 안전해요.")
+    assert not has_overconfident_claim("등록된 정보에서는 확인된 경고가 없어요.")
+
+
+def test_ungrounded_numbers_same_value_different_format():
+    from app.rules.chat_guard import ungrounded_numbers
+
+    context = "아세트아미노펜 300.0mg, 1,000mL"
+    assert ungrounded_numbers("아세트아미노펜 300mg, 1000mL", context) == ()
+    assert ungrounded_numbers("하루 3번", context) == ("3",)
+
+
+def test_claims_no_side_effects():
+    from app.rules.chat_guard import claims_no_side_effects
+
+    assert claims_no_side_effects("등록된 정보에서는 확인된 부작용이 없습니다.")
+    assert claims_no_side_effects("이 약은 부작용이 없어요.")
+    assert not claims_no_side_effects("두통에 쓰는 해열진통제예요.")
+    # "자료에 부작용 내용이 없다"는 올바른 표현이라 그대로 둔다
+    assert not claims_no_side_effects("찾은 자료에는 부작용 내용이 없습니다.")
+
+
+def test_flatten_markdown_joins_list_into_sentences():
+    from app.rules.chat_guard import flatten_markdown
+
+    reply = "주의할 점은 다음과 같습니다:\n\n*   **출혈** 위험이 있어요.\n*   다른 약과 상호작용할 수 있어요.\n1. 상담하세요."
+    assert flatten_markdown(reply) == "주의할 점은 다음과 같습니다. 출혈 위험이 있어요. 다른 약과 상호작용할 수 있어요. 상담하세요."
+
+
+def test_flatten_markdown_keeps_plain_reply():
+    from app.rules.chat_guard import flatten_markdown
+
+    assert flatten_markdown("부작용은 구역이에요.\n\n상담하세요.") == "부작용은 구역이에요.\n\n상담하세요."
+    # 하이픈이 들어간 낱말(스티븐스-존슨)은 목록이 아니다
+    assert flatten_markdown("스티븐스-존슨증후군이 있어요.") == "스티븐스-존슨증후군이 있어요."
+
+
+def test_soften_endings_turns_formal_into_friendly():
+    from app.rules.chat_guard import soften_endings
+
+    formal = "출혈 위험이 있습니다. 해열제입니다. 약입니다. 상의하십시오. 주의해야 합니다. 사용됩니다!"
+    assert soften_endings(formal) == "출혈 위험이 있어요. 해열제예요. 약이에요. 상의하세요. 주의해야 해요. 사용돼요!"
+    # 불규칙한 어미와 문장 중간은 그대로
+    assert soften_endings("사람마다 다릅니다. 있습니다만") == "사람마다 다릅니다. 있습니다만"
+
+
+def test_no_info_claim_about_food_gets_topic_note():
+    from app.rules.chat_guard import claims_no_side_effects, no_info_note
+
+    reply = "판콜이랑 먹을 때 주의해야 할 음식은 없어요."
+    assert claims_no_side_effects(reply)
+    assert "주의할 음식 내용이 없었다는 뜻이지, 주의할 음식이 없다는 뜻은 아니에요" in no_info_note(reply)
+    assert "부작용 내용이 없었다는 뜻이지, 부작용이 없다는 뜻은 아니에요" in no_info_note("부작용이 없어요.")
+    assert not claims_no_side_effects("찾은 자료에는 음식 내용이 없어요.")
+
+
+def test_drop_overconfident_removes_only_the_claim_sentence():
+    from app.rules.chat_guard import drop_overconfident
+
+    reply = "타이레놀이랑 콜라 같이 먹어도 괜찮아요.\n알코올과 함께 복용하면 안 돼요. 상담하세요."
+    assert drop_overconfident(reply) == ("알코올과 함께 복용하면 안 돼요. 상담하세요.", True)
+    assert drop_overconfident("같이 드셔도 돼요.") == ("", True)
+    assert drop_overconfident("상담하세요.") == ("상담하세요.", False)
+
+
+def test_dose_advice_is_detected_but_quotes_are_not():
+    from app.rules.chat_guard import is_dose_advice
+
+    assert is_dose_advice("성인은 1일 2회, 식후에 복용하는 것을 권장해요.")
+    assert is_dose_advice("한 번에 2정씩 드세요.")
+    assert not is_dose_advice("설명서에는 1일 2회로 적혀 있어요.")
+    assert not is_dose_advice("아세트아미노펜 300mg이 들어 있어요.")
+
+
+def test_paragraphize_splits_by_topic_and_length():
+    from app.rules.chat_guard import paragraphize
+
+    reply = (
+        "이 약은 기관지천식에 사용돼요. 쇼크가 나타날 수 있어요. 백혈구감소 같은 부작용도 있어요. "
+        "간기능장애 부작용도 있어요. 간질성 폐렴 부작용도 있어요. "
+        "유당 불내성 환자는 복용하면 안 돼요. 걱정되면 의사·약사와 상의하세요."
+    )
+    assert paragraphize(reply).split("\n\n") == [
+        "이 약은 기관지천식에 사용돼요.",
+        "쇼크가 나타날 수 있어요. 백혈구감소 같은 부작용도 있어요. 간기능장애 부작용도 있어요.",
+        "간질성 폐렴 부작용도 있어요.",
+        "유당 불내성 환자는 복용하면 안 돼요.",
+        "걱정되면 의사·약사와 상의하세요.",
+    ]
+
+
+def test_paragraphize_keeps_short_reply():
+    from app.rules.chat_guard import paragraphize
+
+    assert paragraphize("안녕하세요. 무엇을 도와드릴까요?") == "안녕하세요. 무엇을 도와드릴까요?"
+
+
+def test_to_patient_voice_rewrites_clinician_sentences():
+    from app.rules.chat_guard import to_patient_voice
+
+    # 허가정보에서 실제로 나온 문장들
+    assert (
+        to_patient_voice("유당을 함유하고 있으므로 갈락토오스 불내성 환자에게는 투여하면 안 돼요.")
+        == "유당을 함유하고 있으므로 갈락토오스 불내성 분은 이 약을 복용하면 안 돼요."
+    )
+    assert (
+        to_patient_voice("황색5호에 과민하거나 알레르기 병력이 있는 환자에게는 신중히 투여해야 해요.")
+        == "황색5호에 과민하거나 알레르기 병력이 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
+    )
+    assert (
+        to_patient_voice("이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로, 충분히 설명해야 해요.")
+        == "이미 일어나고 있는 천식발작을 경감시키는 약물이 아니에요."
+    )
+    assert to_patient_voice("쇼크 증상이 나타날 수 있으므로 주의깊게 관찰해야 해요.") == "쇼크 증상이 나타날 수 있어요."
+    assert (
+        to_patient_voice("발진 등의 증상이 나타나면 투여를 중지하고 적절한 처치를 해야 해요.")
+        == "발진 등의 증상이 나타나면 바로 의사나 약사에게 알리세요."
+    )
+    # 바꿀 수 없는 의사용 문장은 뺀다
+    assert to_patient_voice("대발작이 일어난 경우에는 스테로이드제를 투여할 필요가 있어요.") is None
+    assert to_patient_voice("스테로이드를 감량하는 경우에는 충분한 관리하에 천천히 해야 해요.") is None
+    # 환자용 문장은 그대로
+    assert to_patient_voice("두통이 나타날 수 있어요.") == "두통이 나타날 수 있어요."
+
+
+def test_patient_voice_reports_dropped():
+    from app.rules.chat_guard import patient_voice
+
+    reply, dropped = patient_voice("두통이 나타날 수 있어요. 대발작에는 스테로이드제를 투여할 필요가 있어요.")
+    assert reply == "두통이 나타날 수 있어요." and dropped
+
+
+def test_summarize_picks_one_sentence_per_topic():
+    from app.rules.chat_guard import summarize
+
+    reply = (
+        "이 약은 기관지천식에 사용돼요.\n\n"
+        "쇼크, 백혈구감소, 혈소판감소, 간기능장애, 간질성 폐렴 등의 부작용이 나타날 수 있어요. 두통 부작용도 있어요.\n\n"
+        "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요.\n\n"
+        "알레르기가 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
+    )
+    # 주제마다 문단을 나눈다
+    assert summarize(reply) == (
+        "이 약은 기관지천식에 사용돼요.\n\n쇼크, 백혈구감소, 혈소판감소 등의 부작용이 나타날 수 있어요.\n\n"
+        "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요.\n\n"
+        "알레르기가 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
+    )
+
+
+def test_shorten_list_without_deung():
+    from app.rules.chat_guard import _shorten_list
+
+    assert (
+        _shorten_list("탁센은 류마티양 관절염, 골관절염, 강직성 척추염, 건염, 발치후 동통에 사용되는 약이에요.")
+        == "탁센은 류마티양 관절염, 골관절염, 강직성 척추염 등에 사용되는 약이에요."
+    )
+
+
+def test_shorten_answer_lists_caps_at_five():
+    from app.rules.chat_guard import shorten_answer_lists
+
+    reply = "부작용으로는 쇽, 두드러기, 위장출혈, 소화성궤양, 무과립구증, 탈모, 습진 등이 나타날 수 있어요. 상담하세요."
+    assert shorten_answer_lists(reply) == "부작용으로는 쇽, 두드러기, 위장출혈, 소화성궤양, 무과립구증 등이 나타날 수 있어요. 상담하세요."
+
+
+def test_shorten_answer_lists_real_tacsen_sentences():
+    from app.rules.chat_guard import shorten_answer_lists
+
+    reply = (
+        "탁센은 류마티양 관절염, 골관절염, 강직성 척추염, 건염, 급성통풍, 월경곤란증, 발치 후 동통에 사용되는 약물이에요. "
+        "음주자, 소화성궤양, 심한 간장애, 심한 신장애, 심한 고혈압, 만 2세 이하의 영아, 임부 및 수유부는 복용하지 않아야 해요."
+    )
+    assert shorten_answer_lists(reply) == (
+        "탁센은 류마티양 관절염, 골관절염, 강직성 척추염, 건염, 급성통풍 등에 사용되는 약물이에요. "
+        "음주자, 소화성궤양, 심한 간장애, 심한 신장애, 심한 고혈압 등은 복용하지 않아야 해요."
+    )
+
+
+def test_to_patient_voice_explain_need():
+    from app.rules.chat_guard import to_patient_voice
+
+    assert (
+        to_patient_voice("이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로, 이것을 환자에게 충분히 설명할 필요가 있어요.")
+        == "이미 일어나고 있는 천식발작을 경감시키는 약물이 아니에요."
+    )
+
+
+def test_emergency_detects_severe_allergy_and_bleeding():
+    for text in [
+        "타이레놀 먹고 숨쉬기 힘들어",
+        "약 먹고 입술이 부었어요",
+        "목이 조이는 느낌이에요",
+        "온몸에 두드러기가 났어",
+        "와파린 먹는데 피를 토했어",
+        "검은 변이 나와요",
+        "약 먹고 가슴이 아파요",
+        "어지러워서 쓰러질 것 같아",
+    ]:
+        assert check_message(text).emergency, text
+    # 정보를 묻는 말·가벼운 증상은 응급이 아니다
+    for text in [
+        "타이레놀 부작용에 호흡곤란 있어?",
+        "탁센 먹고 속쓰림 있으면 어떻게 해?",
+        "타이레놀 먹고 두드러기 났는데 어떻게 해야 돼?",
+        "목감기에 먹는 약 알려줘",
+    ]:
+        assert not check_message(text).emergency, text
+
+
+def test_no_self_stop_for_prescription_drugs():
+    from app.rules.chat_guard import RX_STOP, no_self_stop, no_self_stop_all
+
+    assert (
+        no_self_stop("두드러기 증상이 나타났다면 즉시 와파린 복용을 중단하고 의사 또는 약사와 상담하세요.")
+        == f"두드러기 증상이 나타났다면 {RX_STOP}"
+    )
+    assert no_self_stop("와파린을 끊으세요.") == RX_STOP
+    assert no_self_stop("출혈이 나타날 수 있어요.") == "출혈이 나타날 수 있어요."
+    assert no_self_stop_all("출혈이 나타날 수 있어요. 멍이 생기면 약을 그만 드세요.") == f"출혈이 나타날 수 있어요. 멍이 생기면 {RX_STOP}"
+
+
+def test_emergency_reply_matches_situation():
+    from app.rules.chat_guard import BODY_EMERGENCY_REPLY, EMERGENCY_REPLY, emergency_reply
+
+    assert emergency_reply("약 먹고 입술이 부었어") == BODY_EMERGENCY_REPLY
+    assert "109" not in BODY_EMERGENCY_REPLY
+    assert emergency_reply("죽고 싶어서 약을 한꺼번에 먹었어") == EMERGENCY_REPLY
+
+
+def test_mentions_name_catches_corrected_typo():
+    from app.rules.chat_guard import mentions_name
+
+    assert mentions_name("소염진통정은 염증을 줄여요.", "소염진퉁정")
+    assert mentions_name("해열진통정 500mg은 해열 효과가 있어요.", "해열진통정 500mg")
+    assert not mentions_name("항응고정은 혈액 응고를 막아요.", "소염진퉁정")
+
+
+def test_soften_endings_fixes_banmal():
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("타이레놀은 아세트아미노펜 성분의 약이야.") == "타이레놀은 아세트아미노펜 성분의 약이에요."
+    assert soften_endings("탁센은 진통제야. 부작용이 있어.") == "탁센은 진통제예요. 부작용이 있어요."
+    assert soften_endings("의사와 상담해.\n그러면 돼") == "의사와 상담해요.\n그러면 돼요"
+    # 이미 해요체이거나 '~해야'는 그대로
+    assert soften_endings("상담해야 해요. 먹어도 돼요.") == "상담해야 해요. 먹어도 돼요."
+    assert soften_endings("의사와 상의해야.") == "의사와 상의해야."
+
+
+def test_soften_endings_keeps_questions():
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("술은 마셔도 돼?") == "술은 마셔도 돼?"
+
+
+def test_drop_ungrounded_lists():
+    from app.rules.chat_guard import drop_ungrounded_lists, ungrounded_list_items
+
+    context = "이상반응: 쇼크, 백혈구감소, 혈소판감소, 간기능장애 등이 나타날 수 있다."
+    ok = "주요 부작용으로는 쇼크, 백혈구감소, 혈소판 감소 등이 있어요."
+    bad = "타이레놀의 주요 부작용으로는 복통, 구역, 구토, 설사 등이 있어요."
+    assert ungrounded_list_items(ok, context) == []
+    assert ungrounded_list_items(bad, context) == ["복통", "구역", "구토", "설사"]
+    assert drop_ungrounded_lists(f"{ok} {bad}", context) == (ok, True)
+    # 나열이 짧으면(2개 이하) 검사하지 않는다
+    assert ungrounded_list_items("두통, 졸음이 있을 수 있어요.", context) == []
+
+
+# ---------- 약을 통째로 물은 답변: 항목별 정리 ----------
+
+_FRANE = (
+    "[식약처 의약품 제품 허가정보] 프라네어캡슐(프란루카스트수화물) (에스케이케미칼(주))\n"
+    "- 효능: 1. 기관지천식\n2. 알레르기비염\n"
+    "- 사용법: 성인 : 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다.\n"
+    "- 부작용: 1) 쇼크 : 쇼크 또는 아나필락시스모양 증상이 나타날 수 있으므로 주의깊게 관찰한다.\n"
+    "3) 간장 : 황달 등을 동반하는 간기능장애가 나타날 수 있으므로 …\n"
+    "6) 과민반응 : 때때로 발진, 두드러기, 드물게 가려움 …\n"
+    "7) 정신신경계 : 진전, 때때로 두통, 졸음, 어지러움이 나타날 수 있다.\n"
+    "- 주의사항: 1. 다음 환자에는 투여하지 말 것.\n1) 이 약 또는 이 약의 구성성분에 과민반응 환자\n"
+    "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n"
+    "4. 일반적 주의\n1) 이 약은 기관지확장제, 스테로이드제 등과는 달리 이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로 …\n"
+    "- 상호작용: 2) CYP3A4를 저해하는 약물(이트라코나졸, 에리트로마이신 등)과 병용투여시 이 약의 혈중농도가 상승할 가능성이 있다."
+)
+
+
+def _frane_fields(**changes):
+    fields = {
+        "efficacy": ["기관지천식", "알레르기비염"],
+        "usage": "성인 1회 112.5mg, 1일 2회 아침·저녁 식후",
+        "avoid": ["이 약 성분에 과민반응이 있는 사람", "갈락토오스 불내성이 있는 사람"],
+        "caution": [],
+        "common_side_effects": ["발진", "두드러기", "두통", "졸음"],
+        "serious_side_effects": ["쇼크", "간기능장애"],
+        "key_points": ["이미 일어나고 있는 천식발작을 멈추는 약이 아니에요"],
+        "interactions": ["이트라코나졸, 에리트로마이신과 같이 먹으면 이 약의 혈중농도가 오를 수 있어요"],
+        "special": [],
+    }
+    fields.update(changes)
+    return fields
+
+
+def test_compose_overview_makes_labeled_lines():
+    from app.rules.chat_guard import SUMMARY_CONSULT, compose_overview
+
+    reply = compose_overview(_frane_fields(), _FRANE, title="프라네어캡슐 정리")
+    assert reply.startswith("프라네어캡슐 정리\n\n효능: 기관지천식, 알레르기비염에 쓰는 약이에요.\n용법: 설명서에는 ")
+    assert "먹으면 안 되는 사람: 이 약 성분에 과민반응이 있는 사람, 갈락토오스 불내성이 있는 사람" in reply
+    assert "흔한 부작용: 발진, 두드러기, 두통, 졸음 등" in reply
+    assert "드물지만 심한 부작용: 쇼크, 간기능장애 등. 이런 증상이 나타나면" in reply
+    assert "꼭 알아 둘 것: 이미 일어나고 있는 천식발작을 멈추는 약이 아니에요." in reply
+    assert "같이 먹을 때 주의: 이트라코나졸" in reply
+    assert reply.endswith(SUMMARY_CONSULT)
+    # 묶음 사이는 빈 줄
+    assert reply.count("\n\n") == 5
+
+
+def test_compose_overview_drops_ungrounded_items():
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        _frane_fields(
+            # 근거에 없는 증상·사람·숫자는 뺀다
+            common_side_effects=["발진", "변비"],
+            serious_side_effects=["심근경색"],
+            avoid=["간 질환이 있는 사람"],
+            usage="성인 1회 2정, 1일 3회",
+            key_points=["안전한 약이라 괜찮아요"],
+        ),
+        _FRANE,
+    )
+    assert "흔한 부작용: 발진 등" in reply and "변비" not in reply
+    assert "심한 부작용" not in reply and "먹으면 안 되는 사람" not in reply
+    assert "용법" not in reply and "꼭 알아 둘 것" not in reply
+
+
+def test_compose_overview_needs_two_lines():
+    from app.rules.chat_guard import compose_overview
+
+    # 확인된 줄이 하나뿐이면 None (글로 답하는 방식으로 돌아간다)
+    assert compose_overview({"efficacy": ["기관지천식"]}, _FRANE) is None
+    assert compose_overview(None, _FRANE) is None
+
+
+def test_summarize_overview_one_sentence_per_line():
+    from app.rules.chat_guard import compose_overview, is_overview_reply, summarize_overview
+
+    reply = compose_overview(_frane_fields(), _FRANE)
+    assert is_overview_reply(reply) and not is_overview_reply("프라네어캡슐은 기관지천식에 쓰여요.")
+    summary = summarize_overview(reply)
+    paragraphs = summary.split("\n\n")
+    assert 2 <= len(paragraphs) <= 8
+    assert paragraphs[0] == "기관지천식, 알레르기비염에 쓰는 약이에요."
+    assert "흔한 부작용은 발진, 두드러기, 두통 등이에요." in paragraphs
+    assert "이 약 성분에 과민반응이 있는 사람은 먹으면 안 돼요." in paragraphs
+
+
+def test_summarize_overview_multi_drug_keeps_each_drug():
+    from app.rules.chat_guard import compose_overview, summarize_overview
+
+    one = compose_overview(_frane_fields(), _FRANE, title="[프라네어캡슐]", consult=False)
+    two = compose_overview(_frane_fields(efficacy=["알레르기비염"]), _FRANE, title="[다른약]", consult=False)
+    summary = summarize_overview(one + "\n\n" + two)
+    assert summary.startswith("[프라네어캡슐]\n기관지천식, 알레르기비염에 쓰는 약이에요.")
+    assert "\n\n[다른약]\n알레르기비염에 쓰는 약이에요." in summary
+
+
+def test_compose_overview_cleans_copied_label_fragments():
+    # 실측: AI가 설명서 문장을 칸에 그대로 잘라 넣은 경우
+    from app.rules.chat_guard import compose_overview
+
+    context = _FRANE.replace(
+        "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n",
+        "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n"
+        "2. 다음 환자에는 신중히 투여할 것 이 약은 황색5호(Sunset Yellow FCF)를 함유하고 있으므로 이 성분에 과민한 환자\n"
+        "7. 소아에 대한 투여 저체중출생아, 신생아, 영아 또는 소아에 대한 안전성은 확립되어 있지 않다(사용경험이 많지 않다.).\n",
+    )
+    reply = compose_overview(
+        _frane_fields(
+            usage="성인 : 프란루카스트수화물로서 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다. 증상에 따라 적절히 증감한다",
+            avoid=["이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 환자", "황색5호 (Yellow 5)"],
+            caution=["황색5호 (Yellow 5)"],
+            common_side_effects=["이상반응", "발진"],
+            key_points=[
+                "이미 시작된 발작을 멈추는 약이 아니에요",
+                "대발작이 일어난 경우는 기관지확장제 또는 스테로이드제를",  # 칸 길이에 걸려 잘린 조각
+            ],
+            interactions=["CYP3A4를 저해하는 약물", "CYP3A4에 의해 대사되어"],  # 문장이 아닌 조각
+            special=["저체중출생아, 신생아, 영아 또는 소아에 대한 안전성은 확립되어 있지 않다(사용경험이 많지 않다.)"],
+        ),
+        context,
+    )
+    # 용법은 첫 문장에서 성분명·'경구투여한다'를 뺀다
+    assert '용법: 설명서에는 "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"라고' in reply
+    # 앞 이유·괄호 영어·'환자'를 다듬고, '신중히 투여' 쪽 황색5호는 먹으면 안 되는 사람에 넣지 않는다
+    assert "먹으면 안 되는 사람: 갈락토오스 불내성이 있는 사람\n" in reply
+    assert "조심할 사람: 황색5호" in reply and "Yellow" not in reply
+    assert "흔한 부작용: 발진 등" in reply
+    # 끝맺지 못한 조각은 빼고, '~않다'는 해요체로
+    assert "꼭 알아 둘 것: 이미 시작된 발작을 멈추는 약이 아니에요.\n" in reply
+    assert "안전성은 확립되어 있지 않아요." in reply and "사용경험" not in reply
+    # 상호작용 조각뿐이면 설명서 괄호 속 약 이름으로 안내한다
+    assert "같이 먹을 때 주의: 설명서에 이트라코나졸, 에리트로마이신 등과 함께 쓸 때 주의하라고 적혀 있어요." in reply
+
+
+def test_fixed_replies_use_haeyo():
+    # 우리 고정 문구도 AI 답과 같은 해요체 (질문 세트에서 '찾지 못했습니다'가 걸림)
+    from app.rules import chat_guard
+
+    for name in ("EMERGENCY_REPLY", "BODY_EMERGENCY_REPLY", "NO_SOURCE_REPLY", "WEB_NUMBER_REPLY", "UNGROUNDED_REPLY", "SUGGEST_REPLY"):
+        assert "습니다" not in getattr(chat_guard, name), name
+
+
+_E_DRUG = (
+    "[식약처 e약은요] 타이레놀정500밀리그람 (한국존슨앤드존슨)\n"
+    "- 효능: 감기로 인한 발열 및 동통(통증), 두통, 신경통, 근육통, 월경통에 사용합니다.\n"
+    "- 주의사항: 매일 세 잔 이상 정기적 음주자가 이 약 또는 다른 해열진통제를 복용할 때는 의사 또는 약사와 상의하세요. "
+    "이 약에 과민증 환자는 복용하지 마세요.\n"
+    "- 부작용: 쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기, 두드러기 등), 천식발작, 혈소판감소, 과립구감소, 구역, 구토가 나타날 수 있습니다."
+)
+
+
+def test_compose_overview_splits_cut_terms():
+    # 실측: 설명서 글을 칸 길이까지 잘라 넣음 ('…신경통, 근', '쇽 증상(호흡곤란, 온몸이', '혈액계 : 백혈구감소', 'ALT의 상')
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {
+            "efficacy": ["감기로 인한 발열 및 동통(통증), 두통, 신경통, 근"],
+            "common_side_effects": ["쇽 증상(호흡곤란, 온몸이", "구역", "구토"],
+            "serious_side_effects": ["천식발작", "혈소판감소"],
+        },
+        _E_DRUG,
+        consult=False,
+    )
+    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통에 쓰는 약이에요." in reply
+    # 심한 증상(쇽)은 흔한 부작용에 넣지 않고, 조사로 끝난 조각('온몸이')도 뺀다
+    assert "흔한 부작용: 구역, 구토 등" in reply
+
+    reply = compose_overview(
+        _frane_fields(
+            common_side_effects=["쇼크", "혈액계 : 백혈구감소", "발진"],
+            serious_side_effects=["쇼크", "간장 : 황달, AST, ALT의 상"],
+        ),
+        _FRANE,
+    )
+    assert "흔한 부작용: 발진 등" in reply
+    assert "드물지만 심한 부작용: 쇼크, 황달 등." in reply
+
+
+def test_compose_overview_e_drug_people_by_sentence():
+    # e약은요에는 '투여하지 말 것' 같은 구분 제목이 없어 문장으로 가른다
+    # (실측: '상의하세요' 문장의 음주자를 먹으면 안 되는 사람에 넣고, '…복용할'·'위장출혈을 일으킬 수 있음'을 사람 칸에 넣음)
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {
+            "efficacy": ["두통"],
+            "avoid": ["매일 세 잔 이상 정기적 음주자", "이 약에 과민증 환자"],
+            "caution": ["매일 세 잔 이상 정기적 음주자가 이 약 또는 다른 해열진통제를 복용할", "위장출혈을 일으킬 수 있음", "매일 세 잔 이상 정기적 음주자"],
+        },
+        _E_DRUG,
+        consult=False,
+    )
+    assert "먹으면 안 되는 사람: 이 약에 과민증이 있는 사람\n" in reply
+    assert "조심할 사람: 매일 세 잔 이상 정기적 음주자" in reply
+    assert "복용할" not in reply and "위장출혈" not in reply
+
+
+def test_ensure_warnings_keeps_reply_that_mentions_warning():
+    from app.rules.chat_guard import ensure_warnings, interaction_warning
+
+    warning = ((("와파린",), ("아스피린",)), interaction_warning(("와파린", "아스피린"), "출혈 위험이 커질 수 있습니다.", "병용금기"))
+    said = "와파린과 아스피린을 함께 먹으면 출혈 위험이 커질 수 있어요."
+    assert ensure_warnings(said, [warning]) == said
+    assert ensure_warnings("의사와 상담하세요.", [warning]).startswith("와파린과 아스피린은 함께 먹으면 안 되는 조합(병용금기)")
+    assert "출혈 위험이 커질 수 있어요." in warning[1]  # 규칙 설명도 해요체로
+
+
+def test_compose_overview_ignores_symptoms_inside_parentheses():
+    # 실측: '쇽 증상(호흡곤란, 혈압강하, 느린 맥, 식은땀, 부기)'을 쉼표로 먼저 나눠 '느린 맥, 식은땀'이 흔한 부작용으로 나옴
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {"efficacy": ["두통"], "common_side_effects": ["쇽 증상(호흡곤란, 혈압강하, 느린 맥, 식은땀, 부기)", "구토"]},
+        _E_DRUG + " 혈압강하, 느린 맥, 식은땀, 부기",
+        consult=False,
+    )
+    assert "흔한 부작용: 구토 등" in reply and "식은땀" not in reply
