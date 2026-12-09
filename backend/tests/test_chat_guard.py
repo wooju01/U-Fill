@@ -39,3 +39,27 @@ def test_claims_no_side_effects():
     assert not claims_no_side_effects("두통에 쓰는 해열진통제예요.")
     # "자료에 부작용 내용이 없다"는 올바른 표현이라 그대로 둔다
     assert not claims_no_side_effects("찾은 자료에는 부작용 내용이 없습니다.")
+
+
+def test_flatten_markdown_joins_list_into_sentences():
+    from app.rules.chat_guard import flatten_markdown
+
+    reply = "주의할 점은 다음과 같습니다:\n\n*   **출혈** 위험이 있어요.\n*   다른 약과 상호작용할 수 있어요.\n1. 상담하세요."
+    assert flatten_markdown(reply) == "주의할 점은 다음과 같습니다. 출혈 위험이 있어요. 다른 약과 상호작용할 수 있어요. 상담하세요."
+
+
+def test_flatten_markdown_keeps_plain_reply():
+    from app.rules.chat_guard import flatten_markdown
+
+    assert flatten_markdown("부작용은 구역이에요.\n\n상담하세요.") == "부작용은 구역이에요.\n\n상담하세요."
+    # 하이픈이 들어간 낱말(스티븐스-존슨)은 목록이 아니다
+    assert flatten_markdown("스티븐스-존슨증후군이 있어요.") == "스티븐스-존슨증후군이 있어요."
+
+
+def test_soften_endings_turns_formal_into_friendly():
+    from app.rules.chat_guard import soften_endings
+
+    formal = "출혈 위험이 있습니다. 해열제입니다. 약입니다. 상의하십시오. 주의해야 합니다. 사용됩니다!"
+    assert soften_endings(formal) == "출혈 위험이 있어요. 해열제예요. 약이에요. 상의하세요. 주의해야 해요. 사용돼요!"
+    # 불규칙한 어미와 문장 중간은 그대로
+    assert soften_endings("사람마다 다릅니다. 있습니다만") == "사람마다 다릅니다. 있습니다만"

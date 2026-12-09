@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { sendChat } from '../api'
+import { streamChat } from '../api'
 import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
 import WarningBadge from '../components/common/WarningBadge.jsx'
 import { ROUTES } from '../constants/routes.js'
@@ -89,16 +89,41 @@ function Bubble({ message }) {
   )
 }
 
+// 답변을 만드는 동안 에이전트가 지금 무엇을 하는지 보여 준다 (서버가 보내는 진행 상황을 그대로 표시)
+function LiveProgress({ live }) {
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[85%] rounded-2xl bg-white px-4 py-3 text-xs text-slate-500 shadow-sm">
+        <ol className="space-y-1">
+          {live.steps.map((st, i) => (
+            <li key={i}>
+              <span className={st.pending ? 'text-emerald-700' : ''}>
+                {st.pending ? '⏳' : st.found ? '✓' : '·'} {st.tool}
+                {st.query && <span className="text-slate-400"> ({st.query.slice(0, 20)})</span>}
+                {!st.pending && <span className="text-slate-400"> — {st.found ? '찾음' : '결과 없음'}</span>}
+              </span>
+              {st.thought && <p className="pl-4 text-slate-400">{st.thought}</p>}
+            </li>
+          ))}
+        </ol>
+        <p className={`${live.steps.length ? 'mt-2' : ''} animate-pulse text-slate-600`}>{live.status}…</p>
+      </div>
+    </div>
+  )
+}
+
 export default function Chat() {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  // 진행 상황: 단계 목록 + 지금 하는 일
+  const [live, setLive] = useState(null)
   const bottomRef = useRef(null)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, loading])
+  }, [messages, loading, live])
 
   async function send(text) {
     const question = text.trim()
@@ -111,11 +136,23 @@ export default function Chat() {
     try {
       // 서버에는 role·content만 보낸다
       const history = next.slice(-MAX_HISTORY).map(({ role, content }) => ({ role, content }))
-      const res = await sendChat(history)
+      setLive({ steps: [], status: '보내는 중' })
+      const res = await streamChat(history, (event) => {
+        setLive((prev) => {
+          if (event.type === 'tool') return { steps: [...prev.steps, { ...event.step, pending: true }], status: event.message }
+          if (event.type === 'tool_done') {
+            const steps = [...prev.steps]
+            steps[steps.length - 1] = { ...event.step, pending: false }
+            return { steps, status: event.message }
+          }
+          return { ...prev, status: event.message }
+        })
+      })
       setMessages([...next, { role: 'assistant', content: res.reply, sources: res.sources, labelSources: res.label_sources, webSources: res.web_sources, steps: res.steps, emergency: res.emergency }])
     } catch (err) {
       setError(err)
     } finally {
+      setLive(null)
       setLoading(false)
     }
   }
@@ -139,7 +176,7 @@ export default function Chat() {
           </div>
         )}
         {messages.map((m, i) => <Bubble key={i} message={m} />)}
-        {loading && <p className="text-sm text-slate-500">답변을 만드는 중… (AI 모델을 바꾸는 중이면 몇 초 더 걸립니다)</p>}
+        {loading && live && <LiveProgress live={live} />}
         <div ref={bottomRef} />
       </div>
 

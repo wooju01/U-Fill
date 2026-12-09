@@ -11,6 +11,7 @@
 import html
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -150,12 +151,17 @@ class MfdsDrugLabel(DrugLabelProvider):
     def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
         if not self._key:
             return []
+        # 공공데이터포털이 느릴 때 약 이름 후보 × 2단계 × 재시도가 쌓여 채팅이 1분 넘게 멈추지 않도록 전체 시간을 제한한다
+        deadline = time.monotonic() + self._timeout * 2
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             for word in keywords(query):
                 for url, params, parse in (
                     (self._e_drug_url, {"itemName": word}, parse_e_drug),
                     (self._permit_url, {"item_name": word}, parse_permit),
                 ):
+                    if time.monotonic() > deadline:
+                        logger.warning("식약처 약 정보 조회 시간 초과로 중단")
+                        return []
                     labels = rank(parse(self._get(client, url, params)), word)
                     if labels:
                         return labels[:max_results]

@@ -1,8 +1,18 @@
-"""F07 AI 채팅 (도구를 고르는 에이전트)."""
+"""F07 AI 채팅 (생각하고 도구를 부르는 에이전트).
 
-from fastapi import APIRouter, Depends
+- POST /api/v1/chat: 최종 답변만 한 번에
+- POST /api/v1/chat/stream: 진행 상황(생각 중·도구 호출·결과)을 한 줄씩 보내고 마지막 줄에 최종 답변 (NDJSON)
+"""
+
+import logging
+from collections.abc import Callable, Iterator
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 
 from app.core.config import Settings, get_settings
+from app.core.errors import get_request_id
+from app.core.exceptions import AppError
 from app.dependencies import (
     drug_label_dep,
     embedding_dep,
@@ -20,18 +30,19 @@ from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.my_meds import MyMedsRepository
-from app.schemas.chat import ChatRequest, ChatResponse
+from app.schemas.chat import ChatEvent, ChatRequest, ChatResponse
+from app.schemas.common import ErrorResponse
 from app.services import chat as service
 from app.services.chat_tools import ToolContext
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/v1/chat", tags=["F07 AI 채팅"])
 
+CtxFactory = Callable[[str, list[float]], ToolContext]
 
-@router.post("", response_model=ChatResponse)
-def chat(
-    body: ChatRequest,
-    embedder: EmbeddingProvider = Depends(embedding_dep),
-    llm: LLMProvider = Depends(llm_dep),
+
+def ctx_factory_dep(
     retriever: Retriever = Depends(retriever_dep),
     web: WebSearchProvider = Depends(web_search_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
@@ -39,9 +50,10 @@ def chat(
     my_meds: MyMedsRepository = Depends(my_meds_repo_dep),
     profile_id: str = Depends(profile_id_dep),
     settings: Settings = Depends(get_settings),
-) -> ChatResponse:
-    # 도구가 쓸 저장소·프로바이더를 묶는다. 검색어·질문 벡터는 서비스가 채운다
-    def ctx_factory(search_text: str, query_vector: list[float]) -> ToolContext:
+) -> CtxFactory:
+    """도구가 쓸 저장소·프로바이더를 묶는다. 검색어·질문 벡터는 서비스가 채운다."""
+
+    def factory(search_text: str, query_vector: list[float]) -> ToolContext:
         return ToolContext(
             retriever=retriever,
             web=web,
@@ -54,4 +66,51 @@ def chat(
             web_max_results=settings.web_search_max_results,
         )
 
+    return factory
+
+
+def _error_line(error: ErrorResponse) -> str:
+    # 표준 오류 형식은 details가 비어 있어도 키를 남긴다
+    return ChatEvent(type="error", message=error.message, error=error).model_dump_json(exclude={"step", "response"}) + "\n"
+
+
+@router.post("", response_model=ChatResponse)
+def chat(
+    body: ChatRequest,
+    embedder: EmbeddingProvider = Depends(embedding_dep),
+    llm: LLMProvider = Depends(llm_dep),
+    ctx_factory: CtxFactory = Depends(ctx_factory_dep),
+) -> ChatResponse:
     return service.chat(embedder, llm, ctx_factory, body.messages)
+
+
+@router.post(
+    "/stream",
+    response_class=StreamingResponse,
+    responses={200: {"description": "ChatEvent를 한 줄에 하나씩 (NDJSON)", "content": {"application/x-ndjson": {}}}},
+)
+def chat_stream(
+    request: Request,
+    body: ChatRequest,
+    embedder: EmbeddingProvider = Depends(embedding_dep),
+    llm: LLMProvider = Depends(llm_dep),
+    ctx_factory: CtxFactory = Depends(ctx_factory_dep),
+) -> StreamingResponse:
+    request_id = get_request_id(request)
+    events = service.chat_events(embedder, llm, ctx_factory, body.messages)
+
+    def lines() -> Iterator[str]:
+        # 응답을 이미 보내기 시작해서 HTTP 상태 코드로 오류를 알릴 수 없다 → 마지막 줄에 표준 오류 형식으로 보낸다
+        try:
+            for event in events:
+                yield event.model_dump_json(exclude_none=True) + "\n"
+        except AppError as exc:
+            error = ErrorResponse(code=exc.code, message=exc.message, status=exc.status, request_id=request_id, details=exc.details)
+            yield _error_line(error)
+        except Exception:
+            logger.exception("채팅 스트림 처리 중 오류 (request_id=%s)", request_id)
+            error = ErrorResponse(code="INTERNAL_ERROR", message="서버 내부 오류가 발생했습니다.", status=500, request_id=request_id)
+            yield _error_line(error)
+
+    # 동기 제너레이터는 스레드에서 돌아가므로 LLM·외부 API 호출이 서버를 막지 않는다
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

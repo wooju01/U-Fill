@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.common import ApiResponse
+from app.schemas.common import ApiResponse, ErrorResponse
 from app.schemas.drugs import DrugKind, SectionType
 
 
@@ -74,3 +74,18 @@ class ChatResponse(ApiResponse):
     steps: list[AgentStep] = []
     # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
     emergency: bool
+
+
+class ChatEvent(BaseModel):
+    """POST /api/v1/chat/stream이 한 줄씩 보내는 진행 상황 (NDJSON).
+
+    status·thinking·answering: 지금 하는 일 / tool: 도구를 부르기 시작 / tool_done: 도구 결과
+    done: 최종 답변(response, 마지막 줄) / error: 처리 중 오류(error, 마지막 줄, 표준 오류 형식)
+    """
+
+    type: Literal["status", "thinking", "tool", "tool_done", "answering", "done", "error"]
+    # 화면에 보여 줄 짧은 설명
+    message: str = ""
+    step: AgentStep | None = None
+    response: ChatResponse | None = None
+    error: ErrorResponse | None = None

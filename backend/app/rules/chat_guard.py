@@ -93,3 +93,54 @@ def has_overconfident_claim(reply: str) -> bool:
 def claims_no_side_effects(reply: str) -> bool:
     """AI 답변이 '부작용이 없다'고 말하는지 확인한다. 이때 서비스가 NO_SIDE_EFFECT_NOTE를 붙인다."""
     return bool(_NO_SIDE_EFFECTS.search(reply))
+
+
+# 줄 앞의 목록 기호 (*, -, •, 1.) 와 굵은 글씨 표시
+_LIST_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s+")
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
+
+
+def flatten_markdown(reply: str) -> str:
+    """목록·굵은 글씨로 된 답변을 이어진 문장으로 바꾼다. 목록이 없으면 그대로 돌려준다."""
+    text = _BOLD.sub(r"\1", reply)
+    lines = [line.strip() for line in text.splitlines()]
+    if not any(_LIST_MARK.match(line) for line in lines):
+        return text
+    parts = []
+    for line in lines:
+        if not line:
+            continue
+        line = _LIST_MARK.sub("", line).strip()
+        # '다음과 같습니다:'처럼 목록을 여는 문장의 콜론은 마침표로
+        parts.append(line[:-1] + "." if line.endswith(":") else line)
+    return " ".join(parts)
+
+
+# '~습니다'체 → '~요'체. 흔하고 바꿔도 뜻이 같은 어미만 바꾼다 (다릅니다·높습니다처럼 불규칙한 것은 그대로)
+_ENDINGS: tuple[tuple[str, str], ...] = (
+    ("하시기 바랍니다", "하세요"),
+    ("시기 바랍니다", "세요"),
+    ("십시오", "세요"),
+    ("있습니다", "있어요"),
+    ("없습니다", "없어요"),
+    ("않습니다", "않아요"),
+    ("좋습니다", "좋아요"),
+    ("됩니다", "돼요"),
+    ("합니다", "해요"),
+    ("줍니다", "줘요"),
+    ("납니다", "나요"),
+)
+_END = r"(?=[\s.,!?)]|$)"
+_IPNIDA = re.compile(r"([가-힣])입니다" + _END)
+
+
+def _has_batchim(char: str) -> bool:
+    return (ord(char) - 0xAC00) % 28 != 0
+
+
+def soften_endings(reply: str) -> str:
+    """'~습니다', '~십시오'로 끝난 말을 친근한 '~요'로 바꾼다 (MedGemma가 해요체 지시를 자주 어김)."""
+    for old, new in _ENDINGS:
+        reply = re.sub(old + _END, new, reply)
+    # '입니다'는 앞 글자 받침에 따라 '이에요'/'예요' ('약입니다' → '약이에요', '해열제입니다' → '해열제예요')
+    return _IPNIDA.sub(lambda m: m.group(1) + ("이에요" if _has_batchim(m.group(1)) else "예요"), reply)

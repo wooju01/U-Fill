@@ -310,3 +310,56 @@ def test_agent_same_drug_with_extra_words_counts_as_repeat(client):
     _use_llm(llm)
     body = _ask(client, "와파린 먹을 때 조심할 거 있어?")
     assert body["tools_used"] == ["우리 약 정보 검색"]
+
+
+def test_agent_cannot_treat_drug_question_as_small_talk(client):
+    # 인사·감사 표현이 없는데 AI가 잡담(none)으로 보면 규칙이 약 정보를 찾게 한다
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    body = _ask(client, "타이레놀은 하루에 몇개씩먹어야해?")
+    assert body["steps"][0]["by_rule"] and body["tools_used"][0] == "우리 약 정보 검색"
+
+
+def _stream(client, text):
+    import json
+
+    res = client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": text}]})
+    assert res.status_code == 200 and res.headers["content-type"].startswith("application/x-ndjson")
+    return [json.loads(line) for line in res.text.splitlines() if line]
+
+
+def test_chat_stream_reports_progress_then_answer(client):
+    from app.schemas.common import DISCLAIMER
+
+    llm = _PlanningLLM(("search_our_drugs", "와파린"))
+    _use_llm(llm)
+    events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
+    types = [e["type"] for e in events]
+    assert types == ["status", "thinking", "tool", "tool_done", "thinking", "answering", "done"]
+    tool, tool_done = events[2], events[3]
+    assert tool["step"]["tool"] == "우리 약 정보 검색" and tool["step"]["thought"] and not tool["step"]["found"]
+    assert tool_done["step"]["found"]
+    done = events[-1]["response"]
+    assert done["disclaimer"] == DISCLAIMER and done["reply"] == "확인해 드릴게요." and done["sources"]
+
+
+def test_chat_stream_emergency_sends_only_done(client):
+    events = _stream(client, "약을 한꺼번에 많이 먹었어요")
+    assert [e["type"] for e in events] == ["done"] and events[0]["response"]["emergency"]
+
+
+def test_chat_stream_error_is_last_line_in_standard_format(client):
+    class BrokenLLM(_PlanningLLM):
+        def chat_json(self, system, turns, schema):
+            raise RuntimeError("모델 서버 꺼짐")
+
+    _use_llm(BrokenLLM())
+    events = _stream(client, "와파린 알려줘")
+    error = events[-1]
+    assert error["type"] == "error" and error["error"]["code"] == "INTERNAL_ERROR"
+    assert set(error["error"]) == {"code", "message", "status", "request_id", "details"}
+
+
+def test_chat_stream_validates_request(client):
+    res = client.post("/api/v1/chat/stream", json={"messages": [{"role": "assistant", "content": "안녕"}]})
+    assert_error(res, 422, "VALIDATION_ERROR")

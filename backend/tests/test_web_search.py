@@ -201,3 +201,10 @@ def test_naver_puts_pharmacy_category_first():
         ]
     }
     assert [r.title for r in parse_items(data)] == ["타이레놀정 - 네이버 지식백과", "타이레놀 독극물 사건 - 네이버 지식백과"]
+
+
+def test_keywords_strip_joined_request_words():
+    assert keywords("타이레놀은 하루에 몇개씩먹어야해?") == ["타이레놀"]
+    assert keywords("소염진통제효과좀") == ["소염진통제"]
+    # '판콜에이'는 끝의 '이'를 조사로 떼어 '판콜에'가 된다 — e약은요·네이버는 앞부분이 같으면 찾으므로 그대로 둔다
+    assert keywords("판콜에이부작용있어?") == ["판콜에"]
