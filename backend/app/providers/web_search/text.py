@@ -2,6 +2,7 @@
 
 import html
 import re
+from difflib import SequenceMatcher
 
 # 단어 끝에 붙는 조사 (한 번만 뗀다)
 PARTICLE = re.compile(r"(이랑|랑|하고|이나|이는|이가|이야|이에요|예요|은요|는요|에서|은|는|을|를|과|와|의|도|에|가|이|야)$")
@@ -21,6 +22,8 @@ STOPWORDS = {
     "되나요", "돼요", "있어", "있나요", "없어", "그럼", "그리고", "오늘", "내가", "사용법", "정보", "약은",
     "먹어", "먹는", "먹은", "마셔", "마셔도", "마시면", "마실", "드셔도", "드시면", "얼마", "몇", "알약", "조심", "조심할", "주의할", "피해야", "있을까", "궁금해",
     "몇개", "몇알", "몇번", "몇", "효과", "효과좀", "좀",
+    "상호작용", "상호", "작용", "병용", "병용금기", "금기", "주의점", "약물", "확인", "여부",
+    "음식", "먹을때", "먹을", "때", "주의해야할", "주의해야", "안되는", "안", "되는", "음료", "같이먹으면",
 }
 
 # 약 관련 문서인지 판단하는 단어 (하나라도 있어야 근거로 쓴다)
@@ -59,6 +62,46 @@ def keywords(text: str, limit: int = 3) -> list[str]:
         if len(w) >= 2 and w not in STOPWORDS:
             seen.setdefault(w, None)
     return list(seen)[:limit]
+
+
+def clean_query(text: str) -> str:
+    """AI가 적은 검색어에서 흔한 말을 빼고 약 이름만 남긴다 ('콜라 타이레놀 상호작용' → '콜라 타이레놀').
+
+    AI는 약 이름을 조사 없이 적으므로 조사는 떼지 않는다 ('판콜에이'가 '판콜에'로 보이지 않도록). 원래 순서를 지킨다.
+    """
+    words = [w for w in WORD.findall(text) if w not in STOPWORDS and clean_word(w) not in STOPWORDS and len(w) >= 2]
+    return " ".join(dict.fromkeys(words))
+
+
+# 이름 제안 기준: 질문한 이름과 글자가 이만큼 겹쳐야 '혹시 이 약?'으로 보여 준다 (판콜애이 ↔ 판콜에이 0.75)
+SIMILAR_RATIO = 0.7
+
+
+def _prefix_ratio(word: str, name: str) -> float:
+    """name의 앞부분(길이 ±1)과 word가 얼마나 비슷한지 (판콜애이 ↔ 판콜에이내복액의 '판콜에이')."""
+    return max(
+        SequenceMatcher(None, word, name[:n]).ratio() for n in range(max(1, len(word) - 1), len(word) + 2)
+    )
+
+
+def raw_word(text: str, word: str) -> str:
+    """keywords()가 뽑은 word의 원래 모습 (조사·끝말을 떼기 전, '판콜애' → '판콜애이'). 못 찾으면 word."""
+    return next((w for w in split_words(text) if clean_word(w) == word), word)
+
+
+def similar_names(word: str, names: list[str], limit: int = 3) -> list[str]:
+    """오타로 보이는 word와 비슷한 이름들 (비슷한 순). word가 그대로 들어간 이름은 오타가 아니므로 뺀다."""
+    if len(word) < 3:
+        return []
+    scored = {}
+    for name in names:
+        # 오타는 보통 첫 글자는 맞게 친다 (프리네어캡슐 → 올프리캡슐처럼 가운데 글자만 겹치는 다른 약을 막는다)
+        if len(name) < 2 or word in name or name[0] != word[0]:
+            continue
+        ratio = _prefix_ratio(word, name)
+        if ratio >= SIMILAR_RATIO:
+            scored[name] = max(ratio, scored.get(name, 0))
+    return sorted(scored, key=lambda n: -scored[n])[:limit]
 
 
 def strip_html(text: str) -> str:

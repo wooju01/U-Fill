@@ -51,6 +51,13 @@ class WebSource(BaseModel):
     url: str
 
 
+class NameSuggestion(BaseModel):
+    """약 이름 제안: 질문 속 original을 name으로 바꿔 다시 물어볼 수 있다 (오타 대응)."""
+
+    original: str
+    name: str
+
+
 class AgentStep(BaseModel):
     """에이전트가 한 단계에서 생각하고 부른 도구 (화면 표시용)."""
 
@@ -72,6 +79,8 @@ class ChatResponse(ApiResponse):
     tools_used: list[str] = []
     # 에이전트가 단계마다 생각한 것과 부른 도구
     steps: list[AgentStep] = []
+    # 아무 자료도 못 찾았을 때, 오타로 보이는 약 이름의 비슷한 실제 이름 ("혹시 이 약인가요?")
+    suggestions: list[NameSuggestion] = []
     # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
     emergency: bool
 
@@ -80,12 +89,15 @@ class ChatEvent(BaseModel):
     """POST /api/v1/chat/stream이 한 줄씩 보내는 진행 상황 (NDJSON).
 
     status·thinking·answering: 지금 하는 일 / tool: 도구를 부르기 시작 / tool_done: 도구 결과
+    delta: 답변 문장 하나 (검사를 통과한 것만, text) /
     done: 최종 답변(response, 마지막 줄) / error: 처리 중 오류(error, 마지막 줄, 표준 오류 형식)
     """
 
-    type: Literal["status", "thinking", "tool", "tool_done", "answering", "done", "error"]
+    type: Literal["status", "thinking", "tool", "tool_done", "answering", "delta", "done", "error"]
     # 화면에 보여 줄 짧은 설명
     message: str = ""
     step: AgentStep | None = None
+    # delta: 이어 붙일 답변 문장
+    text: str | None = None
     response: ChatResponse | None = None
     error: ErrorResponse | None = None

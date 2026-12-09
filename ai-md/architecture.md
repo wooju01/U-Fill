@@ -12,7 +12,7 @@
 | `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현 | db, schemas |
 | `rules/` | 판정 (DUR 조합 경고, 섭취량 합산). dataclass 기반 순수 함수 | 표준 라이브러리만 |
 | `providers/` | 외부 연동 (llm, embedding, ocr, public_data, drug_label — 채팅용 식약처 약 설명서 조회 `mfds.py`(e약은요 → 의약품 제품 허가정보), web_search — MCP 클라이언트 `mcp_client.py`, 네이버 지식백과 `naver.py`, 위키백과 `wikipedia.py`, 공통 글자 처리 `text.py`). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
-| `mcp_servers/` | 우리가 만든 MCP 서버. 지금은 `encyclopedia.py`(도구 `search_encyclopedia`, `WEB_SEARCH_PROVIDER`로 네이버·위키백과 선택). 백엔드가 요청마다 stdio로 띄움 | providers, core |
+| `mcp_servers/` | 우리가 만든 MCP 서버. 지금은 `encyclopedia.py`(도구 `search_encyclopedia`·`suggest_drug_names`(오타 이름 제안), `WEB_SEARCH_PROVIDER`로 네이버·위키백과 선택). 백엔드가 요청마다 stdio로 띄움 | providers, core |
 | `rag/` | 청크 분할, 인덱싱, 검색기 (mock / pgvector 자리) | providers, schemas |
 | `schemas/` | Pydantic 요청·응답 모델. 성공 응답은 모두 `ApiResponse`(disclaimer 포함) 상속 | pydantic |
 | `db/` | 엔진, SQLAlchemy 모델, pgvector 컬럼 | sqlalchemy |
@@ -32,11 +32,12 @@
 |---|---|
 | `api/` | 기능별 API 호출 함수. `client.js`가 fetch와 표준 오류(`ApiError`) 처리. 화면은 `../api`(index.js)에서 가져옴 |
 | `constants/` | `endpoints.js`(API 경로), `routes.js`(화면 경로·메뉴), `drugs.js`(약 종류·시간대), `disclaimer.js` |
-| `hooks/` | `useApi` 등 공통 훅 |
+| `hooks/` | `useApi`, `useTypewriter`(채팅 답변 타자 효과) 등 공통 훅 |
 | `router/` | 화면 라우팅 (`index.jsx`) |
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge` |
 | `components/drug/` | 약 관련 UI: `DrugCard` |
+| `components/chat/` | AI 채팅 UI: `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창) |
 | `pages/` | 화면 하나당 파일 하나 |
 | `styles/` | `index.css`(Tailwind import), `classes.js`(자주 쓰는 클래스 묶음) |
 

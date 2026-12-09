@@ -19,7 +19,10 @@ def test_chat_keeps_history(client):
     assert "지난 대화 참고" in body["reply"]
 
 
-class _EmptyWeb:
+from app.providers.web_search.base import WebSearchProvider  # noqa: E402
+
+
+class _EmptyWeb(WebSearchProvider):
     def search(self, query, max_results):
         return []
 
@@ -102,7 +105,10 @@ def test_chat_blocks_ungrounded_numbers(client):
     assert "보여 드리지 않습니다" in body["reply"] and body["sources"]
 
 
-class _PlanningLLM:
+from app.providers.llm.base import LLMProvider  # noqa: E402
+
+
+class _PlanningLLM(LLMProvider):
     """단계마다 정해 둔 행동을 차례로 내고, 계획·답변 프롬프트를 기록하는 가짜 LLM. 목록이 끝나면 answer."""
 
     def __init__(self, *actions):
@@ -224,7 +230,7 @@ def test_agent_adds_safety_note_to_overconfident_reply(client):
 
     _use_llm(SureLLM("check_interactions"))
     body = _ask(client, "소염진통정이랑 내 약 같이 먹어도 돼?")
-    assert "안전하다는 뜻은 아니에요" in body["reply"]
+    assert "안전하다는 뜻은 아니에요" in body["reply"] and "괜찮습니다" not in body["reply"]
 
 
 def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
@@ -237,7 +243,7 @@ def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
     assert body["web_sources"]
 
 
-class _NumberWeb:
+class _NumberWeb(WebSearchProvider):
     """숫자가 들어 있는 백과사전 결과를 돌려주는 가짜 검색."""
 
     def search(self, query, max_results):
@@ -335,7 +341,7 @@ def test_chat_stream_reports_progress_then_answer(client):
     _use_llm(llm)
     events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
     types = [e["type"] for e in events]
-    assert types == ["status", "thinking", "tool", "tool_done", "thinking", "answering", "done"]
+    assert types == ["status", "thinking", "tool", "tool_done", "thinking", "answering", "delta", "done"]
     tool, tool_done = events[2], events[3]
     assert tool["step"]["tool"] == "우리 약 정보 검색" and tool["step"]["thought"] and not tool["step"]["found"]
     assert tool_done["step"]["found"]
@@ -363,3 +369,107 @@ def test_chat_stream_error_is_last_line_in_standard_format(client):
 def test_chat_stream_validates_request(client):
     res = client.post("/api/v1/chat/stream", json={"messages": [{"role": "assistant", "content": "안녕"}]})
     assert_error(res, 422, "VALIDATION_ERROR")
+
+
+class _StreamingLLM(_PlanningLLM):
+    """답변을 토큰 조각으로 나눠 보내는 가짜 LLM."""
+
+    def __init__(self, pieces, *actions):
+        super().__init__(*actions)
+        self.pieces = pieces
+
+    def chat_stream(self, system, turns):
+        yield from self.pieces
+
+
+def test_chat_stream_sends_answer_sentence_by_sentence(client):
+    pieces = ["항응고정은 출혈", " 위험이 있습니다. 비타민K", "가 많은 채소는 주의하세요.", "\n\n* 상담하세요"]
+    _use_llm(_StreamingLLM(pieces, ("search_our_drugs", "와파린")))
+    events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
+    deltas = [e["text"] for e in events if e["type"] == "delta"]
+    # 문장 단위로, 해요체로 바꿔서, 목록 기호는 떼고 보낸다
+    assert deltas == ["항응고정은 출혈 위험이 있어요. ", "비타민K가 많은 채소는 주의하세요.\n\n", "상담하세요"]
+    assert events[-1]["type"] == "done"
+
+
+def test_chat_stream_stops_before_sentence_with_ungrounded_number(client):
+    # 근거에 없는 숫자가 든 문장은 화면에 보내지 않고, 최종 답변은 차단 안내
+    pieces = ["항응고정은 출혈 위험이 있어요. ", "출혈은 3일 안에 생길 수 있어요. ", "상담하세요."]
+    _use_llm(_StreamingLLM(pieces, ("search_our_drugs", "와파린")))
+    events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
+    deltas = [e["text"] for e in events if e["type"] == "delta"]
+    assert deltas == ["항응고정은 출혈 위험이 있어요. "]
+    assert "보여 드리지 않습니다" in events[-1]["response"]["reply"]
+
+
+def test_food_words_drop_interaction_hint():
+    from app.services.chat import keyword_hints
+
+    assert keyword_hints("같이 먹으면 안되는 음식") == ["get_food_cautions"]
+    assert keyword_hints("같이 먹으면 안되는 약은?") == ["check_interactions"]
+
+
+def test_interactions_for_unknown_drug_moves_on_to_other_sources(client):
+    # 질문의 약(판콜)이 우리 데이터에 없으면 내 약끼리 결과로 답하지 않고 식약처·백과사전으로 넘어간다
+    llm = _PlanningLLM("check_interactions")
+    _use_llm(llm)
+    body = _ask(client, "판콜이랑 같이 먹으면 안되는 약은?")
+    assert body["steps"][0]["tool"] == "같이 먹어도 되는지 확인" and not body["steps"][0]["found"]
+    assert "식약처 약 설명서" in body["tools_used"]
+
+
+def test_rule_step_uses_drug_name_ai_wrote_earlier(client):
+    # AI가 '판콜'로 찾다가 결과 없이 답하려 하면, 규칙이 다음 자료를 문장 전체가 아니라 '판콜'로 찾는다
+    llm = _PlanningLLM(("get_food_cautions", "판콜"), "answer")
+    _use_llm(llm)
+    body = _ask(client, "판콜이랑 먹을때 주의해야할 음식있어?")
+    rule_steps = [s for s in body["steps"] if s["by_rule"]]
+    assert rule_steps and all(s["query"] == "판콜" for s in rule_steps)
+
+
+def test_ai_query_keeps_drug_names_only_and_thought_has_no_conclusion(client):
+    class ConcludingLLM(_PlanningLLM):
+        def chat_json(self, system, turns, schema):
+            if self.plans:
+                return {"thought": "", "action": "answer", "query": ""}
+            self.plans.append(system)
+            return {"thought": "콜라와 타이레놀 상호작용 정보가 없습니다. 따라서 안전하다고 볼 수 있습니다.", "action": "lookup_drug_label", "query": "콜라 타이레놀 상호작용"}
+
+    _use_llm(ConcludingLLM())
+    body = _ask(client, "타이레놀 콜라랑 먹어도 돼?")
+    step = body["steps"][0]
+    assert step["query"] in ("콜라 타이레놀", "타이레놀 콜라랑 먹어도 돼?")
+    assert step["thought"] == "'식약처 약 설명서' 도구로 찾아볼게요"
+
+
+def test_chat_suggests_similar_name_when_nothing_found(client):
+    # 아무 자료도 못 찾으면 오타로 보이는 이름의 비슷한 실제 이름을 제안한다 (답하지는 않는다)
+    from app.dependencies import web_search_dep
+    from app.main import app
+    from app.providers.web_search.base import NameSuggestion
+
+    class TypoWeb(_EmptyWeb):
+        def suggest(self, query, limit=3):
+            return [NameSuggestion("판콜애이", "판콜에이내복액")]
+
+    app.dependency_overrides[web_search_dep] = lambda: TypoWeb()
+    llm = _PlanningLLM(("search_our_drugs", "판콜애이"))
+    _use_llm(llm)
+    body = _ask(client, "판콜애이 부작용 알려줘")
+    assert body["suggestions"] == [{"original": "판콜애이", "name": "판콜에이내복액"}]
+    assert "혹시" in body["reply"] and llm.systems == []  # AI 답변은 만들지 않는다
+
+
+def test_dose_advice_sentence_is_dropped_with_note(client):
+    class DosingQuoteLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            return "판콜에이내복액에는 아세트아미노펜 300.0mg이 들어 있어요. 1병씩 드세요. 상담하세요."
+
+    from app.dependencies import web_search_dep
+    from app.main import app
+
+    app.dependency_overrides[web_search_dep] = lambda: _NumberWeb()
+    _use_llm(DosingQuoteLLM("search_encyclopedia"))
+    body = _ask(client, "판콜에이 어떻게 먹어?")
+    assert "1병씩 드세요" not in body["reply"] and "300.0mg이 들어 있어요" in body["reply"]
+    assert "복용량·횟수는 처방이나" in body["reply"]

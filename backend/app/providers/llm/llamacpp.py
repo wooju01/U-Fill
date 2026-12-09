@@ -1,11 +1,12 @@
 """llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: MedGemma 4B (CHAT_MODEL)."""
 
 import json
+from collections.abc import Iterator
 
 import httpx
 
 from app.core.exceptions import AppError
-from app.providers.llamacpp_http import post_json
+from app.providers.llamacpp_http import post_json, stream_events
 from app.providers.llm.base import ChatTurn, LLMProvider
 
 
@@ -24,20 +25,29 @@ class LlamaCppLLM(LLMProvider):
         self.max_tokens = max_tokens
         self.transport = transport  # 테스트용 가짜 응답
 
-    def chat(self, system: str, turns: list[ChatTurn]) -> str:
+    def _chat_payload(self, system: str, turns: list[ChatTurn]) -> dict:
         messages = [{"role": "system", "content": system}]
         messages += [{"role": t.role, "content": t.content} for t in turns]
-        data = post_json(
-            f"{self.base_url}/chat/completions",
-            {
-                "model": self.model,
-                "messages": messages,
-                "max_tokens": self.max_tokens,
-                "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
-            },
-            self.timeout,
-            self.transport,
-        )
+        return {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": self.max_tokens,
+            "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
+        }
+
+    def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:
+        # 답변을 만들어지는 대로 받는다 (OpenAI 호환 SSE: choices[0].delta.content)
+        url = f"{self.base_url}/chat/completions"
+        for data in stream_events(url, self._chat_payload(system, turns), self.timeout, self.transport):
+            try:
+                piece = data["choices"][0]["delta"].get("content")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if piece:
+                yield piece
+
+    def chat(self, system: str, turns: list[ChatTurn]) -> str:
+        data = post_json(f"{self.base_url}/chat/completions", self._chat_payload(system, turns), self.timeout, self.transport)
         try:
             return data["choices"][0]["message"]["content"].strip()
         except (KeyError, IndexError, TypeError, AttributeError) as exc:

@@ -1,6 +1,7 @@
 """LLM 인터페이스. 판정은 규칙 엔진이 하고, AI는 근거를 설명하는 문장만 만든다."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,6 +18,10 @@ class LLMProvider(ABC):
     @abstractmethod
     def chat(self, system: str, turns: list[ChatTurn]) -> str:
         """지난 대화를 포함해 다음 답변을 만든다. 마지막 턴은 사용자 질문이다."""
+
+    def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:
+        """chat()과 같지만 답변을 만들어지는 대로 조각(토큰)으로 돌려준다. 지원하지 않으면 한 조각으로."""
+        yield self.chat(system, turns)
 
     def chat_json(self, system: str, turns: list[ChatTurn], schema: dict) -> dict | None:
         """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기용).

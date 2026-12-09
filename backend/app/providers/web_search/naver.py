@@ -10,12 +10,13 @@
 """
 
 import logging
+import re
 from urllib.parse import unquote
 
 import httpx
 
-from app.providers.web_search.base import WebResult, WebSearchProvider
-from app.providers.web_search.text import DRUG_WORDS, keywords, strip_html
+from app.providers.web_search.base import NameSuggestion, WebResult, WebSearchProvider
+from app.providers.web_search.text import DRUG_WORDS, WORD, keywords, raw_word, similar_names, strip_html
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,10 @@ _CATEGORY_RANK = (("/약학/", 0), ("/의학", 1), ("/건강", 1), ("/생명", 1
 def _rank(url: str) -> int:
     path = unquote(url)
     return next((rank for key, rank in _CATEGORY_RANK if key in path), 2)
+
+
+# 제목에서 약 이름 뒤에 붙는 부분 ('(성분)', ' - 네이버 지식백과')
+_NAME_PART = re.compile(r"\(| - ")
 
 
 def parse_items(data: dict) -> list[WebResult]:
@@ -61,16 +66,10 @@ class NaverEncycSearch(WebSearchProvider):
         self.timeout = timeout
         self.transport = transport  # 테스트용 가짜 응답
 
-    def search(self, query: str, max_results: int) -> list[WebResult]:
-        if not (self.key_id and self.key):
-            logger.warning("NAVER_API_KEY_ID·NAVER_API_KEY가 비어 있어 네이버 백과사전 검색을 건너뜁니다")
-            return []
-        words = keywords(query)
-        if not words:
-            return []
+    def _fetch(self, words: list[str], display: int) -> list[WebResult]:
+        """백과사전 API를 부르고 약 관련 항목만 돌려준다. 실패하면 빈 목록."""
         headers = {"X-NCP-APIGW-API-KEY-ID": self.key_id, "X-NCP-APIGW-API-KEY": self.key}
-        # 약 관련이 아닌 항목을 걸러 내므로 조금 넉넉히 받는다
-        params = {"query": " ".join(words), "display": min(max_results * 3, 30), "start": 1, "format": "json"}
+        params = {"query": " ".join(words), "display": display, "start": 1, "format": "json"}
         try:
             with httpx.Client(timeout=self.timeout, transport=self.transport) as client:
                 res = client.get(f"{self.api_url}{_PATH}", params=params, headers=headers)
@@ -80,4 +79,36 @@ class NaverEncycSearch(WebSearchProvider):
             # 키 값이 로그에 남지 않도록 상태만 남긴다
             logger.warning("네이버 백과사전 검색 실패", exc_info=True)
             return []
-        return parse_items(data)[:max_results]
+        return parse_items(data)
+
+    def _ready(self) -> bool:
+        if not (self.key_id and self.key):
+            logger.warning("NAVER_API_KEY_ID·NAVER_API_KEY가 비어 있어 네이버 백과사전 검색을 건너뜁니다")
+            return False
+        return True
+
+    def search(self, query: str, max_results: int) -> list[WebResult]:
+        words = keywords(query)
+        if not words or not self._ready():
+            return []
+        # 약 관련이 아닌 항목을 걸러 내므로 조금 넉넉히 받는다
+        items = self._fetch(words, min(max_results * 3, 30))
+        # 질문의 약 이름이 제목·요약에 없는 문서는 버린다 (실측: '판콜' → '혈압약 중 어떤 약이 좋은가' 글을 근거로 씀)
+        related = [r for r in items if any(w in r.title or w in r.snippet for w in words)]
+        return related[:max_results]
+
+    def suggest(self, query: str, limit: int = 3) -> list[NameSuggestion]:
+        """네이버는 오타를 어느 정도 알아채고 비슷한 약 문서를 준다 ('판콜애이' → 판콜에이내복액).
+        그 제목·요약에서 질문한 이름과 비슷한 약 이름을 골라 '혹시 이 약?'으로 제안한다 (답하지는 않는다)."""
+        words = keywords(query)
+        if not words or not self._ready():
+            return []
+        suggestions: list[NameSuggestion] = []
+        for word in words:
+            items = self._fetch([word], 10)
+            # 제목의 약 이름('판콜에이내복액(…) - 네이버 지식백과' → '판콜에이내복액')과 요약 속 낱말이 후보
+            names = [_NAME_PART.split(r.title)[0].strip() for r in items]
+            names += [w for r in items for w in WORD.findall(r.snippet)]
+            original = raw_word(query, word)  # 화면이 질문 속 이 글자를 제안 이름으로 바꿔 다시 묻는다
+            suggestions += [NameSuggestion(original, n) for n in similar_names(word, names, limit)]
+        return list(dict.fromkeys(suggestions))[:limit]

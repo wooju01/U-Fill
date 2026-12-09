@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     # 식약처 e약은요(의약품개요정보) — 채팅 약 설명서 조회 1단계 (일반의약품)
     e_drug_api_url: str = "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList"
     # 식약처 의약품 제품 허가정보 상세 — 2단계 (전문의약품 포함). 비우면 건너뛴다
-    drug_permit_api_url: str = "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService07/getDrugPrdtPrmsnDtlInq06"
+    drug_permit_api_url: str = "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08"
 
     # 외부 호출 타임아웃(초)
     request_timeout_seconds: float

@@ -1,6 +1,7 @@
 """백과사전 MCP 서버 — 약·성분 이름으로 백과사전 요약을 찾는 도구를 MCP로 제공한다.
 
 도구: search_encyclopedia(query, max_results) → [{title, url, snippet}]
+      suggest_drug_names(query, limit) → [{original, name}]  (오타로 보이는 약 이름의 비슷한 실제 이름)
 검색 구현은 WEB_SEARCH_PROVIDER로 고른다:
 - naver     : 네이버 지식백과 (NAVER API HUB, NAVER_API_KEY_ID·NAVER_API_KEY 필요) — 국내 약 이름에 강함
 - wikipedia : 한국어 위키백과 (WIKI_USER_AGENT 필요)
@@ -18,6 +19,7 @@ from app.core.config import Settings
 from app.providers.web_search.base import WebSearchProvider
 
 TOOL_NAME = "search_encyclopedia"
+SUGGEST_TOOL_NAME = "suggest_drug_names"
 
 
 def create_server(search: WebSearchProvider) -> MCPServer:
@@ -33,6 +35,13 @@ def create_server(search: WebSearchProvider) -> MCPServer:
     )
     def search_encyclopedia(query: str, max_results: int = 3) -> list[dict]:
         return [asdict(r) for r in search.search(query, max_results)]
+
+    @server.tool(
+        name=SUGGEST_TOOL_NAME,
+        description="질문의 약 이름이 오타로 보일 때 글자가 비슷한 실제 약 이름을 찾는다. 답이 아니라 '혹시 이 약?' 제안용이다.",
+    )
+    def suggest_drug_names(query: str, limit: int = 3) -> list[dict]:
+        return [asdict(r) for r in search.suggest(query, limit)]
 
     return server
 

@@ -18,6 +18,7 @@ from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.mock import MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.mock import MockWebSearch
+from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
 from app.mcp_servers.encyclopedia import TOOL_NAME as ENCYCLOPEDIA_TOOL
 from app.providers.web_search.mcp_client import MCPWebSearch, encyclopedia_server_params
 
@@ -56,7 +57,9 @@ def make_web_search(settings: Settings) -> WebSearchProvider:
         return MockWebSearch()
     # 백과사전 MCP 서버(app/mcp_servers/encyclopedia.py)를 요청마다 stdio로 띄워 search_encyclopedia 도구를 부른다
     # (네이버·위키백과 중 무엇을 쓸지는 MCP 서버가 WEB_SEARCH_PROVIDER로 고른다)
-    return MCPWebSearch(encyclopedia_server_params(), ENCYCLOPEDIA_TOOL, settings.request_timeout_seconds)
+    return MCPWebSearch(
+        encyclopedia_server_params(), ENCYCLOPEDIA_TOOL, settings.request_timeout_seconds, suggest_tool=SUGGEST_TOOL_NAME
+    )
 
 
 def make_drug_label(settings: Settings) -> DrugLabelProvider:

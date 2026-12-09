@@ -63,3 +63,31 @@ def test_soften_endings_turns_formal_into_friendly():
     assert soften_endings(formal) == "출혈 위험이 있어요. 해열제예요. 약이에요. 상의하세요. 주의해야 해요. 사용돼요!"
     # 불규칙한 어미와 문장 중간은 그대로
     assert soften_endings("사람마다 다릅니다. 있습니다만") == "사람마다 다릅니다. 있습니다만"
+
+
+def test_no_info_claim_about_food_gets_topic_note():
+    from app.rules.chat_guard import claims_no_side_effects, no_info_note
+
+    reply = "판콜이랑 먹을 때 주의해야 할 음식은 없어요."
+    assert claims_no_side_effects(reply)
+    assert "주의할 음식 내용이 없었다는 뜻이지, 주의할 음식이 없다는 뜻은 아니에요" in no_info_note(reply)
+    assert "부작용 내용이 없었다는 뜻이지, 부작용이 없다는 뜻은 아니에요" in no_info_note("부작용이 없어요.")
+    assert not claims_no_side_effects("찾은 자료에는 음식 내용이 없어요.")
+
+
+def test_drop_overconfident_removes_only_the_claim_sentence():
+    from app.rules.chat_guard import drop_overconfident
+
+    reply = "타이레놀이랑 콜라 같이 먹어도 괜찮아요.\n알코올과 함께 복용하면 안 돼요. 상담하세요."
+    assert drop_overconfident(reply) == ("알코올과 함께 복용하면 안 돼요. 상담하세요.", True)
+    assert drop_overconfident("같이 드셔도 돼요.") == ("", True)
+    assert drop_overconfident("상담하세요.") == ("상담하세요.", False)
+
+
+def test_dose_advice_is_detected_but_quotes_are_not():
+    from app.rules.chat_guard import is_dose_advice
+
+    assert is_dose_advice("성인은 1일 2회, 식후에 복용하는 것을 권장해요.")
+    assert is_dose_advice("한 번에 2정씩 드세요.")
+    assert not is_dose_advice("설명서에는 1일 2회로 적혀 있어요.")
+    assert not is_dose_advice("아세트아미노펜 300mg이 들어 있어요.")

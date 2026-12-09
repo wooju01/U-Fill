@@ -15,7 +15,7 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 from mcp.server.mcpserver import MCPServer
 
-from app.providers.web_search.base import WebResult, WebSearchProvider
+from app.providers.web_search.base import NameSuggestion, WebResult, WebSearchProvider
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +44,33 @@ def parse_tool_result(structured: dict | None) -> list[WebResult]:
 
 
 class MCPWebSearch(WebSearchProvider):
-    def __init__(self, server: StdioServerParameters | MCPServer, tool: str, timeout: float) -> None:
+    def __init__(
+        self, server: StdioServerParameters | MCPServer, tool: str, timeout: float, suggest_tool: str | None = None
+    ) -> None:
         self._server = server  # 실제: stdio 서버 설정 / 테스트: 메모리 안의 MCP 서버
         self._tool = tool
+        self._suggest_tool = suggest_tool
         self._timeout = timeout
+
+    def suggest(self, query: str, limit: int = 3) -> list[NameSuggestion]:
+        if not self._suggest_tool:
+            return []
+        try:
+            data = asyncio.run(asyncio.wait_for(self._call_raw(self._suggest_tool, {"query": query, "limit": limit}), self._timeout))
+        except Exception:
+            logger.warning("MCP 이름 제안 실패 (도구: %s)", self._suggest_tool, exc_info=True)
+            return []
+        items = (data or {}).get("result") if isinstance(data, dict) else None
+        return [
+            NameSuggestion(i["original"], i["name"])
+            for i in items or []
+            if isinstance(i, dict) and isinstance(i.get("original"), str) and isinstance(i.get("name"), str)
+        ][:limit]
+
+    async def _call_raw(self, tool: str, args: dict) -> dict | None:
+        async with Client(self._server) as client:
+            res = await client.call_tool(tool, args)
+        return None if res.is_error else res.structured_content
 
     def search(self, query: str, max_results: int) -> list[WebResult]:
         try:

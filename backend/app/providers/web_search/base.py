@@ -14,7 +14,19 @@ class WebResult:
     snippet: str
 
 
+@dataclass(frozen=True)
+class NameSuggestion:
+    """오타로 보이는 이름과 비슷한 실제 약 이름 ('판콜애이' → '판콜에이내복액')."""
+
+    original: str
+    name: str
+
+
 class WebSearchProvider(ABC):
     @abstractmethod
     def search(self, query: str, max_results: int) -> list[WebResult]:
         """웹 검색. 실패하거나 결과가 없으면 빈 목록을 돌려준다 (채팅이 멈추지 않도록)."""
+
+    def suggest(self, query: str, limit: int = 3) -> list[NameSuggestion]:
+        """질문의 약 이름이 오타일 때 비슷한 실제 약 이름. 지원하지 않거나 없으면 빈 목록."""
+        return []

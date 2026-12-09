@@ -208,3 +208,45 @@ def test_keywords_strip_joined_request_words():
     assert keywords("소염진통제효과좀") == ["소염진통제"]
     # '판콜에이'는 끝의 '이'를 조사로 떼어 '판콜에'가 된다 — e약은요·네이버는 앞부분이 같으면 찾으므로 그대로 둔다
     assert keywords("판콜에이부작용있어?") == ["판콜에"]
+
+
+def test_naver_drops_results_without_drug_name():
+    data = {
+        "items": [
+            {"title": "여러 가지 혈압약 중에서", "description": "항고혈압약제 의약품 처방", "link": "https://terms.naver.com/a"},
+            {"title": "<b>판콜</b>에이내복액", "description": "해열 진통 성분 의약품", "link": "https://terms.naver.com/b"},
+        ]
+    }
+    web = NaverEncycSearch("https://x", "id", "k", 5, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data)))
+    assert [r.url for r in web.search("판콜 알려줘", 3)] == ["https://terms.naver.com/b"]
+
+
+def test_clean_query_keeps_drug_names():
+    from app.providers.web_search.text import clean_query
+
+    assert clean_query("콜라 타이레놀 상호작용") == "콜라 타이레놀"
+    assert clean_query("판콜에이 부작용") == "판콜에이"
+    assert clean_query("상호작용 확인") == ""
+
+
+def test_similar_names_needs_same_first_letter():
+    from app.providers.web_search.text import similar_names
+
+    assert similar_names("판콜애이", ["판콜에이내복액", "판피린"]) == ["판콜에이내복액"]
+    assert similar_names("프리네어캡슐", ["올프리캡슐"]) == []
+    assert similar_names("타이레놀", ["타이레놀정"]) == []  # 그대로 들어 있으면 오타가 아니다
+
+
+def test_mcp_suggest_round_trip():
+    from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
+    from app.providers.web_search.base import NameSuggestion
+
+    class TypoSearch(WebSearchProvider):
+        def search(self, query, max_results):
+            return []
+
+        def suggest(self, query, limit=3):
+            return [NameSuggestion("판콜애이", "판콜에이내복액")]
+
+    web = MCPWebSearch(create_server(TypoSearch()), TOOL_NAME, 5, suggest_tool=SUGGEST_TOOL_NAME)
+    assert web.suggest("판콜애이 부작용") == [NameSuggestion("판콜애이", "판콜에이내복액")]

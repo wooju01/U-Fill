@@ -78,6 +78,9 @@ def search_our_drugs(ctx: ToolContext) -> ToolResult:
 _TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"부작용|이상\s*반응"), "부작용"),
     (re.compile(r"같이|함께|상호|병용"), "상호작용"),
+    # 술·음식 주의는 e약은요·허가정보에서 주의사항·상호작용에 들어 있다
+    (re.compile(r"음식|술|음주|자몽|우유|커피"), "주의사항"),
+    (re.compile(r"음식|술|음주|자몽|우유|커피"), "상호작용"),
     (re.compile(r"주의|조심|금기|피해|임신|수유|어린이|노인"), "주의사항"),
     (re.compile(r"효능|효과|무슨\s*약|어떤\s*약|뭐야|뭐예요|뭔가요|어디에"), "효능"),
     (re.compile(r"먹는\s*법|복용|용법|용량|몇|언제|하루"), "사용법"),
@@ -145,10 +148,18 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
     return ToolResult("[내 복약 목록]\n" + "\n".join(lines))
 
 
+# "내 약", "내가 먹는" 처럼 사용자 자신의 약을 가리키는 말
+_MY_MEDS_WORDS = re.compile(r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중")
+
 def check_interactions(ctx: ToolContext) -> ToolResult:
     """내 약 + 질문에 나온 약을 DUR 규칙으로 확인한다 (F08 병용금기, F09 효능군 중복). 판정은 규칙이 한다."""
+    hits = _search(ctx)
+    # 질문의 약을 우리 데이터에서 못 찾았으면 내 약끼리만 비교한 결과로 답하지 않는다
+    # ('판콜이랑 같이 먹으면 안 되는 약?'에 내 약 두 개의 결과를 보여 주면 판콜 이야기처럼 보인다) → 다른 자료로 넘어간다
+    if not hits and not _MY_MEDS_WORDS.search(ctx.asked):
+        return ToolResult("")
     drug_ids = [m.drug_id for m in ctx.my_meds.list(ctx.profile_id)]
-    drug_ids += [h.drug_id for h in _search(ctx)]
+    drug_ids += [h.drug_id for h in hits]
     drugs = [d for i in dict.fromkeys(drug_ids) if (d := ctx.client.get_drug(i))]
     if len(drugs) < 2:
         return ToolResult("- 확인할 약이 2개 이상 필요합니다. 내 약을 등록하거나 약 이름을 함께 적어 주세요.")
@@ -170,9 +181,6 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
         lines.append("- 위에 없는 조합은 등록된 규칙에 해당하지 않을 뿐, 안전하다는 뜻은 아닙니다.")
     return ToolResult("\n".join(lines))
 
-
-# "내 약", "내가 먹는" 처럼 사용자 자신의 약을 가리키는 말
-_MY_MEDS_WORDS = re.compile(r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중")
 
 
 def get_food_cautions(ctx: ToolContext) -> ToolResult:
