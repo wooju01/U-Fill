@@ -16,6 +16,19 @@ const REFRESHED_TOKEN_HEADER = 'X-Access-Token'
 // 401이어도 로그인 화면으로 보내지 않는 경로 (무한 이동 방지)
 const NO_REDIRECT_PATHS = ['/login', '/signup']
 
+// 저장된 로그인 토큰이 있으면 Authorization 헤더로 (fetch를 직접 쓰는 스트림 요청도 이것을 붙인다)
+export function authHeaders() {
+  const token = localStorage.getItem(TOKEN_KEY)
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+// 401이면 토큰을 지우고 로그인 화면으로 보낸다
+export function handleUnauthorized(status) {
+  if (status !== 401) return
+  localStorage.removeItem(TOKEN_KEY)
+  redirectToLogin()
+}
+
 export function redirectToLogin() {
   const next = window.location.pathname + window.location.search
   if (NO_REDIRECT_PATHS.includes(window.location.pathname)) return
@@ -59,10 +72,7 @@ export async function request(path, { method = 'GET', params, json, formData } =
 // 한 줄에 JSON 하나씩 오는 스트림(NDJSON)을 받는다. 줄마다 onLine(객체)을 부른다.
 // 시작 전 오류(검증 실패 등)는 일반 오류 응답으로 오므로 ApiError로 바꾼다.
 export async function requestStream(path, { json }, onLine) {
-  const headers = { 'Content-Type': 'application/json' }
-  // 로그인했으면 토큰을 붙인다 (AI 채팅이 내 약 목록을 읽을 때 쓴다)
-  const token = localStorage.getItem(TOKEN_KEY)
-  if (token) headers['Authorization'] = `Bearer ${token}`
+  const headers = { 'Content-Type': 'application/json', ...authHeaders() }
   let res
   try {
     res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(json) })
@@ -71,10 +81,7 @@ export async function requestStream(path, { json }, onLine) {
   }
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => ({}))
-    if (res.status === 401) {
-      localStorage.removeItem(TOKEN_KEY)
-      redirectToLogin()
-    }
+    handleUnauthorized(res.status)
     throw new ApiError({ code: body.code ?? 'HTTP_ERROR', message: body.message ?? res.statusText, ...body })
   }
   const reader = res.body.getReader()

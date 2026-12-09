@@ -15,13 +15,13 @@ from app.core.config import Settings, get_settings
 from app.core.errors import get_request_id
 from app.core.exceptions import AppError
 from app.dependencies import (
+    current_user_dep,
     drug_label_dep,
     drugs_repo_dep,
     embedding_dep,
     llm_dep,
     medications_repo_dep,
     ocr_dep,
-    optional_user_dep,
     prompts_dep,
     public_data_dep,
     retriever_dep,
@@ -59,7 +59,7 @@ def ctx_factory_dep(
     client: PublicDataClient = Depends(public_data_dep),
     drugs: DrugsRepository = Depends(drugs_repo_dep),
     my_meds: MedicationsRepository = Depends(medications_repo_dep),
-    user: UserPublic | None = Depends(optional_user_dep),
+    user: UserPublic = Depends(current_user_dep),
     settings: Settings = Depends(get_settings),
 ) -> CtxFactory:
     """도구가 쓸 저장소·프로바이더를 묶는다. 검색어·질문 벡터는 서비스가 채운다."""
@@ -72,8 +72,8 @@ def ctx_factory_dep(
             client=client,
             drugs=drugs,
             my_meds=my_meds,
-            # 로그인했을 때만 내 약 목록을 본다 (지훈님 F01: 사용자별 복약 목록)
-            profile_id=str(user.id) if user else "",
+            # 로그인한 사용자의 내 약 목록 (지훈님 F01: 사용자별 복약 목록)
+            profile_id=str(user.id),
             search_text=search_text,
             query_vector=query_vector,
             web_max_results=settings.web_search_max_results,
