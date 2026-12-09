@@ -387,8 +387,8 @@ def test_chat_stream_sends_answer_sentence_by_sentence(client):
     _use_llm(_StreamingLLM(pieces, ("search_our_drugs", "와파린")))
     events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
     deltas = [e["text"] for e in events if e["type"] == "delta"]
-    # 문장 단위로, 해요체로 바꿔서, 목록 기호는 떼고 보낸다
-    assert deltas == ["항응고정은 출혈 위험이 있어요. ", "비타민K가 많은 채소는 주의하세요.\n\n", "상담하세요"]
+    # 문장 단위로, 해요체로 바꿔서, 목록 기호는 떼고 보낸다. 사이 글자는 문장 앞에 붙고, 주제가 바뀌면(주의 → 상담) 문단을 띄운다
+    assert deltas == ["항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n\n상담하세요"]
     assert events[-1]["type"] == "done"
 
 
@@ -398,7 +398,7 @@ def test_chat_stream_stops_before_sentence_with_ungrounded_number(client):
     _use_llm(_StreamingLLM(pieces, ("search_our_drugs", "와파린")))
     events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
     deltas = [e["text"] for e in events if e["type"] == "delta"]
-    assert deltas == ["항응고정은 출혈 위험이 있어요. "]
+    assert deltas == ["항응고정은 출혈 위험이 있어요."]
     assert "보여 드리지 않습니다" in events[-1]["response"]["reply"]
 
 
@@ -473,3 +473,95 @@ def test_dose_advice_sentence_is_dropped_with_note(client):
     body = _ask(client, "판콜에이 어떻게 먹어?")
     assert "1병씩 드세요" not in body["reply"] and "300.0mg이 들어 있어요" in body["reply"]
     assert "복용량·횟수는 처방이나" in body["reply"]
+
+
+def test_rewrite_target_detects_summary_request():
+    from app.schemas.chat import ChatMessage
+    from app.services.chat import rewrite_target
+
+    def msgs(question):
+        return [
+            ChatMessage(role="user", content="프라네어캡슐"),
+            ChatMessage(role="assistant", content="프라네어캡슐은 기관지천식에 사용돼요."),
+            ChatMessage(role="user", content=question),
+        ]
+
+    assert rewrite_target(msgs("요약해서 알려줘")) == "프라네어캡슐은 기관지천식에 사용돼요."
+    assert rewrite_target(msgs("좀 더 쉽게 말해줘")) is not None
+    assert rewrite_target(msgs("프라네어캡슐 짧게 정리해줘")) is not None
+    # 앞 답변에 없는 약 이름이면 새 질문
+    assert rewrite_target(msgs("타이레놀 요약해줘")) is None
+    # 요약 요청이 아니면 새 질문
+    assert rewrite_target(msgs("부작용은?")) is None
+    # 앞 답변이 없으면 새 질문
+    assert rewrite_target([ChatMessage(role="user", content="요약해줘")]) is None
+
+
+class _SummaryLLM(LLMProvider):
+    """요약 칸을 정해 둔 값으로 채우는 가짜 LLM."""
+
+    def __init__(self, fields):
+        self.fields, self.calls = fields, 0
+
+    def chat(self, system, turns):
+        raise AssertionError("요약은 글을 쓰게 하지 않는다")
+
+    def chat_json(self, system, turns, schema):
+        self.calls += 1
+        assert "side_effects" in schema["properties"]  # 도구 고르기가 아니라 요약 칸
+        return self.fields
+
+
+_PREVIOUS = (
+    "프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요.\n\n"
+    "쇼크, 백혈구감소, 혈소판감소, 간기능장애 등의 부작용이 나타날 수 있어요.\n\n"
+    "유당 불내성 분은 이 약을 복용하면 안 돼요."
+)
+
+
+def _summary(client, llm):
+    _use_llm(llm)
+    messages = [
+        {"role": "user", "content": "프라네어캡슐"},
+        {"role": "assistant", "content": _PREVIOUS},
+        {"role": "user", "content": "요약해서 알려줘"},
+    ]
+    return assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+
+
+def test_chat_summary_request_uses_ai_picked_items(client):
+    llm = _SummaryLLM(
+        {
+            # '두통'은 앞 답변에 없으므로 버린다
+            "side_effects": ["쇼크", "두통", "간기능장애"],
+            # '쇼크'는 부작용 문장에만 있으므로 조심할 사람으로 쓰지 않는다
+            "avoid": ["유당 불내성", "쇼크"],
+        }
+    )
+    body = _summary(client, llm)
+    assert llm.calls == 1  # 도구는 고르지 않고 요약 칸만 한 번
+    assert body["tools_used"] == ["앞 답변 요약"] and body["sources"] == []
+    assert body["reply"] == (
+        "프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요. 대표적인 부작용은 쇼크, 간기능장애 등이에요. "
+        "유당 불내성에 해당하는 분은 먹기 전에 꼭 의사나 약사와 상의하세요."
+    )
+
+
+def test_chat_summary_falls_back_to_rule_when_ai_invents(client):
+    # 앞 답변에 없는 내용뿐이면 규칙이 앞 답변을 줄인다
+    body = _summary(client, _SummaryLLM({"side_effects": ["졸음"], "avoid": []}))
+    assert body["reply"].startswith("프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요. 쇼크, 백혈구감소, 혈소판감소 등의")
+
+
+def test_thought_without_search_intent_is_replaced():
+    from app.services.chat import _clean_thought
+
+    # 찾는다는 말 없이 사실을 단정한 생각은 화면에 보이지 않게 바꾼다
+    assert _clean_thought("프라네어캡슐은 탁센의 한 종류예요.", "lookup_drug_label") == "'식약처 약 설명서' 도구로 찾아볼게요"
+    assert _clean_thought("프라네어캡슐 정보를 찾아요.", "lookup_drug_label") == "프라네어캡슐 정보를 찾아요."
+
+
+def test_thought_keeps_only_search_sentences():
+    from app.services.chat import _clean_thought
+
+    assert _clean_thought("탁센은 나프록센의 약칭이에요. 나프록센 정보를 찾을게요.", "lookup_drug_label") == "나프록센 정보를 찾을게요."

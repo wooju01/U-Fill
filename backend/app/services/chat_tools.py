@@ -35,6 +35,9 @@ class ToolContext:
     query_vector: list[float]
     # 최근 사용자 질문들 그대로 — 무엇을 물었는지(부작용·내 약 등) 판단할 때 쓴다
     question: str = ""
+    # 마지막 질문 하나 — 약 설명서에서 어느 항목(효능·부작용 등)을 넘길지 정할 때 쓴다
+    # (최근 질문을 합치면 앞 질문 '탁센 뭐야?'의 '뭐야' 때문에 다음 약도 효능만 넘어간다 — 실측)
+    last_question: str = ""
     top_k: int = 3
     web_max_results: int = 3
 
@@ -82,7 +85,8 @@ _TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"음식|술|음주|자몽|우유|커피"), "주의사항"),
     (re.compile(r"음식|술|음주|자몽|우유|커피"), "상호작용"),
     (re.compile(r"주의|조심|금기|피해|임신|수유|어린이|노인"), "주의사항"),
-    (re.compile(r"효능|효과|무슨\s*약|어떤\s*약|뭐야|뭐예요|뭔가요|어디에"), "효능"),
+    # '탁센 뭐야?'처럼 약을 통째로 물으면 효능만이 아니라 기본 항목(효능·부작용·주의사항)을 넘긴다 (효능만 넘기면 답이 한 줄로 끝남)
+    (re.compile(r"효능|효과|어디에"), "효능"),
     (re.compile(r"먹는\s*법|복용|용법|용량|몇|언제|하루"), "사용법"),
     (re.compile(r"보관"), "보관법"),
 )
@@ -126,7 +130,7 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
 def lookup_drug_label(ctx: ToolContext) -> ToolResult:
     """식약처 약 설명서 (e약은요 → 의약품 제품 허가정보). 부작용·상호작용까지 있는 공식 자료."""
     labels = ctx.label.lookup(ctx.search_text)
-    return _label_result(labels, ctx.asked) if labels else ToolResult("")
+    return _label_result(labels, ctx.last_question or ctx.asked) if labels else ToolResult("")
 
 
 def search_encyclopedia(ctx: ToolContext) -> ToolResult:

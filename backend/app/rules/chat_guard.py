@@ -202,3 +202,196 @@ def soften_endings(reply: str) -> str:
         reply = re.sub(old + _END, new, reply)
     # '입니다'는 앞 글자 받침에 따라 '이에요'/'예요' ('약입니다' → '약이에요', '해열제입니다' → '해열제예요')
     return _IPNIDA.sub(lambda m: m.group(1) + ("이에요" if _has_batchim(m.group(1)) else "예요"), reply)
+
+
+# 문단 나누기: 4B가 답을 한 덩어리로 붙여 써서 읽기 힘들다. 문장의 주제가 바뀌거나 한 문단이 길어지면 줄을 띄운다.
+# 앞에서부터 처음 맞는 주제를 쓴다 (상담 안내가 가장 먼저 — '부작용이 나타나면 의사와 상의하세요'는 상담 문단)
+_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("상담", re.compile(r"의사|약사|상담|상의")),
+    ("상호작용", re.compile(r"함께|같이|병용|상호작용")),
+    ("부작용", re.compile(r"부작용|이상반응|나타날\s*수")),
+    ("주의", re.compile(r"(?:투여|복용|사용|드시|먹으)(?:하)?(?:면|해서는)\s*안|금기|신중|주의|피하")),
+    ("효능", re.compile(r"효능|효과|치료|완화|사용(?:돼|되|해|합)")),
+)
+PARAGRAPH_MAX_SENTENCES = 3
+PARAGRAPH_GAP = "\n\n"
+
+
+def sentence_topic(sentence: str) -> str | None:
+    return next((name for name, pattern in _TOPICS if pattern.search(sentence)), None)
+
+
+class ParagraphBreaker:
+    """문장을 하나씩 받아 그 문장 앞에 넣을 사이 글자('', ' ', 줄 띄움)를 정한다. 스트리밍과 최종 답변이 같이 쓴다."""
+
+    def __init__(self) -> None:
+        self.topic: str | None = None
+        self.count = 0
+
+    def gap_before(self, sentence: str) -> str:
+        topic = sentence_topic(sentence)
+        if self.count == 0:
+            gap = ""
+        elif self.count >= PARAGRAPH_MAX_SENTENCES or (topic and self.topic and topic != self.topic):
+            gap = PARAGRAPH_GAP
+        else:
+            gap = " "
+        if gap == PARAGRAPH_GAP:
+            self.topic, self.count = None, 0
+        self.topic = self.topic or topic
+        self.count += 1
+        return gap
+
+
+def paragraphize(reply: str) -> str:
+    """답변을 주제별 짧은 문단(최대 3문장)으로 나눈다."""
+    breaker = ParagraphBreaker()
+    sentences = [s.strip() for s in _SENTENCE_GAP.split(reply)[::2] if s.strip()]
+    return "".join(breaker.gap_before(s) + s for s in sentences)
+
+
+# 의사용 문장 → 환자에게 하는 말. 식약처 허가정보는 의사·약사가 읽는 글이라 AI가 '투여해야 해요', '충분히 설명해야 해요'처럼
+# 의사가 할 일을 사용자에게 그대로 옮긴다. 뜻이 분명한 표현은 바꾸고, 바꿀 수 없는 의사용 문장은 뺀다.
+CLINICIAN_NOTE = "이 약을 쓰는 방법은 처방한 의사나 약사의 안내를 따르세요."
+_PATIENT_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # '~나타나면 투여를 중지하고 적절한 처치를 해요' → 스스로 끊으라고 하지 않고 알리라고 한다
+    (re.compile(r"(나타나면|생기면|있으면)\s*,?\s*(?:바로\s*)?투여를\s*중[지단][^.!?]*"), r"\1 바로 의사나 약사에게 알리세요"),
+    # '~ 환자에게는 투여하면 안 돼요' → '~ 분은 이 약을 복용하면 안 돼요'
+    (
+        re.compile(r"\s*환자(?:에게는|에게|는|의\s*경우에는)?\s*투여하(?:면\s*안\s*(?:돼요|됩니다|된다)|지\s*(?:말아야|않아야)\s*(?:해요|합니다|한다)|지\s*마세요)"),
+        r" 분은 이 약을 복용하면 안 돼요",
+    ),
+    # '~ 환자에게는 신중히 투여해야 해요' → '~ 분은 복용 전에 의사나 약사에게 꼭 알리세요'
+    (
+        re.compile(r"\s*환자(?:에게는|에게|는|의\s*경우에는)?\s*신중(?:히|하게)\s*투여(?:해야\s*(?:해요|합니다|한다)|한다|하세요|해요)"),
+        r" 분은 복용 전에 의사나 약사에게 꼭 알리세요",
+    ),
+    # '~있으므로 주의깊게 관찰해야 해요' / '~약물이 아니므로 충분히 설명해야 해요' → 앞부분만 남긴다
+    (re.compile(r"있(?:으므로|으니까?|기\s*때문에)\s*,?\s*[^.!?]*?(?:관찰|처치|설명해야|설명한다|설명해요|설명할\s*필요)[^.!?]*"), "있어요"),
+    (re.compile(r"아니(?:므로|니까?|기\s*때문에)\s*,?\s*[^.!?]*?(?:관찰|처치|설명해야|설명한다|설명해요|설명할\s*필요)[^.!?]*"), "아니에요"),
+)
+# 바꾸고 나서도 남아 있으면 의사가 할 일을 말하는 문장이다
+_CLINICIAN_ONLY = re.compile(r"투여|처치|관찰해|관찰한다|설명해야|설명할\s*필요|감량|관리\s*하에|용량을\s*조절")
+
+
+def to_patient_voice(sentence: str) -> str | None:
+    """의사용 문장을 환자에게 하는 말로 바꾼다. 바꿀 수 없는 의사용 문장이면 None (빼야 함)."""
+    for pattern, repl in _PATIENT_REWRITES:
+        sentence = pattern.sub(repl, sentence)
+    return None if _CLINICIAN_ONLY.search(sentence) else sentence
+
+
+def patient_voice(reply: str) -> tuple[str, bool]:
+    """답변 전체의 의사용 문장을 바꾸거나 뺀다. (바뀐 답변, 뺀 문장이 있는지)."""
+    parts = _SENTENCE_GAP.split(reply)
+    kept: list[str] = []
+    dropped = False
+    for i in range(0, len(parts), 2):
+        sentence, gap = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
+        changed = to_patient_voice(sentence)
+        if changed is None:
+            dropped = True
+            continue
+        kept.append(changed + gap)
+    return "".join(kept).strip(), dropped
+
+
+# 앞 답변 요약: 4B는 요약을 시켜도 앞 답변을 거의 그대로 옮겨서(실측) 규칙으로 줄인다. 새 내용이 생길 수 없다.
+SUMMARY_TOPICS = ("효능", "부작용", "주의", "상호작용")
+SUMMARY_LIST_ITEMS = 3
+SUMMARY_CONSULT = "자세한 건 의사나 약사와 상담하세요."
+
+
+# 마지막 항목(세 낱말까지) + 조사 + 나머지. '신장애 분은'처럼 사람을 가리키면 줄이지 않는다 ('A, B, C 등은'이 어색해서)
+_LIST_TAIL = re.compile(r"^((?:\S+\s){0,2}?\S+?)(에|을|를|이|가|은|는|과|와|으로|로)(\s.*)$")
+# '등'은 받침이 있어서 조사를 맞춘다 ('수유부는' → '등은')
+_AFTER_DEUNG = {"는": "은", "가": "이", "를": "을", "와": "과", "로": "으로"}
+_PERSON_END = ("분", "환자", "사람")
+
+
+def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
+    """'A, B, C, D, E 등의 부작용…'·'A, B, C, D에 사용돼요'처럼 긴 나열은 앞의 limit개만 남기고 '등'으로 줄인다."""
+    parts = sentence.split(", ")
+    if len(parts) <= limit:
+        return sentence
+    last = parts[-1]
+    if " 등" in last:
+        tail = last[last.index(" 등") :]
+    elif (m := _LIST_TAIL.match(last)) and not m.group(1).endswith(_PERSON_END):
+        tail = " 등" + _AFTER_DEUNG.get(m.group(2), m.group(2)) + m.group(3)  # '발치후 동통에 사용되는' → ' 등에 사용되는'
+    else:
+        return sentence
+    return ", ".join(parts[:limit]) + tail
+
+
+def summarize(reply: str) -> str:
+    """앞 답변을 주제(효능·부작용·주의·상호작용)마다 첫 문장 하나로 줄이고, 상담 안내로 끝낸다."""
+    sentences = [s.strip() for s in _SENTENCE_GAP.split(reply)[::2] if s.strip()]
+    picked: dict[str, str] = {}
+    consult = None
+    for sentence in sentences:
+        topic = sentence_topic(sentence)
+        if topic == "상담":
+            consult = consult or sentence
+        elif topic in SUMMARY_TOPICS:
+            picked.setdefault(topic, sentence)
+    chosen = [_shorten_list(picked[t]) for t in SUMMARY_TOPICS if t in picked] or sentences[:2]
+    return " ".join([*chosen, _shorten_list(consult) if consult else SUMMARY_CONSULT])
+
+
+# 앞 답변 요약: 첫 문장(무슨 약인지)은 앞 답변 그대로, 부작용·조심할 사람은 AI가 고른 항목 중 앞 답변의
+# 같은 주제 문장에 실제로 있는 것만 쓴다 (실측: AI가 부작용 '출혈'을 조심할 사람 칸에 넣음, 약 이름만 적어 '프라네어캡슐이에요.').
+SUMMARY_SIDE_EFFECTS = 3
+SUMMARY_AVOID = 2
+_NO_SPACE = re.compile(r"\s+")
+
+
+def _sentences(reply: str) -> list[str]:
+    return [x.strip() for x in _SENTENCE_GAP.split(reply)[::2] if x.strip()]
+
+
+def _clean_items(items: object, text: str, limit: int) -> list[str]:
+    """AI가 고른 항목 중 text에 실제로 있는 것만 (띄어쓰기는 무시)."""
+    if not isinstance(items, list):
+        return []
+    plain = _NO_SPACE.sub("", text)
+    kept: list[str] = []
+    for item in items:
+        item = str(item).strip(" .,'\"")
+        if len(item) >= 2 and _NO_SPACE.sub("", item) in plain and item not in kept:
+            kept.append(item)
+    return kept[:limit]
+
+
+def compose_summary(fields: dict | None, previous: str) -> str | None:
+    """AI가 고른 항목(side_effects, avoid)과 앞 답변의 첫 문장으로 요약을 만든다. 고른 항목이 하나도 없으면 None."""
+    if not fields:
+        return None
+    sentences = _sentences(previous)
+    by_topic = lambda *topics: " ".join(x for x in sentences if sentence_topic(x) in topics)  # noqa: E731
+    side_effects = _clean_items(fields.get("side_effects"), by_topic("부작용"), SUMMARY_SIDE_EFFECTS)
+    avoid = _clean_items(fields.get("avoid"), by_topic("주의", "상담"), SUMMARY_AVOID)
+    if not side_effects and not avoid:
+        return None
+    first = next((x for x in sentences if sentence_topic(x) == "효능"), None)
+    out = [_shorten_list(first)] if first else []
+    if side_effects:
+        out.append(f"대표적인 부작용은 {', '.join(side_effects)} 등이에요.")
+    if avoid:
+        out.append(f"{', '.join(avoid)}에 해당하는 분은 먹기 전에 꼭 의사나 약사와 상의하세요.")
+    else:
+        out.append(SUMMARY_CONSULT)
+    return " ".join(out)
+
+
+# 답변의 나열은 5개까지 (4B가 '중요한 것 3~5개' 지시를 어기고 설명서의 부작용 29개를 한 문장에 옮김 — 실측)
+ANSWER_LIST_ITEMS = 5
+
+
+def shorten_answer_list(sentence: str) -> str:
+    return _shorten_list(sentence, ANSWER_LIST_ITEMS)
+
+
+def shorten_answer_lists(reply: str) -> str:
+    parts = _SENTENCE_GAP.split(reply)
+    return "".join(shorten_answer_list(p) if i % 2 == 0 else p for i, p in enumerate(parts))

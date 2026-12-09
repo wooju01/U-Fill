@@ -91,3 +91,115 @@ def test_dose_advice_is_detected_but_quotes_are_not():
     assert is_dose_advice("한 번에 2정씩 드세요.")
     assert not is_dose_advice("설명서에는 1일 2회로 적혀 있어요.")
     assert not is_dose_advice("아세트아미노펜 300mg이 들어 있어요.")
+
+
+def test_paragraphize_splits_by_topic_and_length():
+    from app.rules.chat_guard import paragraphize
+
+    reply = (
+        "이 약은 기관지천식에 사용돼요. 쇼크가 나타날 수 있어요. 백혈구감소 같은 부작용도 있어요. "
+        "간기능장애 부작용도 있어요. 간질성 폐렴 부작용도 있어요. "
+        "유당 불내성 환자는 복용하면 안 돼요. 걱정되면 의사·약사와 상의하세요."
+    )
+    assert paragraphize(reply).split("\n\n") == [
+        "이 약은 기관지천식에 사용돼요.",
+        "쇼크가 나타날 수 있어요. 백혈구감소 같은 부작용도 있어요. 간기능장애 부작용도 있어요.",
+        "간질성 폐렴 부작용도 있어요.",
+        "유당 불내성 환자는 복용하면 안 돼요.",
+        "걱정되면 의사·약사와 상의하세요.",
+    ]
+
+
+def test_paragraphize_keeps_short_reply():
+    from app.rules.chat_guard import paragraphize
+
+    assert paragraphize("안녕하세요. 무엇을 도와드릴까요?") == "안녕하세요. 무엇을 도와드릴까요?"
+
+
+def test_to_patient_voice_rewrites_clinician_sentences():
+    from app.rules.chat_guard import to_patient_voice
+
+    # 허가정보에서 실제로 나온 문장들
+    assert (
+        to_patient_voice("유당을 함유하고 있으므로 갈락토오스 불내성 환자에게는 투여하면 안 돼요.")
+        == "유당을 함유하고 있으므로 갈락토오스 불내성 분은 이 약을 복용하면 안 돼요."
+    )
+    assert (
+        to_patient_voice("황색5호에 과민하거나 알레르기 병력이 있는 환자에게는 신중히 투여해야 해요.")
+        == "황색5호에 과민하거나 알레르기 병력이 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
+    )
+    assert (
+        to_patient_voice("이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로, 충분히 설명해야 해요.")
+        == "이미 일어나고 있는 천식발작을 경감시키는 약물이 아니에요."
+    )
+    assert to_patient_voice("쇼크 증상이 나타날 수 있으므로 주의깊게 관찰해야 해요.") == "쇼크 증상이 나타날 수 있어요."
+    assert (
+        to_patient_voice("발진 등의 증상이 나타나면 투여를 중지하고 적절한 처치를 해야 해요.")
+        == "발진 등의 증상이 나타나면 바로 의사나 약사에게 알리세요."
+    )
+    # 바꿀 수 없는 의사용 문장은 뺀다
+    assert to_patient_voice("대발작이 일어난 경우에는 스테로이드제를 투여할 필요가 있어요.") is None
+    assert to_patient_voice("스테로이드를 감량하는 경우에는 충분한 관리하에 천천히 해야 해요.") is None
+    # 환자용 문장은 그대로
+    assert to_patient_voice("두통이 나타날 수 있어요.") == "두통이 나타날 수 있어요."
+
+
+def test_patient_voice_reports_dropped():
+    from app.rules.chat_guard import patient_voice
+
+    reply, dropped = patient_voice("두통이 나타날 수 있어요. 대발작에는 스테로이드제를 투여할 필요가 있어요.")
+    assert reply == "두통이 나타날 수 있어요." and dropped
+
+
+def test_summarize_picks_one_sentence_per_topic():
+    from app.rules.chat_guard import summarize
+
+    reply = (
+        "이 약은 기관지천식에 사용돼요.\n\n"
+        "쇼크, 백혈구감소, 혈소판감소, 간기능장애, 간질성 폐렴 등의 부작용이 나타날 수 있어요. 두통 부작용도 있어요.\n\n"
+        "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요.\n\n"
+        "알레르기가 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
+    )
+    assert summarize(reply) == (
+        "이 약은 기관지천식에 사용돼요. 쇼크, 백혈구감소, 혈소판감소 등의 부작용이 나타날 수 있어요. "
+        "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요. "
+        "알레르기가 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
+    )
+
+
+def test_shorten_list_without_deung():
+    from app.rules.chat_guard import _shorten_list
+
+    assert (
+        _shorten_list("탁센은 류마티양 관절염, 골관절염, 강직성 척추염, 건염, 발치후 동통에 사용되는 약이에요.")
+        == "탁센은 류마티양 관절염, 골관절염, 강직성 척추염 등에 사용되는 약이에요."
+    )
+
+
+def test_shorten_answer_lists_caps_at_five():
+    from app.rules.chat_guard import shorten_answer_lists
+
+    reply = "부작용으로는 쇽, 두드러기, 위장출혈, 소화성궤양, 무과립구증, 탈모, 습진 등이 나타날 수 있어요. 상담하세요."
+    assert shorten_answer_lists(reply) == "부작용으로는 쇽, 두드러기, 위장출혈, 소화성궤양, 무과립구증 등이 나타날 수 있어요. 상담하세요."
+
+
+def test_shorten_answer_lists_real_tacsen_sentences():
+    from app.rules.chat_guard import shorten_answer_lists
+
+    reply = (
+        "탁센은 류마티양 관절염, 골관절염, 강직성 척추염, 건염, 급성통풍, 월경곤란증, 발치 후 동통에 사용되는 약물이에요. "
+        "음주자, 소화성궤양, 심한 간장애, 심한 신장애, 심한 고혈압, 만 2세 이하의 영아, 임부 및 수유부는 복용하지 않아야 해요."
+    )
+    assert shorten_answer_lists(reply) == (
+        "탁센은 류마티양 관절염, 골관절염, 강직성 척추염, 건염, 급성통풍 등에 사용되는 약물이에요. "
+        "음주자, 소화성궤양, 심한 간장애, 심한 신장애, 심한 고혈압 등은 복용하지 않아야 해요."
+    )
+
+
+def test_to_patient_voice_explain_need():
+    from app.rules.chat_guard import to_patient_voice
+
+    assert (
+        to_patient_voice("이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로, 이것을 환자에게 충분히 설명할 필요가 있어요.")
+        == "이미 일어나고 있는 천식발작을 경감시키는 약물이 아니에요."
+    )

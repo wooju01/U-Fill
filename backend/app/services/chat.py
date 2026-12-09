@@ -35,6 +35,15 @@ from app.rules.chat_guard import (
     drop_overconfident,
     is_dose_advice,
     has_overconfident_claim,
+    CLINICIAN_NOTE,
+    ParagraphBreaker,
+    paragraphize,
+    patient_voice,
+    compose_summary,
+    summarize,
+    shorten_answer_list,
+    shorten_answer_lists,
+    to_patient_voice,
     ungrounded_numbers,
 )
 from app.providers.web_search.text import clean_query, keywords
@@ -91,7 +100,9 @@ _ANSWER_HEAD = (
     "말투: '~해요', '~있어요', '~세요'처럼 친근한 해요체로 쓴다. '~습니다', '~십시오'는 쓰지 않는다. "
     "2~4문장의 이어진 글로 쓰고, 목록(*, -, 1.)과 굵은 글씨는 쓰지 않는다.\n"
     "지킬 것:\n"
-    "1. [도구 결과]에 있는 내용만 쉽게 바꿔 말한다. 결과에 없는 약 이름·조합·검사·숫자는 말하지 않는다.\n"
+    "1. [도구 결과]에 있는 내용만 쉽게 바꿔 말한다. 결과에 없는 약 이름·조합·검사·숫자는 말하지 않는다. "
+    "식약처 설명서는 의사·약사용 글이다. '투여', '관찰', '처치'처럼 의사가 할 일은 빼고, "
+    "사용자가 알아야 할 것(어떤 증상이 나타날 수 있는지, 어떤 사람이 먹으면 안 되는지)만 사용자에게 하는 말로 쓴다.\n"
     "2. 내용이 많으면 중요한 것 3~5개만 고르고 '등'으로 끝낸다.\n"
     "3. 물어본 내용이 결과에 없으면 '찾은 자료에는 ○○ 내용이 없어요'라고 말한다. '○○이 없다'고 말하지 않는다.\n"
     "4. 복용량·횟수(몇 알, 하루 몇 번)는 권하지 않는다. 자료에 있으면 '설명서에는 ~로 적혀 있어요'처럼 출처로만 옮기고 "
@@ -123,6 +134,48 @@ _SMALL_TALK_SYSTEM = (
     "약 효능·용량·부작용 같은 의학 정보는 말하지 않는다. "
     "약에 대해 궁금한 점이 있으면 약 이름과 함께 물어봐 달라고 안내한다."
 )
+
+# '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
+# 4B에게 요약 글을 쓰게 하면 앞 답변을 거의 그대로 옮긴다(실측). 그래서 AI는 정해진 칸(대표 부작용·조심할 사람)만
+# 고르고, 규칙이 앞 답변의 같은 주제 문장에 있는 항목인지 확인한 뒤 문장을 만든다. 못 고르면 규칙이 앞 답변을 줄인다.
+_SUMMARY_SYSTEM = (
+    "너는 복약 정보 요약기다. 사용자가 준 [앞 답변]에서 가장 중요한 것만 골라 칸을 채운다.\n"
+    "side_effects: 앞 답변에 '부작용'으로 적힌 증상 중 대표적인 것 3개까지. 적힌 낱말 그대로.\n"
+    "avoid: 앞 답변에 '먹으면 안 된다'·'의사나 약사에게 알리라'고 적힌 사람·질환 2개까지. 적힌 낱말 그대로 짧게. 부작용 증상은 넣지 않는다.\n"
+    "[앞 답변]에 없는 내용은 쓰지 않는다. 없으면 빈 목록으로 둔다."
+)
+_SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "side_effects": {"type": "array", "items": {"type": "string", "maxLength": 20}, "maxItems": 3},
+        "avoid": {"type": "array", "items": {"type": "string", "maxLength": 30}, "maxItems": 2},
+    },
+    "required": ["side_effects", "avoid"],
+}
+_REWRITE_REQUEST = re.compile(r"요약|짧게|간단(?:히|하게)|쉽게|쉬운\s*말|다시\s*(?:말|설명|알려|정리)|정리해|한\s*줄로|줄여")
+# 요청 낱말을 뺀 뒤 남는 동사 조각 ('해서', '해줘')은 약 이름이 아니다
+_VERB_PIECE = re.compile(r"(?:해|줘|요|서|게|고)$")
+REWRITE_TOOL = "앞 답변 요약"
+
+
+def rewrite_target(messages: list[ChatMessage]) -> str | None:
+    """마지막 질문이 앞 답변을 다시 정리해 달라는 요청이면 그 앞 답변, 아니면 None.
+
+    '타이레놀 요약해 줘'처럼 앞 답변에 없는 약 이름이 있으면 새 질문으로 보고 찾는다.
+    """
+    question = messages[-1].content
+    previous = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant"), None)
+    if not previous or not _REWRITE_REQUEST.search(question):
+        return None
+    rest = [w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5) if not _VERB_PIECE.search(w)]
+    return previous if all(w in previous for w in rest) else None
+
+
+# 약 이름이 아닌 사람·음식 낱말 ('임산부도 먹어도 돼?'·'커피는?'은 앞 질문의 약을 이어서 묻는 질문이다)
+_NOT_DRUG_WORDS = {
+    "임산부", "임신", "임신부", "수유", "수유부", "어린이", "아이", "아기", "노인", "고령자",
+    "자몽", "우유", "커피", "콜라", "주스", "녹차", "맥주", "소주",
+}
 
 # 검색에 쓸 최근 사용자 질문 수 ("그럼 술은?" 같은 이어지는 질문도 앞 질문의 약 이름으로 찾도록)
 _SEARCH_TURNS = 3
@@ -183,8 +236,15 @@ _THOUGHT_CONCLUSION = re.compile(r"없습니다|없어요|없다\b|안전|괜찮
 _THOUGHT_LIMIT = 60
 
 
+# 생각에는 '무엇을 왜 찾는지'만 보인다. 찾는다는 말이 없으면 사실을 단정한 말일 수 있다
+# (실측: '프라네어캡슐은 탁센의 한 종류예요' — 틀린 말이 그대로 화면에 보임)
+_THOUGHT_INTENT = re.compile(r"찾|검색|확인|알아보|살펴|조회|봐야|본다|볼게|보겠")
+
+
 def _clean_thought(thought: str, action: str) -> str:
     label = TOOLS[action].label if action in TOOLS else ""
+    # '탁센은 나프록센의 약칭이에요. 나프록센을 찾을게요'처럼 단정이 섞이면 찾는다는 문장만 남긴다
+    thought = " ".join(x for x in re.split(r"(?<=[.?!])\s+", thought) if _THOUGHT_INTENT.search(x))
     if not thought or _THOUGHT_CONCLUSION.search(thought):
         return f"'{label}' 도구로 찾아볼게요" if label else ""
     thought = soften_endings(thought)
@@ -263,15 +323,17 @@ def _stream_reply(
     돌려주는 값: (AI 답변 원문, 숫자 검사로 막혔는지). 최종 답변은 done이 원문 전체를 다시 검사해 확정한다.
     """
     raw = buffer = ""
+    # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
+    breaker = ParagraphBreaker()
 
-    def sentences(final: bool) -> Iterator[tuple[str, str]]:
+    def sentences(final: bool) -> Iterator[str]:
         nonlocal buffer
         while m := _SENTENCE_END.search(buffer):
-            sentence, gap, buffer = buffer[: m.start()], m.group(), buffer[m.end() :]
-            yield sentence, "\n\n" if gap.count("\n") >= 2 else " "
+            sentence, buffer = buffer[: m.start()], buffer[m.end() :]
+            yield sentence
         if final and buffer.strip():
             sentence, buffer = buffer, ""
-            yield sentence, ""
+            yield sentence
 
     stream = llm.chat_stream(system, turns)
     try:
@@ -280,15 +342,15 @@ def _stream_reply(
             if piece is not None:
                 raw += piece
                 buffer += piece
-            for sentence, gap in sentences(final=piece is None):
-                text = soften_endings(flatten_markdown(sentence.strip()))
-                # 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
+            for sentence in sentences(final=piece is None):
+                text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
+                # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답변에서도 빠지고 안내 문장이 붙는다)
-                if _BARE_MARK.match(text) or has_overconfident_claim(text) or is_dose_advice(text):
+                if not text or _BARE_MARK.match(text) or has_overconfident_claim(text) or is_dose_advice(text):
                     continue
                 if ungrounded_numbers(text, context):
                     return raw, True
-                yield ChatEvent(type="delta", text=text + gap)
+                yield ChatEvent(type="delta", text=breaker.gap_before(text) + text)
     finally:
         close = getattr(stream, "close", None)
         if close:
@@ -313,11 +375,26 @@ def chat_events(
         yield _done(ChatResponse(reply=EMERGENCY_REPLY, sources=[], emergency=True))
         return
 
+    # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
+    previous = rewrite_target(messages)
+    if previous is not None:
+        step = AgentStep(thought="앞 답변에서 중요한 것만 골라요", tool=REWRITE_TOOL, query="", found=True, by_rule=True)
+        yield ChatEvent(type="answering", message="앞 답변에서 중요한 것을 고르는 중")
+        fields = llm.chat_json(_SUMMARY_SYSTEM, [ChatTurn("user", f"[앞 답변]\n{previous}")], _SUMMARY_SCHEMA)
+        reply = compose_summary(fields, previous) or summarize(previous)
+        yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=[REWRITE_TOOL], steps=[step]))
+        return
+
     # 2) 검색어 = 최근 사용자 질문들. 임베딩을 먼저 해 둔다
     yield ChatEvent(type="status", message="질문을 살펴보는 중")
-    recent = [m.content for m in messages if m.role == "user"][-_SEARCH_TURNS:]
+    # 마지막 질문에 약 이름 같은 낱말이 있으면 그 질문만으로 찾는다 (앞 질문을 섞으면 다른 약 이름이 끼어든다 —
+    # 실측: '탁센 뭐야?' 다음 '프라네어캡슐은?'을 '탁센 뭐야? 요약해서 알려줘 프라네어캡슐은?'으로 찾아 헤맴).
+    # '그럼 술은?'처럼 낱말이 없으면 앞 질문(요약 요청은 빼고)을 이어 붙인다
+    earlier = [m.content for m in messages[:-1] if m.role == "user" and not _REWRITE_REQUEST.search(m.content)]
+    own_words = [w for w in keywords(question, limit=5) if w not in _NOT_DRUG_WORDS and not _REWRITE_REQUEST.search(w)]
+    recent = [question] if own_words else [*earlier[-(_SEARCH_TURNS - 1) :], question]
     search_text = " ".join(recent)
-    base_ctx = replace(ctx_factory(search_text, embedder.embed([search_text])[0]), question=search_text)
+    base_ctx = replace(ctx_factory(search_text, embedder.embed([search_text])[0]), question=search_text, last_question=question)
     turns = [ChatTurn(m.role, m.content) for m in messages]
     hints = keyword_hints(question)
 
@@ -335,6 +412,7 @@ def chat_events(
             # 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
             if blocked or ungrounded_numbers(reply, ""):
                 reply = UNGROUNDED_REPLY
+            reply = paragraphize(reply)
             yield _done(ChatResponse(reply=reply, sources=[], emergency=False))
             return
 
@@ -381,24 +459,7 @@ def chat_events(
     # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
     raw, blocked = yield from _stream_reply(llm, system.format(context=context), turns, context)
 
-    # 목록·굵은 글씨로 답하면 이어진 글로, '~습니다'는 '~요'로 바꾼다 (4B가 형식·말투 지시를 자주 어김)
-    reply = soften_endings(flatten_markdown(raw))
-
-    # 5) 숫자 검사 (판정은 규칙이 한다). 우리 데이터·식약처·백과사전 모두 근거에 있는 숫자만 허용한다
-    if blocked or ungrounded_numbers(reply, context):
-        reply = WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY
-
-    # "괜찮다·안전하다·먹어도 된다" 단정 문장은 규칙이 빼고 주의 문장을 붙인다
-    reply, dropped = drop_overconfident(reply)
-    if dropped:
-        reply = f"{reply}\n\n{SAFETY_NOTE}".strip()
-    # 복용량·횟수를 권하는 문장도 뺀다 (출처에 있는 숫자여도 권하지 않는다)
-    reply, dropped_dose = drop_dose_advice(reply)
-    if dropped_dose:
-        reply = f"{reply}\n\n{DOSE_NOTE}".strip()
-    # "부작용이 없습니다"처럼 자료에 없는 것을 '없다'고 말하면 규칙이 바로잡는 문장을 붙인다
-    if claims_no_side_effects(reply):
-        reply = f"{reply}\n\n{no_info_note(reply)}"
+    reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY)
 
     used = [s for s in done if s.result.observation]
     yield _done(
@@ -412,6 +473,36 @@ def chat_events(
             steps=steps,
         )
     )
+
+
+def _guard_reply(raw: str, blocked: bool, context: str, number_reply: str) -> str:
+    """AI 답변을 규칙으로 확정한다 (스트리밍 중 문장 검사와 같은 규칙을 답변 전체에 다시 적용)."""
+    # 목록·굵은 글씨로 답하면 이어진 글로, '~습니다'는 '~요'로 바꾼다 (4B가 형식·말투 지시를 자주 어김)
+    reply = shorten_answer_lists(soften_endings(flatten_markdown(raw)))
+
+    # 숫자 검사 (판정은 규칙이 한다). 근거에 있는 숫자만 허용한다
+    if blocked or ungrounded_numbers(reply, context):
+        return paragraphize(number_reply)
+
+    notes: list[str] = []
+    # 의사용 문장('투여해야 해요')은 사용자에게 하는 말로 바꾸고, 바꿀 수 없으면 뺀다
+    reply, dropped_clinician = patient_voice(reply)
+    # "괜찮다·안전하다·먹어도 된다" 단정 문장은 빼고 주의 문장을 붙인다
+    reply, dropped = drop_overconfident(reply)
+    if dropped:
+        notes.append(SAFETY_NOTE)
+    # 복용량·횟수를 권하는 문장도 뺀다 (출처에 있는 숫자여도 권하지 않는다)
+    reply, dropped_dose = drop_dose_advice(reply)
+    if dropped_dose:
+        notes.append(DOSE_NOTE)
+    # "부작용이 없습니다"처럼 자료에 없는 것을 '없다'고 말하면 바로잡는 문장을 붙인다
+    if claims_no_side_effects(reply):
+        notes.append(no_info_note(reply))
+    # 의사용 문장을 뺐는데 상담 안내가 하나도 없으면 붙인다
+    if dropped_clinician and not notes and not re.search(r"의사|약사", reply):
+        notes.append(CLINICIAN_NOTE)
+    # 뺄 문장을 다 뺀 뒤 주제별 짧은 문단으로 나누고, 안내 문장은 따로 붙인다
+    return "\n\n".join(x for x in [paragraphize(reply), *notes] if x)
 
 
 def _done(response: ChatResponse) -> ChatEvent:
