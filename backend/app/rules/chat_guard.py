@@ -471,8 +471,8 @@ def no_self_stop_all(reply: str) -> str:
     return "".join(no_self_stop(p) if i % 2 == 0 else p for i, p in enumerate(parts))
 
 
-# 여러 약 질문: 자료를 못 찾은 약을 AI가 자기 지식으로 설명하지 못하게 한다
-# (실측: 자료가 없는 '항응고정'·'소염진퉁정'을 "혈액 응고를 막는 약", "염증과 통증을 덜어주는 약"이라고 설명 — 숫자가 없어 숫자 검사로 못 막음)
+# 여러 약 질문: 약마다 문단을 나누고, 자료를 못 찾은 약은 AI에게 묻지 않고 안내만 한다
+# (실측: 한 번에 답하게 하면 자료가 없는 약을 "염증과 통증을 덜어주는 약"처럼 지어냄 — 숫자가 없어 숫자 검사로 못 막음)
 _NAME_WORD = re.compile(r"[가-힣A-Za-z0-9]+")
 _NAME_SIMILAR = 0.7
 
@@ -504,30 +504,42 @@ def missing_drug_note(name: str) -> str:
     return f"{name}{_topic_particle(name)} 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
 
 
-class MissingDrugGuard:
-    """자료를 못 찾은 약을 말하는 문장을 '찾은 자료가 없어요' 안내로 바꾼다 (약마다 한 번만). 스트리밍과 최종 답변이 같이 쓴다."""
-
-    def __init__(self, missing: tuple[str, ...] | list[str], found: tuple[str, ...] | list[str] = ()) -> None:
-        self.missing = tuple(missing)
-        self.found = tuple(found)
-        self.noted: set[str] = set()
-
-    def fix(self, sentence: str) -> str | None:
-        """바꾼 문장. 이미 안내한 약을 또 말하면 None (뺀다)."""
-        for name in self.missing:
-            # 찾은 약 이름이 그대로 들어 있으면 그 약 이야기다 ('항응고정'이 찾은 약이고 '항응고졍'이 못 찾은 약일 때)
-            if not mentions_name(sentence, name) or any(_plain_name(f) in _plain_name(sentence) for f in self.found if mentions_name(f, name)):
-                continue
-            if name in self.noted:
-                return None
-            self.noted.add(name)
-            return missing_drug_note(name)
-        return sentence
+# 나열 항목 근거 검사: 'A, B, C 등'처럼 3개 이상 나열한 문장은 항목마다 근거에 있어야 한다.
+# 실측: 식약처 조회가 실패해 네이버 요약(부작용 없음)만 있을 때 "복통, 구역, 구토, 설사, 어지러움 등"을 지어냄 — 숫자가 없어 숫자 검사로 못 막음
+UNVERIFIED_NOTE = "찾은 자료에서 확인되지 않은 내용은 뺐어요. 약 설명서를 보시거나 의사·약사에게 확인해 주세요."
+_LIST_MIN_ITEMS = 3
+_ITEM_END = re.compile(r"(?:\s*등.*|이나|나|과|와|이|가|을|를|은|는|의|도)$")
 
 
-def guard_missing_drugs(reply: str, missing: tuple[str, ...] | list[str], found: tuple[str, ...] | list[str] = ()) -> str:
-    guard = MissingDrugGuard(missing, found)
-    out = [fixed for s in _SENTENCE_GAP.split(reply)[::2] if s.strip() and (fixed := guard.fix(s.strip()))]
-    # AI가 그 약을 아예 말하지 않았어도 없다고 알려 준다
-    out += [missing_drug_note(n) for n in missing if n not in guard.noted]
-    return " ".join(out)
+def _list_items(sentence: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"[,(]|\)", sentence) if p.strip()]
+    if len(parts) < _LIST_MIN_ITEMS:
+        return []
+    items = [parts[0].split()[-1], *parts[1:-1], parts[-1].split()[0]]
+    cleaned = []
+    for item in items:
+        for _ in range(2):
+            item = _ITEM_END.sub("", item).strip(" .")
+        if len(item) >= 2:
+            cleaned.append(item)
+    return cleaned if len(cleaned) >= _LIST_MIN_ITEMS else []
+
+
+def ungrounded_list_items(sentence: str, context: str) -> list[str]:
+    """나열한 항목 중 근거(context)에 없는 것 (띄어쓰기는 무시)."""
+    plain = _plain_name(context)
+    return [item for item in _list_items(sentence) if _plain_name(item) not in plain]
+
+
+def drop_ungrounded_lists(reply: str, context: str) -> tuple[str, bool]:
+    """근거에 없는 항목을 나열한 문장을 뺀다. (남은 답변, 뺀 문장이 있는지)."""
+    return _drop_sentences(reply, lambda s: bool(ungrounded_list_items(s, context)))
+
+
+# 질문한 항목이 찾은 자료에 아예 없을 때의 답 (AI를 부르지 않는다)
+def topics_not_found_reply(topics: list[str], name: str | None = None) -> str:
+    words = [{"주의사항": "주의할 내용", "효능": "효능", "사용법": "먹는 법", "보관법": "보관 방법"}.get(t, t) for t in topics]
+    joined = "·".join(words)
+    particle = "은" if _has_batchim(words[-1][-1]) else "는"
+    subject = f"{name}의 {joined}" if name else joined
+    return f"{subject}{particle} 찾은 자료에 없어요. 약 포장의 설명서를 보시거나 의사·약사에게 확인해 주세요."

@@ -48,12 +48,15 @@ from app.rules.chat_guard import (
     shorten_answer_lists,
     to_patient_voice,
     ungrounded_numbers,
-    MissingDrugGuard,
-    guard_missing_drugs,
+    missing_drug_note,
+    UNVERIFIED_NOTE,
+    drop_ungrounded_lists,
+    ungrounded_list_items,
+    topics_not_found_reply,
 )
 from app.providers.web_search.text import clean_query, keywords
 from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
-from app.services.chat_tools import ANSWER, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolContext, ToolResult
+from app.services.chat_tools import ANSWER, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolContext, ToolResult, missing_topics
 
 # 한 질문에 부를 수 있는 도구 수
 MAX_STEPS = 4
@@ -180,6 +183,8 @@ def rewrite_target(messages: list[ChatMessage]) -> str | None:
 _NOT_DRUG_WORDS = {
     "임산부", "임신", "임신부", "수유", "수유부", "어린이", "아이", "아기", "노인", "고령자",
     "자몽", "우유", "커피", "콜라", "주스", "녹차", "맥주", "소주",
+    # 여러 약을 가리키는 말 ('각각 부작용은 뭐야?'는 앞 질문의 약들을 묻는다)
+    "각각", "둘다", "셋다", "모두", "전부", "다들", "약들", "이것들", "그것들",
 }
 
 # 검색에 쓸 최근 사용자 질문 수 ("그럼 술은?" 같은 이어지는 질문도 앞 질문의 약 이름으로 찾도록)
@@ -326,7 +331,6 @@ def _stream_reply(
     context: str,
     prescription: bool = False,
     names: Sequence[str] = (),
-    missing: Sequence[str] = (),
 ) -> Generator[ChatEvent, None, tuple[str, bool]]:
     """AI 답변을 만들어지는 대로 받아 문장 단위로 검사하고, 통과한 문장만 delta로 내보낸다.
 
@@ -336,8 +340,6 @@ def _stream_reply(
     raw = buffer = ""
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
-    # 여러 약 질문에서 자료를 못 찾은 약을 설명하는 문장은 '찾은 자료가 없어요'로 바꾼다
-    missing_guard = MissingDrugGuard(missing, [n for n in names if n not in missing])
 
     def sentences(final: bool) -> Iterator[str]:
         nonlocal buffer
@@ -359,14 +361,15 @@ def _stream_reply(
                 text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
                 if prescription:
                     text = no_self_stop(text)
-                if text and missing:
-                    text = missing_guard.fix(text) or ""
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답변에서도 빠지고 안내 문장이 붙는다)
                 if not text or _BARE_MARK.match(text) or has_overconfident_claim(text) or is_dose_advice(text):
                     continue
                 if ungrounded_numbers(text, context):
                     return raw, True
+                # 근거에 없는 항목을 나열한 문장은 보내지 않는다 (최종 답변에서도 빠지고 안내 문장이 붙는다)
+                if context and ungrounded_list_items(text, context):
+                    continue
                 yield ChatEvent(type="delta", text=breaker.gap_before(text) + text)
     finally:
         close = getattr(stream, "close", None)
@@ -419,9 +422,13 @@ def chat_events(
     # 여러 약을 물으면 약마다 따로 찾는다 (한 문장으로 찾으면 첫 약만 찾고 나머지는 AI가 지어냄 — 실측).
     # 사진에서 고른 약은 이름이 오고, 글자로 친 질문은 약 이름 같은 낱말이 2개 이상일 때만 AI에게 약 이름을 뽑게 한다
     names = list(dict.fromkeys(n.strip() for n in drug_names if n.strip()))
-    if len(names) < 2 and _may_ask_several(own_words, hints):
+    # '각각 부작용은 뭐야?'처럼 약 이름이 없는 이어지는 질문은 바로 앞 질문의 약들을 이어받는다
+    # (실측: 이어받지 않으면 한 번만 찾아 첫 약만 찾고, 나머지 약의 부작용은 AI가 지어냄)
+    name_text = question if own_words or not earlier else earlier[-1]
+    name_words = own_words or [w for w in keywords(name_text, limit=5) if w not in _NOT_DRUG_WORDS and not _REWRITE_REQUEST.search(w)]
+    if len(names) < 2 and _may_ask_several(name_words, hints):
         yield ChatEvent(type="status", message="질문에서 약 이름을 찾는 중")
-        names = extract_drug_names(llm, question)
+        names = extract_drug_names(llm, name_text)
     if len(names) >= 2:
         yield from _multi_drug_events(embedder, llm, base_ctx, turns, question, names)
         return
@@ -480,8 +487,24 @@ def chat_events(
         return
 
     # 4) 모은 도구 결과로 답변
-    yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
     context = _answer_context(done)
+    used = [s for s in done if s.result.observation]
+    # 물은 항목(부작용 등)이 찾은 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
+    lacking = missing_topics(question, context)
+    if lacking:
+        yield _done(
+            ChatResponse(
+                reply=topics_not_found_reply(lacking),
+                sources=[src for s in used for src in s.result.sources],
+                label_sources=[src for s in used for src in s.result.label_sources],
+                web_sources=[src for s in used for src in s.result.web_sources],
+                emergency=False,
+                tools_used=tools_used,
+                steps=steps,
+            )
+        )
+        return
+    yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
     from_web = any(s.result.from_web for s in done)
     system = _ANSWER_WEB_SYSTEM if from_web else _ANSWER_SYSTEM
     # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
@@ -544,15 +567,25 @@ def extract_drug_names(llm: LLMProvider, question: str) -> list[str]:
 
 # ---------- 여러 약 질문 (사진에서 고른 약 이름들) ----------
 
-_MULTI_RULE = (
-    "추가 규칙: 사용자가 여러 약을 한꺼번에 물었다. [도구 결과]는 [약 이름]마다 나뉘어 있다. "
-    "약마다 그 약 이름으로 시작하는 1~2문장으로 쓰고, 한 약의 자료를 다른 약에 섞지 않는다. "
-    "'찾은 자료 없음'인 약은 설명하지 말고 '찾은 자료가 없어요'라고만 쓴다.\n"
+# 여러 약 질문에서 약 하나씩 답하게 할 때 덧붙이는 지시 (상담 권유는 맨 끝에 한 번만 붙인다)
+_MULTI_ONE = (
+    "\n\n[이번 답] 사용자는 여러 약을 물었고, 지금은 '{name}' 하나에 대해서만 쓴다. 첫 문장은 '{name}'으로 시작한다. "
+    "다른 약 이야기는 쓰지 않는다. 상담 권유 문장은 쓰지 않는다 (맨 끝에 따로 붙는다)."
 )
-_MULTI_TAIL = (
-    "\n\n[답하기 전에] 약마다 [도구 결과]에 있는 내용만 1~2문장으로 쓴다. 해요체, 목록 없이. "
-    "자료가 없는 약은 아는 내용이 있어도 설명하지 않는다. 마지막 문장은 의사·약사 상담 권유."
-)
+MULTI_CONSULT = "자세한 건 의사나 약사와 상담하세요."
+# 약마다 답할 때 붙은 상담 안내는 빼고 맨 끝에 한 번만 붙인다
+_CONSULT_ONLY = re.compile(r"^(?:자세한\s*(?:건|것은|내용은)\s*)?(?:의사|약사)[^.]*(?:상담|상의|안내)[^.]*(?:하세요|따르세요)\.?$")
+
+
+def _without_consult(part: str) -> str:
+    paragraphs = [p for p in part.split("\n\n") if p.strip() and p.strip() != CLINICIAN_NOTE]
+    out = []
+    for p in paragraphs:
+        sentences = [x for x in re.split(r"(?<=[.!?])\s+", p.strip()) if not _CONSULT_ONLY.match(x)]
+        if sentences:
+            out.append(" ".join(sentences))
+    return "\n\n".join(out)
+
 # 동시에 찾을 약 수 (식약처 조회가 느려서 동시에 찾는다)
 _MULTI_WORKERS = 4
 
@@ -604,19 +637,40 @@ def _multi_drug_events(
         yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps, suggestions=suggestions))
         return
 
-    # 약마다 나눈 근거 (자료가 없는 약도 '찾은 자료 없음'으로 적어 AI가 지어내지 않게 한다)
-    context = "\n\n".join(
-        f"[{n}]\n" + ("\n".join(f"({TOOLS[s.action].label})\n{s.result.observation}" for s in found[n]) or "찾은 자료 없음")
-        for n in names
-    )
+    # 답변도 약마다 따로 쓴다: 그 약의 자료만 주고 한 번씩 묻는다.
+    # 실측: 여러 약을 한 번에 쓰게 하면 4B가 지시('약마다 2~3문장')를 어기고 약마다 한 문장으로 줄였다.
+    # 따로 물으면 약 하나 질문처럼 충분히 쓰고, 다른 약의 자료가 보이지 않아 섞이지도 않는다
     used = [s for n in names for s in found[n]]
-    from_web = any(s.result.from_web for s in used)
-    prescription = any(s.result.prescription for s in used)
-    system = _ANSWER_HEAD + _MULTI_RULE + (_WEB_RULE if from_web else "") + "[도구 결과]\n" + context + _MULTI_TAIL
-
-    yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
-    raw, blocked = yield from _stream_reply(llm, system, turns, context, prescription, names, missing)
-    reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, names, missing)
+    parts: list[str] = []
+    for i, name in enumerate(names):
+        if i:
+            yield ChatEvent(type="delta", text="\n\n")
+        if name in missing:
+            # 자료가 없는 약은 AI를 부르지 않는다
+            note = missing_drug_note(name)
+            yield ChatEvent(type="delta", text=note)
+            parts.append(note)
+            continue
+        steps_n = found[name]
+        context = "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in steps_n)
+        # 물은 항목(부작용 등)이 그 약 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
+        lacking = missing_topics(question, context)
+        if lacking:
+            note = topics_not_found_reply(lacking, name)
+            yield ChatEvent(type="delta", text=note)
+            parts.append(note)
+            continue
+        yield ChatEvent(type="answering", message=f"'{name}' 답변을 쓰는 중 ({i + 1}/{len(names)})")
+        from_web = any(s.result.from_web for s in steps_n)
+        prescription = any(s.result.prescription for s in steps_n)
+        system = (_ANSWER_WEB_SYSTEM if from_web else _ANSWER_SYSTEM).format(context=context) + _MULTI_ONE.format(name=name)
+        turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")
+        raw, blocked = yield from _stream_reply(llm, system, [*turns[:-1], turn], context, prescription, (name,))
+        part = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, (name,))
+        parts.append(_without_consult(part))
+    # 상담 권유는 맨 끝에 한 번만
+    yield ChatEvent(type="delta", text="\n\n" + MULTI_CONSULT)
+    reply = "\n\n".join([*parts, MULTI_CONSULT])
     yield _done(
         ChatResponse(
             reply=reply,
@@ -637,15 +691,12 @@ def _guard_reply(
     number_reply: str,
     prescription: bool = False,
     names: Sequence[str] = (),
-    missing: Sequence[str] = (),
 ) -> str:
     """AI 답변을 규칙으로 확정한다 (스트리밍 중 문장 검사와 같은 규칙을 답변 전체에 다시 적용)."""
     # 목록·굵은 글씨로 답하면 이어진 글로, '~습니다'는 '~요'로 바꾼다 (4B가 형식·말투 지시를 자주 어김)
     reply = shorten_answer_lists(soften_endings(flatten_markdown(raw)))
     if prescription:
         reply = no_self_stop_all(reply)
-    if missing:
-        reply = guard_missing_drugs(reply, missing, [n for n in names if n not in missing])
 
     # 숫자 검사 (판정은 규칙이 한다). 근거에 있는 숫자만 허용한다
     if blocked or ungrounded_numbers(reply, context):
@@ -660,6 +711,10 @@ def _guard_reply(
         notes.append(SAFETY_NOTE)
     # 복용량·횟수를 권하는 문장도 뺀다 (출처에 있는 숫자여도 권하지 않는다)
     reply, dropped_dose = drop_dose_advice(reply)
+    # 근거에 없는 증상·약을 나열한 문장도 뺀다
+    reply, dropped_list = drop_ungrounded_lists(reply, context)
+    if dropped_list:
+        notes.append(UNVERIFIED_NOTE)
     if dropped_dose:
         notes.append(DOSE_NOTE)
     # "부작용이 없습니다"처럼 자료에 없는 것을 '없다'고 말하면 바로잡는 문장을 붙인다

@@ -255,15 +255,6 @@ def test_mentions_name_catches_corrected_typo():
     assert not mentions_name("항응고정은 혈액 응고를 막아요.", "소염진퉁정")
 
 
-def test_guard_missing_drugs_replaces_and_adds_note():
-    from app.rules.chat_guard import guard_missing_drugs
-
-    reply = "가약정은 두통에 써요. 나약정은 염증을 줄여요. 나약정은 하루 한 번 먹어요."
-    assert guard_missing_drugs(reply, ["나약정"], ["가약정"]) == "가약정은 두통에 써요. 나약정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
-    # AI가 아예 말하지 않은 약도 없다고 알려 준다
-    assert guard_missing_drugs("가약정은 두통에 써요.", ["다약캡슐"], ["가약정"]).endswith("다약캡슐은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요.")
-
-
 def test_soften_endings_fixes_banmal():
     from app.rules.chat_guard import soften_endings
 
@@ -279,3 +270,16 @@ def test_soften_endings_keeps_questions():
     from app.rules.chat_guard import soften_endings
 
     assert soften_endings("술은 마셔도 돼?") == "술은 마셔도 돼?"
+
+
+def test_drop_ungrounded_lists():
+    from app.rules.chat_guard import drop_ungrounded_lists, ungrounded_list_items
+
+    context = "이상반응: 쇼크, 백혈구감소, 혈소판감소, 간기능장애 등이 나타날 수 있다."
+    ok = "주요 부작용으로는 쇼크, 백혈구감소, 혈소판 감소 등이 있어요."
+    bad = "타이레놀의 주요 부작용으로는 복통, 구역, 구토, 설사 등이 있어요."
+    assert ungrounded_list_items(ok, context) == []
+    assert ungrounded_list_items(bad, context) == ["복통", "구역", "구토", "설사"]
+    assert drop_ungrounded_lists(f"{ok} {bad}", context) == (ok, True)
+    # 나열이 짧으면(2개 이하) 검사하지 않는다
+    assert ungrounded_list_items("두통, 졸음이 있을 수 있어요.", context) == []

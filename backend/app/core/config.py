@@ -52,6 +52,8 @@ class Settings(BaseSettings):
 
     # 외부 호출 타임아웃(초)
     request_timeout_seconds: float
+    # 식약처 약 설명서 조회 타임아웃(초). 공공데이터포털은 보통 1초 안에 답하지만 느릴 때는 20~30초 걸린다
+    drug_label_timeout_seconds: float = 15.0
 
     log_level: str = "INFO"
 

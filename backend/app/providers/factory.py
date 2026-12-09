@@ -65,10 +65,10 @@ def make_web_search(settings: Settings) -> WebSearchProvider:
 def make_drug_label(settings: Settings) -> DrugLabelProvider:
     if settings.web_mock:
         return MockDrugLabel()
-    # 공공데이터 API는 보통 몇 초 안에 답한다. LLM용 긴 타임아웃을 그대로 쓰지 않는다
+    # 공공데이터 API용 타임아웃을 따로 둔다 (LLM용 긴 타임아웃을 그대로 쓰지 않는다)
     return MfdsDrugLabel(
         settings.e_drug_api_url,
         settings.drug_permit_api_url,
         settings.data_go_kr_api_key,
-        min(settings.request_timeout_seconds, 10.0),
+        settings.drug_label_timeout_seconds,
     )

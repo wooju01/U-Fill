@@ -72,9 +72,19 @@ def _to_sources(hits: list[SearchHit]) -> list[ChatSource]:
     ]
 
 
+# 질문한 항목을 고르려고 넉넉히 받아 오는 배수
+_OUR_DRUG_POOL = 3
+
+
 def search_our_drugs(ctx: ToolContext) -> ToolResult:
-    """우리 약 데이터(F02~F04)에서 찾는다."""
-    hits = _search(ctx)
+    """우리 약 데이터(F02~F04)에서 찾는다. 질문에 항목(부작용 등)이 있고 그 항목을 찾았으면 그 항목만 넘긴다.
+
+    (실측: '각각 부작용은 뭐야?'에 효능·사용법·주의사항만 넘어가 부작용을 AI가 지어냄)
+    """
+    hits = ctx.retriever.search(ctx.search_text, ctx.query_vector, None, ctx.top_k * _OUR_DRUG_POOL)
+    asked = [t for pattern, t in _TOPICS if pattern.search(ctx.last_question or ctx.asked)]
+    # 질문한 항목이 있으면 그 항목만 넘긴다 (없으면 가까운 순서대로)
+    hits = ([h for h in hits if h.section_type in asked] or hits)[: ctx.top_k]
     text = "\n".join(f"- {h.product_name} / {h.section_type}: {h.snippet}" for h in hits)
     return ToolResult(text, sources=_to_sources(hits))
 
@@ -97,9 +107,31 @@ _DEFAULT_TOPICS = ("효능", "부작용", "주의사항")
 _SECTION_LIMIT = 600
 
 
+def asked_topics(text: str) -> list[str]:
+    """질문이 콕 집어 물은 항목 (부작용·상호작용 등). 없으면 빈 목록."""
+    return list(dict.fromkeys(section_type for pattern, section_type in _TOPICS if pattern.search(text)))
+
+
 def _topics(text: str) -> list[str]:
-    found = [section_type for pattern, section_type in _TOPICS if pattern.search(text)]
-    return list(dict.fromkeys(found)) or list(_DEFAULT_TOPICS)
+    return asked_topics(text) or list(_DEFAULT_TOPICS)
+
+
+# 도구 결과에 그 항목 내용이 있는지 보는 말 ('이 자료에는 부작용 항목이 없습니다' 줄은 빼고 본다).
+# 지금은 부작용만 본다: 실제로 지어낸 사례가 부작용이었고, 상호작용·음식·먹는 법은 병용·음식 도구 결과가 다른 말을 써서
+# 낱말로 판단하면 있는 자료도 없다고 보게 된다
+_TOPIC_EVIDENCE: dict[str, re.Pattern[str]] = {
+    "부작용": re.compile(r"부작용|이상\s*반응"),
+}
+_NO_SECTION_LINE = re.compile(r"^.*항목이 없습니다\.?$", re.MULTILINE)
+
+
+def missing_topics(question: str, observation: str) -> list[str]:
+    """질문이 콕 집어 물은 항목 중 도구 결과에 내용이 전혀 없는 것.
+
+    실측: 식약처 조회가 실패하고 네이버 요약(부작용 없음)만 있을 때 AI에게 부작용을 물으면 증상을 지어냈다.
+    """
+    text = _NO_SECTION_LINE.sub("", observation)
+    return [t for t in asked_topics(question) if t in _TOPIC_EVIDENCE and not _TOPIC_EVIDENCE[t].search(text)]
 
 
 def shorten(text: str, limit: int = _SECTION_LIMIT) -> str:

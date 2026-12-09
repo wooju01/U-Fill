@@ -12,6 +12,7 @@ import html
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -156,44 +157,49 @@ class MfdsDrugLabel(DrugLabelProvider):
         self._transport = transport  # 테스트에서 가짜 응답을 넣을 때
 
     def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
+        """약 이름 후보마다 e약은요와 허가정보를 **동시에** 부르고, e약은요 결과를 먼저 쓴다.
+
+        차례로 부르면 e약은요가 멈췄을 때 허가정보는 시도도 못 했다 (실측: 공공데이터포털이 20~30초 걸릴 때
+        e약은요 시간 초과 → 전체 제한 초과로 중단). 동시에 부르면 둘 중 늦은 쪽만큼만 걸린다.
+        """
         if not self._key:
             return []
-        # 공공데이터포털이 느릴 때 약 이름 후보 × 2단계 × 재시도가 쌓여 채팅이 1분 넘게 멈추지 않도록 전체 시간을 제한한다
+        # 약 이름 후보가 여러 개여도 채팅이 너무 오래 멈추지 않도록 전체 시간을 제한한다
         deadline = time.monotonic() + self._timeout * 2
-        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-            for word in keywords(query):
-                for url, params, parse in (
-                    (self._e_drug_url, {"itemName": word}, parse_e_drug),
-                    (self._permit_url, {"item_name": word}, parse_permit),
-                ):
-                    if time.monotonic() > deadline:
-                        logger.warning("식약처 약 정보 조회 시간 초과로 중단")
-                        return []
-                    labels = rank(parse(self._get(client, url, params)), word)
-                    if labels:
-                        return labels[:max_results]
+        for word in keywords(query):
+            if time.monotonic() > deadline:
+                logger.warning("식약처 약 정보 조회 시간 초과로 중단")
+                return []
+            pool = ThreadPoolExecutor(max_workers=2)
+            e_drug = pool.submit(self._fetch, self._e_drug_url, {"itemName": word}, parse_e_drug, word)
+            permit = pool.submit(self._fetch, self._permit_url, {"item_name": word}, parse_permit, word)
+            try:
+                labels = e_drug.result() or permit.result()
+            finally:
+                # e약은요에서 찾았으면 허가정보 응답은 기다리지 않는다 (요청은 타임아웃 안에 스스로 끝난다)
+                pool.shutdown(wait=False, cancel_futures=True)
+            if labels:
+                return labels[:max_results]
         return []
+
+    def _fetch(self, url: str, params: dict, parse, word: str) -> list[DrugLabel]:
+        # 스레드마다 클라이언트를 따로 쓴다
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            return rank(parse(self._get(client, url, params)), word)
 
     def _get(self, client: httpx.Client, url: str, params: dict) -> Any:
         """실패(키 미등록 403, 시간 초과, 형식 오류)하면 None — 다음 단계로 넘어간다.
 
-        공공데이터포털은 보통 1초 안에 답하지만 가끔 늦어서, 시간 초과만 한 번 더 시도한다.
+        시간 초과는 다시 시도하지 않는다 (공공데이터포털이 느릴 때 다시 기다리면 채팅이 두 배로 멈춘다).
         """
         if not url:
             return None
         query = {"serviceKey": self._key, "type": "json", "numOfRows": 5, **params}
-        for attempt in range(2):
-            try:
-                res = client.get(url, params=query)
-                res.raise_for_status()
-                return res.json()
-            except httpx.TimeoutException as exc:
-                if attempt == 0:
-                    continue
-                error = exc
-            except (httpx.HTTPError, ValueError) as exc:
-                error = exc
+        try:
+            res = client.get(url, params=query)
+            res.raise_for_status()
+            return res.json()
+        except (httpx.HTTPError, ValueError) as error:
             # 키가 URL에 들어가므로 예외 내용 전체를 남기지 않는다
             logger.warning("식약처 약 정보 조회 실패 (%s): %s", url.rsplit("/", 1)[-1], type(error).__name__)
             return None
-        return None

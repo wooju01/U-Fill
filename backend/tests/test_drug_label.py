@@ -73,16 +73,15 @@ def test_parse_permit_splits_precautions_by_article():
 
 
 def test_lookup_uses_e_drug_first_and_ranks_name_prefix():
-    calls = []
-
+    # e약은요와 허가정보를 동시에 부르지만, 둘 다 찾으면 e약은요 결과를 쓴다
     def handler(request):
-        calls.append(request.url.path)
-        assert request.url.params["itemName"] == "해열정"
-        return httpx.Response(200, json=E_DRUG)
+        if request.url.path == "/e-drug":
+            assert request.url.params["itemName"] == "해열정"
+            return httpx.Response(200, json=E_DRUG)
+        return httpx.Response(200, json=PERMIT)
 
     labels = _provider(handler).lookup("해열정 부작용 알려줘")
-    assert calls == ["/e-drug"]
-    assert labels[0].product_name == "해열정"
+    assert labels[0].product_name == "해열정" and labels[0].source == "식약처 e약은요"
 
 
 def test_lookup_falls_back_to_permit_when_e_drug_has_none():
@@ -129,18 +128,19 @@ def test_shorten_cuts_at_sentence_end():
     assert short.endswith("입니다. …(이하 생략)") and len(short) < 120
 
 
-def test_lookup_retries_once_on_timeout():
+def test_lookup_uses_permit_when_e_drug_times_out():
+    # e약은요가 멈춰도 동시에 부른 허가정보 결과를 쓴다 (차례로 부르면 허가정보는 시도도 못 했다)
     calls = []
 
     def handler(request):
-        calls.append(1)
-        if len(calls) == 1:
+        calls.append(request.url.path)
+        if request.url.path == "/e-drug":
             raise httpx.ReadTimeout("느림", request=request)
-        return httpx.Response(200, json=E_DRUG)
+        return httpx.Response(200, json=PERMIT)
 
-    assert _provider(handler).lookup("해열정")[0].product_name == "해열정"
-    assert len(calls) == 2
-
+    labels = _provider(handler).lookup("와파린 부작용")
+    assert labels[0].source == "식약처 의약품 제품 허가정보"
+    assert calls.count("/e-drug") == 1  # 시간 초과는 다시 시도하지 않는다
 
 
 def test_label_tool_picks_sections_from_last_question_only():

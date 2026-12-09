@@ -567,43 +567,49 @@ def test_thought_keeps_only_search_sentences():
     assert _clean_thought("탁센은 나프록센의 약칭이에요. 나프록센 정보를 찾을게요.", "lookup_drug_label") == "나프록센 정보를 찾을게요."
 
 
-def test_chat_multiple_drugs_searches_each_and_blocks_invented_ones(client):
-    # 사진에서 고른 약 3개: 약마다 따로 찾고, 자료를 못 찾은 약(소염진퉁정)을 AI가 설명하면 '찾은 자료가 없어요'로 바꾼다
+class _PerDrugLLM(_PlanningLLM):
+    """약 하나씩 답하게 할 때, 이번 약 이름으로 시작하는 답을 낸다 (부른 횟수를 센다)."""
+
+    def __init__(self):
+        super().__init__()
+        self.answer_calls = []
+
+    def chat_stream(self, system, turns):
+        name = turns[-1].content.split("'")[1]  # "(이 중 '항응고정'에 대해서만 답해 줘)"
+        self.answer_calls.append(name)
+        yield f"{name}은 {name} (예시)의 효능 설명 자리예요. "
+        yield "의사·약사와 상담하세요."
+
+
+def test_chat_multiple_drugs_searches_each_and_answers_each(client):
+    # 사진에서 고른 약 3개: 약마다 따로 찾고, 약마다 따로 답한다. 자료를 못 찾은 약(소염진퉁정)은 AI를 부르지 않는다
     from app.dependencies import web_search_dep
     from app.main import app
 
     app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
-    llm = _StreamingLLM(
-        [
-            "해열진통정 500mg은 해열진통정 500mg (예시)의 효능 설명 자리예요. ",
-            "항응고정은 항응고정 (예시)의 효능 설명 자리예요. ",
-            "소염진통정은 염증과 통증을 덜어주는 약이에요. ",  # AI가 오타를 고쳐 적고 자료 없이 설명함
-            "의사·약사와 상담하세요.",
-        ]
-    )
+    llm = _PerDrugLLM()
     _use_llm(llm)
-    names = ["해열진통정 500mg", "항응고정", "소염진퉁정"]
+    names = ["해열진통정", "항응고정", "소염진퉁정"]
     body = assert_ok(
         client.post(
             "/api/v1/chat",
-            json={"messages": [{"role": "user", "content": "해열진통정 500mg, 항응고정, 소염진퉁정 각각 어떤 약이야?"}], "drug_names": names},
+            json={"messages": [{"role": "user", "content": "해열진통정, 항응고정, 소염진퉁정 각각 어떤 약이야?"}], "drug_names": names},
         )
     )
     assert llm.plans == []  # 약마다 AI에게 계획을 묻지 않는다
+    assert llm.answer_calls == ["해열진통정", "항응고정"]  # 자료가 없는 약은 답하게 하지 않는다
     # 약마다 찾은 단계: 찾은 약은 우리 약에서 멈추고, 못 찾은 약은 세 자료를 모두 본다
     assert [(s["query"], s["tool"], s["found"]) for s in body["steps"]] == [
-        ("해열진통정 500mg", "우리 약 정보 검색", True),
+        ("해열진통정", "우리 약 정보 검색", True),
         ("항응고정", "우리 약 정보 검색", True),
         ("소염진퉁정", "우리 약 정보 검색", False),
         ("소염진퉁정", "식약처 약 설명서", False),
         ("소염진퉁정", "백과사전 검색", False),
     ]
-    assert "염증과 통증" not in body["reply"]
-    assert "소염진퉁정은 찾은 자료가 없어요." in body["reply"]
-    # 약마다 문단을 나눈다
     paragraphs = body["reply"].split("\n\n")
-    assert paragraphs[0].startswith("해열진통정") and paragraphs[1].startswith("항응고정") and paragraphs[2].startswith("소염진퉁정")
-    # 근거 자료에 두 약이 모두 있다
+    assert paragraphs[0].startswith("해열진통정은") and paragraphs[1].startswith("항응고정은")
+    assert paragraphs[2] == "소염진퉁정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
+    assert paragraphs[-1] == "자세한 건 의사나 약사와 상담하세요."  # 상담 권유는 맨 끝에 한 번만
     assert {s["product_name"] for s in body["sources"]} == {"해열진통정 500mg (예시)", "항응고정 (예시)"}
 
 
@@ -662,3 +668,56 @@ def test_extract_drug_names_keeps_longer_overlapping_name():
 
     llm = _LLM(["타이레놀", "타이레놀정", "탁센"], [])
     assert extract_drug_names(llm, "타이레놀정이랑 탁센 차이가 뭐야?") == ["타이레놀정", "탁센"]
+
+
+def test_follow_up_without_names_inherits_previous_drugs(client):
+    # '각각 부작용은 뭐야?'는 바로 앞 질문의 약들을 이어받아 약마다 찾는다
+    llm = _NamesLLM(["해열진통정", "항응고정"], ["해열진통정은 해열진통정 500mg (예시)의 부작용 설명 자리예요."])
+    _use_llm(llm)
+    messages = [
+        {"role": "user", "content": "해열진통정이랑 항응고정 각각 무슨 약이야?"},
+        {"role": "assistant", "content": "해열진통정은 … 항응고정은 …"},
+        {"role": "user", "content": "각각 부작용은 뭐야?"},
+    ]
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+    assert llm.extract_calls == 1
+    assert [s["query"] for s in body["steps"]] == ["해열진통정", "항응고정"]
+    assert {s["section_type"] for s in body["sources"]} == {"부작용"}
+
+
+def test_without_consult_keeps_other_sentences():
+    from app.services.chat import _without_consult
+
+    part = "가약은 두통에 써요. 자세한 건 의사나 약사와 상담하세요.\n\n이 약을 쓰는 방법은 처방한 의사나 약사의 안내를 따르세요."
+    assert _without_consult(part) == "가약은 두통에 써요."
+    # 증상과 함께 알리라는 문장은 남긴다
+    assert _without_consult("발진이 나타나면 바로 의사나 약사에게 알리세요.") == "발진이 나타나면 바로 의사나 약사에게 알리세요."
+
+
+class _SummaryOnlyWeb(WebSearchProvider):
+    """부작용 내용이 없는 백과사전 요약만 주는 가짜 (네이버 지식백과 요약처럼)."""
+
+    def search(self, query, max_results):
+        from app.providers.web_search.base import WebResult
+
+        return [WebResult(title="모르는약정 - 백과사전", url="https://example.com/x", snippet="모르는약정은 해열진통제로 쓰는 의약품이다.")]
+
+
+def test_side_effect_question_without_side_effect_sources_skips_ai(client):
+    # 백과사전 요약에는 부작용 내용이 없다 → AI에게 묻지 않고 '찾은 자료에 없어요'
+    from app.dependencies import web_search_dep
+    from app.main import app
+
+    app.dependency_overrides[web_search_dep] = lambda: _SummaryOnlyWeb()
+    body = _ask(client, "모르는약정 부작용 알려줘")
+    assert body["tools_used"][-1] == "백과사전 검색"
+    assert body["reply"] == "부작용은 찾은 자료에 없어요. 약 포장의 설명서를 보시거나 의사·약사에게 확인해 주세요."
+    assert body["web_sources"]  # 찾은 자료는 그대로 보여 준다
+
+
+def test_missing_topics_ignores_no_section_line():
+    from app.services.chat_tools import missing_topics
+
+    assert missing_topics("타이레놀 부작용 알려줘", "- 효능: 해열\n- 부작용: 이 자료에는 부작용 항목이 없습니다.") == ["부작용"]
+    assert missing_topics("타이레놀 부작용 알려줘", "- 부작용: 발진") == []
+    assert missing_topics("타이레놀 뭐야?", "- 효능: 해열") == []  # 콕 집어 묻지 않으면 보지 않는다
