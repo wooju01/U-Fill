@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # 식약처 DUR 품목정보 (서비스 주소, 인증키는 data.go.kr에서 따로 받은 키)
     dur_api_url: str = ""
     dur_api_key: str = ""
+    # 농림축산검역본부 동물의약품 허가 현황 (odcloud). 경로를 비우면 3037261의 2019-09-30 자료
+    animal_api_url: str = ""
+    animal_api_path: str = ""
+    animal_api_key: str = ""
 
     # 외부 호출 타임아웃(초)
     request_timeout_seconds: float

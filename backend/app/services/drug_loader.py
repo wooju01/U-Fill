@@ -1,8 +1,11 @@
-"""DB에 없는 제품명을 검색하면 공공 API(e약은요 → DUR 품목정보 순)에서 바로 받아 와 저장한다 (F02·F06 보조).
+"""통합 검색(F06)에서 제품명을 공공 API에 실시간으로 찾아, DB에 없는 약을 바로 받아 와 저장한다.
+
+사람 약: e약은요 → DUR 품목정보 순. 동물용 약: 농림축산검역본부 허가 현황 API(odcloud).
 
 저장은 바로 하고(제품명 검색에 곧장 나옴), 청킹·임베딩은 시간이 걸리므로 호출하는 쪽이 백그라운드로 돌린다.
 """
 
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from app.providers.embedding.base import EmbeddingProvider
@@ -21,7 +24,22 @@ class NameSearchApi(Protocol):
     def search_by_name(self, item_name: str, limit: int = 30) -> list[FetchedDrug]: ...
 
 
+@dataclass(frozen=True)
+class NameApi:
+    """제품명으로 찾을 API 하나."""
+
+    api: NameSearchApi
+    source: str  # 출처 이름 (drug_sections.source)
+    kind: str  # 저장할 약 종류 (human / animal)
+    # DB에 없던 약을 새로 넣을 때 적는 허가 상태 (예전 자료 API면 '최신 허가 목록에 없음')
+    new_drug_status: str | None = None
+    # 화면에 먼저 보여 줄 빠른 조회 (DUR: 목록만). 있으면 스트리밍은 이것을 쓰고, 백그라운드에서 api로 다시 받아 채운다
+    quick: NameSearchApi | None = None
+
+
 class DrugWriter(Protocol):
+    def has_drug(self, item_code: str) -> bool: ...
+    def drug_id(self, item_code: str) -> int | None: ...
     def has_source(self, item_code: str, source: str) -> bool: ...
     def sections_to_store(self, fetched: FetchedDrug, source: str) -> FetchedDrug: ...
     def save_drug(self, kind: str, fetched: FetchedDrug, source: str, chunks: list) -> int: ...
@@ -34,29 +52,75 @@ def looks_like_product_name(query: str) -> bool:
     return 2 <= len(q) <= 30 and not any(ch.isspace() for ch in q)
 
 
-def fetch_and_save_by_name(
-    apis: list[tuple[NameSearchApi, str]], repo: DrugWriter, name: str
-) -> list[tuple[FetchedDrug, str]]:
-    """출처 순서대로 제품명을 찾아, 그 출처 정보가 아직 없는 약만 저장(임베딩 없이)한다.
+def fetch_and_save_by_name(apis: list[NameApi], repo: DrugWriter, name: str) -> list[tuple[FetchedDrug, NameApi]]:
+    """API 순서대로 제품명을 찾아, 그 출처 정보가 아직 없는 약만 저장(임베딩 없이)한다.
 
-    apis: (클라이언트, 출처 이름) 목록. e약은요를 먼저 둔다 (DUR은 e약은요가 있는 약에 '주의사항'만 보탬).
-    돌려주는 값: 새로 저장한 (약, 출처) 목록 — 백그라운드 임베딩용.
+    사람 약은 e약은요를 먼저 둔다 (DUR은 e약은요가 있는 약에 '주의사항'만 보탬).
+    돌려주는 값: 새로 저장한 (약, API) 목록 — 백그라운드 임베딩용.
     """
-    saved: list[tuple[FetchedDrug, str]] = []
-    for api, source in apis:
-        for d in api.search_by_name(name, FETCH_LIMIT):
-            if not d.item_code or repo.has_source(d.item_code, source):
+    saved: list[tuple[FetchedDrug, NameApi]] = []
+    for na in apis:
+        for d in na.api.search_by_name(name, FETCH_LIMIT):
+            if not d.item_code or repo.has_source(d.item_code, na.source):
                 continue
-            d = repo.sections_to_store(d, source)
-            repo.save_drug("human", d, source, [])
+            if na.new_drug_status and not repo.has_drug(d.item_code):
+                d = replace(d, permit_status=na.new_drug_status)
+            d = repo.sections_to_store(d, na.source)
+            repo.save_drug(na.kind, d, na.source, [])
             repo.commit()
-            saved.append((d, source))
+            saved.append((d, na))
     return saved
 
 
-def embed_and_save(items: list[tuple[FetchedDrug, str]], embedder: EmbeddingProvider, repo: DrugWriter) -> None:
+def quick_search(na: NameApi, name: str, limit: int = FETCH_LIMIT) -> list[FetchedDrug]:
+    """화면에 먼저 보여 줄 조회 (빠른 조회가 있으면 그것). DB를 쓰지 않아 여러 API를 동시에 불러도 된다."""
+    return (na.quick or na.api).search_by_name(name, limit)
+
+
+def save_fetched(
+    na: NameApi, fetched: list[FetchedDrug], repo: DrugWriter
+) -> tuple[list[tuple[FetchedDrug, int]], list[tuple[FetchedDrug, NameApi]]]:
+    """받은 약 중 DB에 없던 것은 임베딩 없이 바로 저장하고, 모두에 DB id를 붙여 돌려준다 (스트리밍 검색용).
+
+    돌려주는 값: ([(받은 약, DB id)], [새로 저장한 (약, API)] — 백그라운드에서 채우고 임베딩할 것)
+    """
+    shown: list[tuple[FetchedDrug, int]] = []
+    new: list[tuple[FetchedDrug, NameApi]] = []
+    for d in fetched:
+        if not d.item_code:
+            continue
+        if not repo.has_source(d.item_code, na.source):
+            if na.new_drug_status and not repo.has_drug(d.item_code):
+                d = replace(d, permit_status=na.new_drug_status)
+            stored = repo.sections_to_store(d, na.source)
+            repo.save_drug(na.kind, stored, na.source, [])
+            new.append((stored, na))
+        drug_id = repo.drug_id(d.item_code)
+        if drug_id is not None:
+            shown.append((d, drug_id))
+    repo.commit()
+    return shown, new
+
+
+def complete_and_embed(
+    items: list[tuple[FetchedDrug, NameApi]], name: str, embedder: EmbeddingProvider, repo: DrugWriter,
+    limit: int = FETCH_LIMIT,
+) -> None:
+    """스트리밍 검색 뒤 백그라운드 작업: 빠른 조회로 넣은 약은 전체 정보를 다시 받아 바꾼 뒤 임베딩한다."""
+    done: list[tuple[FetchedDrug, NameApi]] = []
+    for na in dict.fromkeys(na for _, na in items):
+        mine = [d for d, n in items if n is na]
+        if na.quick:
+            full = {d.item_code: d for d in na.api.search_by_name(name, limit)}
+            mine = [repo.sections_to_store(replace(full[d.item_code], permit_status=d.permit_status), na.source)
+                    if d.item_code in full else d for d in mine]
+        done += [(d, na) for d in mine]
+    embed_and_save(done, embedder, repo)
+
+
+def embed_and_save(items: list[tuple[FetchedDrug, NameApi]], embedder: EmbeddingProvider, repo: DrugWriter) -> None:
     """새로 받은 약들의 청크를 임베딩해 저장한다 (백그라운드 작업용)."""
-    for d, source in items:
-        skip = SKIP_EMBED_BY_SOURCE.get(source, frozenset())
-        repo.save_drug("human", d, source, build_chunk_vectors(d.product_name, d.sections, embedder, skip))
+    for d, na in items:
+        skip = SKIP_EMBED_BY_SOURCE.get(na.source, frozenset())
+        repo.save_drug(na.kind, d, na.source, build_chunk_vectors(d.product_name, d.sections, embedder, skip))
         repo.commit()

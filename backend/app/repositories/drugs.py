@@ -19,7 +19,7 @@ from app.schemas.drugs import DrugDetail, DrugKind, DrugSection, DrugSummary
 from app.schemas.foods import FoodCaution
 
 # 목록 조회 최대 건수 (검색어 없이 전체를 부를 때 너무 많지 않게)
-LIST_LIMIT = 100
+LIST_LIMIT = 300
 
 
 class DrugsRepository(Protocol):
@@ -34,7 +34,7 @@ def _summary(d: Drug) -> DrugSummary:
     return DrugSummary(
         id=d.id, kind=d.kind, product_name=d.product_name, company_name=d.company_name,
         item_code=d.item_code, image_url=d.image_url, ingredients=list(d.ingredients or []),
-        efficacy_group=d.efficacy_group, etc_otc=d.etc_otc,
+        efficacy_group=d.efficacy_group, etc_otc=d.etc_otc, permit_status=d.permit_status,
     )
 
 
@@ -79,6 +79,11 @@ class SqlDrugsRepository:
 
     def commit(self) -> None:
         self.session.commit()
+
+    def drug_id(self, item_code: str) -> int | None:
+        """품목 코드로 DB id (없으면 None)."""
+        d = self._drug_by_code(item_code)
+        return d.id if d else None
 
     def _drug_by_code(self, item_code: str) -> Drug | None:
         return self.session.scalar(select(Drug).where(Drug.item_code == item_code))
@@ -142,6 +147,8 @@ class SqlDrugsRepository:
             d.efficacy_group = fetched.efficacy_group[:200]
         if fetched.etc_otc:
             d.etc_otc = fetched.etc_otc[:20]
+        if fetched.permit_status:
+            d.permit_status = fetched.permit_status[:30]
         self.session.flush()
 
         # 항목을 지우면 청크도 CASCADE로 지워진다

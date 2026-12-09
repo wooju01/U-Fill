@@ -18,7 +18,7 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 
 DRUG_KINDS = ("human", "animal", "supplement", "plant")
-SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법")
+SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법", "허가정보")
 RULE_TYPES = ("병용금기", "효능군중복")
 OCR_STATUSES = ("pending", "done", "failed")
 
@@ -38,12 +38,14 @@ class Drug(Base):
     ingredients: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")  # DUR 성분
     efficacy_group: Mapped[str | None] = mapped_column(String(200))  # 약효 분류 (DUR CLASS_NO)
     etc_otc: Mapped[str | None] = mapped_column(String(20))  # 전문의약품 / 일반의약품
+    # 동물용 약: '2023 허가 목록에 있음' / '2023 허가 목록에 없음'(허가 취소 가능성. 실제 취소 여부는 확인 못 함)
+    permit_status: Mapped[str | None] = mapped_column(String(30))
     source: Mapped[str] = mapped_column(String(100))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class DrugSection(Base):
-    """약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법)."""
+    """약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법/허가정보)."""
 
     __tablename__ = "drug_sections"
     __table_args__ = (CheckConstraint(_in("section_type", SECTION_TYPES), name="ck_drug_sections_type"),)

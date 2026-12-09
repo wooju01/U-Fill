@@ -167,6 +167,14 @@ class DurApiClient:
                 details.setdefault(_get(row, "ITEM_SEQ"), []).append(detail_sentence(row))
         return details
 
+    def search_list(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
+        """제품명으로 품목 목록만 받는다 (유형별 상세 없이, 빠름). 주의사항은 'DUR 주의 유형'만 들어간다."""
+        return [build_drug(i, []) for i in self.fetch(LIST_OP, 1, limit, item_name).items]
+
+    def quick(self) -> "DurQuickSearch":
+        """스트리밍 검색용: search_by_name이 목록만 받는 클라이언트."""
+        return DurQuickSearch(self)
+
     def search_by_name(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
         """제품명(부분 일치)으로 품목과 상세를 받아 온다 (검색 화면의 즉시 조회용)."""
         result = self.fetch(LIST_OP, 1, limit, item_name)
@@ -175,3 +183,13 @@ class DurApiClient:
         details = self.fetch_details(item_name, rows=100)
         return [build_drug(i, details.get(_get(i, "ITEM_SEQ"), [])) for i in result.items]
 
+
+
+class DurQuickSearch:
+    """DurApiClient.search_list를 search_by_name 이름으로 쓰게 하는 감싸개 (화면에 먼저 보여 줄 때)."""
+
+    def __init__(self, client: DurApiClient) -> None:
+        self.client = client
+
+    def search_by_name(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
+        return self.client.search_list(item_name, limit)

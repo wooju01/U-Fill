@@ -79,7 +79,7 @@ class PgVectorRetriever(Retriever):
         kind_filter = "AND d.kind = :kind" if kind else ""
         sql = text(
             f"""
-            SELECT d.id AS drug_id, d.kind, d.product_name, s.section_type, s.source, s.body,
+            SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source, s.body,
                    CASE WHEN d.product_name ILIKE :name_like THEN 1.0
                         ELSE word_similarity(:q, d.product_name) END AS name_score
             FROM drugs d
@@ -104,7 +104,7 @@ class PgVectorRetriever(Retriever):
         sql = text(
             f"""
             WITH ranked AS (
-                SELECT d.id AS drug_id, d.kind, d.product_name, s.section_type, s.source, c.body,
+                SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source, c.body,
                        c.embedding <=> CAST(:qv AS vector) AS distance,
                        (c.embedding <=> CAST(:qv AS vector))
                          - CASE WHEN s.section_type = '효능' THEN :efficacy_boost ELSE 0 END AS rank_distance
@@ -133,4 +133,5 @@ class PgVectorRetriever(Retriever):
         return SearchHit(
             drug_id=r["drug_id"], kind=r["kind"], product_name=r["product_name"],
             section_type=r["section_type"], snippet=r["body"], score=score, source=r["source"], match=match,
+            permit_status=r["permit_status"],
         )

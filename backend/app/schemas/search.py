@@ -18,6 +18,7 @@ class SearchHit(BaseModel):
     source: str
     # name: 제품명이 검색어와 일치(오타 허용) / semantic: 임베딩 의미 검색
     match: Literal["name", "semantic"] = "semantic"
+    permit_status: str | None = None  # 동물용 약: 2023 허가 목록에 있음 / 없음
 
 
 class SearchResponse(ApiResponse):

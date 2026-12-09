@@ -3,7 +3,7 @@ import { useApi } from '../hooks/useApi.js'
 import WarningBadge from '../components/common/WarningBadge.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import { getDrug, getFoodCautions } from '../api'
-import { KIND_LABELS } from '../constants/drugs.js'
+import { KIND_LABELS, PERMIT_UNLISTED } from '../constants/drugs.js'
 import { lastSearchUrl } from '../hooks/searchCache.js'
 
 // 검색 목록으로 돌아가기 (마지막 검색어·결과·스크롤 위치 그대로)
@@ -30,9 +30,14 @@ export default function DrugDetail() {
       <div>
         <PageTitle feature={KIND_LABELS[kind]}>{item.product_name}</PageTitle>
         <p className="text-sm text-slate-500">
-          {[item.etc_otc, item.company_name, item.efficacy_group, `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
+          {[item.etc_otc, item.company_name, item.efficacy_group, kind === 'animal' ? null : `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
           {item.ingredients.length > 0 && ` · 성분 ${item.ingredients.join(', ')}`}
         </p>
+        {item.permit_status === PERMIT_UNLISTED && (
+          <p className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+            이 약은 2023년 동물용의약품 허가 목록에 없어 허가가 취소됐을 수 있습니다. 실제 취소 여부는 확인하지 못했으니 사용 전에 확인하세요.
+          </p>
+        )}
         {item.image_url && <img src={item.image_url} alt={item.product_name} className="mt-3 h-32 rounded" />}
       </div>
 

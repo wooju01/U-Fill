@@ -2,34 +2,49 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import DrugCard from '../components/drug/DrugCard.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
-import { searchDrugs, unifiedSearch } from '../api'
+import Pagination from '../components/common/Pagination.jsx'
+import { searchDrugs, streamSearch } from '../api'
 import { KIND_LABELS } from '../constants/drugs.js'
 // 상세 화면에 갔다가 돌아오거나 탭을 오갈 때 탭별 결과·스크롤을 되살리기 위한 저장 (브라우저 탭을 닫으면 사라짐)
 import { loadSearchCache, saveTabCache } from '../hooks/searchCache.js'
 import { buttonClass, inputClass } from '../styles/classes.js'
 
-// 탭: 통합 검색(F06, 임베딩 의미 검색) / 사람 약(F02) / 동물용 약(F03) / 건강기능식품(F04)
-const TABS = [['all', '통합 검색'], ...Object.entries(KIND_LABELS)]
+// 탭: 통합 검색(F06, 공공 API 실시간) / 사람 약(F02) / 동물용 약(F03). 건강기능식품(F04) 탭은 뺐다
+const TABS = [['all', '통합 검색'], ['human', KIND_LABELS.human], ['animal', KIND_LABELS.animal]]
+// 통합 검색에서 고르는 대상 (공공 API 실시간 조회: 사람 약 e약은요·DUR, 동물용 약 검역본부)
+const SCOPES = [['human', '사람 약'], ['animal', '동물용 약']]
+// 한 페이지에 보여줄 결과 수
+const PAGE_SIZE = 10
 
 
 // 탭에 저장된 결과로 화면 상태를 만든다
 function stateFromCache(tab) {
   const t = loadSearchCache().tabs[tab]
-  return { data: t?.data ?? null, error: null, loading: false, scrollY: t?.scrollY ?? 0 }
+  return { data: t?.data ?? null, error: null, loading: false, scrollY: t?.scrollY ?? 0, page: t?.page ?? 1 }
+}
+
+// 목록에서 page(1부터)에 해당하는 10개
+function pageOf(list, page = 1) {
+  return list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 }
 
 export default function Search() {
   // 탭과 검색어는 주소(?tab=&q=)에 둔다 → 뒤로 가기·새로고침해도 유지
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') || 'all'
+  // 없는 탭(예전 주소의 건강기능식품 등)이면 통합 검색으로
+  const tab = TABS.some(([key]) => key === params.get('tab')) ? params.get('tab') : 'all'
   const [q, setQ] = useState(params.get('q') || '')
+  // 통합 검색 대상 (사람/동물). 바꿔도 바로 검색하지 않고 다음 검색에 쓴다
+  const [scope, setScope] = useState(() => loadSearchCache().tabs.all?.scope || 'human')
   // 스크롤 저장이 지금 보고 있는 탭을 알 수 있게
   const tabRef = useRef(tab)
+  // 가장 최근 검색 번호 (늦게 온 예전 검색 결과가 화면을 덮지 않게)
+  const runIdRef = useRef(0)
   tabRef.current = tab
   const [state, setState] = useState(() => {
     const t = loadSearchCache().tabs[tab]
     const same = t && t.q === (params.get('q') || '')
-    return same ? stateFromCache(tab) : { data: null, error: null, loading: false, scrollY: 0 }
+    return same ? stateFromCache(tab) : { data: null, error: null, loading: false, scrollY: 0, page: 1 }
   })
 
   function setUrl(nextTab, query) {
@@ -46,14 +61,46 @@ export default function Search() {
       saveTabCache(nextTab, { q: '', data: null, scrollY: 0 })
       return
     }
+    const runId = ++runIdRef.current
     setState({ data: null, error: null, loading: true })
+    if (nextTab === 'all') return runStream(text, runId)
     try {
-      const data = nextTab === 'all' ? await unifiedSearch(text) : await searchDrugs(nextTab, text)
-      setState({ data, error: null, loading: false })
-      saveTabCache(nextTab, { q: text, data, scrollY: 0 })
+      const data = await searchDrugs(nextTab, text)
+      if (runId !== runIdRef.current) return
+      setState({ data, error: null, loading: false, page: 1 })
+      saveTabCache(nextTab, { q: text, data, scrollY: 0, page: 1 })
     } catch (error) {
-      setState({ data: null, error, loading: false })
+      if (runId === runIdRef.current) setState({ data: null, error, loading: false })
     }
+  }
+
+  // 통합 검색: 공공 API 응답이 올 때마다 결과를 붙여 보여준다 (모두 끝날 때까지 기다리지 않음)
+  async function runStream(text, runId) {
+    let data = { query: text, answer: '', hits: [], pending: true, sources: [] }
+    // 다른 검색을 시작했거나 다른 탭으로 갔으면 화면은 건드리지 않는다 (결과 저장은 계속)
+    const show = (patch) => {
+      data = { ...data, ...patch }
+      if (runId === runIdRef.current && tabRef.current === 'all') setState((s) => ({ ...s, data, loading: false }))
+    }
+    try {
+      await streamSearch(text, scope, (e) => {
+        if (e.type === 'hits' && e.stage === 'api') show({ hits: [...data.hits, ...e.hits], sources: [...data.sources, e.source] })
+        else if (e.type === 'hits') show({ hits: e.hits })
+        else if (e.type === 'answer') show({ answer: e.answer })
+        else if (e.type === 'error') show({ warning: e.message })
+      })
+      show({ pending: false })
+      if (runId === runIdRef.current) saveTabCache('all', { q: text, data, scrollY: 0, page: 1, scope }, tabRef.current === 'all')
+    } catch (error) {
+      if (runId === runIdRef.current) setState({ data: data.hits.length ? { ...data, pending: false } : null, error, loading: false })
+    }
+  }
+
+  // 페이지 넘기기: 받아 둔 결과만 나눠 보여주므로 API를 부르지 않는다
+  function goPage(page) {
+    setState((s) => ({ ...s, page }))
+    saveTabCache(tab, { page, scrollY: 0 }, false)
+    window.scrollTo(0, 0)
   }
 
   // 탭 바꾸기: API를 부르지 않고 그 탭에서 마지막으로 불러온 검색어·결과를 보여준다
@@ -92,7 +139,7 @@ export default function Search() {
 
   return (
     <div>
-      <PageTitle feature="F02·F03·F04·F06">약 검색</PageTitle>
+      <PageTitle>약 검색</PageTitle>
       <div className="mb-3 flex gap-1 border-b border-slate-200">
         {TABS.map(([key, label]) => (
           <button
@@ -104,6 +151,17 @@ export default function Search() {
           </button>
         ))}
       </div>
+      {tab === 'all' && (
+        <div className="mb-2 flex gap-4 text-sm" role="radiogroup" aria-label="검색 대상">
+          {SCOPES.map(([key, label]) => (
+            <label key={key} className="flex cursor-pointer items-center gap-1">
+              <input type="radio" name="scope" value={key} checked={scope === key}
+                onChange={() => { setScope(key); saveTabCache('all', { scope: key }) }} />
+              {label}
+            </label>
+          ))}
+        </div>
+      )}
       <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
         <input className={`${inputClass} flex-1`} value={q} onChange={(e) => setQ(e.target.value)}
           placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
@@ -111,7 +169,9 @@ export default function Search() {
       </form>
       {tab === 'all' && !state.data && !state.loading && (
         <p className="text-sm text-slate-500">
-          식약처 e약은요 정보를 문장 단위로 나눠 의미가 가까운 내용을 찾습니다. 검색어를 문장으로 써도 됩니다.
+          {scope === 'animal'
+            ? '제품명은 농림축산검역본부 허가 현황 API에서 실시간으로 찾고, 성분·허가 정보에서 의미가 가까운 약도 함께 보여줍니다.'
+            : '제품명은 식약처 e약은요·DUR API에서 실시간으로 찾고, 효능·주의사항 문장에서 의미가 가까운 내용도 함께 보여줍니다. 검색어를 문장으로 써도 됩니다.'}
         </p>
       )}
 
@@ -124,15 +184,23 @@ export default function Search() {
       {state.data && tab !== 'all' && (
         <div className="space-y-2">
           <p className="text-sm text-slate-500">{state.data.total}건</p>
-          {state.data.items.map((d) => <DrugCard key={d.id} drug={d} />)}
+          {pageOf(state.data.items, state.page).map((d) => <DrugCard key={d.id} drug={d} />)}
+          <Pagination page={state.page ?? 1} total={state.data.items.length} pageSize={PAGE_SIZE} onChange={goPage} />
         </div>
       )}
       {state.data && tab === 'all' && (
         <div className="space-y-2">
-          <p className="rounded bg-slate-100 p-3 text-sm">{state.data.answer}</p>
-          {state.data.hits.length === 0 && <p className="text-sm text-slate-500">검색 결과가 없습니다.</p>}
-          {state.data.hits.map((h) => (
-            <DrugCard key={`${h.drug_id}-${h.section_type}`} drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name }}>
+          {state.data.answer && <p className="rounded bg-slate-100 p-3 text-sm">{state.data.answer}</p>}
+          {state.data.pending && (
+            <p className="text-sm text-emerald-700">
+              공공 API에서 더 찾는 중…{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
+            </p>
+          )}
+          {state.data.warning && <p className="text-sm text-amber-700">{state.data.warning}</p>}
+          {!state.data.pending && state.data.hits.length === 0 && <p className="text-sm text-slate-500">검색 결과가 없습니다.</p>}
+          {state.data.hits.length > 0 && <p className="text-sm text-slate-500">{state.data.hits.length}건</p>}
+          {pageOf(state.data.hits, state.page).map((h) => (
+            <DrugCard key={`${h.drug_id}-${h.section_type}`} drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name, permit_status: h.permit_status }}>
               <p className="mt-2 text-sm">
                 <span className="mr-1 rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-emerald-700">{h.section_type}</span>
                 {h.snippet}
@@ -142,6 +210,7 @@ export default function Search() {
               </p>
             </DrugCard>
           ))}
+          <Pagination page={state.page ?? 1} total={state.data.hits.length} pageSize={PAGE_SIZE} onChange={goPage} />
         </div>
       )}
     </div>

@@ -6,7 +6,7 @@
 ## 현재 단계: 뼈대 (mock)
 
 - 대부분 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
-- **예외: 약 검색(F02 사람 약, F06 통합 검색)** 은 실제로 동작한다. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
+- **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
 - llama.cpp 라우터 서버는 띄울 수 있지만(`scripts/start_llm.sh`), 채팅 호출 코드는 아직 없다. OCR(PaddleOCR), 그 밖의 공공데이터 API도 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
 - 사람 약 데이터를 DB에서 읽으면 DB id와 mock 약 id(1~4 등)가 겹칠 수 있다. 복약 등록·조합 경고는 아직 mock 약 기준이다.
 
@@ -23,10 +23,10 @@
 |---|---|---|---|
 | F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | mock |
 | F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 실제 (DB) |
-| F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | mock |
-| F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
+| F03 | 동물용 약 정보 (검역본부 허가 현황 CSV) | `GET /api/v1/drugs/animal[/{id}]` | 실제 (DB) |
+| F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
-| F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
+| F06 | 통합 검색 (공공 API 실시간 조회, 사람/동물 선택. 화면은 스트리밍) | `GET /api/v1/search/stream?kind=human\|animal` (NDJSON), `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
 | F07 | (비어 있음 — 채팅 기능 예정) | - | 예정 |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
@@ -60,3 +60,8 @@
 4. DUR 품목정보: `.env`에 `DUR_API_URL`, `DUR_API_KEY` 후 `uv run python -m scripts.ingest_dur` (약 23,500건, 먼저 유형별 상세를 몇 분간 받은 뒤 적재. 이어하기 가능)
    - 같은 품목기준코드면 한 약으로 합친다. e약은요가 기본 정보, DUR은 e약은요가 있는 약에는 '주의사항'(임부금기·노인주의 등)만 보탠다. e약은요가 없는 약은 DUR의 효능(약효 분류·성분)·주의사항·보관법을 쓴다.
    - 병용금기(약 79만 건)는 아직 받지 않는다 (조합 경고 F08용, 추후 `interaction_rules`).
+5. 동물용 약: 공공데이터포털 '농림축산검역본부 동물용의약품등 품목 등록현황' CSV(cp949)를 받아 `backend/data/animal/`에 두고(저장소에 올리지 않음)
+   `uv run python -m scripts.ingest_animal_csv data/animal/<파일>.csv` (약 8,200건 저장은 몇 초, 임베딩은 1시간 안팎. 이어하기 가능, `--no-embed`면 저장만)
+   - 동물용의약품·의약외품만 넣고 의료기기는 뺀다. CSV에 적응증이 없어 효능 문장 없이 '허가정보'(구분·성분·업종·허가번호·허가일·업체) 항목 하나만 둔다.
+   - 예전 허가결과 파일(2019)에만 있는 약은 허가가 취소됐을 수 있어 넣지 않는다.
+   - 통합 검색의 동물용 약 실시간 조회: `.env`에 `ANIMAL_API_URL=https://api.odcloud.kr/api`, `ANIMAL_API_KEY`(공공데이터포털 3037261 활용신청 키). 기본 자료는 2019-09-30이라, DB(2023 CSV)에 없던 약은 `drugs.permit_status`='2023 허가 목록에 없음'(허가 취소 가능성, 실제 취소 여부는 모름)으로 저장하고 화면에 경고로 보여준다. CSV 약은 '2023 허가 목록에 있음'. 최신 자료 15112723을 활용신청하면 `ANIMAL_API_PATH=15112723/v1/uddi:1747c22b-7e47-4f72-a5c3-978100066f96`로 바꾼다(새 약은 '있음').

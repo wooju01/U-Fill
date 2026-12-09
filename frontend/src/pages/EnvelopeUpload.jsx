@@ -19,7 +19,7 @@ export default function EnvelopeUpload() {
 
   return (
     <div className="space-y-4">
-      <PageTitle feature="F05">약 봉투 사진 분석</PageTitle>
+      <PageTitle>약 봉투 사진 분석</PageTitle>
       <p className="text-sm text-slate-500">사진은 서버에 저장하지 않고, 추출한 약 이름만 보여줍니다.</p>
       <form onSubmit={submit} className="flex items-center gap-2">
         <input type="file" accept="image/*" required onChange={(e) => setFile(e.target.files[0])} className="text-sm" />

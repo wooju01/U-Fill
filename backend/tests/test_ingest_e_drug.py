@@ -76,6 +76,9 @@ def test_fetch_and_save_by_name_saves_only_new():
         def __init__(self, existing):
             self.existing, self.saved, self.commits = existing, [], 0
 
+        def has_drug(self, item_code):
+            return any(code == item_code for code, _ in self.existing)
+
         def has_source(self, item_code, source):
             return (item_code, source) in self.existing
 
@@ -90,15 +93,23 @@ def test_fetch_and_save_by_name_saves_only_new():
             self.commits += 1
 
     repo = FakeRepo(existing=set())
-    new = drug_loader.fetch_and_save_by_name([(FakeApi(), "A"), (FakeApi(), "B")], repo, "소화정")
-    assert [(d.item_code, src) for d, src in new] == [("200000001", "A"), ("200000001", "B")]
+    a, b = drug_loader.NameApi(FakeApi(), "A", "human"), drug_loader.NameApi(FakeApi(), "B", "human")
+    new = drug_loader.fetch_and_save_by_name([a, b], repo, "소화정")
+    assert [(d.item_code, na.source) for d, na in new] == [("200000001", "A"), ("200000001", "B")]
     assert all(n == 0 for *_, n in repo.saved)  # 처음에는 청크 없이 저장
     drug_loader.embed_and_save(new[:1], MockEmbedding(8), repo)
     assert repo.saved[-1][2] > 0  # 백그라운드 저장에는 청크가 있음
 
     repo = FakeRepo(existing={("200000001", "A")})
-    new = drug_loader.fetch_and_save_by_name([(FakeApi(), "A")], repo, "소화정")
+    new = drug_loader.fetch_and_save_by_name([a], repo, "소화정")
     assert new == [] and repo.commits == 0
+
+    # new_drug_status: DB에 없던 약에만 허가 상태를 적는다 (예전 자료 API)
+    old = drug_loader.NameApi(FakeApi(), "C", "animal", new_drug_status="목록에 없음")
+    new = drug_loader.fetch_and_save_by_name([old], FakeRepo(existing=set()), "소화정")
+    assert new[0][0].permit_status == "목록에 없음"
+    new = drug_loader.fetch_and_save_by_name([old], FakeRepo(existing={("200000001", "X")}), "소화정")
+    assert new[0][0].permit_status is None
 
 
 def test_looks_like_product_name():
