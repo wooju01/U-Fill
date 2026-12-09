@@ -384,19 +384,6 @@ def current_user_dep(ctx: AuthContext = Depends(auth_context_dep)) -> UserPublic
     return ctx.user
 
 
-def optional_user_dep(
-    response: Response,
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-    repo: UsersRepository = Depends(users_repo_dep),
-    sessions: SessionsRepository = Depends(sessions_repo_dep),
-    settings: Settings = Depends(get_settings),
-) -> UserPublic | None:
-    """로그인하지 않아도 되는 API용 (AI 채팅). 토큰이 없으면 None, 있으면 auth_context_dep와 같이 검증한다."""
-    if credentials is None:
-        return None
-    return auth_context_dep(response, credentials, repo, sessions, settings).user
-
-
 def db_status_dep() -> bool:
     """테스트에서 덮어쓸 수 있도록 의존성으로 분리."""
     return check_db_connection()

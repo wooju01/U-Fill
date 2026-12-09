@@ -141,6 +141,12 @@ def _ask(client, text, headers=None):
     return assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": text}]}, headers=headers))
 
 
+@pytest.fixture(autouse=True)
+def _login(client, auth_headers):
+    """모든 API가 로그인 필수라 (main.py) 채팅 테스트는 로그인한 상태로 부른다."""
+    client.headers.update(auth_headers)
+
+
 @pytest.fixture
 def my_meds(client, auth_headers):
     """로그인한 사용자의 내 약 2개 (예전 demo 프로필과 같음: 해열진통정·항응고정). 돌려주는 값은 로그인 헤더."""
@@ -173,12 +179,20 @@ def test_agent_reads_my_meds(client, my_meds):
     assert body["tools_used"] == ["내 복약 목록"] and "항응고정 (예시)" in llm.systems[-1]
 
 
-def test_my_meds_need_login(client):
-    # 로그인하지 않으면 내 약 목록을 볼 수 없다고 알린다 (채팅 자체는 로그인 없이 쓴다)
+def test_chat_needs_login(client):
+    # 다른 API와 같이 채팅도 로그인이 필요하다 (토큰이 틀리면 401)
+    res = client.post(
+        "/api/v1/chat", json={"messages": [{"role": "user", "content": "타이레놀 뭐야?"}]}, headers={"Authorization": "Bearer x"}
+    )
+    assert_error(res, 401, "INVALID_TOKEN")
+
+
+def test_my_meds_empty_when_none_registered(client):
+    # 로그인했지만 등록한 약이 없으면 없다고 넘긴다 (예전 demo 프로필의 약이 섞이지 않는다)
     llm = _PlanningLLM("get_my_meds")
     _use_llm(llm)
     _ask(client, "내가 뭐 먹고 있지?")
-    assert "로그인하지 않아" in llm.systems[-1] and "항응고정" not in llm.systems[-1]
+    assert "등록된 약이 없습니다" in llm.systems[-1] and "항응고정" not in llm.systems[-1]
 
 
 def test_agent_small_talk_uses_no_tool(client):

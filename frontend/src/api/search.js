@@ -1,5 +1,5 @@
 import { ENDPOINTS } from '../constants/endpoints.js'
-import { ApiError, request } from './client.js'
+import { ApiError, authHeaders, handleUnauthorized, request } from './client.js'
 
 // F06 통합 검색. kind: human(사람 약) / animal(동물용 약) — 검색어를 공공 API에서도 실시간으로 찾는다
 export const unifiedSearch = (q, kind, topK = 50) => request(ENDPOINTS.search, { params: { q, kind, top_k: topK } })
@@ -10,12 +10,14 @@ export async function streamSearch(q, kind, onEvent, topK = 50) {
   const params = new URLSearchParams({ q, kind, top_k: topK })
   let res
   try {
-    res = await fetch(`${ENDPOINTS.searchStream}?${params}`)
+    // 모든 API가 로그인 필수라 토큰을 붙인다
+    res = await fetch(`${ENDPOINTS.searchStream}?${params}`, { headers: authHeaders() })
   } catch {
     throw new ApiError({ code: 'NETWORK_ERROR', message: '서버에 연결할 수 없습니다.', status: 0 })
   }
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => ({}))
+    handleUnauthorized(res.status)
     throw new ApiError({ code: body.code ?? 'HTTP_ERROR', message: body.message ?? res.statusText, ...body })
   }
   // 한 줄에 JSON 하나 (NDJSON). 조각으로 도착하므로 줄바꿈까지 모아서 읽는다

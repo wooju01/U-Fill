@@ -36,8 +36,8 @@ def test_ask_name_drops_ingredient_in_parentheses():
     assert ask_name("프라네어캡슐(프란루카스트수화물)") == "프라네어캡슐"
 
 
-def test_chat_photo_confirms_and_flags_misread(client):
-    body = assert_ok(client.post("/api/v1/chat/photo", files=IMAGE))
+def test_chat_photo_confirms_and_flags_misread(client, auth_headers):
+    body = assert_ok(client.post("/api/v1/chat/photo", files=IMAGE, headers=auth_headers))
     drugs = {d["text"]: d for d in body["drugs"]}
     # mock 약 봉투: 해열진통정·항응고정은 우리 약 정보로 확인, '소염진퉁정'(잘못 읽음)은 확인 필요
     assert list(drugs) == ["해열진통정", "항응고정", "소염진퉁정"]
@@ -46,9 +46,9 @@ def test_chat_photo_confirms_and_flags_misread(client):
     assert drugs["소염진퉁정"]["confirmed"] is False and drugs["소염진퉁정"]["name"] is None
 
 
-def test_chat_photo_rejects_non_image(client):
+def test_chat_photo_rejects_non_image(client, auth_headers):
     files = {"image": ("a.txt", b"hello", "text/plain")}
-    assert_error(client.post("/api/v1/chat/photo", files=files), 400, "INVALID_FILE")
+    assert_error(client.post("/api/v1/chat/photo", files=files, headers=auth_headers), 400, "INVALID_FILE")
 
 
 class _Lines(OCRProvider):
