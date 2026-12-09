@@ -53,6 +53,8 @@ class ToolResult:
     sources: list[ChatSource] = field(default_factory=list)
     label_sources: list[LabelSource] = field(default_factory=list)
     web_sources: list[WebSource] = field(default_factory=list)
+    # 찾은 약이 전문의약품인지 (식약처 허가정보) — 답변에서 '복용을 중단하세요'를 바꾸는 데 쓴다
+    prescription: bool = False
 
     @property
     def from_web(self) -> bool:
@@ -124,7 +126,7 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     if len(labels) > 1:
         lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name for lb in labels[1:])}")
     sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
-    return ToolResult("\n".join(lines), label_sources=sources)
+    return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription)
 
 
 def lookup_drug_label(ctx: ToolContext) -> ToolResult:

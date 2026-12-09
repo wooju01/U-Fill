@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.rules.chat_guard import (
-    EMERGENCY_REPLY,
+    emergency_reply,
     NO_SOURCE_REPLY,
     SAFETY_NOTE,
     UNGROUNDED_REPLY,
@@ -41,6 +41,8 @@ from app.rules.chat_guard import (
     patient_voice,
     compose_summary,
     summarize,
+    no_self_stop,
+    no_self_stop_all,
     shorten_answer_list,
     shorten_answer_lists,
     to_patient_voice,
@@ -315,7 +317,7 @@ _BARE_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])?\s*$")
 
 
 def _stream_reply(
-    llm: LLMProvider, system: str, turns: list[ChatTurn], context: str
+    llm: LLMProvider, system: str, turns: list[ChatTurn], context: str, prescription: bool = False
 ) -> Generator[ChatEvent, None, tuple[str, bool]]:
     """AI 답변을 만들어지는 대로 받아 문장 단위로 검사하고, 통과한 문장만 delta로 내보낸다.
 
@@ -344,6 +346,8 @@ def _stream_reply(
                 buffer += piece
             for sentence in sentences(final=piece is None):
                 text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
+                if prescription:
+                    text = no_self_stop(text)
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답변에서도 빠지고 안내 문장이 붙는다)
                 if not text or _BARE_MARK.match(text) or has_overconfident_claim(text) or is_dose_advice(text):
@@ -372,7 +376,7 @@ def chat_events(
 
     # 1) 응급 표현은 규칙이 판정한다
     if check_message(question).emergency:
-        yield _done(ChatResponse(reply=EMERGENCY_REPLY, sources=[], emergency=True))
+        yield _done(ChatResponse(reply=emergency_reply(question), sources=[], emergency=True))
         return
 
     # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
@@ -457,9 +461,11 @@ def chat_events(
     from_web = any(s.result.from_web for s in done)
     system = _ANSWER_WEB_SYSTEM if from_web else _ANSWER_SYSTEM
     # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
-    raw, blocked = yield from _stream_reply(llm, system.format(context=context), turns, context)
+    # 전문의약품이면 '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다
+    prescription = any(s.result.prescription for s in done)
+    raw, blocked = yield from _stream_reply(llm, system.format(context=context), turns, context, prescription)
 
-    reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY)
+    reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
 
     used = [s for s in done if s.result.observation]
     yield _done(
@@ -475,10 +481,12 @@ def chat_events(
     )
 
 
-def _guard_reply(raw: str, blocked: bool, context: str, number_reply: str) -> str:
+def _guard_reply(raw: str, blocked: bool, context: str, number_reply: str, prescription: bool = False) -> str:
     """AI 답변을 규칙으로 확정한다 (스트리밍 중 문장 검사와 같은 규칙을 답변 전체에 다시 적용)."""
     # 목록·굵은 글씨로 답하면 이어진 글로, '~습니다'는 '~요'로 바꾼다 (4B가 형식·말투 지시를 자주 어김)
     reply = shorten_answer_lists(soften_endings(flatten_markdown(raw)))
+    if prescription:
+        reply = no_self_stop_all(reply)
 
     # 숫자 검사 (판정은 규칙이 한다). 근거에 있는 숫자만 허용한다
     if blocked or ungrounded_numbers(reply, context):

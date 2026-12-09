@@ -162,3 +162,15 @@ def test_label_tool_picks_sections_from_last_question_only():
     result = lookup_drug_label(ctx)
     # 마지막 질문에 항목 낱말이 없으니 기본(효능·부작용·주의사항)을 넘긴다
     assert [s.section_type for s in result.label_sources] == ["효능", "부작용", "주의사항"]
+
+
+def test_parse_permit_reads_prescription_flag():
+    from app.providers.drug_label.mfds import parse_permit
+
+    doc = "<DOC><SECTION><ARTICLE title='1. 이상반응'><PARAGRAPH>출혈</PARAGRAPH></ARTICLE></SECTION></DOC>"
+    data = {"body": {"items": [
+        {"ITEM_NAME": "와파린정", "ENTP_NAME": "가", "ITEM_SEQ": "1", "ETC_OTC_CODE": "전문의약품", "NB_DOC_DATA": doc},
+        {"ITEM_NAME": "해열정", "ENTP_NAME": "나", "ITEM_SEQ": "2", "ETC_OTC_CODE": "일반의약품", "NB_DOC_DATA": doc},
+    ]}}
+    labels = parse_permit(data)
+    assert [(lb.product_name, lb.prescription) for lb in labels] == [("와파린정", True), ("해열정", False)]

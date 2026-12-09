@@ -203,3 +203,45 @@ def test_to_patient_voice_explain_need():
         to_patient_voice("이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로, 이것을 환자에게 충분히 설명할 필요가 있어요.")
         == "이미 일어나고 있는 천식발작을 경감시키는 약물이 아니에요."
     )
+
+
+def test_emergency_detects_severe_allergy_and_bleeding():
+    for text in [
+        "타이레놀 먹고 숨쉬기 힘들어",
+        "약 먹고 입술이 부었어요",
+        "목이 조이는 느낌이에요",
+        "온몸에 두드러기가 났어",
+        "와파린 먹는데 피를 토했어",
+        "검은 변이 나와요",
+        "약 먹고 가슴이 아파요",
+        "어지러워서 쓰러질 것 같아",
+    ]:
+        assert check_message(text).emergency, text
+    # 정보를 묻는 말·가벼운 증상은 응급이 아니다
+    for text in [
+        "타이레놀 부작용에 호흡곤란 있어?",
+        "탁센 먹고 속쓰림 있으면 어떻게 해?",
+        "타이레놀 먹고 두드러기 났는데 어떻게 해야 돼?",
+        "목감기에 먹는 약 알려줘",
+    ]:
+        assert not check_message(text).emergency, text
+
+
+def test_no_self_stop_for_prescription_drugs():
+    from app.rules.chat_guard import RX_STOP, no_self_stop, no_self_stop_all
+
+    assert (
+        no_self_stop("두드러기 증상이 나타났다면 즉시 와파린 복용을 중단하고 의사 또는 약사와 상담하세요.")
+        == f"두드러기 증상이 나타났다면 {RX_STOP}"
+    )
+    assert no_self_stop("와파린을 끊으세요.") == RX_STOP
+    assert no_self_stop("출혈이 나타날 수 있어요.") == "출혈이 나타날 수 있어요."
+    assert no_self_stop_all("출혈이 나타날 수 있어요. 멍이 생기면 약을 그만 드세요.") == f"출혈이 나타날 수 있어요. 멍이 생기면 {RX_STOP}"
+
+
+def test_emergency_reply_matches_situation():
+    from app.rules.chat_guard import BODY_EMERGENCY_REPLY, EMERGENCY_REPLY, emergency_reply
+
+    assert emergency_reply("약 먹고 입술이 부었어") == BODY_EMERGENCY_REPLY
+    assert "109" not in BODY_EMERGENCY_REPLY
+    assert emergency_reply("죽고 싶어서 약을 한꺼번에 먹었어") == EMERGENCY_REPLY

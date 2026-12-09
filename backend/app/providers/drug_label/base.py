@@ -25,6 +25,8 @@ class DrugLabel:
     source: str  # "식약처 e약은요" / "식약처 의약품 제품 허가정보"
     url: str  # 의약품안전나라 상세 화면
     sections: list[LabelSection] = field(default_factory=list)
+    # 전문의약품인지 (허가정보의 ETC_OTC_CODE). 전문의약품은 스스로 끊으면 위험할 수 있다
+    prescription: bool = False
 
     def section(self, section_type: str) -> str:
         """같은 종류 항목을 이어 붙인 글. 없으면 빈 글."""

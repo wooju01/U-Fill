@@ -123,7 +123,14 @@ def parse_permit(data: Any) -> list[DrugLabel]:
         )
         if name and sections:
             labels.append(
-                DrugLabel(name, clean_text(item.get("ENTP_NAME")), PERMIT_SOURCE, DETAIL_URL.format(item.get("ITEM_SEQ", "")), sections)
+                DrugLabel(
+                    name,
+                    clean_text(item.get("ENTP_NAME")),
+                    PERMIT_SOURCE,
+                    DETAIL_URL.format(item.get("ITEM_SEQ", "")),
+                    sections,
+                    prescription="전문" in clean_text(item.get("ETC_OTC_CODE")),
+                )
             )
     return labels
 

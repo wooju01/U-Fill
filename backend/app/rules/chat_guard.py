@@ -15,12 +15,30 @@ EMERGENCY_PATTERNS: tuple[str, ...] = (
     r"(한꺼번에|한\s*번에|많이|통째로)\s*(다\s*)?(먹었|삼켰)",
     r"경련",
     r"자살|죽고\s*싶",
+    # 심한 알레르기 반응(아나필락시스)·출혈 증상 — 몇 분 만에 위험해질 수 있어 검색하지 않고 바로 119 안내.
+    # 정보를 묻는 말('호흡곤란 부작용 있어?')은 걸리지 않도록 겪고 있는 증상 표현만 쓴다
+    r"숨\s*(이|을|쉬기|쉬는\s*게)?\s*(힘들|가쁘|가빠|차요|차서|차고|막혀|막히|답답)",
+    r"호흡\s*(이)?\s*(곤란해|곤란하|힘들|가빠|가쁘)",
+    r"목\s*(이|안이|구멍이)?\s*(조여|조이|막혀|막히|부어서\s*숨)",
+    r"(입술|얼굴|혀|눈두덩이?|눈)\s*(이|가)?\s*(붓|부었|부어|퉁퉁)",
+    r"(온몸|전신)\s*(에|이)?\s*(두드러기|발진|붉어)",
+    r"피\s*(를)?\s*(토했|토해|토하)|토혈|각혈",
+    r"(검은|까만|시커먼)\s*(색\s*)?(변|똥)|혈변|피\s*(가\s*)?(섞인|나오는)\s*(변|똥)",
+    r"가슴\s*(이)?\s*(아파|아프|조여|조이|찢어)",
+    r"쓰러졌|쓰러질\s*것\s*같|정신\s*(이)?\s*(없|잃|흐려)|의식\s*(이)?\s*(흐려|희미)",
 )
 
 EMERGENCY_REPLY = (
     "응급 상황일 수 있습니다. 지금 바로 119에 연락하거나 가까운 응급실을 방문하세요. "
     "마음이 힘드시다면 자살예방상담전화 109에서 24시간 상담받을 수 있습니다."
 )
+
+# 몸의 응급 증상(알레르기 반응·출혈·과다복용 등)에는 119 안내만 (자살예방 안내가 붙으면 어색하다)
+BODY_EMERGENCY_REPLY = (
+    "응급 상황일 수 있어요. 지금 바로 119에 연락하거나 가까운 응급실을 방문하세요. "
+    "먹은 약의 포장이나 이름을 함께 챙기면 도움이 돼요."
+)
+_MIND_EMERGENCY = re.compile(r"자살|죽고\s*싶")
 
 NO_SOURCE_REPLY = (
     "질문과 관련된 약 정보를 찾지 못했습니다. 약 이름이나 성분 이름을 넣어 다시 질문해 주세요. "
@@ -69,6 +87,11 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 class GuardResult:
     emergency: bool
     matched: tuple[str, ...] = ()
+
+
+def emergency_reply(text: str) -> str:
+    """응급 안내 문구. 마음이 힘들다는 표현이 있을 때만 자살예방상담전화를 함께 안내한다."""
+    return EMERGENCY_REPLY if _MIND_EMERGENCY.search(text) else BODY_EMERGENCY_REPLY
 
 
 def check_message(text: str, patterns: tuple[str, ...] = EMERGENCY_PATTERNS) -> GuardResult:
@@ -395,3 +418,27 @@ def shorten_answer_list(sentence: str) -> str:
 def shorten_answer_lists(reply: str) -> str:
     parts = _SENTENCE_GAP.split(reply)
     return "".join(shorten_answer_list(p) if i % 2 == 0 else p for i, p in enumerate(parts))
+
+
+# 전문의약품: '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다.
+# 와파린·혈압약·항경련제처럼 스스로 끊으면 더 위험한 약이 있다 (일반의약품 설명서의 '복용을 중지하고 상의'는 그대로 둔다)
+RX_STOP = "약을 임의로 끊지 말고 처방한 의사에게 바로 연락하세요."
+# '복용을 중단하세요', '와파린을 끊으세요', '그만 드세요' (RX_STOP의 '끊지 말고'는 걸리지 않는다)
+_SELF_STOP = re.compile(r"(중단|중지)\s*(하|해)|끊(으세요|어야|고|으시|는\s*것|어요)|그만\s*(드세요|드시|복용|먹)")
+# 앞의 조건 부분 ('두드러기가 나타났다면 ', '속쓰림이 심해지면 ')
+_CONDITION = re.compile(r"^(.*?(?:면|경우에는|경우|때는|때))[\s,]")
+
+
+def no_self_stop(sentence: str) -> str:
+    """전문의약품 답변의 '복용을 중단하세요' 문장을 '임의로 끊지 말고 처방한 의사에게 연락하세요'로 바꾼다."""
+    if not _SELF_STOP.search(sentence):
+        return sentence
+    m = _CONDITION.match(sentence)
+    if m and not _SELF_STOP.search(m.group(1)):
+        return f"{m.group(1)} {RX_STOP}"
+    return RX_STOP
+
+
+def no_self_stop_all(reply: str) -> str:
+    parts = _SENTENCE_GAP.split(reply)
+    return "".join(no_self_stop(p) if i % 2 == 0 else p for i, p in enumerate(parts))
