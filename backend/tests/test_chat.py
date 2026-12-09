@@ -64,7 +64,7 @@ def test_chat_web_answer_blocks_ungrounded_numbers(client):
     app.dependency_overrides[llm_dep] = lambda: InventingLLM()
     messages = [{"role": "user", "content": "타이레놀 몇 알 먹어?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    assert "보여 드리지 않습니다" in body["reply"] and body["web_sources"]
+    assert "보여 드리지 않아요" in body["reply"] and body["web_sources"]
 
 
 def test_chat_emergency_skips_ai(client):
@@ -102,7 +102,7 @@ def test_chat_blocks_ungrounded_numbers(client):
     app.dependency_overrides[llm_dep] = lambda: InventingLLM()
     messages = [{"role": "user", "content": "해열진통정 하루에 몇 알 먹어?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    assert "보여 드리지 않습니다" in body["reply"] and body["sources"]
+    assert "보여 드리지 않아요" in body["reply"] and body["sources"]
 
 
 from app.providers.llm.base import LLMProvider  # noqa: E402
@@ -279,7 +279,7 @@ def test_chat_web_answer_blocks_number_not_in_source(client):
     app.dependency_overrides[web_search_dep] = lambda: _NumberWeb()
     _use_llm(DosingLLM("search_encyclopedia"))
     body = _ask(client, "판콜에이가 뭐야?")
-    assert "보여 드리지 않습니다" in body["reply"]
+    assert "보여 드리지 않아요" in body["reply"]
 
 
 def test_chat_adds_note_when_ai_says_no_side_effects(client):
@@ -399,7 +399,7 @@ def test_chat_stream_stops_before_sentence_with_ungrounded_number(client):
     events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
     deltas = [e["text"] for e in events if e["type"] == "delta"]
     assert deltas == ["항응고정은 출혈 위험이 있어요."]
-    assert "보여 드리지 않습니다" in events[-1]["response"]["reply"]
+    assert "보여 드리지 않아요" in events[-1]["response"]["reply"]
 
 
 def test_food_words_drop_interaction_hint():
@@ -813,3 +813,39 @@ def test_specific_question_does_not_use_overview(client):
     _use_llm(llm)
     _ask(client, "감기약 부작용 알려줘")
     assert llm.overview_calls == 0
+
+
+def test_interaction_uses_ingredient_names_from_question(client):
+    # 실측: '와파린이랑 아스피린 같이 먹어도 돼?'에 "확인된 경고가 없어요"로 끝남.
+    # 우리 약 이름과 안 맞아도 질문 낱말이 규칙의 성분 이름이면 성분으로 보고 판정한다
+    llm = _PlanningLLM("check_interactions")
+    _use_llm(llm)
+    body = _ask(client, "와파린이랑 아스피린 같이 먹어도 돼?")
+    assert body["steps"][0]["found"]
+    assert "병용금기" in llm.systems[-1] and "와파린" in llm.systems[-1] and "아스피린" in llm.systems[-1]
+
+
+def test_interaction_without_warning_moves_on_to_drug_label(client):
+    # 질문의 약에 대한 경고를 못 찾으면 '경고 없음'으로 답하지 않고 식약처 설명서(상호작용)를 찾는다
+    llm = _PlanningLLM("check_interactions", "answer")
+    _use_llm(llm)
+    body = _ask(client, "해열진통정이랑 감기약 같이 먹어도 돼?")
+    assert not body["steps"][0]["found"]
+    assert body["tools_used"][1] == "식약처 약 설명서"
+    assert "확인된 경고가 없" not in body["reply"]
+
+
+def test_interaction_warning_is_added_when_ai_says_no_warning(client):
+    # 실측: 근거에 병용금기가 있는데 AI가 "확인된 경고가 없어요"라고 답함 → 규칙이 경고 문장을 앞에 넣고 그 문장은 뺀다
+    class NoWarningLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            self.systems.append(system)
+            return "확인된 경고가 없어요. 의사 또는 약사와 상담하세요."
+
+    llm = NoWarningLLM("check_interactions")
+    _use_llm(llm)
+    body = _ask(client, "와파린이랑 아스피린 같이 먹어도 돼?")
+    assert body["reply"].startswith("와파린과 아스피린은 함께 먹으면 안 되는 조합(병용금기)으로 등록돼 있어요.")
+    assert "경고가 없" not in body["reply"]
+    # 내 약을 묻지 않았으면 내 약(해열진통정)을 섞지 않는다
+    assert "해열진통정" not in llm.systems[-1]

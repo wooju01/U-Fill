@@ -153,6 +153,8 @@ uv sync                 # 최초 1회 (Python 3.12·패키지 자동 준비, act
 uv run alembic upgrade head           # 최초 1회 + 마이그레이션 추가될 때마다 (테이블 + vector 확장 생성)
 uv run uvicorn app.main:app --reload  # http://localhost:8000, 터미널을 차지하므로 켜 둔다
 uv run python -m pytest -q            # 테스트 (DB 없이 실행됨, 다른 터미널에서)
+# AI 채팅 답변 품질 질문 세트 (백엔드·llama 서버를 켠 뒤, 저장소 루트에서) → eval-results/chat-<날짜>.md
+# python3 scripts/chat_eval.py [--only overview-rx typo] [--list]
 ```
 
 확인: http://localhost:8000/docs (API 문서), http://localhost:8000/health (`db`가 `"up"`이면 DB 연결 정상).

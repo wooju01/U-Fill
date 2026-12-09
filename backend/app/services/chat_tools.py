@@ -13,8 +13,10 @@ from dataclasses import dataclass, field
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
+from app.providers.web_search.text import keywords
 from app.rag.retriever import Retriever
 from app.repositories.my_meds import MyMedsRepository
+from app.rules.chat_guard import interaction_warning
 from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
 from app.schemas.chat import ChatSource, LabelSource, WebSource
 from app.schemas.search import SearchHit
@@ -55,6 +57,8 @@ class ToolResult:
     web_sources: list[WebSource] = field(default_factory=list)
     # 찾은 약이 전문의약품인지 (식약처 허가정보) — 답변에서 '복용을 중단하세요'를 바꾸는 데 쓴다
     prescription: bool = False
+    # 병용 규칙이 찾은 경고: ((약마다 이름 후보들), 사용자에게 보여 줄 경고 문장). AI가 빠뜨려도 답에 넣는다
+    warnings: list[tuple[tuple[tuple[str, ...], ...], str]] = field(default_factory=list)
 
     @property
     def from_web(self) -> bool:
@@ -228,36 +232,81 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
 # "내 약", "내가 먹는" 처럼 사용자 자신의 약을 가리키는 말
 _MY_MEDS_WORDS = re.compile(r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중")
 
-def check_interactions(ctx: ToolContext) -> ToolResult:
-    """내 약 + 질문에 나온 약을 DUR 규칙으로 확인한다 (F08 병용금기, F09 효능군 중복). 판정은 규칙이 한다."""
-    hits = _search(ctx)
-    # 질문의 약을 우리 데이터에서 못 찾았으면 내 약끼리만 비교한 결과로 답하지 않는다
-    # ('판콜이랑 같이 먹으면 안 되는 약?'에 내 약 두 개의 결과를 보여 주면 판콜 이야기처럼 보인다) → 다른 자료로 넘어간다
-    if not hits and not _MY_MEDS_WORDS.search(ctx.asked):
-        return ToolResult("")
-    drug_ids = [m.drug_id for m in ctx.my_meds.list(ctx.profile_id)]
-    drug_ids += [h.drug_id for h in hits]
-    drugs = [d for i in dict.fromkeys(drug_ids) if (d := ctx.client.get_drug(i))]
-    if len(drugs) < 2:
-        return ToolResult("- 확인할 약이 2개 이상 필요합니다. 내 약을 등록하거나 약 이름을 함께 적어 주세요.")
+def _named(drug, words: list[str]) -> str | None:
+    """우리 데이터의 약이 질문 낱말(약 이름·성분 이름)과 맞으면 부를 이름. 성분으로 맞았으면 질문 낱말 ('와파린')."""
+    for w in words:
+        if w in drug.product_name:
+            return drug.product_name
+        if w in drug.ingredients:
+            return w
+    return None
 
-    items = [MedItem(d.product_name, tuple(d.ingredients), d.efficacy_group) for d in drugs]
+
+def check_interactions(ctx: ToolContext) -> ToolResult:
+    """내 약 + 질문에 나온 약을 DUR 규칙으로 확인한다 (F08 병용금기, F09 효능군 중복). 판정은 규칙이 한다.
+
+    질문의 약에 대한 경고를 못 찾으면 '경고 없음'으로 답하지 않고 빈 결과를 돌려 식약처 설명서의 상호작용으로 넘어간다
+    (실측: '와파린이랑 아스피린 같이 먹어도 돼?'에 "등록된 규칙에서 확인된 경고가 없어요"로 끝남 — 출혈 위험 조합).
+    """
+    words = keywords(ctx.asked, limit=5)
+    mine = bool(_MY_MEDS_WORDS.search(ctx.asked))
     rules = ctx.client.get_dur_rules()
-    lines = [f"[확인한 약] {', '.join(d.product_name for d in drugs)}"]
-    lines += [
-        f"- 병용금기: {h.item_a} + {h.item_b} ({h.ingredient_a}·{h.ingredient_b}) — {h.description}"
-        for h in find_contraindications(items, rules)
+    # 질문에 나온 약: 우리 데이터에서 이름·성분이 질문 낱말과 맞는 것만 (벡터 검색은 관련 없는 약도 돌려준다)
+    asked = []
+    asked_items: list[MedItem] = []
+    for hit in _search(ctx):
+        drug = ctx.client.get_drug(hit.drug_id)
+        name = _named(drug, words) if drug else None
+        if name and drug not in asked:
+            asked.append(drug)
+            asked_items.append(MedItem(name, tuple(drug.ingredients), drug.efficacy_group))
+    # 우리 데이터에 없는 낱말이 규칙의 성분 이름이면 그 성분으로 본다 (DUR 규칙은 성분 기준 — '와파린', '아스피린')
+    covered = {x for d in asked for x in (d.product_name, *d.ingredients)}
+    rule_ingredients = {x for r in rules if r.rule_type == "병용금기" for x in (r.ingredient_a, r.ingredient_b)}
+    asked_items += [MedItem(w, (w,)) for w in words if w in rule_ingredients and not any(w in c for c in covered)]
+    # 질문의 약을 하나도 못 알아보면 내 약끼리만 비교한 결과로 답하지 않는다
+    # ('판콜이랑 같이 먹으면 안 되는 약?'에 내 약 두 개의 결과를 보여 주면 판콜 이야기처럼 보인다) → 다른 자료로 넘어간다
+    if not asked_items and not mine:
+        return ToolResult("")
+
+    # 내 약은 '내 약'을 물었을 때만 섞는다 (실측: 묻지 않은 내 약이 [확인한 약]에 끼어 AI가 그 약 이야기를 함)
+    my_drugs = [d for m in ctx.my_meds.list(ctx.profile_id) if (d := ctx.client.get_drug(m.drug_id))] if mine else []
+    items = list(asked_items)
+    names = {i.name for i in items}
+    items += [
+        MedItem(d.product_name, tuple(d.ingredients), d.efficacy_group)
+        for d in my_drugs
+        if d.product_name not in names and not set(d.ingredients) & {x for i in asked_items for x in i.ingredients}
     ]
-    lines += [
-        f"- 효능군 중복: {h.efficacy_group} ({', '.join(h.item_names)}) — {h.description}"
-        for h in find_efficacy_duplicates(items, rules)
+    if len(items) < 2:
+        return ToolResult("- 확인할 약이 2개 이상 필요합니다. 내 약을 등록하거나 약 이름을 함께 적어 주세요.") if mine else ToolResult("")
+
+    asked_names = {i.name for i in asked_items}
+    contra = find_contraindications(items, rules)
+    dup = find_efficacy_duplicates(items, rules)
+    if not mine:
+        # 내 약을 묻지 않았으면 질문의 약이 들어간 경고만
+        contra = [h for h in contra if {h.item_a, h.item_b} & asked_names]
+        dup = [h for h in dup if set(h.item_names) & asked_names]
+    lines = [f"[확인한 약] {', '.join(i.name for i in items)}"]
+    lines += [f"- 병용금기: {h.item_a} + {h.item_b} ({h.ingredient_a}·{h.ingredient_b}) — {h.description}" for h in contra]
+    lines += [f"- 효능군 중복: {h.efficacy_group} ({', '.join(h.item_names)}) — {h.description}" for h in dup]
+    aliases = {i.name: (i.name, *i.ingredients) for i in items}
+    warnings = [
+        ((aliases[h.item_a], aliases[h.item_b]), interaction_warning((h.item_a, h.item_b), h.description, "병용금기"))
+        for h in contra
+    ]
+    warnings += [
+        (tuple(aliases[n] for n in h.item_names), interaction_warning(h.item_names, h.description, "효능군중복"))
+        for h in dup
     ]
     if len(lines) == 1:
+        if not mine:
+            return ToolResult("")
         lines.append("- 등록된 규칙에서 확인된 경고가 없습니다. (경고가 없다고 안전하다는 뜻은 아닙니다)")
     else:
         lines.append("- 위에 없는 조합은 등록된 규칙에 해당하지 않을 뿐, 안전하다는 뜻은 아닙니다.")
-    return ToolResult("\n".join(lines))
-
+    return ToolResult("\n".join(lines), warnings=warnings)
 
 
 def get_food_cautions(ctx: ToolContext) -> ToolResult:

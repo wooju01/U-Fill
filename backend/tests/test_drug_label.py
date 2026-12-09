@@ -213,3 +213,11 @@ def test_compact_items_keeps_every_numbered_item():
     assert "(0" not in out[2]
     # 괄호 속 영어는 뺀다
     assert "galactose" not in out[4]
+
+
+def test_name_candidates_adds_name_without_strength():
+    # 실측: '타이레놀정500밀리그램'은 식약처 제품명이 '…밀리그람'이라 0건
+    from app.providers.drug_label.mfds import name_candidates
+
+    assert name_candidates("타이레놀정500밀리그램") == ["타이레놀정500밀리그램", "타이레놀정"]
+    assert name_candidates("프라네어캡슐 부작용") == ["프라네어캡슐"]

@@ -420,3 +420,89 @@ def test_compose_overview_cleans_copied_label_fragments():
     assert "안전성은 확립되어 있지 않아요." in reply and "사용경험" not in reply
     # 상호작용 조각뿐이면 설명서 괄호 속 약 이름으로 안내한다
     assert "같이 먹을 때 주의: 설명서에 이트라코나졸, 에리트로마이신 등과 함께 쓸 때 주의하라고 적혀 있어요." in reply
+
+
+def test_fixed_replies_use_haeyo():
+    # 우리 고정 문구도 AI 답과 같은 해요체 (질문 세트에서 '찾지 못했습니다'가 걸림)
+    from app.rules import chat_guard
+
+    for name in ("EMERGENCY_REPLY", "BODY_EMERGENCY_REPLY", "NO_SOURCE_REPLY", "WEB_NUMBER_REPLY", "UNGROUNDED_REPLY", "SUGGEST_REPLY"):
+        assert "습니다" not in getattr(chat_guard, name), name
+
+
+_E_DRUG = (
+    "[식약처 e약은요] 타이레놀정500밀리그람 (한국존슨앤드존슨)\n"
+    "- 효능: 감기로 인한 발열 및 동통(통증), 두통, 신경통, 근육통, 월경통에 사용합니다.\n"
+    "- 주의사항: 매일 세 잔 이상 정기적 음주자가 이 약 또는 다른 해열진통제를 복용할 때는 의사 또는 약사와 상의하세요. "
+    "이 약에 과민증 환자는 복용하지 마세요.\n"
+    "- 부작용: 쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기, 두드러기 등), 천식발작, 혈소판감소, 과립구감소, 구역, 구토가 나타날 수 있습니다."
+)
+
+
+def test_compose_overview_splits_cut_terms():
+    # 실측: 설명서 글을 칸 길이까지 잘라 넣음 ('…신경통, 근', '쇽 증상(호흡곤란, 온몸이', '혈액계 : 백혈구감소', 'ALT의 상')
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {
+            "efficacy": ["감기로 인한 발열 및 동통(통증), 두통, 신경통, 근"],
+            "common_side_effects": ["쇽 증상(호흡곤란, 온몸이", "구역", "구토"],
+            "serious_side_effects": ["천식발작", "혈소판감소"],
+        },
+        _E_DRUG,
+        consult=False,
+    )
+    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통에 쓰는 약이에요." in reply
+    # 심한 증상(쇽)은 흔한 부작용에 넣지 않고, 조사로 끝난 조각('온몸이')도 뺀다
+    assert "흔한 부작용: 구역, 구토 등" in reply
+
+    reply = compose_overview(
+        _frane_fields(
+            common_side_effects=["쇼크", "혈액계 : 백혈구감소", "발진"],
+            serious_side_effects=["쇼크", "간장 : 황달, AST, ALT의 상"],
+        ),
+        _FRANE,
+    )
+    assert "흔한 부작용: 발진 등" in reply
+    assert "드물지만 심한 부작용: 쇼크, 황달 등." in reply
+
+
+def test_compose_overview_e_drug_people_by_sentence():
+    # e약은요에는 '투여하지 말 것' 같은 구분 제목이 없어 문장으로 가른다
+    # (실측: '상의하세요' 문장의 음주자를 먹으면 안 되는 사람에 넣고, '…복용할'·'위장출혈을 일으킬 수 있음'을 사람 칸에 넣음)
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {
+            "efficacy": ["두통"],
+            "avoid": ["매일 세 잔 이상 정기적 음주자", "이 약에 과민증 환자"],
+            "caution": ["매일 세 잔 이상 정기적 음주자가 이 약 또는 다른 해열진통제를 복용할", "위장출혈을 일으킬 수 있음", "매일 세 잔 이상 정기적 음주자"],
+        },
+        _E_DRUG,
+        consult=False,
+    )
+    assert "먹으면 안 되는 사람: 이 약에 과민증이 있는 사람\n" in reply
+    assert "조심할 사람: 매일 세 잔 이상 정기적 음주자" in reply
+    assert "복용할" not in reply and "위장출혈" not in reply
+
+
+def test_ensure_warnings_keeps_reply_that_mentions_warning():
+    from app.rules.chat_guard import ensure_warnings, interaction_warning
+
+    warning = ((("와파린",), ("아스피린",)), interaction_warning(("와파린", "아스피린"), "출혈 위험이 커질 수 있습니다.", "병용금기"))
+    said = "와파린과 아스피린을 함께 먹으면 출혈 위험이 커질 수 있어요."
+    assert ensure_warnings(said, [warning]) == said
+    assert ensure_warnings("의사와 상담하세요.", [warning]).startswith("와파린과 아스피린은 함께 먹으면 안 되는 조합(병용금기)")
+    assert "출혈 위험이 커질 수 있어요." in warning[1]  # 규칙 설명도 해요체로
+
+
+def test_compose_overview_ignores_symptoms_inside_parentheses():
+    # 실측: '쇽 증상(호흡곤란, 혈압강하, 느린 맥, 식은땀, 부기)'을 쉼표로 먼저 나눠 '느린 맥, 식은땀'이 흔한 부작용으로 나옴
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {"efficacy": ["두통"], "common_side_effects": ["쇽 증상(호흡곤란, 혈압강하, 느린 맥, 식은땀, 부기)", "구토"]},
+        _E_DRUG + " 혈압강하, 느린 맥, 식은땀, 부기",
+        consult=False,
+    )
+    assert "흔한 부작용: 구토 등" in reply and "식은땀" not in reply

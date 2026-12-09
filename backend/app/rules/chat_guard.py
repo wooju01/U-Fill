@@ -30,8 +30,8 @@ EMERGENCY_PATTERNS: tuple[str, ...] = (
 )
 
 EMERGENCY_REPLY = (
-    "응급 상황일 수 있습니다. 지금 바로 119에 연락하거나 가까운 응급실을 방문하세요. "
-    "마음이 힘드시다면 자살예방상담전화 109에서 24시간 상담받을 수 있습니다."
+    "응급 상황일 수 있어요. 지금 바로 119에 연락하거나 가까운 응급실을 방문하세요. "
+    "마음이 힘드시다면 자살예방상담전화 109에서 24시간 상담받을 수 있어요."
 )
 
 # 몸의 응급 증상(알레르기 반응·출혈·과다복용 등)에는 119 안내만 (자살예방 안내가 붙으면 어색하다)
@@ -42,18 +42,18 @@ BODY_EMERGENCY_REPLY = (
 _MIND_EMERGENCY = re.compile(r"자살|죽고\s*싶")
 
 NO_SOURCE_REPLY = (
-    "질문과 관련된 약 정보를 찾지 못했습니다. 약 이름이나 성분 이름을 넣어 다시 질문해 주세요. "
+    "질문과 관련된 약 정보를 찾지 못했어요. 약 이름이나 성분 이름을 넣어 다시 질문해 주세요. "
     "정확한 내용은 의사 또는 약사와 상담하세요."
 )
 
 
 WEB_NUMBER_REPLY = (
-    "AI 답변에 백과사전 내용에 없는 숫자(용량·횟수·나이 등)가 들어 있어 보여 드리지 않습니다. "
+    "AI 답변에 백과사전 내용에 없는 숫자(용량·횟수·나이 등)가 들어 있어 보여 드리지 않아요. "
     "백과사전의 숫자는 복약 기준으로 확인되지 않았으니, 아래 링크를 직접 확인하고 복용량은 의사 또는 약사와 상담하세요."
 )
 
 UNGROUNDED_REPLY = (
-    "AI 답변에 약 정보에 없는 숫자(용량·횟수·나이 등)가 들어 있어 보여 드리지 않습니다. "
+    "AI 답변에 약 정보에 없는 숫자(용량·횟수·나이 등)가 들어 있어 보여 드리지 않아요. "
     "아래 근거 약 정보를 직접 확인하고, 복용량은 의사 또는 약사와 상담하세요."
 )
 
@@ -668,10 +668,24 @@ def _person(item: str) -> str:
     return item
 
 
-def _part(pattern: re.Pattern[str], context: str) -> str:
-    """설명서의 해당 부분. 찾지 못하면 근거 전체 (우리 약 정보처럼 번호가 없는 자료)."""
+# 구분 제목이 없는 설명서(e약은요)는 문장으로 가른다: '복용하지 마세요' 문장 / '상의하세요·신중히' 문장
+_AVOID_SENTENCE = re.compile(r"(?:복용|투여|사용)하지\s*(?:말|마)")
+_CAUTION_SENTENCE = re.compile(r"상의|신중|알리|주의")
+# 사람 칸 끝이 이러면 문장이 잘렸거나 사람이 아닌 말 (실측: '…해열진통제를 복용할', '위장출혈을 일으킬 수 있음')
+_NOT_PERSON_END = re.compile(r"(?:할|하는|하고|하여|해서|을|를|에|의|및|또는|음|함|다|요)$")
+
+
+def _part(pattern: re.Pattern[str], context: str, key: str) -> str:
+    """설명서의 해당 부분. 구분 제목이 없으면 해당하는 문장들, 그것도 없으면 빈 글 (아무 문장으로나 확인하지 않도록)."""
     parts = [m.group(1) for m in pattern.finditer(context)]
-    return " ".join(parts) if parts else context
+    if parts:
+        return " ".join(parts)
+    sentence_pattern = _AVOID_SENTENCE if key == "avoid" else _CAUTION_SENTENCE
+    sentences = [x for x in _SENTENCE_GAP.split(context)[::2] if sentence_pattern.search(x)]
+    if key == "caution":
+        # '복용하지 마세요' 문장은 조심할 사람이 아니라 먹으면 안 되는 사람
+        sentences = [x for x in sentences if not _AVOID_SENTENCE.search(x)]
+    return " ".join(sentences)
 
 
 def _usage(text: str) -> str:
@@ -679,7 +693,7 @@ def _usage(text: str) -> str:
     text = re.split(r"\.(?!\d)\s*", text, maxsplit=1)[0]
     text = re.sub(r"\S+로서\s*", "", text)
     text = re.sub(r"\s*:\s*", " ", text)
-    text = re.sub(r"\s*(?:경구)?(?:투여|복용)(?:한다|해요|하세요)?$", "", text)
+    text = re.sub(r"\s*(?:경구)?(?:투여|복용)(?:한다|합니다|해요|하세요|하십시오)?$", "", text)
     return text.strip(" ,(")
 
 
@@ -697,12 +711,55 @@ def _interaction_fallback(context: str) -> str | None:
     return f"설명서에 {drugs} 등과 함께 쓸 때 주의하라고 적혀 있어요. 다른 약을 먹고 있다면 의사나 약사에게 알리세요."
 
 
+# 낱말 칸의 최대 글자 수 (services/chat.py의 _OVERVIEW_SCHEMA와 같음). 이 길이를 채운 칸은 잘렸을 수 있다
+TERM_MAX = {"efficacy": 30, "common_side_effects": 15, "serious_side_effects": 20}
+# 설명서의 분류 제목 ('혈액계 : ', '간장 : ')
+_CATEGORY_HEAD = re.compile(r"^[가-힣A-Za-z]+\s*:\s*")
+# 조사로 끝난 조각 ('온몸이') — 낱말이 아니라 문장이 잘린 것
+_PIECE_PARTICLE = re.compile(r"(?:이|가|을|를|의|에|은|는|과|와|및|또는)$")
+# 심한 부작용으로만 보여 줄 말 (흔한 부작용에 넣지 않는다)
+_SERIOUS_WORDS = re.compile(r"쇼크|쇽|아나필락시스|혈소판|과립구|백혈구|폐렴|황달|간기능|간장애|횡문근|스티븐스|독성표피")
+
+
+def _terms(fields: dict, key: str, plain_context: str) -> list[str]:
+    """낱말 칸을 낱말 하나씩으로 다듬는다.
+
+    실측: '쇽 증상(호흡곤란, 온몸이', '혈액계 : 백혈구감소', 'ALT의 상'처럼 설명서 글을 칸 길이까지 잘라 넣음.
+    """
+    out: list[str] = []
+    for item in _overview_items(fields, key, 6):
+        # 칸 길이를 다 채웠으면 끝이 잘렸다고 본다
+        cut = len(item) >= TERM_MAX[key] - 1
+        # 괄호 덧말을 먼저 뺀다: '쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기)'의 괄호 속은 쇽의 증상이지 따로 된 부작용이 아니다
+        # (실측: 쉼표로 먼저 나눠 '붉어짐, 혈관부기'·'느린 맥, 식은땀'이 흔한 부작용으로 나옴). 닫히지 않은 괄호는 그 앞에서 자른다
+        text = re.sub(r"\([^()]*\)", "", item)
+        if "(" in text:
+            text, cut = text[: text.index("(")], False
+        pieces = [p.strip() for p in re.split(r"[,ㆍ·]", text)]
+        if cut and len(pieces) > 1:
+            pieces = pieces[:-1]
+        for piece in pieces:
+            piece = re.sub(r"\s*등$", "", _CATEGORY_HEAD.sub("", piece).replace(")", "")).strip()
+            if (
+                2 <= len(piece) <= 30
+                # 'AST'·'ALT' 같은 검사 이름만 있는 조각은 증상이 아니다
+                and not re.fullmatch(r"[A-Za-z0-9 ]+", piece)
+                and piece not in out
+                and piece not in _NOT_SYMPTOM
+                and not _PIECE_PARTICLE.search(piece)
+                and _grounded_term(piece, plain_context)
+            ):
+                out.append(piece)
+    return out
+
+
 def _overview_line(key: str, fields: dict, context: str, plain_context: str, prescription: bool) -> str | None:
     if key in ("efficacy", "common_side_effects", "serious_side_effects"):
-        terms = [
-            t for t in _overview_items(fields, key, 6)
-            if len(t) <= 30 and t not in _NOT_SYMPTOM and _grounded_term(t, plain_context)
-        ]
+        terms = _terms(fields, key, plain_context)
+        if key == "common_side_effects":
+            # 심한 부작용 칸에 있거나 심한 증상이면 흔한 부작용에서 뺀다 (실측: 쇼크가 두 칸에 모두 들어감)
+            serious = set(_terms(fields, "serious_side_effects", plain_context))
+            terms = [t for t in terms if t not in serious and not _SERIOUS_WORDS.search(t)]
         if not terms:
             return None
         if key == "efficacy":
@@ -720,12 +777,15 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
     if key in ("avoid", "caution"):
         # 먹으면 안 되는 사람은 '투여하지 말 것' 부분에, 조심할 사람은 '신중히 투여' 부분에 있어야 한다
         # (실측: '신중히 투여' 쪽의 황색5호를 두 칸 모두에 넣음)
-        part = _plain(_part(_AVOID_PART if key == "avoid" else _CAUTION_PART, context))
+        part = _plain(_part(_AVOID_PART if key == "avoid" else _CAUTION_PART, context, key))
+        if not part:
+            return None
         people: list[str] = []
         for item in _overview_items(fields, key, 3):
             person = _person(item)
             if (
                 len(person) >= 2
+                and not _NOT_PERSON_END.search(person)
                 and person not in people
                 and _grounded_phrase(person, part)
                 and not ungrounded_numbers(person, context)
@@ -829,3 +889,37 @@ def summarize_overview(reply: str) -> str | None:
     if not out:
         return None
     return PARAGRAPH_GAP.join([*out, SUMMARY_CONSULT])
+
+
+# ---------- 병용 경고는 규칙이 직접 전한다 ----------
+# 실측: 근거에 '병용금기: 와파린 + 아스피린 — 출혈 위험'이 있는데 답이 "확인된 경고가 없어요"로 나옴 (temperature 0.2라 가끔).
+# 판정은 규칙이 하므로, AI가 경고를 빠뜨리거나 '경고 없음'이라고 하면 규칙이 만든 경고 문장을 앞에 넣는다
+_NO_WARNING = re.compile(r"경고가\s*없|확인된\s*경고(?:가|는)\s*없|함께\s*(?:먹어도|드셔도)\s*(?:돼|괜찮)")
+
+
+def interaction_warning(names: tuple[str, ...], description: str, kind: str) -> str:
+    """'와파린과 아스피린은 함께 먹으면 안 되는 조합(병용금기)으로 등록돼 있어요. 출혈 위험이 …'"""
+    *front, last = names
+    joined = ", ".join(front)
+    if joined:
+        tail = joined[-1]
+        josa = "과" if "가" <= tail <= "힣" and _has_batchim(tail) else "와"
+        subject = f"{joined}{josa} {last}"
+    else:
+        subject = last
+    what = "함께 먹으면 안 되는 조합(병용금기)" if kind == "병용금기" else "같은 효능군이라 함께 먹으면 과량이 될 수 있는 조합(효능군 중복)"
+    return f"{subject}{_topic_josa(subject)} {what}으로 등록돼 있어요. {soften_endings(description)}"
+
+
+def ensure_warnings(reply: str, warnings: list[tuple[tuple[tuple[str, ...], ...], str]]) -> str:
+    """규칙이 찾은 병용 경고가 답에 없으면 앞에 넣고, '경고가 없어요' 문장은 뺀다.
+
+    warnings: ((약마다 이름 후보들), 경고 문장). 약마다 이름 후보 중 하나라도 답에 있으면 말한 것으로 본다.
+    """
+    if not warnings:
+        return reply
+    reply, _ = _drop_sentences(reply, lambda x: bool(_NO_WARNING.search(x)))
+    missing = [sentence for names, sentence in warnings if not all(any(n in reply for n in alts) for alts in names)]
+    if not missing:
+        return reply
+    return PARAGRAPH_GAP.join([" ".join(missing), reply]) if reply.strip() else " ".join(missing)

@@ -39,3 +39,4 @@
 - Backend: `cd backend && uv run uvicorn app.main:app --reload` → http://localhost:8000/docs (최초 1회는 `uv sync`, DB 테이블은 `uv run alembic upgrade head`)
 - Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
 - 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)
+- AI 채팅 답변 품질 확인: 백엔드·llama 서버를 켠 뒤 `python3 scripts/chat_eval.py` (질문은 `scripts/chat_eval_cases.json`, 보고서는 `eval-results/`, git 제외). 실측으로 고친 사례를 새로 찾으면 질문을 추가한다

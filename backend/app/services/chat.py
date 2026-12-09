@@ -43,6 +43,7 @@ from app.rules.chat_guard import (
     patient_voice,
     compose_summary,
     compose_overview,
+    ensure_warnings,
     is_overview_reply,
     summarize,
     summarize_overview,
@@ -199,6 +200,9 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
     if not done:
         return hints[0] if hints else SEARCH_CHAIN[0]
     used = {s.action for s in done}
+    # 병용·음식 규칙에서 못 찾았으면 식약처 설명서의 상호작용·주의사항을 먼저 본다 (우리 약 검색엔 병용 정보가 없음)
+    if used & {"check_interactions", "get_food_cautions"} and "lookup_drug_label" not in used:
+        return "lookup_drug_label"
     return next((tool for tool in SEARCH_CHAIN if tool not in used), ANSWER)
 
 
@@ -546,6 +550,8 @@ def chat_events(
         system = prompts.answer(context, _answer_length(prompts, question), from_web)
         raw, blocked = yield from _stream_reply(llm, system, turns, context, prescription)
         reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
+    # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
+    reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
 
     used = [s for s in done if s.result.observation]
     yield _done(

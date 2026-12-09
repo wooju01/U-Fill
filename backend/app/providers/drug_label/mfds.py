@@ -141,6 +141,20 @@ def rank(labels: list[DrugLabel], keyword: str) -> list[DrugLabel]:
     return sorted(labels, key=lambda label: not label.product_name.startswith(keyword))
 
 
+def name_candidates(query: str) -> list[str]:
+    """검색할 약 이름 후보. 함량이 붙은 이름은 함량을 뺀 이름도 뒤에 넣는다.
+
+    실측: '타이레놀정500밀리그램'은 식약처 제품명이 '…밀리그람'이라 0건. '타이레놀정'으로는 찾는다.
+    """
+    out: list[str] = []
+    for word in keywords(query):
+        out.append(word)
+        base = re.split(r"\d", word, maxsplit=1)[0]
+        if re.search(r"\d", word) and len(base) >= 2 and base not in out:
+            out.append(base)
+    return list(dict.fromkeys(out))
+
+
 class MfdsDrugLabel(DrugLabelProvider):
     def __init__(
         self,
@@ -166,7 +180,7 @@ class MfdsDrugLabel(DrugLabelProvider):
             return []
         # 약 이름 후보가 여러 개여도 채팅이 너무 오래 멈추지 않도록 전체 시간을 제한한다
         deadline = time.monotonic() + self._timeout * 2
-        for word in keywords(query):
+        for word in name_candidates(query):
             if time.monotonic() > deadline:
                 logger.warning("식약처 약 정보 조회 시간 초과로 중단")
                 return []
