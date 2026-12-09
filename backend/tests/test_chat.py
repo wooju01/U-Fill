@@ -114,7 +114,7 @@ class _PlanningLLM(LLMProvider):
     def __init__(self, *actions):
         self.actions, self.plans, self.systems = list(actions), [], []
 
-    def chat_json(self, system, turns, schema):
+    def chat_json(self, system, turns, schema, max_tokens=None):
         self.plans.append(system)
         action = self.actions.pop(0) if self.actions else "answer"
         if isinstance(action, tuple):
@@ -356,7 +356,7 @@ def test_chat_stream_emergency_sends_only_done(client):
 
 def test_chat_stream_error_is_last_line_in_standard_format(client):
     class BrokenLLM(_PlanningLLM):
-        def chat_json(self, system, turns, schema):
+        def chat_json(self, system, turns, schema, max_tokens=None):
             raise RuntimeError("모델 서버 꺼짐")
 
     _use_llm(BrokenLLM())
@@ -429,7 +429,7 @@ def test_rule_step_uses_drug_name_ai_wrote_earlier(client):
 
 def test_ai_query_keeps_drug_names_only_and_thought_has_no_conclusion(client):
     class ConcludingLLM(_PlanningLLM):
-        def chat_json(self, system, turns, schema):
+        def chat_json(self, system, turns, schema, max_tokens=None):
             if self.plans:
                 return {"thought": "", "action": "answer", "query": ""}
             self.plans.append(system)
@@ -487,7 +487,10 @@ def test_rewrite_target_detects_summary_request():
         ]
 
     assert rewrite_target(msgs("요약해서 알려줘")) == "프라네어캡슐은 기관지천식에 사용돼요."
-    assert rewrite_target(msgs("좀 더 쉽게 말해줘")) is not None
+    assert rewrite_target(msgs("간략하게 알려줘")) is not None
+    # '쉽게·다시 알려줘'는 요약 요청으로 보지 않는다 (다시 묻는 말일 수 있음)
+    assert rewrite_target(msgs("좀 더 쉽게 말해줘")) is None
+    assert rewrite_target(msgs("다시 알려줘")) is None
     assert rewrite_target(msgs("프라네어캡슐 짧게 정리해줘")) is not None
     # 앞 답변에 없는 약 이름이면 새 질문
     assert rewrite_target(msgs("타이레놀 요약해줘")) is None
@@ -506,7 +509,7 @@ class _SummaryLLM(LLMProvider):
     def chat(self, system, turns):
         raise AssertionError("요약은 글을 쓰게 하지 않는다")
 
-    def chat_json(self, system, turns, schema):
+    def chat_json(self, system, turns, schema, max_tokens=None):
         self.calls += 1
         assert "side_effects" in schema["properties"]  # 도구 고르기가 아니라 요약 칸
         return self.fields
@@ -541,8 +544,9 @@ def test_chat_summary_request_uses_ai_picked_items(client):
     body = _summary(client, llm)
     assert llm.calls == 1  # 도구는 고르지 않고 요약 칸만 한 번
     assert body["tools_used"] == ["앞 답변 요약"] and body["sources"] == []
+    # 주제마다 문단을 나눈다
     assert body["reply"] == (
-        "프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요. 대표적인 부작용은 쇼크, 간기능장애 등이에요. "
+        "프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요.\n\n대표적인 부작용은 쇼크, 간기능장애 등이에요.\n\n"
         "유당 불내성에 해당하는 분은 먹기 전에 꼭 의사나 약사와 상의하세요."
     )
 
@@ -550,7 +554,7 @@ def test_chat_summary_request_uses_ai_picked_items(client):
 def test_chat_summary_falls_back_to_rule_when_ai_invents(client):
     # 앞 답변에 없는 내용뿐이면 규칙이 앞 답변을 줄인다
     body = _summary(client, _SummaryLLM({"side_effects": ["졸음"], "avoid": []}))
-    assert body["reply"].startswith("프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요. 쇼크, 백혈구감소, 혈소판감소 등의")
+    assert body["reply"].startswith("프라네어캡슐은 기관지천식, 알레르기비염에 사용돼요.\n\n쇼크, 백혈구감소, 혈소판감소 등의")
 
 
 def test_thought_without_search_intent_is_replaced():
@@ -626,7 +630,7 @@ class _NamesLLM(_StreamingLLM):
         super().__init__(pieces, *actions)
         self.names, self.extract_calls = names, 0
 
-    def chat_json(self, system, turns, schema):
+    def chat_json(self, system, turns, schema, max_tokens=None):
         if "drugs" in schema["properties"]:
             self.extract_calls += 1
             return {"drugs": self.names}
@@ -661,13 +665,14 @@ def test_interaction_question_keeps_interaction_tool(client):
 
 
 def test_extract_drug_names_keeps_longer_overlapping_name():
+    from app.prompts.medgemma import MEDGEMMA
     from app.services.chat import extract_drug_names
 
     class _LLM(_NamesLLM):
         pass
 
     llm = _LLM(["타이레놀", "타이레놀정", "탁센"], [])
-    assert extract_drug_names(llm, "타이레놀정이랑 탁센 차이가 뭐야?") == ["타이레놀정", "탁센"]
+    assert extract_drug_names(llm, MEDGEMMA, "타이레놀정이랑 탁센 차이가 뭐야?") == ["타이레놀정", "탁센"]
 
 
 def test_follow_up_without_names_inherits_previous_drugs(client):
@@ -721,3 +726,90 @@ def test_missing_topics_ignores_no_section_line():
     assert missing_topics("타이레놀 부작용 알려줘", "- 효능: 해열\n- 부작용: 이 자료에는 부작용 항목이 없습니다.") == ["부작용"]
     assert missing_topics("타이레놀 부작용 알려줘", "- 부작용: 발진") == []
     assert missing_topics("타이레놀 뭐야?", "- 효능: 해열") == []  # 콕 집어 묻지 않으면 보지 않는다
+
+
+def test_is_overview_only_for_whole_drug_questions():
+    from app.services.chat import is_overview
+
+    assert is_overview("프라네어캡슐")
+    assert is_overview("타이레놀 뭐야?")
+    assert is_overview("판콜에이내복액, 타이레놀 각각 어떤 약이야?")
+    assert not is_overview("프라네어캡슐 부작용 알려줘")
+    assert not is_overview("타이레놀 먹으면 졸려?")
+
+
+def test_overview_question_asks_for_longer_answer(client):
+    llm = _PlanningLLM("search_our_drugs")
+    _use_llm(llm)
+    _ask(client, "해열진통정")
+    assert "5~8문장" in llm.systems[-1] and "2~4문장" not in llm.systems[-1]
+
+    llm = _PlanningLLM("search_our_drugs")
+    _use_llm(llm)
+    _ask(client, "해열진통정 부작용 알려줘")
+    assert "2~4문장" in llm.systems[-1] and "5~8문장" not in llm.systems[-1]
+
+
+def test_chat_uses_prompts_of_chat_model():
+    from app.prompts import prompts_for
+    from app.prompts.medgemma import MEDGEMMA
+
+    assert prompts_for("medgemma") is MEDGEMMA
+    assert prompts_for("다른-모델") is None
+
+
+def test_chat_refuses_model_without_prompts(client):
+    # 다른 모델로 바꿨는데 그 모델용 프롬프트가 없으면, MedGemma용 프롬프트를 그대로 쓰지 않고 오류를 낸다
+    from app.core.config import Settings, get_settings
+    from app.main import app
+
+    app.dependency_overrides[get_settings] = lambda: Settings(chat_model="다른-모델")
+    try:
+        res = client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "타이레놀 뭐야?"}]})
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
+    assert_error(res, 500, "PROMPTS_NOT_FOUND")
+
+
+
+class _OverviewLLM(_PlanningLLM):
+    """도구 고르기는 정해 둔 대로, 항목별 정리 칸은 정해 둔 값으로 채우는 가짜 LLM."""
+
+    def __init__(self, fields, *actions):
+        super().__init__(*actions)
+        self.fields, self.overview_calls = fields, 0
+
+    def chat_json(self, system, turns, schema, max_tokens=None):
+        if "common_side_effects" in schema["properties"]:
+            self.overview_calls += 1
+            return self.fields
+        return super().chat_json(system, turns, schema, max_tokens)
+
+
+def test_overview_question_answers_with_labeled_lines(client):
+    # 식약처 mock(종합감기정 (예시)) 자료로 항목별 정리. AI는 칸만 채우고 글은 쓰지 않는다
+    fields = {
+        "efficacy": ["감기 증상 완화"], "usage": "", "avoid": [], "caution": [],
+        "common_side_effects": ["졸음", "입마름", "변비"],  # '변비'는 근거에 없어 뺀다
+        "serious_side_effects": [], "key_points": [], "interactions": [], "special": [],
+    }
+    llm = _OverviewLLM(fields, "lookup_drug_label")
+    _use_llm(llm)
+    body = _ask(client, "감기약")
+    assert llm.overview_calls == 1 and llm.systems == []
+    assert "효능: 감기 증상 완화에 쓰는 약이에요.\n\n흔한 부작용: 졸음, 입마름 등" in body["reply"]
+    assert "변비" not in body["reply"]
+
+
+def test_overview_falls_back_to_prose_when_fields_empty(client):
+    llm = _OverviewLLM({}, "lookup_drug_label")
+    _use_llm(llm)
+    body = _ask(client, "감기약")
+    assert llm.overview_calls == 1 and llm.systems and "효능:" not in body["reply"]
+
+
+def test_specific_question_does_not_use_overview(client):
+    llm = _OverviewLLM({}, "lookup_drug_label")
+    _use_llm(llm)
+    _ask(client, "감기약 부작용 알려줘")
+    assert llm.overview_calls == 0

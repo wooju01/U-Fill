@@ -160,9 +160,10 @@ def test_summarize_picks_one_sentence_per_topic():
         "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요.\n\n"
         "알레르기가 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
     )
+    # 주제마다 문단을 나눈다
     assert summarize(reply) == (
-        "이 약은 기관지천식에 사용돼요. 쇼크, 백혈구감소, 혈소판감소 등의 부작용이 나타날 수 있어요. "
-        "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요. "
+        "이 약은 기관지천식에 사용돼요.\n\n쇼크, 백혈구감소, 혈소판감소 등의 부작용이 나타날 수 있어요.\n\n"
+        "유당 불내성, Lapp 결핍증, 흡수장애, 신장애 분은 이 약을 복용하면 안 돼요.\n\n"
         "알레르기가 있는 분은 복용 전에 의사나 약사에게 꼭 알리세요."
     )
 
@@ -283,3 +284,101 @@ def test_drop_ungrounded_lists():
     assert drop_ungrounded_lists(f"{ok} {bad}", context) == (ok, True)
     # 나열이 짧으면(2개 이하) 검사하지 않는다
     assert ungrounded_list_items("두통, 졸음이 있을 수 있어요.", context) == []
+
+
+# ---------- 약을 통째로 물은 답변: 항목별 정리 ----------
+
+_FRANE = (
+    "[식약처 의약품 제품 허가정보] 프라네어캡슐(프란루카스트수화물) (에스케이케미칼(주))\n"
+    "- 효능: 1. 기관지천식\n2. 알레르기비염\n"
+    "- 사용법: 성인 : 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다.\n"
+    "- 부작용: 1) 쇼크 : 쇼크 또는 아나필락시스모양 증상이 나타날 수 있으므로 주의깊게 관찰한다.\n"
+    "3) 간장 : 황달 등을 동반하는 간기능장애가 나타날 수 있으므로 …\n"
+    "6) 과민반응 : 때때로 발진, 두드러기, 드물게 가려움 …\n"
+    "7) 정신신경계 : 진전, 때때로 두통, 졸음, 어지러움이 나타날 수 있다.\n"
+    "- 주의사항: 1. 다음 환자에는 투여하지 말 것.\n1) 이 약 또는 이 약의 구성성분에 과민반응 환자\n"
+    "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n"
+    "4. 일반적 주의\n1) 이 약은 기관지확장제, 스테로이드제 등과는 달리 이미 일어나고 있는 천식발작을 경감시키는 약물이 아니므로 …\n"
+    "- 상호작용: 2) CYP3A4를 저해하는 약물(이트라코나졸, 에리트로마이신 등)과 병용투여시 이 약의 혈중농도가 상승할 가능성이 있다."
+)
+
+
+def _frane_fields(**changes):
+    fields = {
+        "efficacy": ["기관지천식", "알레르기비염"],
+        "usage": "성인 1회 112.5mg, 1일 2회 아침·저녁 식후",
+        "avoid": ["이 약 성분에 과민반응이 있는 사람", "갈락토오스 불내성이 있는 사람"],
+        "caution": [],
+        "common_side_effects": ["발진", "두드러기", "두통", "졸음"],
+        "serious_side_effects": ["쇼크", "간기능장애"],
+        "key_points": ["이미 일어나고 있는 천식발작을 멈추는 약이 아니에요"],
+        "interactions": ["이트라코나졸, 에리트로마이신과 같이 먹으면 이 약의 혈중농도가 오를 수 있어요"],
+        "special": [],
+    }
+    fields.update(changes)
+    return fields
+
+
+def test_compose_overview_makes_labeled_lines():
+    from app.rules.chat_guard import SUMMARY_CONSULT, compose_overview
+
+    reply = compose_overview(_frane_fields(), _FRANE, title="프라네어캡슐 정리")
+    assert reply.startswith("프라네어캡슐 정리\n\n효능: 기관지천식, 알레르기비염에 쓰는 약이에요.\n용법: 설명서에는 ")
+    assert "먹으면 안 되는 사람: 이 약 성분에 과민반응이 있는 사람, 갈락토오스 불내성이 있는 사람" in reply
+    assert "흔한 부작용: 발진, 두드러기, 두통, 졸음 등" in reply
+    assert "드물지만 심한 부작용: 쇼크, 간기능장애 등. 이런 증상이 나타나면" in reply
+    assert "꼭 알아 둘 것: 이미 일어나고 있는 천식발작을 멈추는 약이 아니에요." in reply
+    assert "같이 먹을 때 주의: 이트라코나졸" in reply
+    assert reply.endswith(SUMMARY_CONSULT)
+    # 묶음 사이는 빈 줄
+    assert reply.count("\n\n") == 5
+
+
+def test_compose_overview_drops_ungrounded_items():
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        _frane_fields(
+            # 근거에 없는 증상·사람·숫자는 뺀다
+            common_side_effects=["발진", "변비"],
+            serious_side_effects=["심근경색"],
+            avoid=["간 질환이 있는 사람"],
+            usage="성인 1회 2정, 1일 3회",
+            key_points=["안전한 약이라 괜찮아요"],
+        ),
+        _FRANE,
+    )
+    assert "흔한 부작용: 발진 등" in reply and "변비" not in reply
+    assert "심한 부작용" not in reply and "먹으면 안 되는 사람" not in reply
+    assert "용법" not in reply and "꼭 알아 둘 것" not in reply
+
+
+def test_compose_overview_needs_two_lines():
+    from app.rules.chat_guard import compose_overview
+
+    # 확인된 줄이 하나뿐이면 None (글로 답하는 방식으로 돌아간다)
+    assert compose_overview({"efficacy": ["기관지천식"]}, _FRANE) is None
+    assert compose_overview(None, _FRANE) is None
+
+
+def test_summarize_overview_one_sentence_per_line():
+    from app.rules.chat_guard import compose_overview, is_overview_reply, summarize_overview
+
+    reply = compose_overview(_frane_fields(), _FRANE)
+    assert is_overview_reply(reply) and not is_overview_reply("프라네어캡슐은 기관지천식에 쓰여요.")
+    summary = summarize_overview(reply)
+    paragraphs = summary.split("\n\n")
+    assert 2 <= len(paragraphs) <= 8
+    assert paragraphs[0] == "기관지천식, 알레르기비염에 쓰는 약이에요."
+    assert "흔한 부작용은 발진, 두드러기, 두통 등이에요." in paragraphs
+    assert "이 약 성분에 과민반응이 있는 사람은 먹으면 안 돼요." in paragraphs
+
+
+def test_summarize_overview_multi_drug_keeps_each_drug():
+    from app.rules.chat_guard import compose_overview, summarize_overview
+
+    one = compose_overview(_frane_fields(), _FRANE, title="[프라네어캡슐]", consult=False)
+    two = compose_overview(_frane_fields(efficacy=["알레르기비염"]), _FRANE, title="[다른약]", consult=False)
+    summary = summarize_overview(one + "\n\n" + two)
+    assert summary.startswith("[프라네어캡슐]\n기관지천식, 알레르기비염에 쓰는 약이에요.")
+    assert "\n\n[다른약]\n알레르기비염에 쓰는 약이에요." in summary

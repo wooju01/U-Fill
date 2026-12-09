@@ -386,7 +386,8 @@ def summarize(reply: str) -> str:
         elif topic in SUMMARY_TOPICS:
             picked.setdefault(topic, sentence)
     chosen = [_shorten_list(picked[t]) for t in SUMMARY_TOPICS if t in picked] or sentences[:2]
-    return " ".join([*chosen, _shorten_list(consult) if consult else SUMMARY_CONSULT])
+    # 주제마다 문단을 나눈다 (한 덩어리로 보내면 읽기 힘듦)
+    return PARAGRAPH_GAP.join([*chosen, _shorten_list(consult) if consult else SUMMARY_CONSULT])
 
 
 # 앞 답변 요약: 첫 문장(무슨 약인지)은 앞 답변 그대로, 부작용·조심할 사람은 AI가 고른 항목 중 앞 답변의
@@ -429,9 +430,14 @@ def compose_summary(fields: dict | None, previous: str) -> str | None:
         out.append(f"대표적인 부작용은 {', '.join(side_effects)} 등이에요.")
     if avoid:
         out.append(f"{', '.join(avoid)}에 해당하는 분은 먹기 전에 꼭 의사나 약사와 상의하세요.")
-    else:
+    # 앞 답변의 상호작용 문장도 하나 남긴다
+    interaction = next((x for x in sentences if sentence_topic(x) == "상호작용"), None)
+    if interaction:
+        out.append(_shorten_list(interaction))
+    if not avoid:
         out.append(SUMMARY_CONSULT)
-    return " ".join(out)
+    # 주제마다 문단을 나눈다 (한 덩어리로 보내면 읽기 힘듦)
+    return PARAGRAPH_GAP.join(out)
 
 
 # 답변의 나열은 5개까지 (4B가 '중요한 것 3~5개' 지시를 어기고 설명서의 부작용 29개를 한 문장에 옮김 — 실측)
@@ -543,3 +549,193 @@ def topics_not_found_reply(topics: list[str], name: str | None = None) -> str:
     particle = "은" if _has_batchim(words[-1][-1]) else "는"
     subject = f"{name}의 {joined}" if name else joined
     return f"{subject}{particle} 찾은 자료에 없어요. 약 포장의 설명서를 보시거나 의사·약사에게 확인해 주세요."
+
+
+# ---------- 약을 통째로 물은 답변: 항목별 정리 ----------
+# '프라네어캡슐'처럼 약 이름만 물으면 효능·용법·먹으면 안 되는 사람·부작용 등을 한 줄씩 보여 준다.
+# 4B는 칸만 채우고(JSON), 규칙이 칸마다 근거에 있는지 확인한 뒤 줄을 만든다 (글로 쓰게 하면 두 문장으로 끝남 — 실측).
+OVERVIEW_LABELS = {
+    "efficacy": "효능",
+    "usage": "용법",
+    "avoid": "먹으면 안 되는 사람",
+    "caution": "조심할 사람",
+    "common_side_effects": "흔한 부작용",
+    "serious_side_effects": "드물지만 심한 부작용",
+    "key_points": "꼭 알아 둘 것",
+    "interactions": "같이 먹을 때 주의",
+    "special": "임부·어린이·고령자",
+}
+# 줄 묶음 (묶음 사이는 빈 줄)
+_OVERVIEW_GROUPS = (
+    ("efficacy", "usage"),
+    ("avoid", "caution"),
+    ("common_side_effects", "serious_side_effects"),
+    ("key_points", "interactions", "special"),
+)
+OVERVIEW_LINE = re.compile(r"^(" + "|".join(OVERVIEW_LABELS.values()) + r"): (.+)$", re.MULTILINE)
+# 심한 부작용 뒤 안내. 전문의약품도 같은 말 (쇼크 옆에 '임의로 끊지 말고'는 어색하고, 알리라는 뜻은 같음)
+SERIOUS_NOTE = "이런 증상이 나타나면 바로 의사나 약사에게 알리세요."
+USAGE_NOTE = "실제 복용량은 처방이나 의사·약사 안내를 따르세요."
+OVERVIEW_MIN_LINES = 2
+
+_PHRASE_WORD = re.compile(r"[가-힣A-Za-z0-9]{2,}")
+_WORD_ENDING = re.compile(r"(?:에게는|에게|에서|으로|이나|하는|되는|있는|이|가|은|는|을|를|에|의|과|와|로|나|도|한|된|인)$")
+_GENERIC_WORDS = {"사람", "환자", "경우", "있어요", "있는", "있다", "있으니", "같은", "때문", "이약", "약을", "약이"}
+_PHRASE_GROUNDED = 0.4
+
+
+def _plain(text: str) -> str:
+    return _NO_SPACE.sub("", text)
+
+
+def _grounded_term(term: str, plain_context: str) -> bool:
+    """짧은 낱말(증상·효능 이름)은 근거에 글자 그대로 있어야 한다 (띄어쓰기는 무시)."""
+    return len(term) >= 2 and _plain(term) in plain_context
+
+
+def _grounded_phrase(phrase: str, plain_context: str) -> bool:
+    """AI가 쉽게 바꿔 쓴 문장은 낱말의 40% 이상이 근거에 있어야 한다 (지어낸 내용은 거의 겹치지 않음)."""
+    words = [_WORD_ENDING.sub("", w) for w in _PHRASE_WORD.findall(phrase)]
+    words = [w for w in words if len(w) >= 2 and w not in _GENERIC_WORDS]
+    if not words:
+        return False
+    return sum(w in plain_context for w in words) >= max(1, round(len(words) * _PHRASE_GROUNDED + 0.49))
+
+
+def _safe_sentence(text: str, context: str, prescription: bool) -> str | None:
+    """사용자에게 보여도 되는 문장으로 바꾼다. 의사용·단정·복용량 권유·근거 없는 숫자면 None."""
+    text = soften_endings(text.strip().rstrip(".") + ".")
+    text = to_patient_voice(text)
+    if text is None or has_overconfident_claim(text) or is_dose_advice(text) or ungrounded_numbers(text, context):
+        return None
+    return no_self_stop(text) if prescription else text
+
+
+def _overview_items(fields: dict, key: str, limit: int) -> list[str]:
+    value = fields.get(key)
+    items = value if isinstance(value, list) else [value] if isinstance(value, str) else []
+    out: list[str] = []
+    for item in items:
+        item = str(item).strip(" ,.·-*")
+        if item and item not in out:
+            out.append(item)
+    return out[:limit]
+
+
+def _overview_line(key: str, fields: dict, context: str, plain_context: str, prescription: bool) -> str | None:
+    if key in ("efficacy", "common_side_effects", "serious_side_effects"):
+        terms = [t for t in _overview_items(fields, key, 6) if len(t) <= 30 and _grounded_term(t, plain_context)]
+        if not terms:
+            return None
+        if key == "efficacy":
+            return f"{', '.join(terms[:4])}에 쓰는 약이에요."
+        if key == "common_side_effects":
+            return f"{', '.join(terms[:6])} 등"
+        return f"{', '.join(terms[:4])} 등. {SERIOUS_NOTE}"
+    if key == "usage":
+        usage = next(iter(_overview_items(fields, key, 1)), "")
+        if not usage or not re.search(r"\d", usage) or ungrounded_numbers(usage, context):
+            return None
+        if not _grounded_phrase(usage, plain_context):
+            return None
+        return f'설명서에는 "{usage}"라고 적혀 있어요. {USAGE_NOTE}'
+    if key in ("avoid", "caution"):
+        people = [
+            p for p in _overview_items(fields, key, 3)
+            if _grounded_phrase(p, plain_context) and not ungrounded_numbers(p, context) and to_patient_voice(p) is not None
+        ]
+        return ", ".join(people) if people else None
+    limit = {"key_points": 2, "interactions": 2, "special": 3}[key]
+    sentences = []
+    for item in _overview_items(fields, key, limit):
+        if not _grounded_phrase(item, plain_context):
+            continue
+        safe = _safe_sentence(item, context, prescription)
+        if safe:
+            sentences.append(safe)
+    return " ".join(sentences) if sentences else None
+
+
+def compose_overview(
+    fields: dict | None,
+    context: str,
+    prescription: bool = False,
+    title: str | None = None,
+    consult: bool = True,
+) -> str | None:
+    """AI가 채운 칸으로 '효능: …' 줄을 만든다. 근거로 확인된 줄이 2개 미만이면 None (글로 답하는 방식으로 돌아간다)."""
+    if not fields:
+        return None
+    plain_context = _plain(context)
+    groups: list[str] = []
+    count = 0
+    for group in _OVERVIEW_GROUPS:
+        lines = []
+        for key in group:
+            line = _overview_line(key, fields, context, plain_context, prescription)
+            if line:
+                lines.append(f"{OVERVIEW_LABELS[key]}: {line}")
+        count += len(lines)
+        if lines:
+            groups.append("\n".join(lines))
+    if count < OVERVIEW_MIN_LINES:
+        return None
+    parts = ([title] if title else []) + groups + ([SUMMARY_CONSULT] if consult else [])
+    return PARAGRAPH_GAP.join(parts)
+
+
+def is_overview_reply(reply: str) -> bool:
+    return len(OVERVIEW_LINE.findall(reply)) >= OVERVIEW_MIN_LINES
+
+
+# 항목별 정리 답변의 요약: 줄마다 핵심만 한 문장으로, 문단을 나눠 2~8문단
+_SUMMARY_FROM_LINE = {
+    "효능": lambda v: v,
+    "흔한 부작용": lambda v: f"흔한 부작용은 {_first_items(v, 3)} 등이에요.",
+    "드물지만 심한 부작용": lambda v: f"드물게 {_first_items(v, 2)} 같은 심한 부작용이 있을 수 있어요.",
+    "먹으면 안 되는 사람": lambda v: f"{_first_items(v, 1)}{_topic_josa(_first_items(v, 1))} 먹으면 안 돼요.",
+    "꼭 알아 둘 것": lambda v: _first_sentence(v),
+    "같이 먹을 때 주의": lambda v: _first_sentence(v),
+}
+
+
+def _first_items(value: str, n: int) -> str:
+    value = re.split(r"\s등[.\s]|\s등$", value)[0]
+    return ", ".join([x.strip() for x in value.split(",") if x.strip()][:n])
+
+
+def _first_sentence(value: str) -> str:
+    return _SENTENCE_GAP.split(value)[0].strip()
+
+
+def _topic_josa(word: str) -> str:
+    return "은" if word and "가" <= word[-1] <= "힣" and _has_batchim(word[-1]) else "는"
+
+
+# 여러 약 답변에서 약마다 붙인 머리줄 ('[타이레놀]')
+_DRUG_HEAD = re.compile(r"^\[(.+?)\]$", re.MULTILINE)
+SUMMARY_MULTI_LINES = 3
+
+
+def _summary_sentences(block: str) -> list[str]:
+    lines = dict(OVERVIEW_LINE.findall(block))
+    return [s for label, make in _SUMMARY_FROM_LINE.items() if lines.get(label) and (s := make(lines[label]))]
+
+
+def summarize_overview(reply: str) -> str | None:
+    """항목별 정리 답변을 줄마다 한 문장으로 줄인다 (효능·흔한 부작용·심한 부작용·먹으면 안 되는 사람·꼭 알 것·상호작용).
+
+    문단마다 한 문장, 2~8문단. 여러 약 답변이면 약마다 한 문단(핵심 3문장).
+    """
+    pieces = _DRUG_HEAD.split(reply)
+    if len(pieces) > 1:
+        out = []
+        for name, block in zip(pieces[1::2], pieces[2::2]):
+            sentences = _summary_sentences(block)[:SUMMARY_MULTI_LINES]
+            if sentences:
+                out.append(f"[{name}]\n" + " ".join(sentences))
+    else:
+        out = _summary_sentences(reply)[:7]
+    if not out:
+        return None
+    return PARAGRAPH_GAP.join([*out, SUMMARY_CONSULT])

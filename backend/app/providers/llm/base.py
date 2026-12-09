@@ -23,8 +23,8 @@ class LLMProvider(ABC):
         """chat()과 같지만 답변을 만들어지는 대로 조각(토큰)으로 돌려준다. 지원하지 않으면 한 조각으로."""
         yield self.chat(system, turns)
 
-    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict) -> dict | None:
-        """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기용).
+    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
+        """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기, 칸 채우기). max_tokens를 비우면 짧은 답(192토큰).
 
         지원하지 않거나 형식이 틀리면 None — 호출하는 쪽이 규칙 기반으로 대신 정한다.
         """

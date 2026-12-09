@@ -174,3 +174,42 @@ def test_parse_permit_reads_prescription_flag():
     ]}}
     labels = parse_permit(data)
     assert [(lb.product_name, lb.prescription) for lb in labels] == [("와파린정", True), ("해열정", False)]
+
+
+def test_label_result_overview_shows_default_sections_shorter():
+    # 약 이름만 물으면 효능·사용법·부작용·주의사항·상호작용을 넘기고, 항목마다 정해 둔 길이로 자른다
+    long_text = "이 약은 주의가 필요하다. " * 60
+    label = DrugLabel(
+        "해열정",
+        "나제약",
+        "식약처 의약품 제품 허가정보",
+        "https://x",
+        [LabelSection(t, long_text) for t in ("효능", "부작용", "주의사항", "상호작용")],
+    )
+    result = _label_result([label], "해열정")
+    assert [s.section_type for s in result.label_sources] == ["효능", "부작용", "주의사항", "상호작용"]
+    assert "사용법 항목이 없습니다" in result.observation
+    lines = {line.split(":", 1)[0]: line for line in result.observation.splitlines() if line.startswith("- ")}
+    assert len(lines["- 효능"]) < 230 and len(lines["- 상호작용"]) < 380
+    asked = _label_result([label], "해열정 부작용 알려줘")
+    assert len(asked.observation) > 500
+
+
+def test_compact_items_keeps_every_numbered_item():
+    from app.services.chat_tools import compact_items
+
+    text = (
+        "3. 이상반응 1) 쇼크 : 쇼크 또는 아나필락시스모양 증상(빈도불명)이 나타날 수 있으므로 주의깊게 관찰한다. 혈압저하, 의식장애가 나타나면 투여를 중지한다.\n"
+        "4) 호흡기계 : 발열, 기침, 호흡곤란, 흉부 X선 비정상, 호산구증가 등을 수반한 간질성 폐렴과 호산구성 폐렴(0.02%)이 나타날 수 있다.\n"
+        "8) 소화기계 : 때때로 구역, 복통, 설사가 나타날 수 있다.\n"
+        "2) 이 약은 유당을 함유하므로 갈락토오스 불내성(galactose intolerance) 환자에게는 투여하지 않는다."
+    )
+    out = compact_items(text, per_item=80).splitlines()
+    # 항목마다 한 줄, 뒤쪽 항목(흔한 부작용)까지 남는다
+    assert out[0] == "3. 이상반응"
+    assert out[3] == "8) 소화기계 : 때때로 구역, 복통, 설사가 나타날 수 있다."
+    # 길면 쉼표·마침표에서 끊고, 괄호 안 숫자가 잘려 남지 않게 한다
+    assert out[1].endswith(" …") and len(out[1]) <= 82
+    assert "(0" not in out[2]
+    # 괄호 속 영어는 뺀다
+    assert "galactose" not in out[4]

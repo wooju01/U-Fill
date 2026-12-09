@@ -102,9 +102,13 @@ _TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"먹는\s*법|복용|용법|용량|몇|언제|하루"), "사용법"),
     (re.compile(r"보관"), "보관법"),
 )
-_DEFAULT_TOPICS = ("효능", "부작용", "주의사항")
+_DEFAULT_TOPICS = ("효능", "사용법", "부작용", "주의사항", "상호작용")
 # 항목 하나에서 AI에게 넘길 최대 글자 수 (허가정보 주의사항은 수천 자라 4B 모델 문맥에 맞게 자른다)
 _SECTION_LIMIT = 600
+# 약을 통째로 물을 때 항목마다 넘길 글자 수. 부작용·주의사항은 번호 항목마다 앞부분만 남겨서(compact_items)
+# 뒤쪽 항목까지 들어가게 한다 (실측: 앞 450자만 넘기면 심한 부작용 4개만 들어가고 흔한 발진·두통·구역은 잘림)
+_OVERVIEW_LIMITS = {"효능": 200, "사용법": 200, "부작용": 750, "주의사항": 750, "상호작용": 350}
+_OVERVIEW_ITEM = 80
 
 
 def asked_topics(text: str) -> list[str]:
@@ -134,6 +138,33 @@ def missing_topics(question: str, observation: str) -> list[str]:
     return [t for t in asked_topics(question) if t in _TOPIC_EVIDENCE and not _TOPIC_EVIDENCE[t].search(text)]
 
 
+# 번호 항목의 시작 ('1) ', '12) ', '4. 일반적 주의') — 앞에 공백이나 줄바꿈이 있을 때만
+_ITEM_START = re.compile(r"(?:(?<=\s)|^)(?=\d{1,2}[).]\s)")
+# 괄호 속 영어 ('(galactose intolerance)') — 같은 말을 한국어로 이미 적었으므로 뺀다
+_ENGLISH_NOTE = re.compile(r"\s*\([A-Za-z][^)가-힣]*\)")
+_ITEM_BREAK = re.compile(r"[,ㆍ]|\.(?!\d)")
+
+
+def compact_items(text: str, per_item: int = _OVERVIEW_ITEM) -> str:
+    """번호 항목마다 앞부분(per_item자)만 남긴다. 쉼표·마침표에서 끊어 숫자가 잘리지 않게 한다."""
+    pieces = [p.strip() for p in _ITEM_START.split(_ENGLISH_NOTE.sub("", text)) if p.strip()]
+    out = []
+    for piece in pieces:
+        piece = re.sub(r"\s+", " ", piece)
+        if len(piece) > per_item:
+            cut = piece[:per_item]
+            # 쉼표·가운뎃점·마침표에서 끊는다 (숫자 속 마침표 '0.02'는 빼고)
+            ends = [m.start() for m in _ITEM_BREAK.finditer(cut)]
+            end = ends[-1] if ends else -1
+            piece = cut[:end] if end > per_item // 3 else cut.rsplit(" ", 1)[0]
+            # 괄호 안에서 끊기면 괄호 앞에서 끊는다 ('호산구성 폐렴(0' 처럼 숫자가 잘려 남지 않게)
+            if piece.rfind("(") > piece.rfind(")"):
+                piece = piece[: piece.rfind("(")]
+            piece = piece.rstrip(" ,.") + " …"
+        out.append(piece)
+    return "\n".join(out)
+
+
 def shorten(text: str, limit: int = _SECTION_LIMIT) -> str:
     """문장 끝에서 자른다 (숫자가 잘려 다른 숫자처럼 보이지 않도록)."""
     if len(text) <= limit:
@@ -148,10 +179,15 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     label = labels[0]
     lines = [f"[{label.source}] {label.product_name} ({label.company_name})"]
     shown: list[str] = []
+    overview = not asked_topics(question)
     for section_type in _topics(question):
         body = label.section(section_type)
         if body:
-            lines.append(f"- {section_type}: {shorten(body)}")
+            if overview:
+                text = shorten(compact_items(body), _OVERVIEW_LIMITS[section_type])
+            else:
+                text = shorten(body)
+            lines.append(f"- {section_type}: {text}")
             shown.append(section_type)
         else:
             lines.append(f"- {section_type}: 이 자료에는 {section_type} 항목이 없습니다.")

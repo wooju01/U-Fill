@@ -53,7 +53,7 @@ class LlamaCppLLM(LLMProvider):
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
             raise AppError("LLM_BAD_RESPONSE", "AI 서버 응답 형식이 올바르지 않습니다.", 502) from exc
 
-    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict) -> dict | None:
+    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
         # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
         messages = [{"role": "system", "content": system}]
         messages += [{"role": t.role, "content": t.content} for t in turns]
@@ -62,8 +62,8 @@ class LlamaCppLLM(LLMProvider):
             {
                 "model": self.model,
                 "messages": messages,
-                # 에이전트 한 단계 = 생각 한 문장 + 도구 + 검색어
-                "max_tokens": 192,
+                # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
+                "max_tokens": max_tokens or 192,
                 "temperature": 0,
                 "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
             },

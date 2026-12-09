@@ -3,6 +3,33 @@ import AgentTrace from './AgentTrace.jsx'
 import PhotoConfirm from './PhotoConfirm.jsx'
 import SourceList from './SourceList.jsx'
 
+// 약을 통째로 물은 답변의 항목 이름 ('효능: …') — 굵게 보여 준다 (백엔드 chat_guard.OVERVIEW_LABELS와 같은 이름)
+const OVERVIEW_LABEL = /^(효능|용법|먹으면 안 되는 사람|조심할 사람|흔한 부작용|드물지만 심한 부작용|꼭 알아 둘 것|같이 먹을 때 주의|임부·어린이·고령자):/
+// 여러 약 답변의 약 이름 머리줄 ('[타이레놀]')
+const DRUG_HEAD = /^\[.+\]$/
+
+function ReplyText({ text }) {
+  return text.split('\n').map((line, i) => {
+    const label = line.match(OVERVIEW_LABEL)
+    const content = label ? (
+      <>
+        <strong className="font-semibold text-slate-900">{label[1]}</strong>
+        {line.slice(label[1].length)}
+      </>
+    ) : DRUG_HEAD.test(line) ? (
+      <strong className="font-semibold text-emerald-800">{line}</strong>
+    ) : (
+      line
+    )
+    return (
+      <span key={i}>
+        {i > 0 && '\n'}
+        {content}
+      </span>
+    )
+  })
+}
+
 function Avatar() {
   return <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-base">💊</div>
 }
@@ -59,7 +86,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
         <AgentTrace steps={message.steps ?? []} live={message.pending} status={working ? message.status : '답변 쓰는 중'} />
         {shown && (
           <p className="whitespace-pre-wrap">
-            {shown}
+            <ReplyText text={shown} />
             {(typing || message.pending) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />}
           </p>
         )}

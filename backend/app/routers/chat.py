@@ -21,10 +21,12 @@ from app.dependencies import (
     my_meds_repo_dep,
     ocr_dep,
     profile_id_dep,
+    prompts_dep,
     public_data_dep,
     retriever_dep,
     web_search_dep,
 )
+from app.prompts import ChatPrompts
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
@@ -84,9 +86,10 @@ def chat(
     body: ChatRequest,
     embedder: EmbeddingProvider = Depends(embedding_dep),
     llm: LLMProvider = Depends(llm_dep),
+    prompts: ChatPrompts = Depends(prompts_dep),
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> ChatResponse:
-    return service.chat(embedder, llm, ctx_factory, body.messages, body.drug_names)
+    return service.chat(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names)
 
 
 @router.post(
@@ -99,10 +102,11 @@ def chat_stream(
     body: ChatRequest,
     embedder: EmbeddingProvider = Depends(embedding_dep),
     llm: LLMProvider = Depends(llm_dep),
+    prompts: ChatPrompts = Depends(prompts_dep),
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> StreamingResponse:
     request_id = get_request_id(request)
-    events = service.chat_events(embedder, llm, ctx_factory, body.messages, body.drug_names)
+    events = service.chat_events(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names)
 
     def lines() -> Iterator[str]:
         # 응답을 이미 보내기 시작해서 HTTP 상태 코드로 오류를 알릴 수 없다 → 마지막 줄에 표준 오류 형식으로 보낸다

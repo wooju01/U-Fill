@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.db.database import check_db_connection, get_sessionmaker
+from app.core.exceptions import AppError
+from app.prompts import ChatPrompts, prompts_for
 from app.providers import factory
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
@@ -31,6 +33,18 @@ _ocr_jobs_memory = InMemoryOcrJobsRepository()
 
 def llm_dep(settings: Settings = Depends(get_settings)) -> LLMProvider:
     return factory.make_llm(settings)
+
+
+def prompts_dep(settings: Settings = Depends(get_settings)) -> ChatPrompts:
+    """CHAT_MODEL에 맞춘 프롬프트 묶음. 없으면 다른 모델용 프롬프트를 쓰지 않고 오류를 낸다."""
+    prompts = prompts_for(settings.chat_model)
+    if prompts is None:
+        raise AppError(
+            "PROMPTS_NOT_FOUND",
+            f"채팅 모델 '{settings.chat_model}'에 맞춘 프롬프트가 없어요. app/prompts/에 만들고 PROMPTS에 등록하세요.",
+            500,
+        )
+    return prompts
 
 
 def embedding_dep(settings: Settings = Depends(get_settings)) -> EmbeddingProvider:
