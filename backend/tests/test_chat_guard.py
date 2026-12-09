@@ -21,3 +21,11 @@ def test_overconfident_claim():
     assert has_overconfident_claim("함께 복용하는 것은 괜찮습니다.")
     assert has_overconfident_claim("같이 드셔도 안전해요.")
     assert not has_overconfident_claim("등록된 정보에서는 확인된 경고가 없어요.")
+
+
+def test_ungrounded_numbers_same_value_different_format():
+    from app.rules.chat_guard import ungrounded_numbers
+
+    context = "아세트아미노펜 300.0mg, 1,000mL"
+    assert ungrounded_numbers("아세트아미노펜 300mg, 1000mL", context) == ()
+    assert ungrounded_numbers("하루 3번", context) == ("3",)

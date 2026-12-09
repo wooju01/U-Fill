@@ -34,7 +34,7 @@ def test_chat_without_any_sources_skips_ai(client):
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"] == [] and not body["reply"].startswith("[mock")
     # 위키백과를 찾아봤으면 0건이어도 사용한 도구에 보인다
-    assert body["tools_used"] == ["약 정보 검색", "위키백과 검색"]
+    assert body["tools_used"] == ["약 정보 검색", "백과사전 검색"]
 
 
 def test_chat_falls_back_to_web(client):
@@ -42,14 +42,14 @@ def test_chat_falls_back_to_web(client):
     messages = [{"role": "user", "content": "타이레놀이 뭐야?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"][0]["url"].startswith("https://")
-    assert body["tools_used"] == ["약 정보 검색", "위키백과 검색"]
+    assert body["tools_used"] == ["약 정보 검색", "백과사전 검색"]
     assert body["reply"].startswith("[mock 답변]")
     # 안내 문구는 답변 글이 아니라 화면이 web_sources를 보고 표시한다 (대화 기록에 섞여 중복되지 않도록)
     assert "확인되지 않은" not in body["reply"]
 
 
-def test_chat_web_answer_blocks_numbers(client):
-    # 웹 근거로 만든 답변에는 숫자를 하나도 허용하지 않는다
+def test_chat_web_answer_blocks_ungrounded_numbers(client):
+    # 백과사전 근거에 없는 숫자(지어낸 용량)는 막는다
     from app.dependencies import llm_dep
     from app.main import app
     from app.providers.llm.mock import MockLLM
@@ -182,4 +182,43 @@ def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
     messages = [{"role": "user", "content": "타이레놀 먹고 술 마셔도 돼?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     # 음식 도구가 못 찾으면 약 정보 검색 → 웹 검색으로 이어진다 (mock 웹 결과)
-    assert body["tools_used"] == ["음식 주의 정보", "약 정보 검색", "위키백과 검색"] and body["web_sources"]
+    assert body["tools_used"] == ["음식 주의 정보", "약 정보 검색", "백과사전 검색"] and body["web_sources"]
+
+
+class _NumberWeb:
+    """숫자가 들어 있는 백과사전 결과를 돌려주는 가짜 검색."""
+
+    def search(self, query, max_results):
+        from app.providers.web_search.base import WebResult
+
+        return [WebResult("판콜에이내복액 - 네이버 지식백과", "https://terms.naver.com/x", "1병 (30mL) 중 아세트아미노펜 300.0mg")]
+
+
+def test_chat_web_answer_allows_numbers_in_source(client):
+    # 백과사전 근거에 실제로 있는 숫자(성분량)는 허용한다
+    from app.dependencies import web_search_dep
+    from app.main import app
+
+    class QuotingLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            return "판콜에이내복액 1병에는 아세트아미노펜 300.0mg이 들어 있어요."
+
+    app.dependency_overrides[web_search_dep] = lambda: _NumberWeb()
+    _use_llm(QuotingLLM("search_drug_info"))
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "판콜에이가 뭐야?"}]}))
+    assert "300.0mg" in body["reply"] and body["web_sources"]
+
+
+def test_chat_web_answer_blocks_number_not_in_source(client):
+    # 근거에 성분량이 있어도, 근거에 없는 복용 횟수를 지어내면 막는다
+    from app.dependencies import web_search_dep
+    from app.main import app
+
+    class DosingLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            return "아세트아미노펜 300.0mg이 들어 있으니 하루 3번 드세요."
+
+    app.dependency_overrides[web_search_dep] = lambda: _NumberWeb()
+    _use_llm(DosingLLM("search_drug_info"))
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "판콜에이가 뭐야?"}]}))
+    assert "보여 드리지 않습니다" in body["reply"]

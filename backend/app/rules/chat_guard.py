@@ -29,8 +29,8 @@ NO_SOURCE_REPLY = (
 
 
 WEB_NUMBER_REPLY = (
-    "위키백과 내용으로 만든 답변에 숫자(용량·횟수·나이 등)가 들어 있어 보여 드리지 않습니다. "
-    "위키백과의 숫자는 복약 기준으로 확인되지 않았으니, 아래 링크를 직접 확인하고 복용량은 의사 또는 약사와 상담하세요."
+    "AI 답변에 백과사전 내용에 없는 숫자(용량·횟수·나이 등)가 들어 있어 보여 드리지 않습니다. "
+    "백과사전의 숫자는 복약 기준으로 확인되지 않았으니, 아래 링크를 직접 확인하고 복용량은 의사 또는 약사와 상담하세요."
 )
 
 UNGROUNDED_REPLY = (
@@ -59,13 +59,22 @@ def check_message(text: str, patterns: tuple[str, ...] = EMERGENCY_PATTERNS) -> 
     return GuardResult(emergency=bool(matched), matched=matched)
 
 
+def _number_value(text: str) -> str:
+    """숫자 표기를 값으로 맞춘다: "1,000" → "1000", "300.0" → "300", "0.50" → "0.5"."""
+    n = text.replace(",", "")
+    if "." in n:
+        n = n.rstrip("0").rstrip(".")
+    return n
+
+
 def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
     """AI 답변의 숫자 중 근거(context)에 없는 것을 돌려준다.
 
     소형 모델은 근거에 없는 용량·횟수·나이를 지어내므로, 숫자는 근거에 있는 것만 허용한다.
+    표기만 다른 같은 값("300.0"과 "300", "1,000"과 "1000")은 같은 숫자로 본다.
     """
-    allowed = {n.replace(",", "") for n in _NUMBER.findall(context)}
-    return tuple(n for n in _NUMBER.findall(reply) if n.replace(",", "") not in allowed)
+    allowed = {_number_value(n) for n in _NUMBER.findall(context)}
+    return tuple(n for n in _NUMBER.findall(reply) if _number_value(n) not in allowed)
 
 
 def has_overconfident_claim(reply: str) -> bool:

@@ -1,6 +1,7 @@
 """환경 설정. 모든 설정값은 .env(또는 환경 변수)에서 읽는다. 코드에 기본 접속 정보를 두지 않는다."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,8 +28,14 @@ class Settings(BaseSettings):
     embed_model: str
     embedding_dim: int
 
-    # 웹 보충 검색(위키백과 MCP 서버)만 따로 정한다. 비우면 USE_MOCK을 따른다.
+    # 웹 보충 검색(백과사전 MCP 서버)만 따로 정한다. 비우면 USE_MOCK을 따른다.
     use_mock_web: bool | None = None
+    # 백과사전 검색 구현: naver(네이버 지식백과) 또는 wikipedia(한국어 위키백과)
+    web_search_provider: Literal["naver", "wikipedia"] = "wikipedia"
+    # 네이버 지식백과 (NAVER API HUB). 키는 NCP 콘솔에서 발급, .env에만 넣는다
+    naver_api_url: str = "https://naverapihub.apigw.ntruss.com"
+    naver_api_key_id: str = ""
+    naver_api_key: str = ""
     # 위키백과 API 주소
     wiki_api_url: str = "https://ko.wikipedia.org/w/api.php"
     # 위키미디어 정책상 필수: 앱 이름 + 연락처(URL 또는 이메일). 비우면 위키백과 검색을 하지 않는다
@@ -55,7 +62,7 @@ class Settings(BaseSettings):
 
     @property
     def web_mock(self) -> bool:
-        """웹 보충 검색(위키백과)을 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
+        """웹 보충 검색(백과사전)을 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
         return self.use_mock if self.use_mock_web is None else self.use_mock_web
 
 

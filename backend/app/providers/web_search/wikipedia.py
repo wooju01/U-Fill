@@ -10,34 +10,13 @@
 """
 
 import logging
-import re
 
 import httpx
 
 from app.providers.web_search.base import WebResult, WebSearchProvider
+from app.providers.web_search.text import DRUG_WORDS, PARTICLE, STOPWORDS, split_words
 
 logger = logging.getLogger(__name__)
-
-# 단어 끝에 붙는 조사 (한 번만 뗀다)
-_PARTICLE = re.compile(r"(이랑|랑|하고|이나|이는|이가|이야|이에요|예요|은요|는요|에서|은|는|을|를|과|와|의|도|에|가|이|야)$")
-
-# 약 이름이 아닌 흔한 말
-_STOPWORDS = {
-    "먹어도", "먹으면", "먹을", "먹고", "같이", "함께", "부작용", "효능", "주의", "주의사항", "복용", "복용법",
-    "하루", "얼마나", "어떻게", "언제", "뭐야", "뭐예요", "무엇", "알려줘", "알려", "주세요", "괜찮아",
-    "되나요", "돼요", "있어", "있나요", "없어", "그럼", "그리고", "오늘", "내가", "사용법", "정보", "약은",
-}
-
-# 약 관련 문서인지 판단하는 단어 (요약에 하나라도 있어야 근거로 쓴다)
-_DRUG_WORDS = re.compile(
-    r"의약품|약물|성분|치료제|진통|해열|소염|항염|항생|제제|처방|효능|복용|영양제|비타민|건강기능식품|지방산|보충제|백신|호르몬"
-)
-
-_WORD = re.compile(r"[가-힣A-Za-z][가-힣A-Za-z0-9\-]+")
-
-# 붙여 쓴 말 가운데서 약 이름을 나누는 연결어 ("이부프로펜이랑타이레놀" → 이부프로펜 / 타이레놀)
-_JOINER = re.compile(r"이랑|랑|하고|및")
-
 
 # 위키백과 API가 한 번에 받는 제목 수 상한
 _MAX_TITLES = 50
@@ -52,12 +31,12 @@ def candidate_titles(text: str, limit: int = _MAX_TITLES) -> list[str]:
     후보가 많아도 요청은 한 번이고, 약 문서가 아닌 것은 parse_pages가 걸러 낸다.
     """
     seen: dict[str, None] = {}
-    words = [part for w in _WORD.findall(text) for part in _JOINER.split(w) if part]
+    words = split_words(text)
     for word in reversed(words):
         word = word[:_MAX_WORD_LEN]
-        forms = [word, _PARTICLE.sub("", word)] + [word[:n] for n in range(len(word) - 1, 1, -1)]
+        forms = [word, PARTICLE.sub("", word)] + [word[:n] for n in range(len(word) - 1, 1, -1)]
         for w in forms:
-            if len(w) >= 2 and w not in _STOPWORDS:
+            if len(w) >= 2 and w not in STOPWORDS:
                 seen.setdefault(w, None)
     return list(seen)[:limit]
 
@@ -86,7 +65,7 @@ def parse_pages(data: dict, candidates: list[str] | None = None) -> list[WebResu
     found: list[tuple[str, WebResult]] = []
     for p in query.get("pages") or []:
         extract = (p.get("extract") or "").strip()
-        if p.get("missing") or not extract or not _DRUG_WORDS.search(extract):
+        if p.get("missing") or not extract or not DRUG_WORDS.search(extract):
             continue
         source = sources.get(p["title"], p["title"])
         found.append((source, WebResult(title=f"{p['title']} - 위키백과", url=p.get("fullurl", ""), snippet=extract)))

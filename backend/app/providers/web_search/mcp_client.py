@@ -1,6 +1,6 @@
 """MCP 웹 검색 클라이언트 — MCP 서버의 검색 도구를 불러 WebResult로 바꾼다.
 
-- 기본 서버: 우리가 만든 위키백과 MCP 서버(app/mcp_servers/wikipedia.py)를 요청마다 stdio로 띄운다.
+- 기본 서버: 우리가 만든 백과사전 MCP 서버(app/mcp_servers/encyclopedia.py)를 요청마다 stdio로 띄운다.
 - 도구는 [{title, url, snippet}] 목록을 돌려줘야 한다. 같은 형식이면 다른 MCP 검색 서버로 바꿔 꽂을 수 있다.
 - 서버 실행 실패·타임아웃·도구 오류는 빈 목록 — 채팅은 "찾지 못함" 안내로 넘어간다.
 """
@@ -23,11 +23,11 @@ logger = logging.getLogger(__name__)
 _BACKEND_DIR = Path(__file__).resolve().parents[3]
 
 
-def wikipedia_server_params() -> StdioServerParameters:
-    """위키백과 MCP 서버를 같은 파이썬(가상환경)으로 띄우는 설정."""
+def encyclopedia_server_params() -> StdioServerParameters:
+    """백과사전 MCP 서버를 같은 파이썬(가상환경)으로 띄우는 설정."""
     return StdioServerParameters(
         command=sys.executable,
-        args=["-m", "app.mcp_servers.wikipedia"],
+        args=["-m", "app.mcp_servers.encyclopedia"],
         cwd=str(_BACKEND_DIR),
         env=dict(os.environ),
     )

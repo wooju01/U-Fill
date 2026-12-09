@@ -280,7 +280,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | 약 상세 하단 | `services/foods.py` | |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | 하루 일정 | `services/schedule.py` | |
 | F12 | 복용 상태 요약 | `GET /api/v1/summary` | 홈 상단 카드 | `services/summary.py` | |
-| F07 | AI 채팅 (도구를 고르는 에이전트) | `POST /api/v1/chat` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `mcp_servers/wikipedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
+| F07 | AI 채팅 (도구를 고르는 에이전트) | `POST /api/v1/chat` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `mcp_servers/encyclopedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` (501) | - | `routers/drugs_plant.py` | |
 
 ## DB 테이블

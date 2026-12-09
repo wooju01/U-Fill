@@ -64,9 +64,9 @@ def test_search_without_user_agent_skips_request():
     assert web.search("타이레놀", 3) == []
 
 
-# ---------- 위키백과 MCP 서버 + MCP 클라이언트 (메모리 안에서 연결) ----------
+# ---------- 백과사전 MCP 서버 + MCP 클라이언트 (메모리 안에서 연결) ----------
 
-from app.mcp_servers.wikipedia import TOOL_NAME, create_server  # noqa: E402
+from app.mcp_servers.encyclopedia import TOOL_NAME, create_server  # noqa: E402
 from app.providers.web_search.base import WebResult, WebSearchProvider  # noqa: E402
 from app.providers.web_search.mcp_client import MCPWebSearch, parse_tool_result  # noqa: E402
 
@@ -77,7 +77,7 @@ class _FakeWiki(WebSearchProvider):
 
 
 def test_mcp_server_and_client_round_trip():
-    # MCP 클라이언트 → 위키백과 MCP 서버의 search_wikipedia 도구 → 결과
+    # MCP 클라이언트 → 백과사전 MCP 서버의 search_encyclopedia 도구 → 결과
     web = MCPWebSearch(create_server(_FakeWiki()), TOOL_NAME, timeout=10)
     results = web.search("타이레놀", 3)
     assert results == [WebResult("타이레놀 - 위키백과", "https://ko.wikipedia.org/wiki/타이레놀", "타이레놀 요약")]
@@ -118,3 +118,86 @@ def test_parse_pages_keeps_longest_candidate_only():
 def test_candidate_titles_split_joined_drug_names():
     titles = candidate_titles("이부프로펜이랑타이레놀같이먹어도돼")
     assert "이부프로펜" in titles and "타이레놀" in titles
+
+
+# ---------- 네이버 백과사전 (NAVER API HUB, 가짜 응답) ----------
+
+from app.providers.web_search.naver import NaverEncycSearch, parse_items  # noqa: E402
+from app.providers.web_search.text import keywords, strip_html  # noqa: E402
+
+NAVER_SAMPLE = {
+    "total": 3,
+    "items": [
+        {
+            "title": "<b>타이레놀</b>정",
+            "link": "https://terms.naver.com/entry.naver?docId=1",
+            "description": "아세트아미노펜 성분의 해열 진통제 &amp; 감기 증상 완화",
+            "thumbnail": "",
+        },
+        {"title": "타이 요리", "link": "https://terms.naver.com/entry.naver?docId=2", "description": "태국 음식 이야기"},
+        {"title": "잘못된 링크", "link": "javascript:alert(1)", "description": "해열 진통제"},
+    ],
+}
+
+
+def test_keywords_from_questions():
+    assert keywords("타이레놀은뭐야") == ["타이레놀"]
+    assert keywords("이부프로펜이랑타이레놀같이먹어도돼") == ["타이레놀", "이부프로펜"]
+    assert keywords("타이레놀 먹어도 돼?") == ["타이레놀"]
+    assert keywords("오메가3 하루에 얼마나 먹어?") == ["오메가3"]
+
+
+def test_strip_html():
+    assert strip_html("<b>타이레놀</b> &amp; 해열") == "타이레놀 & 해열"
+
+
+def test_naver_parse_items_keeps_drug_entries_only():
+    results = parse_items(NAVER_SAMPLE)
+    assert [r.title for r in results] == ["타이레놀정 - 네이버 지식백과"]
+    assert results[0].snippet == "아세트아미노펜 성분의 해열 진통제 & 감기 증상 완화"
+
+
+def test_naver_search_sends_api_hub_headers_and_query():
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.path
+        seen["query"] = request.url.params["query"]
+        seen["id"] = request.headers["X-NCP-APIGW-API-KEY-ID"]
+        seen["key"] = request.headers["X-NCP-APIGW-API-KEY"]
+        return httpx.Response(200, json=NAVER_SAMPLE)
+
+    web = NaverEncycSearch("https://naverapihub.apigw.ntruss.com", "id1", "secret1", 5, transport=httpx.MockTransport(handler))
+    results = web.search("타이레놀은뭐야", 3)
+    assert seen == {"path": "/search/v1/encyc", "query": "타이레놀", "id": "id1", "key": "secret1"}
+    assert len(results) == 1
+
+
+def test_naver_without_keys_skips_request():
+    web = NaverEncycSearch("https://x", "", "", 5, transport=httpx.MockTransport(lambda r: 1 / 0))
+    assert web.search("타이레놀", 3) == []
+
+
+def test_naver_error_returns_empty():
+    web = NaverEncycSearch("https://x", "id", "key", 5, transport=httpx.MockTransport(lambda r: httpx.Response(401)))
+    assert web.search("타이레놀", 3) == []
+
+
+def test_make_search_picks_provider():
+    from app.core.config import get_settings
+    from app.mcp_servers.encyclopedia import make_search
+    from app.providers.web_search.wikipedia import WikipediaSearch
+
+    s = get_settings()
+    assert isinstance(make_search(s.model_copy(update={"web_search_provider": "naver"})), NaverEncycSearch)
+    assert isinstance(make_search(s.model_copy(update={"web_search_provider": "wikipedia"})), WikipediaSearch)
+
+
+def test_naver_puts_pharmacy_category_first():
+    data = {
+        "items": [
+            {"title": "타이레놀 독극물 사건", "link": "https://terms.naver.com/%EB%AF%B8%EB%94%94%EC%96%B4/1", "description": "복용한 8명이 사망한 사건"},
+            {"title": "타이레놀정", "link": "https://terms.naver.com/%EC%95%BD%ED%95%99/2", "description": "아세트아미노펜 해열 진통제"},
+        ]
+    }
+    assert [r.title for r in parse_items(data)] == ["타이레놀정 - 네이버 지식백과", "타이레놀 독극물 사건 - 네이버 지식백과"]

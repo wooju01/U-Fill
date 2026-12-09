@@ -39,7 +39,7 @@ class ToolResult:
     observation: str
     sources: list[ChatSource] = field(default_factory=list)
     web_sources: list[WebSource] = field(default_factory=list)
-    # 위키백과(웹 보충)를 찾아봤는지 — 0건이어도 화면의 "사용한 도구"에 보여 준다
+    # 백과사전(웹 보충)을 찾아봤는지 — 0건이어도 화면의 "사용한 도구"에 보여 준다
     web_tried: bool = False
 
     @property
@@ -59,7 +59,7 @@ def _to_sources(hits: list[SearchHit]) -> list[ChatSource]:
 
 
 def search_drug_info(ctx: ToolContext) -> ToolResult:
-    """약 정보 검색. 우리 데이터 먼저, 없으면 위키백과 검색으로 보충한다."""
+    """약 정보 검색. 우리 데이터 먼저, 없으면 백과사전(네이버 지식백과·위키백과) 검색으로 보충한다."""
     hits = _search(ctx)
     if hits:
         text = "\n".join(f"- {h.product_name} / {h.section_type}: {h.snippet}" for h in hits)
