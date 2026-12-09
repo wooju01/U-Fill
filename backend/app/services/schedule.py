@@ -2,7 +2,7 @@
 
 from typing import get_args
 
-from app.schemas.my_meds import TimeSlot
+from app.schemas.medications import TimeSlot
 from app.schemas.schedule import ScheduleEntry, ScheduleItemInput, ScheduleResponse, ScheduleSlot
 
 SLOT_ORDER: tuple[TimeSlot, ...] = get_args(TimeSlot)

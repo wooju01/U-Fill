@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # 요청의 "model" 값 = scripts/llm-models.ini의 섹션 이름. 이 값에 따라 라우터가 모델을 교체한다
     chat_model: str
     embed_model: str
+
+    # 사용자·복약·세션폐기·OCR기록 저장소: true면 메모리, false면 PostgreSQL (약 데이터는 위 MOCK_DRUG_DB)
+    use_mock_db: bool = True
     embedding_dim: int
 
     # 백과사전 검색 구현: naver(네이버 지식백과) 또는 wikipedia(한국어 위키백과)
@@ -66,6 +69,15 @@ class Settings(BaseSettings):
     animal_api_url: str = ""
     animal_api_path: str = ""
     animal_api_key: str = ""
+
+    # 로그인 토큰(JWT) 서명 키. 실제 비밀값이므로 기본값을 두지 않는다
+    jwt_secret_key: str
+
+    # 로그인 토큰 유효 시간(분). 매 요청 슬라이딩 갱신된다
+    jwt_expire_minutes: int = 60
+
+    # 세션 절대 수명(시간). 갱신과 무관하게 최초 로그인부터 이 시간이 지나면 재로그인 필요
+    jwt_absolute_lifetime_hours: int = 24
 
     # 외부 호출 타임아웃(초)
     request_timeout_seconds: float

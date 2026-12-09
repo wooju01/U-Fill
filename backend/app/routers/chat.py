@@ -19,9 +19,9 @@ from app.dependencies import (
     drugs_repo_dep,
     embedding_dep,
     llm_dep,
-    my_meds_repo_dep,
+    medications_repo_dep,
     ocr_dep,
-    profile_id_dep,
+    optional_user_dep,
     prompts_dep,
     public_data_dep,
     retriever_dep,
@@ -36,7 +36,8 @@ from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.drugs import DrugsRepository
-from app.repositories.my_meds import MyMedsRepository
+from app.repositories.medications import MedicationsRepository
+from app.schemas.auth import UserPublic
 from app.routers._image import MAX_IMAGE_BYTES, check_image
 from app.schemas.chat import ChatEvent, ChatPhotoResponse, ChatRequest, ChatResponse
 from app.schemas.common import ErrorResponse
@@ -57,8 +58,8 @@ def ctx_factory_dep(
     label: DrugLabelProvider = Depends(drug_label_dep),
     client: PublicDataClient = Depends(public_data_dep),
     drugs: DrugsRepository = Depends(drugs_repo_dep),
-    my_meds: MyMedsRepository = Depends(my_meds_repo_dep),
-    profile_id: str = Depends(profile_id_dep),
+    my_meds: MedicationsRepository = Depends(medications_repo_dep),
+    user: UserPublic | None = Depends(optional_user_dep),
     settings: Settings = Depends(get_settings),
 ) -> CtxFactory:
     """도구가 쓸 저장소·프로바이더를 묶는다. 검색어·질문 벡터는 서비스가 채운다."""
@@ -71,7 +72,8 @@ def ctx_factory_dep(
             client=client,
             drugs=drugs,
             my_meds=my_meds,
-            profile_id=profile_id,
+            # 로그인했을 때만 내 약 목록을 본다 (지훈님 F01: 사용자별 복약 목록)
+            profile_id=str(user.id) if user else "",
             search_text=search_text,
             query_vector=query_vector,
             web_max_results=settings.web_search_max_results,

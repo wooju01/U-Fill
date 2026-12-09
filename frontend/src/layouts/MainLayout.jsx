@@ -1,12 +1,39 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import DisclaimerBanner from '../components/common/DisclaimerBanner.jsx'
-import { NAV_ITEMS } from '../constants/routes.js'
+import { NAV_ITEMS, ROUTES } from '../constants/routes.js'
+import { fetchMe, getToken, logout } from '../api'
 
-// 공통 레이아웃: 헤더(메뉴) + 안내 문구 + 화면 내용.
-// 헤더와 안내 문구는 화면 위에 고정(sticky)해 스크롤해도 항상 보인다. 흐름 안에 있어 본문을 가리지 않는다
+// 공통 레이아웃: 헤더(메뉴 + 로그인 상태) + 안내 문구 + 화면 내용.
+// 헤더와 안내 문구는 화면 위에 고정(sticky)해 스크롤해도 항상 보인다 (AI 채팅 화면이 길어도 메뉴가 보이게)
 export default function MainLayout() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [me, setMe] = useState(null)
+
+  // 화면이 바뀔 때마다 로그인 상태를 다시 확인한다
+  useEffect(() => {
+    if (!getToken()) {
+      setMe(null)
+      return
+    }
+    fetchMe()
+      .then((body) => setMe(body.user))
+      .catch(() => {
+        logout()
+        setMe(null)
+      })
+  }, [location.pathname])
+
+  async function handleLogout() {
+    await logout()
+    setMe(null)
+    navigate(ROUTES.home)
+  }
+
   return (
-    <div className="min-h-screen">
+    /* w-screen breakout이 스크롤바 폭만큼 삐져나와도 페이지 가로스크롤이 안 생기게 clip (sticky 유지) */
+    <div className="min-h-screen overflow-x-clip">
       <div className="sticky top-0 z-20 shadow-sm">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
@@ -25,6 +52,20 @@ export default function MainLayout() {
               </NavLink>
             ))}
           </nav>
+          <div className="ml-auto text-sm">
+            {me ? (
+              <span className="flex items-center gap-2 text-slate-600">
+                {me.nickname || me.login_id}님
+                <button onClick={handleLogout} className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100">
+                  로그아웃
+                </button>
+              </span>
+            ) : (
+              <Link to={ROUTES.login} className="rounded px-2 py-1 text-emerald-700 hover:bg-emerald-50">
+                로그인
+              </Link>
+            )}
+          </div>
         </div>
       </header>
       <DisclaimerBanner />

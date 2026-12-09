@@ -3,12 +3,13 @@
 **U-Fill** — 복약 정보 서비스. 사람 약·동물용 약·건강기능식품 정보를 찾아 보여주고, 복용 중인 약의 조합 경고와 하루 일정을 정리한다.
 모든 화면과 응답에 "의학적 조언이 아닌 정보 제공" 안내를 넣는다.
 
-## 현재 단계: 뼈대 (mock)
+## 현재 단계: 뼈대 (mock) + 실DB 저장
 
-- 대부분 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- 외부 연동(AI·OCR·공공데이터)은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- 저장소(사용자·복약·세션폐기·OCR기록)는 PostgreSQL을 쓴다 (`USE_MOCK_DB=false`, `alembic upgrade head`).
 - **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
 - AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓴다. OCR(PaddleOCR), 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
-- 사람 약 데이터를 DB에서 읽으면 DB id와 mock 약 id(1~4 등)가 겹칠 수 있다. 복약 등록·조합 경고는 아직 mock 약 기준이다.
+- 약 카탈로그는 약 검색 데이터(`drugs`)를 쓴다. 내 약 등록(F01)도 `MOCK_DRUG_DB=false`면 DB 약 번호로 등록한다(지훈님 mock 시드 0006은 비우고 0007에서 지움).
 
 ## 기술 스택
 
@@ -21,7 +22,7 @@
 
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
-| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | mock |
+| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications`, `POST /api/v1/medications/import` (편집 행 JSON 저장, 11컬럼 해시 중복 방지) | 로그인 필수 (사용자별 분리) |
 | F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 실제 (DB) |
 | F03 | 동물용 약 정보 (검역본부 허가 현황 CSV) | `GET /api/v1/drugs/animal[/{id}]` | 실제 (DB) |
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
@@ -32,8 +33,9 @@
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
-| F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | mock |
+| F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
+| 인증 | 회원가입·로그인·내 정보·로그아웃 | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout` | 메모리 저장 (JWT, 세션별 폐기) |
 
 ## 실행
 

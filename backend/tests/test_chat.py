@@ -1,3 +1,5 @@
+import pytest
+
 from tests.conftest import assert_error, assert_ok
 
 
@@ -135,24 +137,48 @@ def _use_llm(llm):
     app.dependency_overrides[llm_dep] = lambda: llm
 
 
-def _ask(client, text):
-    return assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": text}]}))
+def _ask(client, text, headers=None):
+    return assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": text}]}, headers=headers))
 
 
-def test_agent_checks_interactions_with_rules(client):
+@pytest.fixture
+def my_meds(client, auth_headers):
+    """로그인한 사용자의 내 약 2개 (예전 demo 프로필과 같음: 해열진통정·항응고정). 돌려주는 값은 로그인 헤더."""
+    from app.dependencies import medications_repo_dep
+    from app.main import app
+    from app.repositories.medications import InMemoryMedicationsRepository
+
+    repo = InMemoryMedicationsRepository()
+    app.dependency_overrides[medications_repo_dep] = lambda: repo
+    for drug_id, slots, memo in ((1, ["아침", "저녁"], "식후 복용"), (3, ["아침"], None)):
+        res = client.post("/api/v1/medications", json={"drug_id": drug_id, "time_slots": slots, "memo": memo}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+    yield auth_headers
+    app.dependency_overrides.pop(medications_repo_dep, None)
+
+
+def test_agent_checks_interactions_with_rules(client, my_meds):
     # 내 약(해열진통정·항응고정) + 질문의 약(소염진통정=아스피린) → 규칙이 와파린+아스피린 병용금기를 찾는다
     llm = _PlanningLLM("check_interactions")
     _use_llm(llm)
-    body = _ask(client, "소염진통정이랑 내 약 같이 먹어도 돼?")
+    body = _ask(client, "소염진통정이랑 내 약 같이 먹어도 돼?", my_meds)
     assert body["tools_used"] == ["같이 먹어도 되는지 확인"]
     assert "병용금기" in llm.systems[-1] and "와파린" in llm.systems[-1]
 
 
-def test_agent_reads_my_meds(client):
+def test_agent_reads_my_meds(client, my_meds):
     llm = _PlanningLLM("get_my_meds")
     _use_llm(llm)
-    body = _ask(client, "내가 뭐 먹고 있지?")
+    body = _ask(client, "내가 뭐 먹고 있지?", my_meds)
     assert body["tools_used"] == ["내 복약 목록"] and "항응고정 (예시)" in llm.systems[-1]
+
+
+def test_my_meds_need_login(client):
+    # 로그인하지 않으면 내 약 목록을 볼 수 없다고 알린다 (채팅 자체는 로그인 없이 쓴다)
+    llm = _PlanningLLM("get_my_meds")
+    _use_llm(llm)
+    _ask(client, "내가 뭐 먹고 있지?")
+    assert "로그인하지 않아" in llm.systems[-1] and "항응고정" not in llm.systems[-1]
 
 
 def test_agent_small_talk_uses_no_tool(client):
@@ -223,13 +249,13 @@ def test_agent_stops_after_max_steps(client):
     assert len(body["tools_used"]) == MAX_STEPS and len(llm.systems) == 1
 
 
-def test_agent_adds_safety_note_to_overconfident_reply(client):
+def test_agent_adds_safety_note_to_overconfident_reply(client, my_meds):
     class SureLLM(_PlanningLLM):
         def chat(self, system, turns):
             return "같이 드셔도 괜찮습니다."
 
     _use_llm(SureLLM("check_interactions"))
-    body = _ask(client, "소염진통정이랑 내 약 같이 먹어도 돼?")
+    body = _ask(client, "소염진통정이랑 내 약 같이 먹어도 돼?", my_meds)
     assert "안전하다는 뜻은 아니에요" in body["reply"] and "괜찮습니다" not in body["reply"]
 
 
@@ -835,7 +861,7 @@ def test_interaction_without_warning_moves_on_to_drug_label(client):
     assert "확인된 경고가 없" not in body["reply"]
 
 
-def test_interaction_warning_is_added_when_ai_says_no_warning(client):
+def test_interaction_warning_is_added_when_ai_says_no_warning(client, my_meds):
     # 실측: 근거에 병용금기가 있는데 AI가 "확인된 경고가 없어요"라고 답함 → 규칙이 경고 문장을 앞에 넣고 그 문장은 뺀다
     class NoWarningLLM(_PlanningLLM):
         def chat(self, system, turns):
@@ -844,7 +870,7 @@ def test_interaction_warning_is_added_when_ai_says_no_warning(client):
 
     llm = NoWarningLLM("check_interactions")
     _use_llm(llm)
-    body = _ask(client, "와파린이랑 아스피린 같이 먹어도 돼?")
+    body = _ask(client, "와파린이랑 아스피린 같이 먹어도 돼?", my_meds)
     assert body["reply"].startswith("와파린과 아스피린은 함께 먹으면 안 되는 조합(병용금기)으로 등록돼 있어요.")
     assert "경고가 없" not in body["reply"]
     # 내 약을 묻지 않았으면 내 약(해열진통정)을 섞지 않는다

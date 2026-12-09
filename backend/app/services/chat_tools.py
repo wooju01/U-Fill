@@ -16,7 +16,7 @@ from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.text import keywords
 from app.rag.retriever import Retriever
 from app.repositories.drugs import DrugsRepository
-from app.repositories.my_meds import MyMedsRepository
+from app.repositories.medications import MedicationsRepository
 from app.rules.chat_guard import interaction_warning
 from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
 from app.schemas.chat import ChatSource, LabelSource, WebSource
@@ -30,9 +30,10 @@ class ToolContext:
     retriever: Retriever
     web: WebSearchProvider
     label: DrugLabelProvider
-    # DUR 규칙과 내 약(F01, 아직 mock 약 번호)의 약 정보
+    # DUR 규칙 (아직 mock)
     client: PublicDataClient
-    my_meds: MyMedsRepository
+    my_meds: MedicationsRepository
+    # 로그인한 사용자 id. 비어 있으면 로그인하지 않음 → 내 약 목록 없음
     profile_id: str
     # 이번 도구 호출의 검색어 (AI가 고른 약 이름, 없으면 최근 질문들)
     search_text: str
@@ -315,11 +316,14 @@ def search_encyclopedia(ctx: ToolContext) -> ToolResult:
 
 def get_my_meds(ctx: ToolContext) -> ToolResult:
     """내가 등록한 복약 목록 (F01)."""
+    if not ctx.profile_id:
+        return ToolResult("- 로그인하지 않아 내 약 목록을 볼 수 없습니다. 로그인한 뒤 '내 약 목록'에 약을 등록하면 확인할 수 있어요.")
     meds = ctx.my_meds.list(ctx.profile_id)
     if not meds:
         return ToolResult("- 등록된 약이 없습니다.")
     lines = [
-        f"- {m.drug_name}: {', '.join(m.time_slots)}" + (f" (메모: {m.memo})" if m.memo else "")
+        f"- {m.drug_name}: {', '.join(m.time_slots) or (f'조제일 {m.dispense_date}' if m.dispense_date else '복용 시간 미등록')}"
+        + (f" (메모: {m.memo})" if m.memo else "")
         for m in meds
     ]
     return ToolResult("[내 복약 목록]\n" + "\n".join(lines))
@@ -336,6 +340,16 @@ def _named(drug, words: list[str]) -> str | None:
         if w in drug.ingredients:
             return w
     return None
+
+
+def _my_drugs(ctx: ToolContext) -> list[DrugDetail]:
+    """내 복약 목록의 약 중 약 정보가 있는 것 (로그인했을 때만).
+
+    내 약의 drug_id는 F01이 우리 약 데이터(MOCK_DRUG_DB=false면 DB) 번호로 등록한다. 가져온 약(심평원)은 drug_id가 없어 빠진다.
+    """
+    if not ctx.profile_id:
+        return []
+    return [d for m in ctx.my_meds.list(ctx.profile_id) if m.drug_id is not None and (d := ctx.drug_repo.get_drug(m.drug_id))]
 
 
 def check_interactions(ctx: ToolContext) -> ToolResult:
@@ -365,7 +379,7 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
         return ToolResult("")
 
     # 내 약은 '내 약'을 물었을 때만 섞는다 (실측: 묻지 않은 내 약이 [확인한 약]에 끼어 AI가 그 약 이야기를 함)
-    my_drugs = [d for m in ctx.my_meds.list(ctx.profile_id) if (d := ctx.client.get_drug(m.drug_id))] if mine else []
+    my_drugs = _my_drugs(ctx) if mine else []
     items = list(asked_items)
     names = {i.name for i in items}
     items += [
@@ -409,11 +423,11 @@ def get_food_cautions(ctx: ToolContext) -> ToolResult:
 
     질문의 약을 못 찾았다고 내 약으로 대신 답하면, 다른 약(예: 타이레놀) 이야기처럼 보이므로 하지 않는다.
     """
-    # 질문의 약은 우리 약 데이터(DB일 수 있음)에서, 내 약은 내 복약 목록의 약 번호로(아직 mock 약) 찾는다
+    # 질문의 약과 내 약 모두 우리 약 데이터(MOCK_DRUG_DB=false면 DB)에서 찾는다
     found = [(d, ctx.drug_repo) for d in _find_drugs(ctx)]
     mine = bool(_MY_MEDS_WORDS.search(ctx.asked))
     if mine:
-        found += [(d, ctx.client) for m in ctx.my_meds.list(ctx.profile_id) if (d := ctx.client.get_drug(m.drug_id))]
+        found += [(d, ctx.drug_repo) for d in _my_drugs(ctx)]
     lines: list[str] = []
     seen: set[str] = set()
     for drug, repo in found:
