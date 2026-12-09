@@ -241,6 +241,7 @@ curl http://127.0.0.1:8081/health   # {"status":"ok"}
 | 사람 약 — e약은요 | `uv run python -m scripts.ingest_e_drug` (`--pages 2`, `--name 타이레놀`로 일부만) | 약 4,700건, CPU에서 수 시간 |
 | 사람 약 — DUR 품목정보 | `uv run python -m scripts.ingest_dur` | 약 23,500건, 밤새 |
 | 동물용 약 — 허가 현황 CSV | `uv run python -m scripts.ingest_animal_csv data/animal/<파일>.csv` (`--no-embed`면 저장만) | 약 8,200건, 저장 몇 초 + 임베딩 1시간 안팎 |
+| 동물용 약 — 옛 허가결과 CSV(2019, 선택) | 2023 파일 다음에 `uv run python -m scripts.ingest_animal_csv data/animal/<옛 파일>.csv --unlisted` | 2019에만 있는 약 약 630건, '허가 취소 가능'으로 표시 |
 
 - 동물용 약 CSV: 공공데이터포털 **'농림축산검역본부 동물용의약품등 품목 등록현황'**(2023) CSV를 받아 `backend/data/animal/`에 둡니다(저장소에는 올리지 않음, cp949 그대로). 동물용의약품·의약외품만 넣고 의료기기는 뺍니다. CSV에 적응증이 없어 상세 화면에는 '허가정보'(구분·성분·업종·허가번호·허가일·업체)만 나옵니다.
 - 사람 약은 같은 품목기준코드면 한 약으로 합칩니다. e약은요가 기본, DUR은 '주의사항'(임부금기·노인주의 등)을 보태고 e약은요에 없는 약(전문의약품 등)을 채웁니다.
