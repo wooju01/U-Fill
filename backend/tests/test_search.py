@@ -51,13 +51,37 @@ def test_stream_sends_each_api_result_without_db_search():
                          snippet="-", score=1.0, source="t", match="name")
 
     class NoRetriever:
+        def search_by_name(self, *a):
+            return []  # 저장된 정보에는 없음 → API를 부른다
+
         def search(self, *a):
-            raise AssertionError("API 결과가 있으면 DB 검색을 하지 않는다")
+            raise AssertionError("API 결과가 있으면 의미 검색을 하지 않는다")
 
     def api_search(q, kind):
         yield "A", [hit(1), hit(2)]
         yield "B", [hit(3)]
+        yield "C", None  # 늦거나 실패한 API
 
     events = list(unified_search_stream(MockEmbedding(8), NoRetriever(), MockLLM(), "약", "human", 5, api_search))
     assert [(e["type"], e.get("source")) for e in events] == [
-        ("hits", "A"), ("hits", "B"), ("answer", None), ("done", None)]
+        ("hits", "A"), ("hits", "B"), ("warning", "C"), ("answer", None), ("done", None)]
+
+
+def test_stream_uses_saved_drugs_first():
+    from app.providers.embedding.mock import MockEmbedding
+    from app.providers.llm.mock import MockLLM
+    from app.schemas.search import SearchHit
+    from app.services.search import unified_search_stream
+
+    saved = SearchHit(drug_id=1, kind="human", product_name="약1", section_type="효능",
+                      snippet="-", score=1.0, source="t", match="name")
+
+    class Saved:
+        def search_by_name(self, *a):
+            return [saved]
+
+    def api_search(q, kind):
+        raise AssertionError("저장된 약이 있으면 API를 부르지 않는다")
+
+    events = list(unified_search_stream(MockEmbedding(8), Saved(), MockLLM(), "약1", "human", 5, api_search))
+    assert [(e["type"], e.get("stage")) for e in events] == [("hits", "db"), ("answer", None), ("done", None)]

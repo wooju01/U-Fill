@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
 from collections.abc import Callable
 
 from fastapi import BackgroundTasks, Depends
@@ -108,6 +109,27 @@ def _complete_in_background(drugs, name: str, settings: Settings) -> None:
         logging.getLogger(__name__).exception("백그라운드 정보 채우기·임베딩 실패")
 
 
+# 늦은 공공 API 응답을 뒤에서 기다리는 최대 시간(초)
+LATE_API_WAIT = 120
+
+
+def _save_late_in_background(future, na, name: str, settings: Settings) -> None:
+    """스트리밍 검색에서 시간 안에 못 온 API 응답을 끝까지 기다려 저장하고 임베딩한다."""
+    try:
+        fetched = future.result(timeout=LATE_API_WAIT)
+        with get_sessionmaker()() as session:
+            repo = SqlDrugsRepository(session)
+            shown, new = drug_loader.save_fetched(na, fetched, repo)
+            _stream_cache[(na.source, name.strip().lower())] = (
+                time.monotonic(), [_to_hit(d, i, na.kind, na.source) for d, i in shown]
+            )
+            if new:
+                drug_loader.complete_and_embed(new, name, factory.make_embedding(settings), repo, STREAM_FETCH_LIMIT)
+        logging.getLogger(__name__).info("늦은 API 응답 저장: %s %d건", na.source, len(shown))
+    except Exception:
+        logging.getLogger(__name__).warning("늦은 API 응답 저장 실패: %s", na.source, exc_info=True)
+
+
 def _name_apis(settings: Settings) -> dict[str, list[drug_loader.NameApi]]:
     """종류별로 제품명을 실시간 조회할 API (설정이 있는 것만)."""
     apis: dict[str, list[drug_loader.NameApi]] = {"human": [], "animal": []}
@@ -164,6 +186,10 @@ def name_loader_dep(
 
 # 스트리밍 검색에서 API 하나당 받아 오는 최대 건수
 STREAM_FETCH_LIMIT = 50
+# 스트리밍 검색에서 API 응답을 기다리는 최대 시간(초). 넘으면 그 API는 건너뛴다
+STREAM_API_TIMEOUT = 10
+# 최근 스트리밍 검색에서 제때 응답한 API 결과 (출처, 검색어) → (시각, 결과). 실패·지연한 API는 다음 검색에서 다시 부른다
+_stream_cache: dict[tuple[str, str], tuple[float, list[SearchHit]]] = {}
 
 
 def _to_hit(d, drug_id: int, kind: str, source: str) -> SearchHit:
@@ -191,16 +217,31 @@ def api_search_dep(
         return
     for session in db_session_dep():
 
-        def search(name: str, kind: str | None) -> Iterator[tuple[str, list[SearchHit]]]:
+        def search(name: str, kind: str | None) -> Iterator[tuple[str, list[SearchHit] | None]]:
             if not drug_loader.looks_like_product_name(name):
                 return
             chosen = [na for k in ([kind] if kind in apis else list(apis)) for na in apis[k]]
-            repo = SqlDrugsRepository(session)
+            word = name.strip().lower()
             seen: set[int] = set()
-            # API들을 동시에 부르고, 먼저 응답한 API부터 저장해 보여 준다 (공공 API 응답 시간이 1~50초로 들쭉날쭉)
-            with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
-                futures = {pool.submit(drug_loader.quick_search, na, name, STREAM_FETCH_LIMIT): na for na in chosen}
-                for future in as_completed(futures):
+            # 같은 검색어를 최근에 제때 응답한 API는 그때 결과를 바로 보여 주고, 나머지 API만 부른다
+            now = time.monotonic()
+            pending = []
+            for na in chosen:
+                cached = _stream_cache.get((na.source, word))
+                if cached and now - cached[0] < LOOKUP_TTL_SECONDS:
+                    hits = [h for h in cached[1] if h.drug_id not in seen]
+                    seen.update(h.drug_id for h in cached[1])
+                    yield na.source, hits
+                else:
+                    pending.append(na)
+            if not pending:
+                return
+            repo = SqlDrugsRepository(session)
+            # API들을 동시에 부르고, 먼저 응답한 API부터 저장해 보여 준다. STREAM_API_TIMEOUT 안에 안 오면 건너뛴다
+            pool = ThreadPoolExecutor(max_workers=len(pending))
+            futures = {pool.submit(drug_loader.quick_search, na, name, STREAM_FETCH_LIMIT): na for na in pending}
+            try:
+                for future in as_completed(futures, timeout=STREAM_API_TIMEOUT):
                     na = futures[future]
                     try:
                         shown, new = drug_loader.save_fetched(na, future.result(), repo)
@@ -208,12 +249,25 @@ def api_search_dep(
                         # API 하나가 안 되면 건너뛰고 나머지 결과만 보여 준다
                         logging.getLogger(__name__).warning("공공 API 실시간 조회 실패: %s", na.source, exc_info=True)
                         session.rollback()
+                        yield na.source, None
                         continue
                     if new:
                         background.add_task(_complete_in_background, new, name, settings)
-                    hits = [_to_hit(d, i, na.kind, na.source) for d, i in shown if i not in seen]
-                    seen.update(i for _, i in shown)
+                    all_hits = [_to_hit(d, i, na.kind, na.source) for d, i in shown]
+                    _stream_cache[(na.source, word)] = (time.monotonic(), all_hits)
+                    hits = [h for h in all_hits if h.drug_id not in seen]
+                    seen.update(h.drug_id for h in all_hits)
                     yield na.source, hits
+            except FuturesTimeout:
+                for future, na in futures.items():
+                    if not future.done():
+                        # 화면은 기다리지 않고, 응답은 뒤에서 끝까지 받아 저장한다 (다음 검색·사람 약 탭에 나오게)
+                        logging.getLogger(__name__).warning("공공 API 응답이 늦어 뒤에서 받음: %s", na.source)
+                        background.add_task(_save_late_in_background, future, na, name, settings)
+                        yield na.source, None
+            finally:
+                # 늦은 API를 기다리지 않는다 (요청은 뒤에서 끝나고 결과는 버림)
+                pool.shutdown(wait=False, cancel_futures=True)
 
         yield search
 

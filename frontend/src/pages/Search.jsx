@@ -40,6 +40,8 @@ export default function Search() {
   const tabRef = useRef(tab)
   // 가장 최근 검색 번호 (늦게 온 예전 검색 결과가 화면을 덮지 않게)
   const runIdRef = useRef(0)
+  // 검색어 입력란 (X 버튼으로 지운 뒤 다시 입력할 수 있게 포커스)
+  const inputRef = useRef(null)
   tabRef.current = tab
   const [state, setState] = useState(() => {
     const t = loadSearchCache().tabs[tab]
@@ -87,6 +89,7 @@ export default function Search() {
         if (e.type === 'hits' && e.stage === 'api') show({ hits: [...data.hits, ...e.hits], sources: [...data.sources, e.source] })
         else if (e.type === 'hits') show({ hits: e.hits })
         else if (e.type === 'answer') show({ answer: e.answer })
+        else if (e.type === 'warning') show({ warning: [data.warning, e.message].filter(Boolean).join(' ') })
         else if (e.type === 'error') show({ warning: e.message })
       })
       show({ pending: false })
@@ -163,8 +166,18 @@ export default function Search() {
         </div>
       )}
       <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
-        <input className={`${inputClass} flex-1`} value={q} onChange={(e) => setQ(e.target.value)}
-          placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
+        <div className="relative flex-1">
+          <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setQ(e.target.value)}
+            placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
+          {/* 검색어 지우기: 입력란만 비우고 결과·검색은 그대로 (검색은 엔터·버튼에서만) */}
+          {q && (
+            <button type="button" aria-label="검색어 지우기" title="검색어 지우기"
+              onClick={() => { setQ(''); inputRef.current?.focus() }}
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+              ✕
+            </button>
+          )}
+        </div>
         <button className={buttonClass}>검색</button>
       </form>
       {tab === 'all' && !state.data && !state.loading && (

@@ -14,6 +14,10 @@ class Retriever(ABC):
     def search(self, query: str, query_vector: list[float], kind: DrugKind | None, top_k: int) -> list[SearchHit]:
         """질문과 질문 벡터로 관련 청크를 찾는다."""
 
+    def search_by_name(self, query: str, kind: DrugKind | None, top_k: int) -> list[SearchHit]:
+        """임베딩 없이 제품명 일치만 찾는다. 기본은 search 결과에서 이름 일치만 (PgVector는 SQL로 바로 찾음)."""
+        return [h for h in self.search(query, [], kind, top_k) if h.match == "name"]
+
 
 class MockRetriever(Retriever):
     """벡터 대신 단순 글자 포함 여부로 찾는 mock."""
