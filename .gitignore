@@ -15,6 +15,7 @@ __pycache__/
 # Node
 node_modules/
 dist/
+backend/data/
 
 # AI 채팅 질문 세트 결과 (scripts/chat_eval.py)
 eval-results/

@@ -9,7 +9,7 @@ class MockWebSearch(WebSearchProvider):
             WebResult(
                 title=f"(예시) '{query[:30]}' 백과사전 검색 결과",
                 url="https://example.com/mock-web-result",
-                snippet="웹 검색 결과 자리입니다. 실제 검색은 USE_MOCK_WEB=false로 켭니다.",
+                snippet="웹 검색 결과 자리입니다. 실제 검색은 MOCK_WEB=false로 켭니다.",
             )
         ][:max_results]
 

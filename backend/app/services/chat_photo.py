@@ -11,8 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.ocr.base import OCRProvider
-from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
+from app.repositories.drugs import DrugsRepository
 from app.schemas.chat import PhotoDrug
 
 # 사진 한 장에서 확인할 약 이름 후보 수 (후보마다 식약처를 조회하므로 너무 많으면 느리다)
@@ -72,7 +72,7 @@ def ask_name(product_name: str) -> str:
 
 
 def verify_name(
-    candidate: str, client: PublicDataClient, label: DrugLabelProvider, web: WebSearchProvider
+    candidate: str, client: DrugsRepository, label: DrugLabelProvider, web: WebSearchProvider
 ) -> PhotoDrug:
     """읽은 이름이 실제 약인지 우리 약 정보 → 식약처 순서로 확인한다. 못 찾으면 비슷한 이름을 제안한다."""
     hit = next((d for d in client.search_drugs("human", candidate) if same_name(candidate, d.product_name)), None)
@@ -87,7 +87,7 @@ def verify_name(
 
 def find_photo_drugs(
     ocr: OCRProvider,
-    client: PublicDataClient,
+    client: DrugsRepository,
     label: DrugLabelProvider,
     web: WebSearchProvider,
     image: bytes,

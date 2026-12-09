@@ -15,11 +15,12 @@ from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.text import keywords
 from app.rag.retriever import Retriever
+from app.repositories.drugs import DrugsRepository
 from app.repositories.my_meds import MyMedsRepository
 from app.rules.chat_guard import interaction_warning
 from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
 from app.schemas.chat import ChatSource, LabelSource, WebSource
-from app.schemas.search import SearchHit
+from app.schemas.drugs import DrugDetail
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class ToolContext:
     retriever: Retriever
     web: WebSearchProvider
     label: DrugLabelProvider
+    # DUR 규칙과 내 약(F01, 아직 mock 약 번호)의 약 정보
     client: PublicDataClient
     my_meds: MyMedsRepository
     profile_id: str
@@ -42,6 +44,12 @@ class ToolContext:
     last_question: str = ""
     top_k: int = 3
     web_max_results: int = 3
+    # 우리 약 데이터의 약 상세 (retriever와 같은 곳: MOCK_DRUG_DB=false면 DB). 비우면 client를 쓴다 (mock은 둘이 같음)
+    drugs: DrugsRepository | None = None
+
+    @property
+    def drug_repo(self) -> DrugsRepository:
+        return self.drugs or self.client
 
     @property
     def asked(self) -> str:
@@ -65,32 +73,113 @@ class ToolResult:
         return bool(self.web_sources)
 
 
-def _search(ctx: ToolContext) -> list[SearchHit]:
-    return ctx.retriever.search(ctx.search_text, ctx.query_vector, None, ctx.top_k)
+# 동물을 말했을 때만 동물용 약을 찾는다 (DB에 동물용 약이 8천여 건이라 사람 약 질문에 섞이지 않게)
+_ANIMAL_WORDS = re.compile(r"강아지|고양이|반려|동물|애완|가축|수의사|댕댕이|멍멍이|냥이")
+# 이름 후보마다 받아 올 수 (질문에 나오지 않은 약을 거르고도 남게 넉넉히)
+_NAME_POOL = 10
 
 
-def _to_sources(hits: list[SearchHit]) -> list[ChatSource]:
-    return [
-        ChatSource(drug_id=h.drug_id, kind=h.kind, product_name=h.product_name, section_type=h.section_type, source=h.source)
-        for h in hits
+def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
+    """약이 질문에 나왔는지: 질문 낱말이 제품명에 그대로 들어 있거나, 제품명 첫 낱말·성분 이름이 질문에 있다.
+
+    제품명 오타 허용(pg_trgm)·의미 검색으로 걸린 약은 다른 약일 수 있어 근거로 쓰지 않는다
+    (의료 정보라 비슷한 다른 약으로 답하면 위험 — 오타는 '혹시 이 약?' 제안으로 따로 다룬다).
+    """
+    name = drug.product_name.replace(" ", "")
+    head = drug.product_name.split(" ")[0]
+    return (
+        any(len(w) >= 2 and w.replace(" ", "") in name for w in words)
+        or (len(head) >= 2 and head in text)
+        or any(len(i) >= 2 and i in text for i in drug.ingredients)
+    )
+
+
+# 이름 뒤에 제형·함량만 붙은 기본 제품 ('타이레놀' → 타이레놀정500밀리그람 O, 우먼스타이레놀정·타이레놀콜드-에스정 X)
+_BASIC_REST = re.compile(
+    r"(?:연질|경질)?(?:정|캡슐|산|시럽|액|현탁액|과립|츄어블|정제)?\s*[\d.,]*\s*(?:밀리그램|밀리그람|mg|그램|g)?"
+)
+
+
+def _rank(drug: DrugDetail, words: list[str]) -> tuple[bool, bool, int]:
+    """질문 낱말로 시작하는 이름 → 제형·함량만 붙은 기본 제품 → 짧은 이름 순."""
+    name = re.sub(r"\(.*?\)", "", drug.product_name).replace(" ", "")
+    starts = [w for w in words if name.startswith(w.replace(" ", ""))]
+    basic = any(_BASIC_REST.fullmatch(name[len(w.replace(" ", "")) :]) for w in starts)
+    return (not starts, not basic, len(name))
+
+
+def _find_drugs(ctx: ToolContext) -> list[DrugDetail]:
+    """검색어에 나온 약을 우리 약 데이터에서 찾는다 (제품명 일치만).
+
+    사람 약 질문에는 동물용 약을 섞지 않는다. 다만 동물을 말했거나, 사람 약이 없고 동물용 약 이름이 질문 낱말로
+    시작하면('하트가드 뭐야?') 동물용 약을 쓴다 ('백신 부작용'에 이름 중간에 백신이 든 동물 백신이 걸리지 않게).
+    """
+    text = ctx.search_text
+    words = [w for w in dict.fromkeys([text.strip(), *keywords(text, limit=5)]) if len(w) >= 2]
+    animal = bool(_ANIMAL_WORDS.search(ctx.asked))
+    found: dict[int, DrugDetail] = {}
+    for q in words:
+        for hit in ctx.retriever.search_by_name(q, None, _NAME_POOL):
+            if hit.drug_id in found:
+                continue
+            drug = ctx.drug_repo.get_drug(hit.drug_id)
+            if drug and _mentions(drug, text, words):
+                found[drug.id] = drug
+    people = [d for d in found.values() if d.kind != "animal"]
+    animals = [d for d in found.values() if d.kind == "animal"]
+    if not animal:
+        animals = [d for d in animals if not _rank(d, words)[0]] if not people else []
+    drugs = animals + people if animal else people or animals
+    return sorted(drugs, key=lambda d: (animal and d.kind != "animal", *_rank(d, words)))[: ctx.top_k]
+
+
+def _drug_section(drug: DrugDetail, section_type: str) -> str:
+    return "\n".join(s.body for s in drug.sections if s.section_type == section_type)
+
+
+def _our_drug_result(drugs: list[DrugDetail], question: str) -> ToolResult:
+    """찾은 약 중 첫 약의, 질문에 맞는 항목을 식약처 설명서와 같은 형식으로 넘긴다.
+
+    질문한 항목이 이 약 자료에 하나도 없거나, 약을 통째로 물었는데 기본 항목이 3개도 안 되면(DUR만 있는 전문의약품 등)
+    빈 결과로 넘겨 식약처 설명서(허가정보: 부작용·상호작용 전문)를 찾게 한다.
+    """
+    drug = drugs[0]
+    others = [d.product_name for d in drugs[1:]]
+    sources = list(dict.fromkeys(s.source for s in drug.sections)) or [drug.source]
+    head = f"[{' · '.join(sources)}] {drug.product_name} ({drug.company_name or '업체 정보 없음'})"
+    if drug.kind == "animal":
+        # 동물용 약 자료는 허가정보(구분·성분·업체 등)뿐이다 — 효능·부작용이 없다고 분명히 적는다
+        lines = [head, f"- 허가정보: {_drug_section(drug, '허가정보')}"]
+        if drug.permit_status:
+            lines.append(f"- 허가 상태: {drug.permit_status}")
+        lines.append("- 이 자료에는 효능·용법·부작용 항목이 없습니다.")
+        if others:
+            lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(others)}")
+        sources_out = [ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type="허가정보", source=sources[0])]
+        return ToolResult("\n".join(lines), sources=sources_out)
+
+    asked = asked_topics(question)
+    present = [t for t in _topics(question) if _drug_section(drug, t)]
+    if (asked and not present) or (not asked and len(present) < 3):
+        return ToolResult("")
+    lines, shown = _section_lines(lambda t: _drug_section(drug, t), question)
+    if others:
+        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(others)}")
+    section_source = {s.section_type: s.source for s in drug.sections}
+    out = [
+        ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type=t, source=section_source[t])
+        for t in shown
     ]
-
-
-# 질문한 항목을 고르려고 넉넉히 받아 오는 배수
-_OUR_DRUG_POOL = 3
+    return ToolResult("\n".join([head, *lines]), sources=out, prescription=drug.etc_otc == "전문의약품")
 
 
 def search_our_drugs(ctx: ToolContext) -> ToolResult:
-    """우리 약 데이터(F02~F04)에서 찾는다. 질문에 항목(부작용 등)이 있고 그 항목을 찾았으면 그 항목만 넘긴다.
+    """우리 약 데이터(F02~F04, MOCK_DRUG_DB=false면 DB)에서 질문의 약을 찾아 질문한 항목을 넘긴다.
 
-    (실측: '각각 부작용은 뭐야?'에 효능·사용법·주의사항만 넘어가 부작용을 AI가 지어냄)
+    (실측: '각각 부작용은 뭐야?'에 효능·사용법·주의사항만 넘어가 부작용을 AI가 지어냄 → 질문한 항목만 넘긴다)
     """
-    hits = ctx.retriever.search(ctx.search_text, ctx.query_vector, None, ctx.top_k * _OUR_DRUG_POOL)
-    asked = [t for pattern, t in _TOPICS if pattern.search(ctx.last_question or ctx.asked)]
-    # 질문한 항목이 있으면 그 항목만 넘긴다 (없으면 가까운 순서대로)
-    hits = ([h for h in hits if h.section_type in asked] or hits)[: ctx.top_k]
-    text = "\n".join(f"- {h.product_name} / {h.section_type}: {h.snippet}" for h in hits)
-    return ToolResult(text, sources=_to_sources(hits))
+    drugs = _find_drugs(ctx)
+    return _our_drug_result(drugs, ctx.last_question or ctx.asked) if drugs else ToolResult("")
 
 
 # 질문에 나온 말 → 보여 줄 약 설명서 항목 (맞는 것이 없으면 _DEFAULT_TOPICS)
@@ -180,14 +269,13 @@ def shorten(text: str, limit: int = _SECTION_LIMIT) -> str:
     return (cut[: end + 1] if end > limit // 3 else cut.rsplit(" ", 1)[0]).rstrip() + " …(이하 생략)"
 
 
-def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
-    """찾은 약 설명서 중 첫 제품의, 질문에 맞는 항목만 AI에게 넘긴다. 물은 항목이 없으면 없다고 적는다."""
-    label = labels[0]
-    lines = [f"[{label.source}] {label.product_name} ({label.company_name})"]
+def _section_lines(section_of: Callable[[str], str], question: str) -> tuple[list[str], list[str]]:
+    """질문에 맞는 항목 줄과 실제로 넣은 항목. 물은 항목이 없으면 없다고 적는다 (식약처 설명서·우리 약 정보 공통)."""
+    lines: list[str] = []
     shown: list[str] = []
     overview = not asked_topics(question)
     for section_type in _topics(question):
-        body = label.section(section_type)
+        body = section_of(section_type)
         if body:
             if overview:
                 body = compact_items(body) if section_type in _COMPACT_TOPICS else body
@@ -198,6 +286,14 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
             shown.append(section_type)
         else:
             lines.append(f"- {section_type}: 이 자료에는 {section_type} 항목이 없습니다.")
+    return lines, shown
+
+
+def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
+    """찾은 약 설명서 중 첫 제품의, 질문에 맞는 항목만 AI에게 넘긴다. 물은 항목이 없으면 없다고 적는다."""
+    label = labels[0]
+    body_lines, shown = _section_lines(label.section, question)
+    lines = [f"[{label.source}] {label.product_name} ({label.company_name})", *body_lines]
     if len(labels) > 1:
         lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name for lb in labels[1:])}")
     sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
@@ -254,9 +350,8 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
     # 질문에 나온 약: 우리 데이터에서 이름·성분이 질문 낱말과 맞는 것만 (벡터 검색은 관련 없는 약도 돌려준다)
     asked = []
     asked_items: list[MedItem] = []
-    for hit in _search(ctx):
-        drug = ctx.client.get_drug(hit.drug_id)
-        name = _named(drug, words) if drug else None
+    for drug in _find_drugs(ctx):
+        name = _named(drug, words)
         if name and drug not in asked:
             asked.append(drug)
             asked_items.append(MedItem(name, tuple(drug.ingredients), drug.efficacy_group))
@@ -314,18 +409,25 @@ def get_food_cautions(ctx: ToolContext) -> ToolResult:
 
     질문의 약을 못 찾았다고 내 약으로 대신 답하면, 다른 약(예: 타이레놀) 이야기처럼 보이므로 하지 않는다.
     """
-    drug_ids = [h.drug_id for h in _search(ctx)]
-    if _MY_MEDS_WORDS.search(ctx.asked):
-        drug_ids += [m.drug_id for m in ctx.my_meds.list(ctx.profile_id)]
+    # 질문의 약은 우리 약 데이터(DB일 수 있음)에서, 내 약은 내 복약 목록의 약 번호로(아직 mock 약) 찾는다
+    found = [(d, ctx.drug_repo) for d in _find_drugs(ctx)]
+    mine = bool(_MY_MEDS_WORDS.search(ctx.asked))
+    if mine:
+        found += [(d, ctx.client) for m in ctx.my_meds.list(ctx.profile_id) if (d := ctx.client.get_drug(m.drug_id))]
     lines: list[str] = []
-    for drug_id in dict.fromkeys(drug_ids):
-        drug = ctx.client.get_drug(drug_id)
-        if drug is None:
+    seen: set[str] = set()
+    for drug, repo in found:
+        if drug.product_name in seen:
             continue
-        cautions = ctx.client.get_food_cautions(drug_id)
+        seen.add(drug.product_name)
+        cautions = repo.get_food_cautions(drug.id)
         lines += [f"- {drug.product_name} + {c.food}: {c.caution}" for c in cautions]
         if not cautions:
             lines.append(f"- {drug.product_name}: 등록된 음식 주의 정보가 없습니다.")
+    # 질문의 약에 음식 주의 정보가 하나도 없으면 '없습니다'로 끝내지 않고 식약처 설명서(주의사항·상호작용)로 넘긴다
+    # (DB 약은 음식 주의 정보를 아직 적재하지 않아 늘 비어 있다)
+    if not mine and not any(" + " in line for line in lines):
+        return ToolResult("")
     return ToolResult("\n".join(lines))
 
 

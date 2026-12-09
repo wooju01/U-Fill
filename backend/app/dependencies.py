@@ -2,7 +2,13 @@
 
 from collections.abc import Iterator
 
-from fastapi import Depends
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
+from collections.abc import Callable
+
+from fastapi import BackgroundTasks, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -15,9 +21,17 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
 from app.providers.public_data.base import PublicDataClient
-from app.providers.public_data.mock import MOCK_DRUGS
+from app.providers.public_data.mock import MOCK_DRUGS, MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
+from app.providers.public_data.animal_csv import LISTED as ANIMAL_LISTED
+from app.providers.public_data.animal_csv import SOURCE as ANIMAL_SOURCE
+from app.providers.public_data.animal_csv import UNLISTED as ANIMAL_UNLISTED
+from app.providers.public_data.dur import SOURCE as DUR_SOURCE
+from app.providers.public_data.e_drug import SOURCE as E_DRUG_SOURCE
+from app.services import drug_loader
 from app.rag.retriever import MockRetriever, PgVectorRetriever, Retriever
+from app.repositories.drugs import DrugsRepository, SqlDrugsRepository
+from app.schemas.search import SearchHit
 from app.repositories.my_meds import InMemoryMyMedsRepository, MyMedsRepository, SqlMyMedsRepository, demo_seed
 from app.repositories.ocr_jobs import InMemoryOcrJobsRepository, OcrJobsRepository, SqlOcrJobsRepository
 
@@ -67,10 +81,6 @@ def drug_label_dep(settings: Settings = Depends(get_settings)) -> DrugLabelProvi
     return factory.make_drug_label(settings)
 
 
-def retriever_dep(settings: Settings = Depends(get_settings)) -> Retriever:
-    return MockRetriever(MOCK_DRUGS) if settings.use_mock else PgVectorRetriever()
-
-
 # ---------- DB · 저장소 ----------
 
 def db_session_dep() -> Iterator[Session]:
@@ -80,6 +90,210 @@ def db_session_dep() -> Iterator[Session]:
         yield session
     finally:
         session.close()
+
+
+def drugs_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[DrugsRepository]:
+    """사람 약(F02)·동물용 약(F03) 목록·상세, 음식 주의(F10). MOCK_DRUG_DB=false면 DB(적재 데이터)에서 읽는다."""
+    if settings.is_mock("drug_db"):
+        yield MockPublicDataClient()
+    else:
+        yield from (SqlDrugsRepository(s) for s in db_session_dep())
+
+
+def retriever_dep(settings: Settings = Depends(get_settings)) -> Iterator[Retriever]:
+    """통합 검색(F06). MOCK_DRUG_DB=false면 pgvector로 찾는다."""
+    if settings.is_mock("drug_db"):
+        yield MockRetriever(MOCK_DRUGS)
+    else:
+        yield from (PgVectorRetriever(s) for s in db_session_dep())
+
+
+# 공공 API에서 최근에 찾아본 (종류, 제품명) → 찾은 시각. 같은 검색을 짧은 시간에 되풀이해 API를 두드리지 않게
+_looked_up: dict[tuple[str, str], float] = {}
+LOOKUP_TTL_SECONDS = 600
+
+
+def _embed_in_background(drugs, settings: Settings) -> None:
+    """요청이 끝난 뒤 새로 받은 약을 임베딩한다. 실패해도 일괄 적재 스크립트가 나중에 채운다."""
+    try:
+        with get_sessionmaker()() as session:
+            drug_loader.embed_and_save(drugs, factory.make_embedding(settings), SqlDrugsRepository(session))
+    except Exception:
+        logging.getLogger(__name__).exception("백그라운드 임베딩 실패")
+
+
+def _complete_in_background(drugs, name: str, settings: Settings) -> None:
+    """스트리밍 검색 뒤: 빠른 조회로 넣은 약의 전체 정보를 받아 채우고 임베딩한다."""
+    try:
+        with get_sessionmaker()() as session:
+            drug_loader.complete_and_embed(
+                drugs, name, factory.make_embedding(settings), SqlDrugsRepository(session), STREAM_FETCH_LIMIT
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("백그라운드 정보 채우기·임베딩 실패")
+
+
+# 늦은 공공 API 응답을 뒤에서 기다리는 최대 시간(초)
+LATE_API_WAIT = 120
+
+
+def _save_late_in_background(future, na, name: str, settings: Settings) -> None:
+    """스트리밍 검색에서 시간 안에 못 온 API 응답을 끝까지 기다려 저장하고 임베딩한다."""
+    try:
+        fetched = future.result(timeout=LATE_API_WAIT)
+        with get_sessionmaker()() as session:
+            repo = SqlDrugsRepository(session)
+            shown, new = drug_loader.save_fetched(na, fetched, repo)
+            _stream_cache[(na.source, name.strip().lower())] = (
+                time.monotonic(), [_to_hit(d, i, na.kind, na.source) for d, i in shown]
+            )
+            if new:
+                drug_loader.complete_and_embed(new, name, factory.make_embedding(settings), repo, STREAM_FETCH_LIMIT)
+        logging.getLogger(__name__).info("늦은 API 응답 저장: %s %d건", na.source, len(shown))
+    except Exception:
+        logging.getLogger(__name__).warning("늦은 API 응답 저장 실패: %s", na.source, exc_info=True)
+
+
+def _name_apis(settings: Settings) -> dict[str, list[drug_loader.NameApi]]:
+    """종류별로 제품명을 실시간 조회할 API (설정이 있는 것만)."""
+    apis: dict[str, list[drug_loader.NameApi]] = {"human": [], "animal": []}
+    if settings.e_drug_api_url and settings.data_go_kr_api_key:
+        apis["human"].append(drug_loader.NameApi(factory.make_e_drug_client(settings), E_DRUG_SOURCE, "human"))
+    if settings.dur_api_url and settings.dur_api_key:
+        dur = factory.make_dur_client(settings)
+        # 스트리밍 검색은 목록만 먼저 보여 주고(빠름), 유형별 상세는 백그라운드에서 받아 채운다
+        apis["human"].append(drug_loader.NameApi(dur, DUR_SOURCE, "human", quick=dur.quick()))
+    if settings.animal_api_url and settings.animal_api_key:
+        client = factory.make_animal_client(settings)
+        # 최신 자료(15112723)가 아니면, DB(2023 목록)에 없던 약은 '2023 허가 목록에 없음'(허가 취소 가능성)으로 적어 넣는다
+        status = ANIMAL_LISTED if client.is_latest else ANIMAL_UNLISTED
+        apis["animal"].append(drug_loader.NameApi(client, ANIMAL_SOURCE, "animal", new_drug_status=status))
+    return apis
+
+
+def name_loader_dep(
+    background: BackgroundTasks, settings: Settings = Depends(get_settings)
+) -> Iterator[Callable[[str, str | None], int] | None]:
+    """통합 검색어를 공공 API(사람: e약은요·DUR, 동물: 검역본부)에서 실시간으로 찾아 새 약을 저장하는 함수.
+
+    mock 모드거나 API 설정이 하나도 없으면 None.
+    """
+    apis = _name_apis(settings)
+    if settings.is_mock("drug_db") or not any(apis.values()):
+        yield None
+        return
+    for session in db_session_dep():
+
+        def load(name: str, kind: str | None) -> int:
+            if not drug_loader.looks_like_product_name(name):
+                return 0
+            targets = [kind] if kind in apis else list(apis)
+            key = (kind or "all", name.strip().lower())
+            now = time.monotonic()
+            if now - _looked_up.get(key, -LOOKUP_TTL_SECONDS) < LOOKUP_TTL_SECONDS:
+                return 0
+            _looked_up[key] = now
+            chosen = [na for k in targets for na in apis[k]]
+            try:
+                new = drug_loader.fetch_and_save_by_name(chosen, SqlDrugsRepository(session), name)
+            except Exception:
+                # API가 잠깐 안 되면 DB에 있는 결과만 보여 준다
+                logging.getLogger(__name__).warning("공공 API 실시간 조회 실패: %s", name, exc_info=True)
+                session.rollback()
+                return 0
+            if new:
+                background.add_task(_embed_in_background, new, settings)
+            return len(new)
+
+        yield load
+
+
+# 스트리밍 검색에서 API 하나당 받아 오는 최대 건수
+STREAM_FETCH_LIMIT = 50
+# 스트리밍 검색에서 API 응답을 기다리는 최대 시간(초). 넘으면 그 API는 건너뛴다
+STREAM_API_TIMEOUT = 10
+# 최근 스트리밍 검색에서 제때 응답한 API 결과 (출처, 검색어) → (시각, 결과). 실패·지연한 API는 다음 검색에서 다시 부른다
+_stream_cache: dict[tuple[str, str], tuple[float, list[SearchHit]]] = {}
+
+
+def _to_hit(d, drug_id: int, kind: str, source: str) -> SearchHit:
+    """API에서 받은 약 → 화면에 보여 줄 검색 결과 (효능 항목이 있으면 그것을 미리보기로)."""
+    section = next((s for s in d.sections if s.section_type == "효능"), d.sections[0] if d.sections else None)
+    return SearchHit(
+        drug_id=drug_id, kind=kind, product_name=d.product_name,
+        section_type=section.section_type if section else "효능",
+        snippet=(section.body if section else "")[:300], score=1.0, source=source, match="name",
+        permit_status=d.permit_status,
+    )
+
+
+def api_search_dep(
+    background: BackgroundTasks, settings: Settings = Depends(get_settings)
+) -> Iterator[Callable[[str, str | None], Iterator[tuple[str, list[SearchHit]]]] | None]:
+    """통합 검색 스트리밍용: 검색어를 공공 API에 실시간으로 찾아, API 응답이 올 때마다 (출처, 결과)를 돌려주는 함수.
+
+    DB에 없던 약은 바로 저장하고(임베딩 없이), 임베딩은 응답을 다 보낸 뒤 백그라운드로 한다.
+    mock 모드거나 API 설정이 하나도 없으면 None (의미 검색만).
+    """
+    apis = _name_apis(settings)
+    if settings.is_mock("drug_db") or not any(apis.values()):
+        yield None
+        return
+    for session in db_session_dep():
+
+        def search(name: str, kind: str | None) -> Iterator[tuple[str, list[SearchHit] | None]]:
+            if not drug_loader.looks_like_product_name(name):
+                return
+            chosen = [na for k in ([kind] if kind in apis else list(apis)) for na in apis[k]]
+            word = name.strip().lower()
+            seen: set[int] = set()
+            # 같은 검색어를 최근에 제때 응답한 API는 그때 결과를 바로 보여 주고, 나머지 API만 부른다
+            now = time.monotonic()
+            pending = []
+            for na in chosen:
+                cached = _stream_cache.get((na.source, word))
+                if cached and now - cached[0] < LOOKUP_TTL_SECONDS:
+                    hits = [h for h in cached[1] if h.drug_id not in seen]
+                    seen.update(h.drug_id for h in cached[1])
+                    yield na.source, hits
+                else:
+                    pending.append(na)
+            if not pending:
+                return
+            repo = SqlDrugsRepository(session)
+            # API들을 동시에 부르고, 먼저 응답한 API부터 저장해 보여 준다. STREAM_API_TIMEOUT 안에 안 오면 건너뛴다
+            pool = ThreadPoolExecutor(max_workers=len(pending))
+            futures = {pool.submit(drug_loader.quick_search, na, name, STREAM_FETCH_LIMIT): na for na in pending}
+            try:
+                for future in as_completed(futures, timeout=STREAM_API_TIMEOUT):
+                    na = futures[future]
+                    try:
+                        shown, new = drug_loader.save_fetched(na, future.result(), repo)
+                    except Exception:
+                        # API 하나가 안 되면 건너뛰고 나머지 결과만 보여 준다
+                        logging.getLogger(__name__).warning("공공 API 실시간 조회 실패: %s", na.source, exc_info=True)
+                        session.rollback()
+                        yield na.source, None
+                        continue
+                    if new:
+                        background.add_task(_complete_in_background, new, name, settings)
+                    all_hits = [_to_hit(d, i, na.kind, na.source) for d, i in shown]
+                    _stream_cache[(na.source, word)] = (time.monotonic(), all_hits)
+                    hits = [h for h in all_hits if h.drug_id not in seen]
+                    seen.update(h.drug_id for h in all_hits)
+                    yield na.source, hits
+            except FuturesTimeout:
+                for future, na in futures.items():
+                    if not future.done():
+                        # 화면은 기다리지 않고, 응답은 뒤에서 끝까지 받아 저장한다 (다음 검색·사람 약 탭에 나오게)
+                        logging.getLogger(__name__).warning("공공 API 응답이 늦어 뒤에서 받음: %s", na.source)
+                        background.add_task(_save_late_in_background, future, na, name, settings)
+                        yield na.source, None
+            finally:
+                # 늦은 API를 기다리지 않는다 (요청은 뒤에서 끝나고 결과는 버림)
+                pool.shutdown(wait=False, cancel_futures=True)
+
+        yield search
 
 
 def my_meds_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[MyMedsRepository]:

@@ -1,10 +1,14 @@
 """F06 임베딩 기반 통합 검색 (RAG)."""
 
+from collections.abc import Callable, Iterator
+
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
+from app.core.exceptions import AppError
 from app.rag.retriever import Retriever
+from app.services.drug_loader import looks_like_product_name
 from app.schemas.drugs import DrugKind
-from app.schemas.search import SearchResponse
+from app.schemas.search import SearchHit, SearchResponse
 
 _SYSTEM = "검색된 약 정보만 근거로, 의학적 판단 없이 2문장 이내로 설명하라."
 
@@ -16,12 +20,92 @@ def unified_search(
     query: str,
     kind: DrugKind | None,
     top_k: int = 5,
+    load_by_name: Callable[[str, DrugKind | None], int] | None = None,
 ) -> SearchResponse:
+    """kind: human/animal로 좁혀 검색 (None이면 전체).
+
+    load_by_name: 검색어를 공공 API에서 실시간으로 찾아 새 약을 저장하는 함수 (새로 저장한 건수를 돌려줌).
+    """
     vector = embedder.embed([query])[0]
     hits = retriever.search(query, vector, kind, top_k)
-    if hits:
-        context = " / ".join(h.snippet for h in hits)
-        answer = llm.generate(_SYSTEM, f"질문: {query}\n근거: {context}")
-    else:
-        answer = "관련 정보를 찾지 못했습니다."
-    return SearchResponse(query=query, answer=answer, hits=hits)
+    # 공공 API에서 같은 이름의 약을 더 받아 온다 (DB에 일부만 있어도 나머지를 채움).
+    # 언제 실제로 API를 부를지(제품명처럼 보이는지, 이미 찾아본 이름인지)는 load_by_name이 정한다.
+    if load_by_name and load_by_name(query, kind) > 0:
+        hits = retriever.search(query, vector, kind, top_k)
+    hits = _only_exact_if_any(hits)
+    return SearchResponse(query=query, answer=_answer(llm, query, hits), hits=hits)
+
+
+def _only_exact_if_any(hits: list[SearchHit]) -> list[SearchHit]:
+    """제품명 검색이면(이름에 검색어가 그대로 들어간 약이 있으면) 그 약들만 보여 준다.
+
+    의미 검색 결과로 빈자리를 채우면 '콜대원'에 상관없는 약이 섞인다.
+    """
+    exact = [h for h in hits if h.match == "name" and h.score >= 1.0]
+    return exact or hits
+
+
+def _answer(llm: LLMProvider, query: str, hits: list[SearchHit]) -> str:
+    if not hits:
+        return "관련 정보를 찾지 못했습니다."
+    context = " / ".join(h.snippet for h in hits)
+    return llm.generate(_SYSTEM, f"질문: {query}\n근거: {context}")
+
+
+# API 하나의 결과: (출처 이름, 검색 결과). 결과가 None이면 그 API는 실패·지연으로 건너뜀
+ApiResult = tuple[str, list[SearchHit] | None]
+
+
+def unified_search_stream(
+    embedder: EmbeddingProvider,
+    retriever: Retriever,
+    llm: LLMProvider,
+    query: str,
+    kind: DrugKind | None,
+    top_k: int,
+    api_search: Callable[[str, DrugKind | None], Iterator[ApiResult]] | None,
+) -> Iterator[dict]:
+    """저장된 정보에서 먼저 찾고, 없을 때만 공공 API를 불러 응답이 올 때마다 바로 돌려준다.
+
+    이벤트(dict):
+      {"type": "hits", "stage": "db", "hits": [...]}       저장된 정보에 제품명이 그대로 맞는 약이 있을 때 (API 안 부름)
+      {"type": "hits", "stage": "api", "source": "식약처 e약은요", "hits": [...]}  API 하나의 결과 (앞 결과 뒤에 붙임)
+      {"type": "hits", "stage": "semantic", "hits": [...]}  API에서 못 찾았거나 늦을 때만: 제품명이면 비슷한 이름(오타 허용), 문장이면 의미 검색
+      {"type": "answer", "answer": "..."}
+      {"type": "warning", "source": ..., "message": ...}   API 하나가 실패·지연(10초)으로 건너뜀
+      {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
+      {"type": "done"}
+    문장 검색(띄어쓰기 있는 검색어)은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다.
+    """
+    hits: list[SearchHit] = []
+    try:
+        # 1) 저장된 정보에서 제품명이 그대로 맞는 약을 먼저 찾는다 (임베딩 없이, 바로). 있으면 API는 부르지 않는다
+        saved = [h for h in retriever.search_by_name(query, kind, top_k) if h.score >= 1.0]
+        if saved:
+            yield {"type": "hits", "stage": "db", "hits": saved}
+            yield {"type": "answer", "answer": _answer(llm, query, saved)}
+            yield {"type": "done"}
+            return
+        # 2) 저장된 정보에 없으면 공공 API를 부른다
+        if api_search:
+            for source, found in api_search(query, kind):
+                if found is None:
+                    # 그 API가 실패했거나 응답이 늦어 건너뜀 (나머지 결과는 그대로)
+                    yield {"type": "warning", "source": source, "message": f"{source} 응답이 늦어 화면에는 빼고, 뒤에서 계속 받아 저장합니다. 잠시 뒤 다시 검색하면 나옵니다."}
+                    continue
+                hits += found
+                yield {"type": "hits", "stage": "api", "source": source, "hits": found}
+        if not hits:
+            # API에서 못 찾았거나 늦으면 저장된 정보에서 찾는다.
+            # 제품명 검색(띄어쓰기 없는 짧은 단어)은 이름이 비슷한 약(오타 허용)만 — 의미 검색은 제품명에 엉뚱한 약을 낸다.
+            # 문장 검색만 의미 검색.
+            if looks_like_product_name(query):
+                hits = retriever.search_by_name(query, kind, top_k)
+            else:
+                vector = embedder.embed([query])[0]
+                hits = retriever.search(query, vector, kind, top_k)
+            yield {"type": "hits", "stage": "semantic", "hits": hits}
+        yield {"type": "answer", "answer": _answer(llm, query, hits[:top_k])}
+    except AppError as e:
+        yield {"type": "error", "code": e.code, "message": e.message}
+    yield {"type": "done"}

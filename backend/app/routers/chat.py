@@ -16,6 +16,7 @@ from app.core.errors import get_request_id
 from app.core.exceptions import AppError
 from app.dependencies import (
     drug_label_dep,
+    drugs_repo_dep,
     embedding_dep,
     llm_dep,
     my_meds_repo_dep,
@@ -34,6 +35,7 @@ from app.providers.ocr.base import OCRProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
+from app.repositories.drugs import DrugsRepository
 from app.repositories.my_meds import MyMedsRepository
 from app.routers._image import MAX_IMAGE_BYTES, check_image
 from app.schemas.chat import ChatEvent, ChatPhotoResponse, ChatRequest, ChatResponse
@@ -54,6 +56,7 @@ def ctx_factory_dep(
     web: WebSearchProvider = Depends(web_search_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
     client: PublicDataClient = Depends(public_data_dep),
+    drugs: DrugsRepository = Depends(drugs_repo_dep),
     my_meds: MyMedsRepository = Depends(my_meds_repo_dep),
     profile_id: str = Depends(profile_id_dep),
     settings: Settings = Depends(get_settings),
@@ -66,6 +69,7 @@ def ctx_factory_dep(
             web=web,
             label=label,
             client=client,
+            drugs=drugs,
             my_meds=my_meds,
             profile_id=profile_id,
             search_text=search_text,
@@ -129,10 +133,10 @@ def chat_stream(
 def chat_photo_drugs(
     image: UploadFile = File(..., description="약 봉투·처방전·약 상자 사진 (저장하지 않음)"),
     ocr: OCRProvider = Depends(ocr_dep),
-    client: PublicDataClient = Depends(public_data_dep),
+    drugs: DrugsRepository = Depends(drugs_repo_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
     web: WebSearchProvider = Depends(web_search_dep),
 ) -> ChatPhotoResponse:
     # 식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
-    return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, client, label, web, data))
+    return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, drugs, label, web, data))

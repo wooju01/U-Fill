@@ -35,7 +35,7 @@ export default function Schedule() {
 
   return (
     <div className="space-y-4">
-      <PageTitle feature="F11">내 하루 일정</PageTitle>
+      <PageTitle>내 하루 일정</PageTitle>
       <p className="text-sm text-slate-500">입력한 처방대로 시간대별로 정리만 합니다. 복용 방법을 바꾸거나 추천하지 않습니다.</p>
       <form onSubmit={submit} className="space-y-3">
         {rows.map((row, i) => (

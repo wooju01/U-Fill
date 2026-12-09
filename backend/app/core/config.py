@@ -3,23 +3,35 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    # env_ignore_empty: `USE_MOCK_LLM=`처럼 값이 비어 있으면 없는 것으로 보고 기본값을 쓴다
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True)
+    # env_ignore_empty: `MOCK_LLM=`처럼 값이 비어 있으면 없는 것으로 보고 기본값을 쓴다
+    # populate_by_name: 별칭(MOCK_LLM/USE_MOCK_LLM)이 있는 필드도 Settings(mock_llm=...)로 만들 수 있게 (테스트)
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True, populate_by_name=True
+    )
 
     # DB 접속 문자열 (필수)
     database_url: str
 
     # true면 LLM·임베딩·OCR·공공데이터 API를 모두 mock으로 사용
     use_mock: bool
-    # LLM·임베딩만 따로 정한다. 비우면 USE_MOCK을 따른다.
-    # 예: USE_MOCK=true + USE_MOCK_LLM=false → 공공데이터는 mock, AI는 실제 llama.cpp
-    use_mock_llm: bool | None = None
     # 채팅 답변 최대 토큰 수
     chat_max_tokens: int = 512
+
+    # 부분별 mock 전환 (is_mock(part)로 읽는다). 비워 두면 USE_MOCK을 따른다.
+    # 예: USE_MOCK=true 상태에서 MOCK_EMBEDDING=false, MOCK_DRUG_DB=false로 약 검색만 실제로 쓴다.
+    # 예: USE_MOCK=true + MOCK_LLM=false → 공공데이터는 mock, AI(채팅·임베딩)는 실제 llama.cpp
+    # 예전 이름 USE_MOCK_LLM·USE_MOCK_WEB도 그대로 읽는다 (브랜치를 합치기 전 .env가 깨지지 않게)
+    mock_llm: bool | None = Field(default=None, validation_alias=AliasChoices("MOCK_LLM", "USE_MOCK_LLM", "mock_llm"))
+    # 임베딩. 비우면 MOCK_LLM → USE_MOCK 순서로 따른다 (채팅과 같은 라우터 서버라서)
+    mock_embedding: bool | None = None
+    mock_drug_db: bool | None = None  # 사람 약 목록·상세(F02)와 통합 검색(F06)을 DB에서 읽을지
+    # 채팅 외부 보충 조회(식약처 약 설명서 + 백과사전 MCP 서버)
+    mock_web: bool | None = Field(default=None, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
 
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
     llm_base_url: str
@@ -28,8 +40,6 @@ class Settings(BaseSettings):
     embed_model: str
     embedding_dim: int
 
-    # 채팅 외부 보충 조회(식약처 약 설명서 + 백과사전 MCP 서버)만 따로 정한다. 비우면 USE_MOCK을 따른다.
-    use_mock_web: bool | None = None
     # 백과사전 검색 구현: naver(네이버 지식백과) 또는 wikipedia(한국어 위키백과)
     web_search_provider: Literal["naver", "wikipedia"] = "wikipedia"
     # 네이버 지식백과 (NAVER API HUB). 키는 NCP 콘솔에서 발급, .env에만 넣는다
@@ -45,10 +55,17 @@ class Settings(BaseSettings):
 
     # 공공데이터포털 API 키 (mock 모드에서는 비어 있어도 됨)
     data_go_kr_api_key: str = ""
-    # 식약처 e약은요(의약품개요정보) — 채팅 약 설명서 조회 1단계 (일반의약품)
+    # 식약처 e약은요(의약품개요정보) 목록 조회 주소 — 적재(scripts/ingest_e_drug.py)와 채팅 약 설명서 조회 1단계(일반의약품)가 같이 쓴다
     e_drug_api_url: str = "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList"
-    # 식약처 의약품 제품 허가정보 상세 — 2단계 (전문의약품 포함). 비우면 건너뛴다
+    # 식약처 의약품 제품 허가정보 상세 — 채팅 약 설명서 조회 2단계 (전문의약품 포함). 비우면 건너뛴다
     drug_permit_api_url: str = "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08"
+    # 식약처 DUR 품목정보 (서비스 주소, 인증키는 data.go.kr에서 따로 받은 키)
+    dur_api_url: str = ""
+    dur_api_key: str = ""
+    # 농림축산검역본부 동물의약품 허가 현황 (odcloud). 경로를 비우면 3037261의 2019-09-30 자료
+    animal_api_url: str = ""
+    animal_api_path: str = ""
+    animal_api_key: str = ""
 
     # 외부 호출 타임아웃(초)
     request_timeout_seconds: float
@@ -60,16 +77,15 @@ class Settings(BaseSettings):
     # 확장 기능: 식물용 약 정보 (기본 비활성화)
     enable_plant: bool = False
 
+    def is_mock(self, part: str) -> bool:
+        """part("llm", "embedding", "drug_db", "web")의 mock 여부. 따로 정하지 않았으면 USE_MOCK을 따른다.
 
-    @property
-    def llm_mock(self) -> bool:
-        """LLM·임베딩을 mock으로 쓸지 (USE_MOCK_LLM이 없으면 USE_MOCK)."""
-        return self.use_mock if self.use_mock_llm is None else self.use_mock_llm
-
-    @property
-    def web_mock(self) -> bool:
-        """채팅 외부 보충 조회(식약처 약 설명서·백과사전)를 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
-        return self.use_mock if self.use_mock_web is None else self.use_mock_web
+        임베딩은 따로 정하지 않았으면 MOCK_LLM을 먼저 따른다 (채팅과 같은 llama.cpp 라우터).
+        """
+        value = getattr(self, f"mock_{part}")
+        if value is None and part == "embedding":
+            value = self.mock_llm
+        return self.use_mock if value is None else value
 
 
 @lru_cache

@@ -1,6 +1,6 @@
 # U-Fill
 
-복약 정보 서비스의 **뼈대**입니다. 모든 기능은 mock 데이터를 돌려주고, AI·OCR·공공 API는 실제로 호출하지 않습니다.
+복약 정보 서비스의 **뼈대**입니다. 대부분 기능은 mock 데이터를 돌려줍니다. **약 검색(사람 약·동물용 약·통합 검색)만 실제 공공 API와 DB로 동작**합니다 → [5. 약 검색 데이터](#5-약-검색-데이터-실제-연동).
 
 > 이 서비스의 모든 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다.
 
@@ -195,12 +195,75 @@ winget install llama.cpp    # 최초 1회, 설치 후 터미널을 다시 연다
 - 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 약 2.5GB + 이미지용 약 0.8GB, bge-m3 약 0.6GB).
 - 확인: `curl localhost:8080/models` (모델 목록과 `loaded`/`unloaded` 상태)
 
+### 5. 약 검색 데이터 (실제 연동)
+
+약 검색은 공공 API에서 받은 약 정보를 DB에 쌓고, bge-m3로 임베딩해 pgvector로 찾습니다. mock으로 두면 이 절은 건너뛰어도 됩니다.
+
+#### 5-1. 저장소를 받은 뒤 (매번)
+
+```bash
+git pull --rebase
+cd backend && uv sync && uv run alembic upgrade head   # 0005(허가정보 항목)·0006(허가 상태) 등 새 마이그레이션 반영
+```
+
+#### 5-2. `backend/.env` 설정
+
+공공데이터포털에서 API마다 활용신청 후 받은 키를 넣습니다. 키는 `.env`에만 두고 커밋하지 않습니다.
+
+```ini
+MOCK_EMBEDDING=false      # 실제 임베딩 서버 사용
+MOCK_DRUG_DB=false        # 약 목록·검색을 DB에서
+LLM_BASE_URL=http://127.0.0.1:8081/v1   # 임베딩 서버 주소 (Windows는 localhost 대신 127.0.0.1)
+DATA_GO_KR_API_KEY=...    # 식약처 e약은요 (15075057)
+E_DRUG_API_URL=https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList
+DUR_API_URL=https://apis.data.go.kr/1471000/DURPrdlstInfoService03
+DUR_API_KEY=...           # 식약처 DUR 품목정보 (15059486)
+ANIMAL_API_URL=https://api.odcloud.kr/api
+ANIMAL_API_KEY=...        # 농림축산검역본부 동물의약품 허가결과정보 (3037261)
+ANIMAL_API_PATH=          # 비우면 3037261의 2019-09-30 자료. 최신 15112723을 신청했으면 15112723/v1/uddi:1747c22b-7e47-4f72-a5c3-978100066f96
+```
+
+#### 5-3. 임베딩 서버 (bge-m3, llama.cpp)
+
+macOS/Linux는 4절의 `./scripts/start_llm.sh`(포트 8080, 이때 `LLM_BASE_URL=http://127.0.0.1:8080/v1`). Windows는 [llama.cpp 릴리스](https://github.com/ggml-org/llama.cpp/releases)의 `llama-*-bin-win-cpu-x64.zip`과 모델 `gpustack/bge-m3-GGUF`의 `bge-m3-Q8_0.gguf`(약 635MB)를 받아 임베딩만 띄웁니다.
+
+```bash
+llama-server -m <경로>/bge-m3-Q8_0.gguf --embedding --pooling cls -c 8192 -b 8192 -ub 8192 --host 127.0.0.1 --port 8081
+curl http://127.0.0.1:8081/health   # {"status":"ok"}
+```
+
+#### 5-4. 데이터 적재 (선택, 수동 실행. backend 폴더에서, 멈춰도 다시 실행하면 이어서 진행)
+
+> 임베딩 서버를 켜도 적재는 자동으로 돌지 않습니다. 평소에는 **통합 검색에서 엔터·검색 버튼을 누를 때만** 공공 API에서 그 약을 가져와 저장합니다. 일괄 적재는 공공 API를 계속 불러 검색을 느리게 하므로, 필요할 때만 직접 실행하세요.
+
+| 데이터 | 명령 | 건수·시간 |
+|---|---|---|
+| 사람 약 — e약은요 | `uv run python -m scripts.ingest_e_drug` (`--pages 2`, `--name 타이레놀`로 일부만) | 약 4,700건, CPU에서 수 시간 |
+| 사람 약 — DUR 품목정보 | `uv run python -m scripts.ingest_dur` | 약 23,500건, 밤새 |
+| 동물용 약 — 허가 현황 CSV | `uv run python -m scripts.ingest_animal_csv data/animal/<파일>.csv` (`--no-embed`면 저장만) | 약 8,200건, 저장 몇 초 + 임베딩 1시간 안팎 |
+
+- 동물용 약 CSV: 공공데이터포털 **'농림축산검역본부 동물용의약품등 품목 등록현황'**(2023) CSV를 받아 `backend/data/animal/`에 둡니다(저장소에는 올리지 않음, cp949 그대로). 동물용의약품·의약외품만 넣고 의료기기는 뺍니다. CSV에 적응증이 없어 상세 화면에는 '허가정보'(구분·성분·업종·허가번호·허가일·업체)만 나옵니다.
+- 사람 약은 같은 품목기준코드면 한 약으로 합칩니다. e약은요가 기본, DUR은 '주의사항'(임부금기·노인주의 등)을 보태고 e약은요에 없는 약(전문의약품 등)을 채웁니다.
+- 적재를 하지 않아도 검색됩니다. 통합 검색이 저장된 정보에 없는 약만 공공 API에서 불러 바로 저장합니다.
+
+#### 5-5. 약 검색 화면 동작
+
+| 탭 | 동작 |
+|---|---|
+| 통합 검색 | 사람 약 / 동물용 약을 고른 뒤 검색. **저장된 정보에 제품명이 맞는 약이 있으면 바로 보여 주고 끝**(0.5초 안팎). 없을 때만 공공 API(사람: e약은요·DUR, 동물: 검역본부)를 **동시에 불러 먼저 응답한 것부터 화면에 붙입니다**(API마다 최대 10초, 같은 검색은 10분 기억)(스트리밍, `GET /api/v1/search/stream`, NDJSON). 새 약은 바로 저장하고 DUR 상세·임베딩은 뒤에서 채웁니다. 문장 검색(예: 속이 더부룩할 때)이나 API에 없는 검색어는 저장된 내용에서 의미 검색 |
+| 사람 약 / 동물용 약 | DB에 적재된 약만 제품명으로 찾습니다 (최대 300건) |
+
+- 검색은 엔터나 검색 버튼을 누를 때만 합니다. 탭을 오가거나 상세에서 "검색 목록으로" 돌아와도 탭마다 마지막 결과·페이지가 남습니다. 결과는 한 페이지 10개(처음·이전·번호·다음·끝).
+- **동물용 약 허가 상태**: 2023 목록(CSV)에 있는 약은 `2023 허가 목록에 있음`. 실시간 API(2019년 자료)에서만 찾은 약은 `2023 허가 목록에 없음`으로 저장하고 화면에 **"허가 취소 가능"** 표시를 붙입니다. 실제 취소 여부 자료는 없어 '최신 목록에 없음'만 알려 줍니다.
+- 공공 API 응답이 1~50초로 들쭉날쭉합니다. 적재 스크립트가 같은 API를 쓰는 동안은 더 느릴 수 있습니다.
+
 ### 매일 켤 때(요약)
 
 ```bash
 python3 scripts/setup_db.py --check                  # DB 살아있는지 (응답 없으면 1절 참고)
 cd backend && uv run uvicorn app.main:app --reload   # 터미널 1
 cd frontend && npm run dev                            # 터미널 2
+# 약 검색을 실제로 쓸 때: 임베딩 서버도 켠다 (5-3절)
 ```
 
 → http://localhost:5173 접속. API 문서는 http://localhost:8000/docs.
@@ -215,7 +278,10 @@ cd frontend && npm run dev                            # 터미널 2
 | `LLM_BASE_URL` | llama-server 라우터 주소 (포트 하나, `scripts/start_llm.sh`) |
 | `CHAT_MODEL`, `EMBED_MODEL` | 라우터에 보낼 모델 이름 (`scripts/llm-models.ini`의 섹션 이름) |
 | `EMBEDDING_DIM` | 임베딩 차원 (`drug_chunks.embedding`) |
-| `DATA_GO_KR_API_KEY` | 공공데이터포털 API 키 |
+| `MOCK_LLM`, `MOCK_EMBEDDING`, `MOCK_DRUG_DB` | 부분별 mock 전환 (비우면 `USE_MOCK`을 따름). 약 검색은 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false` |
+| `DATA_GO_KR_API_KEY`, `E_DRUG_API_URL` | 식약처 e약은요 키·주소 |
+| `DUR_API_URL`, `DUR_API_KEY` | 식약처 DUR 품목정보 주소·키 |
+| `ANIMAL_API_URL`, `ANIMAL_API_KEY`, `ANIMAL_API_PATH` | 검역본부 동물의약품 허가 현황 (odcloud) |
 | `REQUEST_TIMEOUT_SECONDS` | 외부 호출 타임아웃 |
 | `LOG_LEVEL` | 로그 수준 |
 | `ENABLE_PLANT` | 식물용 약 정보 (확장, 기본 `false`) |
@@ -240,7 +306,9 @@ backend/
     schemas/             Pydantic 요청·응답 모델
     db/                  database.py, models.py, vector.py
     core/                config.py(.env), errors.py(표준 오류), exceptions.py, logging.py
-  alembic/               마이그레이션 (0001_initial: 테이블 + vector 확장)
+  alembic/               마이그레이션 (0001 테이블 + vector 확장 … 0006 허가 상태)
+  scripts/               약 데이터 적재: ingest_e_drug.py, ingest_dur.py, ingest_animal_csv.py
+  data/                  내려받은 CSV 두는 곳 (커밋하지 않음)
   tests/                 API마다 mock 응답 테스트
 frontend/
   src/
@@ -272,11 +340,11 @@ docs/                    사람이 읽는 문서 (기획 등)
 | 번호 | 기능 | API | 화면 | 주요 파일 | 담당 |
 |---|---|---|---|---|---|
 | F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | 내 약 목록 | `services/my_meds.py`, `repositories/my_meds.py` | |
-| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 약 검색·상세 | `services/drugs.py` | |
-| F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | 약 검색 (탭) | `services/drugs.py` | |
-| F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | 약 검색 (탭) | `services/drugs.py` | |
+| F02 | 사람 약 정보 (e약은요·DUR, 실제) | `GET /api/v1/drugs/human[/{id}]` | 약 검색·상세 | `repositories/drugs.py`, `scripts/ingest_e_drug.py`, `scripts/ingest_dur.py` | |
+| F03 | 동물용 약 정보 (검역본부, 실제) | `GET /api/v1/drugs/animal[/{id}]` | 약 검색 (탭) | `providers/public_data/animal_csv.py`, `animal_api.py`, `scripts/ingest_animal_csv.py` | |
+| F04 | 건강기능식품 정보 (mock) | `GET /api/v1/supplements[/{id}]` | - (검색 탭에서 뺌) | `services/drugs.py` | |
 | F05 | 약 봉투 사진 분석 | `POST /api/v1/ocr/envelope` | 약 봉투 사진 | `services/ocr.py`, `providers/ocr/` | |
-| F06 | 통합 검색 (RAG, pgvector) | `GET /api/v1/search` | 약 검색 (통합 탭) | `services/search.py`, `rag/` | |
+| F06 | 통합 검색 (공공 API 실시간 + pgvector) | `GET /api/v1/search/stream`, `GET /api/v1/search` | 약 검색 (통합 탭) | `services/search.py`, `services/drug_loader.py`, `rag/` | |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | 조합 확인 | `rules/interaction_rules.py` | |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | 조합 확인 | `rules/interaction_rules.py` | |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | 약 상세 하단 | `services/foods.py` | |
@@ -289,8 +357,8 @@ docs/                    사람이 읽는 문서 (기획 등)
 
 | 테이블 | 내용 |
 |---|---|
-| `drugs` | 약 기본 정보 (종류 human/animal/supplement/plant, 제품명, 업체명, 품목기준코드, 출처, 수정일) |
-| `drug_sections` | 약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법) |
+| `drugs` | 약 기본 정보 (종류 human/animal/supplement/plant, 제품명, 업체명, 품목기준코드, 사진, 성분, 약효 분류, 전문/일반·용도, 허가 상태, 출처, 수정일) |
+| `drug_sections` | 약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법/허가정보), 출처별로 저장 |
 | `drug_chunks` | 검색용 청크 + `embedding vector(EMBEDDING_DIM)` |
 | `my_meds` | 사용자 복약 목록 (시연용 가짜 프로필 `demo`) |
 | `interaction_rules` | DUR 규칙 (병용금기 / 효능군중복) |

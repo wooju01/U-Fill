@@ -31,7 +31,7 @@ export default function MyMeds() {
 
   return (
     <div className="space-y-6">
-      <PageTitle feature="F01">내 약 목록</PageTitle>
+      <PageTitle>내 약 목록</PageTitle>
 
       {meds.loading && <Loading />}
       <ErrorMessage error={meds.error} />

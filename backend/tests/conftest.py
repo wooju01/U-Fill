@@ -7,12 +7,17 @@ os.environ.update(
     {
         "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
         "USE_MOCK": "true",
-        # .env에 USE_MOCK_LLM=false 등이 있어도 테스트는 항상 mock
+        # .env에 예전 이름(USE_MOCK_LLM=false 등)이 있어도 테스트는 항상 mock
         "USE_MOCK_LLM": "true",
         "USE_MOCK_WEB": "true",
+        "MOCK_WEB": "true",
         "LLM_BASE_URL": "http://localhost:8080/v1",
         "CHAT_MODEL": "medgemma",
         "EMBED_MODEL": "bge-m3",
+        # 로컬 .env의 부분 전환(MOCK_*)이 테스트에 섞이지 않게 모두 mock으로 고정
+        "MOCK_LLM": "true",
+        "MOCK_EMBEDDING": "true",
+        "MOCK_DRUG_DB": "true",
         "EMBEDDING_DIM": "8",
         "REQUEST_TIMEOUT_SECONDS": "1",
         "ENABLE_PLANT": "false",

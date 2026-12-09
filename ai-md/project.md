@@ -5,9 +5,10 @@
 
 ## 현재 단계: 뼈대 (mock)
 
-- 모든 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
-- llama.cpp 라우터 서버는 띄울 수 있지만(`scripts/start_llm.sh`), 백엔드의 실제 호출 코드는 아직 없다. OCR(PaddleOCR), 공공데이터 API도 인터페이스와 mock만 있다.
-- DB(PostgreSQL + pgvector) 테이블은 Alembic 마이그레이션으로 정의돼 있지만, 앱은 아직 DB를 쓰지 않는다 (저장소는 메모리 구현).
+- 대부분 기능은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
+- AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓴다. OCR(PaddleOCR), 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
+- 사람 약 데이터를 DB에서 읽으면 DB id와 mock 약 id(1~4 등)가 겹칠 수 있다. 복약 등록·조합 경고는 아직 mock 약 기준이다.
 
 ## 기술 스택
 
@@ -21,12 +22,12 @@
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
 | F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/my-meds` | mock |
-| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | mock |
-| F03 | 동물용 약 정보 | `GET /api/v1/drugs/animal[/{id}]` | mock |
-| F04 | 건강기능식품 정보 | `GET /api/v1/supplements[/{id}]` | mock |
+| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 실제 (DB) |
+| F03 | 동물용 약 정보 (검역본부 허가 현황 CSV) | `GET /api/v1/drugs/animal[/{id}]` | 실제 (DB) |
+| F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
-| F06 | 임베딩 기반 통합 검색 (RAG) | `GET /api/v1/search` | mock |
-| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음) | `POST /api/v1/chat`, `POST /api/v1/chat/stream`(진행 상황 실시간, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`USE_MOCK_LLM=false`) / 실제 식약처·백과사전 (`USE_MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
+| F06 | 통합 검색 (공공 API 실시간 조회, 사람/동물 선택. 화면은 스트리밍) | `GET /api/v1/search/stream?kind=human\|animal` (NDJSON), `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
+| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음) | `POST /api/v1/chat`, `POST /api/v1/chat/stream`(진행 상황 실시간, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |
@@ -40,3 +41,28 @@
 - Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
 - 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)
 - AI 채팅 답변 품질 확인: 백엔드·llama 서버를 켠 뒤 `python3 scripts/chat_eval.py` (질문은 `scripts/chat_eval_cases.json`, 보고서는 `eval-results/`, git 제외). 실측으로 고친 사례를 새로 찾으면 질문을 추가한다
+
+### 임베딩 서버 (bge-m3, llama.cpp `llama-server`)
+
+모델: `gpustack/bge-m3-GGUF:Q8_0` (약 635MB, 1024차원, 한국어 포함 다국어). 저장소 밖에 둔다.
+
+- 기본(팀 공통): `./scripts/start_llm.sh` — 라우터 모드, 포트 8080. 요청의 `model`=`bge-m3`이면 임베딩 모델을 올린다 (`scripts/llm-models.ini`).
+- 임베딩만 따로 띄우기 (Windows 등 `start_llm.sh`를 못 쓸 때): [llama.cpp 릴리스](https://github.com/ggml-org/llama.cpp/releases)의 `llama-*-bin-win-cpu-x64.zip`을 풀고
+  `llama-server.exe -m <경로>\bge-m3-Q8_0.gguf --embedding --pooling cls -c 8192 -b 8192 -ub 8192 --host 127.0.0.1 --port 8081`
+  → `backend/.env`의 `LLM_BASE_URL=http://127.0.0.1:8081/v1` (단독 서버는 `model` 값을 무시한다)
+- 확인: `curl http://127.0.0.1:<포트>/health` → `{"status":"ok"}`
+
+### e약은요 데이터 적재 (청킹 + 임베딩 + 저장)
+
+1. `backend/.env`에 `DATA_GO_KR_API_KEY`, `E_DRUG_API_URL`, `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`
+2. `cd backend && uv run alembic upgrade head`
+3. `uv run python -m scripts.ingest_e_drug` (전체 약 4,700건. CPU에서 수 시간 걸림, 멈춰도 다시 실행하면 이어서 진행)
+   - 일부만: `--pages 2` (200건), 제품명으로: `--name 타이레놀`, 다시 임베딩: `--force`
+4. DUR 품목정보: `.env`에 `DUR_API_URL`, `DUR_API_KEY` 후 `uv run python -m scripts.ingest_dur` (약 23,500건, 먼저 유형별 상세를 몇 분간 받은 뒤 적재. 이어하기 가능)
+   - 같은 품목기준코드면 한 약으로 합친다. e약은요가 기본 정보, DUR은 e약은요가 있는 약에는 '주의사항'(임부금기·노인주의 등)만 보탠다. e약은요가 없는 약은 DUR의 효능(약효 분류·성분)·주의사항·보관법을 쓴다.
+   - 병용금기(약 79만 건)는 아직 받지 않는다 (조합 경고 F08용, 추후 `interaction_rules`).
+5. 동물용 약: 공공데이터포털 '농림축산검역본부 동물용의약품등 품목 등록현황' CSV(cp949)를 받아 `backend/data/animal/`에 두고(저장소에 올리지 않음)
+   `uv run python -m scripts.ingest_animal_csv data/animal/<파일>.csv` (약 8,200건 저장은 몇 초, 임베딩은 1시간 안팎. 이어하기 가능, `--no-embed`면 저장만)
+   - 동물용의약품·의약외품만 넣고 의료기기는 뺀다. CSV에 적응증이 없어 효능 문장 없이 '허가정보'(구분·성분·업종·허가번호·허가일·업체) 항목 하나만 둔다.
+   - 예전 허가결과 파일(2019)에만 있는 약은 허가가 취소됐을 수 있어 넣지 않는다.
+   - 통합 검색의 동물용 약 실시간 조회: `.env`에 `ANIMAL_API_URL=https://api.odcloud.kr/api`, `ANIMAL_API_KEY`(공공데이터포털 3037261 활용신청 키). 기본 자료는 2019-09-30이라, DB(2023 CSV)에 없던 약은 `drugs.permit_status`='2023 허가 목록에 없음'(허가 취소 가능성, 실제 취소 여부는 모름)으로 저장하고 화면에 경고로 보여준다. CSV 약은 '2023 허가 목록에 있음'. 최신 자료 15112723을 활용신청하면 `ANIMAL_API_PATH=15112723/v1/uddi:1747c22b-7e47-4f72-a5c3-978100066f96`로 바꾼다(새 약은 '있음').

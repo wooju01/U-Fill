@@ -1,6 +1,6 @@
 """AI 채팅 답변 품질 질문 세트를 켜 둔 백엔드에 차례로 보내고 결과를 파일로 남긴다 (표준 라이브러리만 사용).
 
-질문은 scripts/chat_eval_cases.json. 지금 켜 둔 백엔드의 설정(USE_MOCK_LLM, CHAT_MODEL 등)으로 돈다.
+질문은 scripts/chat_eval_cases.json. 지금 켜 둔 백엔드의 설정(MOCK_LLM, CHAT_MODEL 등)으로 돈다.
 자동 확인(expect)과 모든 답에 거는 공통 확인(습니다체·목록·단정 표현)을 하고, 답 전문은 보고서에 남긴다.
 자동 확인을 통과해도 답 내용이 맞는지는 사람이 읽어 봐야 한다.
 
