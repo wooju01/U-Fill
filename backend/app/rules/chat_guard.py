@@ -40,6 +40,14 @@ UNGROUNDED_REPLY = (
 
 SAFETY_NOTE = "※ 등록된 정보에서 경고가 확인되지 않았다고 안전하다는 뜻은 아니에요. 드시기 전에 의사 또는 약사와 상담하세요."
 
+NO_SIDE_EFFECT_NOTE = (
+    "※ 찾은 자료에 부작용 내용이 없었다는 뜻이지, 부작용이 없다는 뜻은 아니에요. "
+    "부작용은 약 포장의 설명서를 확인하거나 의사 또는 약사와 상담하세요."
+)
+
+# AI가 "부작용·이상반응이 없다"고 말하는 표현 (자료에 없는 것을 '없다'로 바꿔 말하는 경우)
+_NO_SIDE_EFFECTS = re.compile(r"(부작용|이상\s*반응)(?!\s*(내용|정보|항목))[^.。\n]{0,15}(없습니다|없어요|없다|없음)")
+
 # AI가 "괜찮다·안전하다"고 단정하는 표현 (소형 모델이 지시를 어기고 자주 씀)
 _OVERCONFIDENT = re.compile(r"괜찮(습니다|아요|다)|안전(합니다|해요|하다)|문제\s*(없습니다|없어요|없다)|복용하셔도\s*됩니다")
 
@@ -80,3 +88,8 @@ def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
 def has_overconfident_claim(reply: str) -> bool:
     """AI 답변이 '괜찮다·안전하다'고 단정하는지 확인한다. 이때 서비스가 SAFETY_NOTE를 붙인다."""
     return bool(_OVERCONFIDENT.search(reply))
+
+
+def claims_no_side_effects(reply: str) -> bool:
+    """AI 답변이 '부작용이 없다'고 말하는지 확인한다. 이때 서비스가 NO_SIDE_EFFECT_NOTE를 붙인다."""
+    return bool(_NO_SIDE_EFFECTS.search(reply))

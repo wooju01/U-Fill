@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     embed_model: str
     embedding_dim: int
 
-    # 웹 보충 검색(백과사전 MCP 서버)만 따로 정한다. 비우면 USE_MOCK을 따른다.
+    # 채팅 외부 보충 조회(식약처 약 설명서 + 백과사전 MCP 서버)만 따로 정한다. 비우면 USE_MOCK을 따른다.
     use_mock_web: bool | None = None
     # 백과사전 검색 구현: naver(네이버 지식백과) 또는 wikipedia(한국어 위키백과)
     web_search_provider: Literal["naver", "wikipedia"] = "wikipedia"
@@ -45,6 +45,10 @@ class Settings(BaseSettings):
 
     # 공공데이터포털 API 키 (mock 모드에서는 비어 있어도 됨)
     data_go_kr_api_key: str = ""
+    # 식약처 e약은요(의약품개요정보) — 채팅 약 설명서 조회 1단계 (일반의약품)
+    e_drug_api_url: str = "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList"
+    # 식약처 의약품 제품 허가정보 상세 — 2단계 (전문의약품 포함). 비우면 건너뛴다
+    drug_permit_api_url: str = "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService07/getDrugPrdtPrmsnDtlInq06"
 
     # 외부 호출 타임아웃(초)
     request_timeout_seconds: float
@@ -62,7 +66,7 @@ class Settings(BaseSettings):
 
     @property
     def web_mock(self) -> bool:
-        """웹 보충 검색(백과사전)을 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
+        """채팅 외부 보충 조회(식약처 약 설명서·백과사전)를 mock으로 쓸지 (USE_MOCK_WEB이 없으면 USE_MOCK)."""
         return self.use_mock if self.use_mock_web is None else self.use_mock_web
 
 

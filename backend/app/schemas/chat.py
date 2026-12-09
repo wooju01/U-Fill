@@ -35,6 +35,15 @@ class ChatSource(BaseModel):
     source: str
 
 
+class LabelSource(BaseModel):
+    """답변 근거로 쓴 식약처 약 설명서 (e약은요·허가정보)."""
+
+    product_name: str
+    section_type: str
+    source: str
+    url: str
+
+
 class WebSource(BaseModel):
     """답변 근거로 쓴 웹 검색 결과 (확인되지 않은 정보)."""
 
@@ -42,12 +51,26 @@ class WebSource(BaseModel):
     url: str
 
 
+class AgentStep(BaseModel):
+    """에이전트가 한 단계에서 생각하고 부른 도구 (화면 표시용)."""
+
+    thought: str
+    tool: str  # 화면에 보여 줄 도구 이름
+    query: str
+    found: bool  # 도구가 결과를 찾았는지
+    by_rule: bool = False  # AI 대신 규칙이 정한 단계인지 (AI 형식 오류·결과 없이 멈춤 등)
+
+
 class ChatResponse(ApiResponse):
     reply: str
     sources: list[ChatSource]
-    # 우리 약 데이터에 근거가 없어 웹 검색으로 보충했을 때만 채워진다
+    # 우리 약 데이터에 근거가 없어 식약처 약 설명서로 답했을 때만 채워진다
+    label_sources: list[LabelSource] = []
+    # 우리 데이터·식약처 모두 없어 백과사전으로 보충했을 때만 채워진다
     web_sources: list[WebSource] = []
     # 에이전트가 이번 답변에 쓴 도구 이름 (화면 표시용)
     tools_used: list[str] = []
+    # 에이전트가 단계마다 생각한 것과 부른 도구
+    steps: list[AgentStep] = []
     # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
     emergency: bool

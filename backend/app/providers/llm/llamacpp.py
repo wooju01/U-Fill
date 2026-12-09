@@ -52,7 +52,8 @@ class LlamaCppLLM(LLMProvider):
             {
                 "model": self.model,
                 "messages": messages,
-                "max_tokens": 64,
+                # 에이전트 한 단계 = 생각 한 문장 + 도구 + 검색어
+                "max_tokens": 192,
                 "temperature": 0,
                 "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
             },

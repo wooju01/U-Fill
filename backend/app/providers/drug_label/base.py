@@ -1,0 +1,37 @@
+"""식약처 약 설명서 조회 인터페이스 (F07 AI 채팅 보충용). 실제 구현: mfds.py
+
+우리 약 데이터에 근거가 없을 때 백과사전보다 먼저 쓴다. 식약처 공식 자료라 부작용·상호작용까지 항목별로 얻을 수 있다.
+- e약은요(의약품개요정보): 일반의약품 위주. 항목이 나뉘어 있어 깔끔하다
+- 의약품 제품 허가정보: 전문의약품까지 허가된 약 전부. 약 설명서의 "사용상의 주의사항" 전문
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+# 항목 종류 (e약은요 기준). 허가정보도 이 이름으로 맞춘다
+SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법")
+
+
+@dataclass(frozen=True)
+class LabelSection:
+    section_type: str  # SECTION_TYPES 중 하나
+    body: str
+
+
+@dataclass(frozen=True)
+class DrugLabel:
+    product_name: str
+    company_name: str
+    source: str  # "식약처 e약은요" / "식약처 의약품 제품 허가정보"
+    url: str  # 의약품안전나라 상세 화면
+    sections: list[LabelSection] = field(default_factory=list)
+
+    def section(self, section_type: str) -> str:
+        """같은 종류 항목을 이어 붙인 글. 없으면 빈 글."""
+        return "\n".join(s.body for s in self.sections if s.section_type == section_type)
+
+
+class DrugLabelProvider(ABC):
+    @abstractmethod
+    def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
+        """질문에서 약 이름을 뽑아 찾는다. 실패하거나 없으면 빈 목록 (채팅이 멈추지 않도록)."""

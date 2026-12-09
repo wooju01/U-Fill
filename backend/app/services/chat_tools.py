@@ -1,6 +1,7 @@
 """F07 AI 채팅 에이전트가 쓰는 도구.
 
-도구는 기존 기능(검색·내 약·DUR 규칙·음식 주의)을 그대로 부르고, 결과를 AI가 읽을 글(observation)로 바꾼다.
+도구는 기존 기능(검색·식약처 약 설명서·백과사전·내 약·DUR 규칙·음식 주의)을 그대로 부르고,
+결과를 AI가 읽을 글(observation)로 바꾼다. 어떤 도구를 어떤 순서로 부를지는 에이전트(services/chat.py)가 정한다.
 판정(병용금기·효능군 중복)은 rules/가 하고, AI는 그 결과를 설명만 한다.
 FastAPI·DB에 의존하지 않는다 — 필요한 것은 ToolContext로 받는다.
 """
@@ -9,28 +10,37 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.my_meds import MyMedsRepository
 from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
-from app.schemas.chat import ChatSource, WebSource
+from app.schemas.chat import ChatSource, LabelSource, WebSource
 from app.schemas.search import SearchHit
 
 
 @dataclass(frozen=True)
 class ToolContext:
-    """도구 실행에 필요한 것. 검색어와 질문 벡터는 미리 한 번만 만든다 (모델 교체 줄이기)."""
+    """도구 실행에 필요한 것. 질문 벡터는 미리 한 번만 만든다 (모델 교체 줄이기)."""
 
     retriever: Retriever
     web: WebSearchProvider
+    label: DrugLabelProvider
     client: PublicDataClient
     my_meds: MyMedsRepository
     profile_id: str
+    # 이번 도구 호출의 검색어 (AI가 고른 약 이름, 없으면 최근 질문들)
     search_text: str
     query_vector: list[float]
+    # 최근 사용자 질문들 그대로 — 무엇을 물었는지(부작용·내 약 등) 판단할 때 쓴다
+    question: str = ""
     top_k: int = 3
     web_max_results: int = 3
+
+    @property
+    def asked(self) -> str:
+        return self.question or self.search_text
 
 
 @dataclass
@@ -38,9 +48,8 @@ class ToolResult:
     # AI에게 넘길 도구 결과 글. 비어 있으면 근거 없음
     observation: str
     sources: list[ChatSource] = field(default_factory=list)
+    label_sources: list[LabelSource] = field(default_factory=list)
     web_sources: list[WebSource] = field(default_factory=list)
-    # 백과사전(웹 보충)을 찾아봤는지 — 0건이어도 화면의 "사용한 도구"에 보여 준다
-    web_tried: bool = False
 
     @property
     def from_web(self) -> bool:
@@ -58,18 +67,70 @@ def _to_sources(hits: list[SearchHit]) -> list[ChatSource]:
     ]
 
 
-def search_drug_info(ctx: ToolContext) -> ToolResult:
-    """약 정보 검색. 우리 데이터 먼저, 없으면 백과사전(네이버 지식백과·위키백과) 검색으로 보충한다."""
+def search_our_drugs(ctx: ToolContext) -> ToolResult:
+    """우리 약 데이터(F02~F04)에서 찾는다."""
     hits = _search(ctx)
-    if hits:
-        text = "\n".join(f"- {h.product_name} / {h.section_type}: {h.snippet}" for h in hits)
-        return ToolResult(text, sources=_to_sources(hits))
+    text = "\n".join(f"- {h.product_name} / {h.section_type}: {h.snippet}" for h in hits)
+    return ToolResult(text, sources=_to_sources(hits))
 
+
+# 질문에 나온 말 → 보여 줄 약 설명서 항목 (맞는 것이 없으면 _DEFAULT_TOPICS)
+_TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"부작용|이상\s*반응"), "부작용"),
+    (re.compile(r"같이|함께|상호|병용"), "상호작용"),
+    (re.compile(r"주의|조심|금기|피해|임신|수유|어린이|노인"), "주의사항"),
+    (re.compile(r"효능|효과|무슨\s*약|어떤\s*약|뭐야|뭐예요|뭔가요|어디에"), "효능"),
+    (re.compile(r"먹는\s*법|복용|용법|용량|몇|언제|하루"), "사용법"),
+    (re.compile(r"보관"), "보관법"),
+)
+_DEFAULT_TOPICS = ("효능", "부작용", "주의사항")
+# 항목 하나에서 AI에게 넘길 최대 글자 수 (허가정보 주의사항은 수천 자라 4B 모델 문맥에 맞게 자른다)
+_SECTION_LIMIT = 600
+
+
+def _topics(text: str) -> list[str]:
+    found = [section_type for pattern, section_type in _TOPICS if pattern.search(text)]
+    return list(dict.fromkeys(found)) or list(_DEFAULT_TOPICS)
+
+
+def shorten(text: str, limit: int = _SECTION_LIMIT) -> str:
+    """문장 끝에서 자른다 (숫자가 잘려 다른 숫자처럼 보이지 않도록)."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("다."), cut.rfind("\n"))
+    return (cut[: end + 1] if end > limit // 3 else cut.rsplit(" ", 1)[0]).rstrip() + " …(이하 생략)"
+
+
+def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
+    """찾은 약 설명서 중 첫 제품의, 질문에 맞는 항목만 AI에게 넘긴다. 물은 항목이 없으면 없다고 적는다."""
+    label = labels[0]
+    lines = [f"[{label.source}] {label.product_name} ({label.company_name})"]
+    shown: list[str] = []
+    for section_type in _topics(question):
+        body = label.section(section_type)
+        if body:
+            lines.append(f"- {section_type}: {shorten(body)}")
+            shown.append(section_type)
+        else:
+            lines.append(f"- {section_type}: 이 자료에는 {section_type} 항목이 없습니다.")
+    if len(labels) > 1:
+        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name for lb in labels[1:])}")
+    sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
+    return ToolResult("\n".join(lines), label_sources=sources)
+
+
+def lookup_drug_label(ctx: ToolContext) -> ToolResult:
+    """식약처 약 설명서 (e약은요 → 의약품 제품 허가정보). 부작용·상호작용까지 있는 공식 자료."""
+    labels = ctx.label.lookup(ctx.search_text)
+    return _label_result(labels, ctx.asked) if labels else ToolResult("")
+
+
+def search_encyclopedia(ctx: ToolContext) -> ToolResult:
+    """백과사전(네이버 지식백과·위키백과) 검색 — MCP 서버. 확인되지 않은 정보로 취급한다."""
     results = ctx.web.search(ctx.search_text, ctx.web_max_results)
-    if not results:
-        return ToolResult("", web_tried=True)
     text = "\n".join(f"- {r.title}: {r.snippet}" for r in results)
-    return ToolResult(text, web_sources=[WebSource(title=r.title, url=r.url) for r in results], web_tried=True)
+    return ToolResult(text, web_sources=[WebSource(title=r.title, url=r.url) for r in results])
 
 
 def get_my_meds(ctx: ToolContext) -> ToolResult:
@@ -120,7 +181,7 @@ def get_food_cautions(ctx: ToolContext) -> ToolResult:
     질문의 약을 못 찾았다고 내 약으로 대신 답하면, 다른 약(예: 타이레놀) 이야기처럼 보이므로 하지 않는다.
     """
     drug_ids = [h.drug_id for h in _search(ctx)]
-    if _MY_MEDS_WORDS.search(ctx.search_text):
+    if _MY_MEDS_WORDS.search(ctx.asked):
         drug_ids += [m.drug_id for m in ctx.my_meds.list(ctx.profile_id)]
     lines: list[str] = []
     for drug_id in dict.fromkeys(drug_ids):
@@ -145,12 +206,19 @@ class Tool:
 TOOLS: dict[str, Tool] = {
     t.name: t
     for t in (
-        Tool("search_drug_info", "약 정보 검색", "약의 효능·사용법·주의사항·부작용 등 약 자체에 대한 질문", search_drug_info),
+        Tool("search_our_drugs", "우리 약 정보 검색", "우리 서비스에 등록된 약 정보(효능·사용법·주의사항·부작용). 약 질문이면 가장 먼저 쓴다", search_our_drugs),
+        Tool("lookup_drug_label", "식약처 약 설명서", "식약처 공식 약 설명서(e약은요·허가정보). 부작용·상호작용·주의사항이 있다. 우리 약 정보에 없을 때 쓴다", lookup_drug_label),
+        Tool("search_encyclopedia", "백과사전 검색", "네이버 지식백과·위키백과 요약(확인되지 않은 정보). 식약처 약 설명서에도 없을 때만 쓴다", search_encyclopedia),
         Tool("get_my_meds", "내 복약 목록", "사용자가 등록한 '내 약', 복용 중인 약, 복용 시간에 대한 질문", get_my_meds),
-        Tool("check_interactions", "같이 먹어도 되는지 확인", "여러 약을 같이 먹어도 되는지, 겹치는 약이 있는지에 대한 질문", check_interactions),
-        Tool("get_food_cautions", "음식 주의 정보", "약과 음식·술·음료를 같이 먹어도 되는지에 대한 질문", get_food_cautions),
+        Tool("check_interactions", "같이 먹어도 되는지 확인", "여러 약을 같이 먹어도 되는지, 겹치는 약이 있는지 (규칙으로 판정)", check_interactions),
+        Tool("get_food_cautions", "음식 주의 정보", "약과 음식·술·음료를 같이 먹어도 되는지", get_food_cautions),
     )
 }
 
+# 약 자체에 대한 질문을 찾는 순서 (AI에게 알려 주고, AI가 결과 없이 멈추면 규칙이 이 순서로 이어 간다)
+SEARCH_CHAIN = ("search_our_drugs", "lookup_drug_label", "search_encyclopedia")
+
 # 도구가 필요 없는 인사·감사·잡담
 NO_TOOL = "none"
+# 모은 결과로 답하기
+ANSWER = "answer"

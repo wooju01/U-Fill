@@ -9,7 +9,7 @@ import { buttonClass, inputClass } from '../styles/classes.js'
 // 서버에 보낼 지난 대화 수 (백엔드 최대 20개)
 const MAX_HISTORY = 20
 
-const EXAMPLES = ['와파린 먹을 때 조심할 거 있어?', '내가 먹고 있는 약 알려줘', '소염진통정이랑 내 약 같이 먹어도 돼?', '항응고정 먹을 때 피해야 할 음식 있어?']
+const EXAMPLES = ['타이레놀 부작용 알려줘', '와파린 먹을 때 조심할 거 있어?', '내가 먹고 있는 약 알려줘', '소염진통정이랑 내 약 같이 먹어도 돼?', '항응고정 먹을 때 피해야 할 음식 있어?']
 
 // 말풍선 하나. AI 답변에는 근거 약 정보 링크를 붙인다.
 function Bubble({ message }) {
@@ -22,8 +22,19 @@ function Bubble({ message }) {
         }`}
       >
         {message.emergency && <WarningBadge level="danger">응급 안내</WarningBadge>}
-        {message.toolsUsed?.length > 0 && (
-          <p className="mb-1 text-xs text-slate-400">사용한 도구: {message.toolsUsed.join(' → ')}</p>
+        {message.steps?.length > 0 && (
+          <details className="mb-1 text-xs text-slate-400">
+            <summary className="cursor-pointer">사용한 도구: {message.steps.map((st) => st.tool).join(' → ')}</summary>
+            <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+              {message.steps.map((st, i) => (
+                <li key={i}>
+                  {st.thought && <span>{st.thought} → </span>}
+                  <span className="text-slate-500">{st.tool}{st.query && ` (${st.query.slice(0, 20)})`}</span>{' '}
+                  <span>{st.found ? '찾음' : '결과 없음'}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
         )}
         <p className="whitespace-pre-wrap">{message.content}</p>
         {message.sources?.length > 0 && (
@@ -41,12 +52,27 @@ function Bubble({ message }) {
             </ul>
           </div>
         )}
+        {message.labelSources?.length > 0 && (
+          <div className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
+            <p className="mb-1">근거 (식약처 공식 자료)</p>
+            <ul className="space-y-0.5">
+              {message.labelSources.map((s, i) => (
+                <li key={i}>
+                  <a href={s.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                    {s.product_name} · {s.section_type}
+                  </a>{' '}
+                  <span className="text-slate-400">({s.source})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {message.webSources?.length > 0 && (
           <div className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
             <p className="mb-1">
               <WarningBadge level="warning">확인되지 않은 정보 (백과사전)</WarningBadge>
             </p>
-            <p className="mb-1">우리 약 정보에 없어 백과사전 내용으로 답했어요. 복약 기준으로 확인된 정보가 아니니 아래 링크를 직접 확인하세요.</p>
+            <p className="mb-1">우리 약 정보와 식약처 자료에 없어 백과사전 내용으로 답했어요. 복약 기준으로 확인된 정보가 아니니 아래 링크를 직접 확인하세요.</p>
             <ul className="space-y-0.5">
               {message.webSources.map((w, i) => (
                 <li key={i}>
@@ -86,7 +112,7 @@ export default function Chat() {
       // 서버에는 role·content만 보낸다
       const history = next.slice(-MAX_HISTORY).map(({ role, content }) => ({ role, content }))
       const res = await sendChat(history)
-      setMessages([...next, { role: 'assistant', content: res.reply, sources: res.sources, webSources: res.web_sources, toolsUsed: res.tools_used, emergency: res.emergency }])
+      setMessages([...next, { role: 'assistant', content: res.reply, sources: res.sources, labelSources: res.label_sources, webSources: res.web_sources, steps: res.steps, emergency: res.emergency }])
     } catch (err) {
       setError(err)
     } finally {
@@ -98,7 +124,7 @@ export default function Chat() {
     <div className="flex h-[calc(100vh-12rem)] flex-col">
       <PageTitle feature="F07">AI 채팅</PageTitle>
       <p className="mb-3 text-xs text-slate-500">
-        질문에 맞는 도구(약 정보 검색·내 약·같이 먹어도 되는지·음식 주의)를 골라 그 결과로 답합니다. 약 정보가 없으면 백과사전으로 보충합니다(확인되지 않은 정보로 표시). 대화 내용은 서버에 저장하지 않습니다.
+        AI가 질문을 보고 생각한 뒤 도구(약 정보 검색·식약처 약 설명서·내 약·같이 먹어도 되는지·음식 주의)를 차례로 불러, 그 결과로 답합니다. 우리 약 정보에 없으면 식약처 약 설명서(e약은요·허가정보)에서, 거기도 없으면 백과사전에서 찾습니다(확인되지 않은 정보로 표시). 대화 내용은 서버에 저장하지 않습니다.
       </p>
 
       <div className="flex-1 space-y-3 overflow-y-auto rounded-lg bg-slate-100 p-4">

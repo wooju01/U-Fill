@@ -29,3 +29,13 @@ def test_ungrounded_numbers_same_value_different_format():
     context = "아세트아미노펜 300.0mg, 1,000mL"
     assert ungrounded_numbers("아세트아미노펜 300mg, 1000mL", context) == ()
     assert ungrounded_numbers("하루 3번", context) == ("3",)
+
+
+def test_claims_no_side_effects():
+    from app.rules.chat_guard import claims_no_side_effects
+
+    assert claims_no_side_effects("등록된 정보에서는 확인된 부작용이 없습니다.")
+    assert claims_no_side_effects("이 약은 부작용이 없어요.")
+    assert not claims_no_side_effects("두통에 쓰는 해열진통제예요.")
+    # "자료에 부작용 내용이 없다"는 올바른 표현이라 그대로 둔다
+    assert not claims_no_side_effects("찾은 자료에는 부작용 내용이 없습니다.")

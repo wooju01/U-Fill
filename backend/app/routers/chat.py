@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 
 from app.core.config import Settings, get_settings
 from app.dependencies import (
+    drug_label_dep,
     embedding_dep,
     llm_dep,
     my_meds_repo_dep,
@@ -12,6 +13,7 @@ from app.dependencies import (
     retriever_dep,
     web_search_dep,
 )
+from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.public_data.base import PublicDataClient
@@ -32,6 +34,7 @@ def chat(
     llm: LLMProvider = Depends(llm_dep),
     retriever: Retriever = Depends(retriever_dep),
     web: WebSearchProvider = Depends(web_search_dep),
+    label: DrugLabelProvider = Depends(drug_label_dep),
     client: PublicDataClient = Depends(public_data_dep),
     my_meds: MyMedsRepository = Depends(my_meds_repo_dep),
     profile_id: str = Depends(profile_id_dep),
@@ -42,6 +45,7 @@ def chat(
         return ToolContext(
             retriever=retriever,
             web=web,
+            label=label,
             client=client,
             my_meds=my_meds,
             profile_id=profile_id,

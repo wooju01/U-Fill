@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.db.database import check_db_connection, get_sessionmaker
 from app.providers import factory
+from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
@@ -46,6 +47,10 @@ def public_data_dep(settings: Settings = Depends(get_settings)) -> PublicDataCli
 
 def web_search_dep(settings: Settings = Depends(get_settings)) -> WebSearchProvider:
     return factory.make_web_search(settings)
+
+
+def drug_label_dep(settings: Settings = Depends(get_settings)) -> DrugLabelProvider:
+    return factory.make_drug_label(settings)
 
 
 def retriever_dep(settings: Settings = Depends(get_settings)) -> Retriever:
