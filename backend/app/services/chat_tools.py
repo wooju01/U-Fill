@@ -6,6 +6,7 @@
 FastAPI·DB에 의존하지 않는다 — 필요한 것은 ToolContext로 받는다.
 """
 
+import logging
 import re
 import threading
 from collections.abc import Callable
@@ -18,10 +19,12 @@ from app.providers.web_search.text import keywords
 from app.rag.retriever import Retriever
 from app.repositories.drugs import DrugsRepository
 from app.repositories.medications import MedicationsRepository
-from app.rules.chat_guard import interaction_warning
+from app.rules.chat_guard import ANIMAL_WORDS, interaction_warning
 from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
 from app.schemas.chat import ChatSource, LabelSource, WebSource
 from app.schemas.drugs import DrugDetail
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,9 @@ class ToolContext:
     # 식약처에서 찾은 설명서를 모아 둔다 (자르기 전 원문). 라우터가 응답 뒤에 우리 약 데이터에 저장한다.
     # 여러 약을 동시에 찾을 때도 같은 목록을 함께 쓴다 (append만 하므로 스레드끼리 섞여도 된다)
     found_labels: list[DrugLabel] = field(default_factory=list)
+    # 실제 DUR 병용금기 조회 (약 번호, 품목기준코드) → (상대 성분별 묶음, 전체 건수, 일부만인지).
+    # 상세 화면과 같은 함수: DB에 저장된 게 있으면 DB, 없으면 DUR API를 불러 저장한다. 비우면 mock 규칙만 쓴다
+    combo_taboos: Callable[[int, str], tuple[list[dict], int, bool]] | None = None
     # 우리 DB를 쓰는 도구는 이 잠금 안에서 하나씩 돈다 (run_tool). 저장소·검색기가 요청 하나의 DB 세션을 같이 쓰는데,
     # 여러 약을 동시에 찾을 때 세션을 여러 스레드가 함께 쓰면 안 된다. replace()로 만든 약별 ctx도 같은 잠금을 쓴다
     db_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -82,7 +88,7 @@ class ToolResult:
 
 
 # 동물을 말했을 때만 동물용 약을 찾는다 (DB에 동물용 약이 8천여 건이라 사람 약 질문에 섞이지 않게)
-_ANIMAL_WORDS = re.compile(r"강아지|고양이|반려|동물|애완|가축|수의사|댕댕이|멍멍이|냥이")
+_ANIMAL_WORDS = ANIMAL_WORDS  # rules/chat_guard와 같은 목록 (수의사 문구 바꾸기에도 씀)
 # 이름 후보마다 받아 올 수 (질문에 나오지 않은 약을 거르고도 남게 넉넉히)
 _NAME_POOL = 10
 
@@ -360,6 +366,78 @@ def _my_drugs(ctx: ToolContext) -> list[DrugDetail]:
     return [d for m in ctx.my_meds.list(ctx.profile_id) if m.drug_id is not None and (d := ctx.drug_repo.get_drug(m.drug_id))]
 
 
+# 병용금기 사유는 길 수 있어 근거에는 앞부분만
+_TABOO_REASON_MAX = 120
+# 약 하나만 물었을 때 근거로 넘길 병용금기 성분 수
+_TABOO_LIST_MAX = 8
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+def _taboo_matches(taboo: dict, item: MedItem) -> bool:
+    """병용금기 상대 성분·제품이 이 약(이름·성분)과 같은지. 염 이름 차이는 포함 관계로 본다 ('와파린' ⊂ '와파린나트륨')."""
+    ingredient = _squash(taboo.get("ingredient", ""))
+    names = [_squash(x) for x in (item.name, *item.ingredients)]
+    if ingredient and any(len(n) >= 2 and (n in ingredient or ingredient in n) for n in names):
+        return True
+    products = {_squash(p) for p in taboo.get("products") or []}
+    return _squash(item.name) in products
+
+
+def _real_taboos(ctx: ToolContext, drug: DrugDetail) -> list[dict]:
+    """질문의 약 하나의 실제 DUR 병용금기 (사람 약·품목기준코드가 있을 때만). 조회 실패는 빈 목록 (mock 규칙·설명서로 넘어간다)."""
+    if ctx.combo_taboos is None or drug.kind != "human" or not drug.item_code:
+        return []
+    try:
+        items, _total, _truncated = ctx.combo_taboos(drug.id, drug.item_code)
+    except Exception:
+        logger.exception("채팅 병용금기 조회 실패 (drug_id=%s)", drug.id)
+        return []
+    return items
+
+
+def _taboo_hits(
+    ctx: ToolContext, asked: list[tuple[str, DrugDetail]], others: list[MedItem], words: list[str]
+) -> tuple[list[tuple[str, MedItem, dict]], dict[str, list[dict]]]:
+    """실제 DUR 병용금기에서 (질문의 약 이름, 상대 약, 금기) 짝을 찾는다. 상대는 다른 약(질문·내 약) 또는 질문 낱말.
+
+    돌려주는 두 번째 값: 약마다 병용금기 전체 (약 하나만 물었을 때 목록으로 넘긴다).
+    """
+    hits: list[tuple[str, MedItem, dict]] = []
+    taboos_by_name: dict[str, list[dict]] = {}
+    for name, drug in asked:
+        taboos = _real_taboos(ctx, drug)
+        if not taboos:
+            continue
+        taboos_by_name[name] = taboos
+        own = {_squash(x) for x in (name, drug.product_name, *drug.ingredients)}
+        partners = [o for o in others if o.name not in (name, drug.product_name)]
+        # 우리 데이터에 없는 낱말도 상대가 될 수 있다 ('자렐토랑 아스피린' — 아스피린이 DB에 없어도 금기 성분 이름과 맞으면)
+        covered = {_squash(x) for o in partners for x in (o.name, *o.ingredients)}
+        partners += [
+            MedItem(w, (w,)) for w in words
+            if len(w) >= 2 and _squash(w) not in own and not any(_squash(w) in c for c in covered | own)
+        ]
+        for partner in partners:
+            for taboo in taboos:
+                if _taboo_matches(taboo, partner):
+                    hits.append((name, partner, taboo))
+                    break
+    return hits, taboos_by_name
+
+
+def _taboo_list(name: str, taboos: list[dict]) -> str:
+    """약 하나만 물었을 때: 함께 쓰면 안 되는 성분 목록 (식약처 DUR)."""
+    lines = [f"[식약처 DUR 병용금기] {name} — 함께 쓰면 안 되는 성분 {len(taboos)}개"]
+    lines += [f"- {t['ingredient']}: {(t.get('reason') or '').strip()[:_TABOO_REASON_MAX]}" for t in taboos[:_TABOO_LIST_MAX]]
+    if len(taboos) > _TABOO_LIST_MAX:
+        lines.append(f"- 그 밖에 {len(taboos) - _TABOO_LIST_MAX}개 성분이 더 있습니다.")
+    lines.append("- 이 목록에 없다고 함께 먹어도 안전하다는 뜻은 아닙니다.")
+    return "\n".join(lines)
+
+
 def check_interactions(ctx: ToolContext) -> ToolResult:
     """내 약 + 질문에 나온 약을 DUR 규칙으로 확인한다 (F08 병용금기, F09 효능군 중복). 판정은 규칙이 한다.
 
@@ -371,11 +449,21 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
     rules = ctx.client.get_dur_rules()
     # 질문에 나온 약: 우리 데이터에서 이름·성분이 질문 낱말과 맞는 것만 (벡터 검색은 관련 없는 약도 돌려준다)
     asked = []
+    asked_named: list[tuple[str, DrugDetail]] = []
+    seen_words: set[str | None] = set()
     asked_items: list[MedItem] = []
     for drug in _find_drugs(ctx):
         name = _named(drug, words)
+        # 질문의 같은 낱말에 걸린 약('자렐토' → 자렐토정10·15·20밀리그램)은 하나만 쓴다 (실측: 세 제품을 서로 비교하느라
+        # '자렐토랑 같이 먹으면 안 되는 약?'에 병용금기 목록을 못 넘김. 채팅이 저장한 약은 성분 칸이 비어 성분으로는 못 가림)
+        word = next((w for w in words if w in drug.product_name or w in drug.ingredients), None)
+        if word in seen_words:
+            continue
+        seen_words.add(word)
         if name and drug not in asked:
             asked.append(drug)
+            # 병용금기 경고는 사용자가 부른 이름으로 ('자렐토정10밀리그램(리바록사반)와' 대신 '자렐토와')
+            asked_named.append((word or name, drug))
             asked_items.append(MedItem(name, tuple(drug.ingredients), drug.efficacy_group))
     # 우리 데이터에 없는 낱말이 규칙의 성분 이름이면 그 성분으로 본다 (DUR 규칙은 성분 기준 — '와파린', '아스피린')
     covered = {x for d in asked for x in (d.product_name, *d.ingredients)}
@@ -395,7 +483,17 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
         for d in my_drugs
         if d.product_name not in names and not set(d.ingredients) & {x for i in asked_items for x in i.ingredients}
     ]
+    # 실제 DUR 병용금기 (식약처): 질문의 약마다 조회해 상대 약(질문의 다른 약·질문 낱말·내 약)과 맞춘다
+    real_hits, taboos_by_name = _taboo_hits(ctx, asked_named, items, words)
+    # 부른 이름('자렐토')도 제품명·성분으로 알아보게 (AI 답에 어느 이름을 써도 경고가 들어갔는지 확인)
+    called = {n: (n, d.product_name, *d.ingredients) for n, d in asked_named}
+    real_partners = [p for _, p, _ in real_hits if p.name not in {i.name for i in items}]
+    items += [p for i, p in enumerate(real_partners) if p.name not in {x.name for x in real_partners[:i]}]
     if len(items) < 2:
+        # 약 하나만 물었으면('자렐토랑 같이 먹으면 안 되는 약?') 그 약의 병용금기 성분 목록을 근거로 넘긴다
+        if len(asked_named) == 1 and asked_named[0][0] in taboos_by_name:
+            name = asked_named[0][0]
+            return ToolResult(_taboo_list(name, taboos_by_name[name]))
         return ToolResult("- 확인할 약이 2개 이상 필요합니다. 내 약을 등록하거나 약 이름을 함께 적어 주세요.") if mine else ToolResult("")
 
     asked_names = {i.name for i in asked_items}
@@ -405,11 +503,22 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
         # 내 약을 묻지 않았으면 질문의 약이 들어간 경고만
         contra = [h for h in contra if {h.item_a, h.item_b} & asked_names]
         dup = [h for h in dup if set(h.item_names) & asked_names]
+    # 실제 DUR에서 찾은 짝은 mock 규칙과 겹치면 한 번만
+    real_pairs = {frozenset((a, p.name)) for a, p, _ in real_hits}
+    contra = [h for h in contra if frozenset((h.item_a, h.item_b)) not in real_pairs]
     lines = [f"[확인한 약] {', '.join(i.name for i in items)}"]
+    lines += [
+        f"- 병용금기(식약처 DUR): {a} + {p.name} ({t['ingredient']}) — {(t.get('reason') or '').strip()[:_TABOO_REASON_MAX]}"
+        for a, p, t in real_hits
+    ]
     lines += [f"- 병용금기: {h.item_a} + {h.item_b} ({h.ingredient_a}·{h.ingredient_b}) — {h.description}" for h in contra]
     lines += [f"- 효능군 중복: {h.efficacy_group} ({', '.join(h.item_names)}) — {h.description}" for h in dup]
-    aliases = {i.name: (i.name, *i.ingredients) for i in items}
+    aliases = {i.name: (i.name, *i.ingredients) for i in items} | called
     warnings = [
+        ((aliases[a], aliases[p.name]), interaction_warning((a, p.name), (t.get("reason") or "").strip()[:_TABOO_REASON_MAX], "병용금기"))
+        for a, p, t in real_hits
+    ]
+    warnings += [
         ((aliases[h.item_a], aliases[h.item_b]), interaction_warning((h.item_a, h.item_b), h.description, "병용금기"))
         for h in contra
     ]

@@ -457,6 +457,17 @@ def shorten_answer_lists(reply: str) -> str:
     return "".join(shorten_answer_list(p) if i % 2 == 0 else p for i, p in enumerate(parts))
 
 
+# 동물용 약 답변: 상담 대상은 의사·약사가 아니라 수의사다 (사용자 요청)
+_VET_PAIRS = re.compile(r"의사\s*(?:나|또는|와|·|,)\s*약사")
+_VET_SINGLE = re.compile(r"(?<!수)의사(?!용|결정|소통|표현)")
+ANIMAL_WORDS = re.compile(r"강아지|고양이|반려|동물|애완|가축|수의사|댕댕이|멍멍이|냥이")
+
+
+def to_vet_voice(text: str) -> str:
+    """'의사나 약사와 상담하세요' → '수의사와 상담하세요', '처방한 의사' → '처방한 수의사'."""
+    return _VET_SINGLE.sub("수의사", _VET_PAIRS.sub("의사", text))
+
+
 # 전문의약품: '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다.
 # 와파린·혈압약·항경련제처럼 스스로 끊으면 더 위험한 약이 있다 (일반의약품 설명서의 '복용을 중지하고 상의'는 그대로 둔다)
 RX_STOP = "약을 임의로 끊지 말고 처방한 의사에게 바로 연락하세요."

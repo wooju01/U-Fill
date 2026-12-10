@@ -26,6 +26,7 @@ from app.dependencies import (
     chat_answer_db_dep,
     chat_history_repo_dep,
     chat_jobs_dep,
+    make_combo_taboo_fetcher,
     current_user_dep,
     drug_label_dep,
     drugs_repo_dep,
@@ -105,6 +106,7 @@ def tool_context_factory(
     found: list[DrugLabel],
 ) -> CtxFactory:
     """도구가 쓸 저장소·프로바이더를 묶는 함수를 만든다 (HTTP 채팅과 답변 작업이 함께 쓴다)."""
+    combo = make_combo_taboo_fetcher(settings, drugs)
 
     def factory(search_text: str, query_vector: list[float]) -> ToolContext:
         return ToolContext(
@@ -120,6 +122,8 @@ def tool_context_factory(
             query_vector=query_vector,
             web_max_results=settings.web_search_max_results,
             found_labels=found,
+            # 실제 DUR 병용금기 (지원님 상세 화면과 같은 조회·저장). mock DB이거나 키가 없으면 None → mock 규칙만
+            combo_taboos=combo,
         )
 
     return factory

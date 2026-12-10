@@ -21,6 +21,8 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
+    ANIMAL_WORDS,
+    to_vet_voice,
     emergency_reply,
     NO_SOURCE_REPLY,
     SAFETY_NOTE,
@@ -426,7 +428,28 @@ def chat_events(
 
     ctx_factory(search_text, query_vector) -> ToolContext (라우터가 저장소·프로바이더를 묶어 넘긴다).
     prompts: 지금 채팅 모델(CHAT_MODEL)에 맞춘 프롬프트 묶음 (app/prompts/).
+    동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
     """
+    by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
+    for event in _chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names):
+        if event.type == "delta" and by_question and event.text:
+            event = event.model_copy(update={"text": to_vet_voice(event.text)})
+        elif event.type == "done" and event.response is not None and not event.response.emergency:
+            # 질문에 동물이 없어도('하트가드 뭐야?') 동물용 약 자료로 답했으면 바꾼다 (화면은 최종 답으로 바꿔 보여 준다)
+            if by_question or any(src.kind == "animal" for src in event.response.sources):
+                response = event.response.model_copy(update={"reply": to_vet_voice(event.response.reply)})
+                event = event.model_copy(update={"response": response})
+        yield event
+
+
+def _chat_events(
+    embedder: EmbeddingProvider,
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    ctx_factory: Callable[[str, list[float]], ToolContext],
+    messages: list[ChatMessage],
+    drug_names: Sequence[str] = (),
+) -> Iterator[ChatEvent]:
     question = messages[-1].content
 
     # 1) 응급 표현은 규칙이 판정한다

@@ -501,25 +501,46 @@ def db_status_dep() -> bool:
     return check_db_connection()
 
 
-def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):
-    """(약 번호, 품목기준코드) → 병용금기. 저장된 게 있으면 DB에서, 없으면 DUR API를 불러 저장한다.
+# (약 번호, 품목기준코드) → (상대 성분별 병용금기, 전체 건수, 일부만 받았는지)
+ComboTabooFetcher = Callable[[int, str], tuple[list[dict], int, bool]]
 
-    상세 화면에서 조회한 약만 `drug_combo_taboos`에 쌓인다 (30일 지나면 다시 조회). 키가 없거나 mock이면 501.
+
+def make_combo_taboo_fetcher(settings: Settings, repo: object) -> ComboTabooFetcher | None:
+    """병용금기 조회 함수. 저장된 게 있으면 DB에서, 없으면 DUR API를 불러 저장한다 (30일 지나면 다시 조회).
+
+    사람 약 상세 화면과 AI 채팅의 병용 확인이 함께 쓴다. mock DB이거나 DUR 키가 없거나 저장소가 DB가 아니면 None.
     """
-    from app.core.exceptions import NotImplementedYetError
     from app.providers.public_data import dur
 
     if settings.is_mock("drug_db") or not (settings.dur_api_url and settings.dur_api_key):
-        raise NotImplementedYetError("병용금기 조회는 DUR API 설정(DUR_API_URL, DUR_API_KEY)이 필요합니다.")
-    repo = SqlDrugsRepository(session)
+        return None
+    if not (hasattr(repo, "get_combo_taboos") and hasattr(repo, "save_combo_taboos")):
+        return None
 
     def fetch(drug_id: int, item_code: str) -> tuple[list[dict], int, bool]:
-        saved = repo.get_combo_taboos(drug_id)
-        if saved is not None:
-            return saved
-        rows, total = factory.make_dur_client(settings).fetch_combo_taboos(item_code)
-        items = dur.group_combo_taboos(rows)
-        repo.save_combo_taboos(drug_id, items, total, len(rows) < total)
-        return items, total, len(rows) < total
+        try:
+            saved = repo.get_combo_taboos(drug_id)
+            if saved is not None:
+                return saved
+            rows, total = factory.make_dur_client(settings).fetch_combo_taboos(item_code)
+            items = dur.group_combo_taboos(rows)
+            repo.save_combo_taboos(drug_id, items, total, len(rows) < total)
+            return items, total, len(rows) < total
+        except Exception:
+            # 실패한 쿼리가 세션을 망가뜨리면 같은 요청의 다른 DB 작업(채팅의 다른 도구)까지 실패한다
+            session = getattr(repo, "session", None)
+            if session is not None:
+                session.rollback()
+            raise
 
+    return fetch
+
+
+def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):
+    """(약 번호, 품목기준코드) → 병용금기. 상세 화면에서 조회한 약만 `drug_combo_taboos`에 쌓인다. 키가 없거나 mock이면 501."""
+    from app.core.exceptions import NotImplementedYetError
+
+    fetch = make_combo_taboo_fetcher(settings, SqlDrugsRepository(session))
+    if fetch is None:
+        raise NotImplementedYetError("병용금기 조회는 DUR API 설정(DUR_API_URL, DUR_API_KEY)이 필요합니다.")
     return fetch

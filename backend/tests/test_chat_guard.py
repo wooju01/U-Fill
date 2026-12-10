@@ -591,3 +591,16 @@ def test_overview_completes_cut_fields_from_label():
     assert _overview_line("common_side_effects", fields, context, plain, False) == "출혈 후 빈혈, 두통 등"
     # 설명서 괄호 속 '(예, 케토코나졸, …)'의 '예'는 약 이름이 아니다
     assert _overview_line("interactions", fields, context, plain, False).startswith("설명서에 케토코나졸, 이트라코나졸 등과")
+
+
+def test_vet_voice_for_animal_answers():
+    # 동물용 약 답변은 상담 대상을 수의사로 (사용자 요청)
+    from app.rules.chat_guard import to_vet_voice
+
+    assert to_vet_voice("자세한 건 의사나 약사와 상담하세요.") == "자세한 건 수의사와 상담하세요."
+    assert to_vet_voice("복용량은 의사·약사 안내를 따르세요.") == "복용량은 수의사 안내를 따르세요."
+    assert to_vet_voice("정확한 내용은 의사 또는 약사와 상담하세요.") == "정확한 내용은 수의사와 상담하세요."
+    assert to_vet_voice("처방한 의사에게 바로 연락하세요.") == "처방한 수의사에게 바로 연락하세요."
+    # 이미 수의사거나 다른 낱말이면 그대로
+    assert to_vet_voice("수의사와 상담하세요.") == "수의사와 상담하세요."
+    assert to_vet_voice("의사용 문장") == "의사용 문장"
