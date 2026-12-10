@@ -8,7 +8,7 @@
 - 외부 연동(AI·OCR·공공데이터)은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
 - 저장소(사용자·복약·세션폐기·OCR기록)는 PostgreSQL을 쓴다 (`USE_MOCK_DB=false`, `alembic upgrade head`).
 - **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
-- AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓰고, 채팅이 식약처에서 찾은 약은 응답 뒤에 이 DB에 저장·임베딩한다(다음 질문부터 우리 DB에서 찾음). OCR(PaddleOCR), 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
+- AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓰고, 채팅이 식약처에서 찾은 약은 응답 뒤에 이 DB에 저장·임베딩한다(다음 질문부터 우리 DB에서 찾음). 채팅 화면은 WebSocket으로 묻고, 대화는 계정별로 DB(`chat_conversations`·`chat_messages`)에 저장돼 다른 기기에서도 보이며, 답은 서버가 연결과 상관없이 끝까지 만든다(새로고침·다른 대화로 옮김 뒤 이어받기). OCR(PaddleOCR), 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
 - 약 카탈로그는 약 검색 데이터(`drugs`)를 쓴다. 내 약 등록(F01)도 `MOCK_DRUG_DB=false`면 DB 약 번호로 등록한다(지훈님 mock 시드 0006은 비우고 0007에서 지움).
 
 ## 기술 스택
@@ -28,7 +28,7 @@
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
 | F06 | 통합 검색 (공공 API 실시간 조회, 사람/동물 선택. 화면은 스트리밍) | `GET /api/v1/search/stream?kind=human\|animal` (NDJSON), `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
-| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음) | `POST /api/v1/chat`, `POST /api/v1/chat/stream`(진행 상황 실시간, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
+| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인·음식 주의, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음. 대화 기록은 DB에 저장, 답은 서버 백그라운드에서 한 번에 하나씩 만들고 끊겨도 이어받음) | `WS /api/v1/chat/ws`(화면이 씀: 질문·이어받기, 첫 메시지로 토큰), `GET /api/v1/chat/conversations[/{id}]`·`DELETE /api/v1/chat/conversations/{id}`(내 대화 목록·내용·지우기), `POST /api/v1/chat`·`POST /api/v1/chat/stream`(대화를 저장하지 않는 HTTP 방식, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |
