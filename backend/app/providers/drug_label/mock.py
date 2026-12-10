@@ -39,7 +39,8 @@ MOCK_SYMPTOM_LABELS = [
 
 class MockDrugLabel(DrugLabelProvider):
     def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
-        return [MOCK_LABEL][:max_results] if "감기약" in query else []
+        # '종합감기정'으로도 찾는다 ('감기약'만 쓰면 증상으로 약 찾기로 가서 약 이름 질문을 시험할 수 없다)
+        return [MOCK_LABEL][:max_results] if "감기약" in query or "종합감기정" in query else []
 
     def find_by_efficacy(self, term: str, max_results: int = 100) -> list[DrugLabel]:
         return [label for label in MOCK_SYMPTOM_LABELS if term in label.section("효능")][:max_results]

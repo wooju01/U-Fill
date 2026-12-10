@@ -19,6 +19,8 @@ class ChatPrompts:
     answer_head: str
     web_rule: str
     answer_tail: str
+    # 증상으로 약 찾기 결과로 답할 때 덧붙이는 지시
+    symptom_rule: str
     # 답변 길이: 특정 항목을 콕 집어 물을 때 / 약을 통째로 물을 때 / 여러 약 중 하나를 쓸 때
     length_short: str
     length_overview: str
@@ -31,9 +33,11 @@ class ChatPrompts:
 
     # 인사·잡담, 앞 답변 요약(칸 채우기), 질문에서 약 이름 뽑기
     small_talk: str
+    # 자료를 못 찾은 몸 상태·증상 질문: 모델 자신의 의학 지식으로 일반 건강 정보 (약 이름·숫자 없이)
+    general_health: str
     summary: str
     extract: str
 
-    def answer(self, context: str, length: str, from_web: bool = False) -> str:
-        head = self.answer_head + (self.web_rule if from_web else "")
+    def answer(self, context: str, length: str, from_web: bool = False, symptom: bool = False) -> str:
+        head = self.answer_head + (self.web_rule if from_web else "") + (self.symptom_rule if symptom else "")
         return (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)

@@ -1,5 +1,6 @@
 """U-Fill API 진입점."""
 
+import asyncio
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -23,6 +24,7 @@ from app.routers import (
     summary,
     supplements,
 )
+from app.core import llm_server
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import setup_logging
@@ -52,6 +54,8 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        # AI를 실제로 쓰면(MOCK_LLM=false) 꺼져 있는 llama 서버를 띄운다 (백엔드가 꺼져도 llama 서버는 그대로 둠)
+        await asyncio.to_thread(llm_server.autostart, settings)
         # 서버가 다시 켜지면 만들던 채팅 답은 이어 갈 수 없다 → error로 바꿔 '만드는 중'으로 남지 않게
         failed = fail_interrupted_answers(settings)
         if failed:

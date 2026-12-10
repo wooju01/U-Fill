@@ -1,5 +1,6 @@
 """LLM 인터페이스. 판정은 규칙 엔진이 하고, AI는 근거를 설명하는 문장만 만든다."""
 
+import json
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -29,6 +30,14 @@ class LLMProvider(ABC):
         지원하지 않거나 형식이 틀리면 None — 호출하는 쪽이 규칙 기반으로 대신 정한다.
         """
         return None
+
+    def chat_json_stream(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[str]:
+        """chat_json과 같지만 JSON 글을 만들어지는 대로 조각으로 돌려준다 (AI 생각을 실시간으로 보여 줄 때).
+        지원하지 않으면 chat_json 결과를 한 조각으로 (형식이 틀리면 빈 조각)."""
+        result = self.chat_json(system, turns, schema, max_tokens)
+        yield json.dumps(result, ensure_ascii=False) if result is not None else ""
 
     def generate(self, system: str, user: str) -> str:
         """대화 기록 없이 한 번 묻고 답을 받는다."""

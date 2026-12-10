@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from tests.conftest import assert_error, assert_ok
@@ -385,7 +386,8 @@ def test_chat_stream_reports_progress_then_answer(client):
 
     llm = _PlanningLLM(("search_our_drugs", "와파린"))
     _use_llm(llm)
-    events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
+    # 실시간 생각(thought)은 따로 확인한다 (test_plan_thought_streams_word_by_word)
+    events = [e for e in _stream(client, "와파린 먹을 때 조심할 거 있어?") if e["type"] != "thought"]
     types = [e["type"] for e in events]
     assert types == ["status", "thinking", "tool", "tool_done", "thinking", "answering", "delta", "done"]
     tool, tool_done = events[2], events[3]
@@ -844,7 +846,7 @@ def test_overview_question_answers_with_labeled_lines(client):
     }
     llm = _OverviewLLM(fields, "lookup_drug_label")
     _use_llm(llm)
-    body = _ask(client, "감기약")
+    body = _ask(client, "종합감기정")
     assert llm.overview_calls == 1 and llm.systems == []
     assert "효능: 감기 증상 완화에 쓰는 약이에요.\n\n흔한 부작용: 졸음, 입마름 등" in body["reply"]
     assert "변비" not in body["reply"]
@@ -853,7 +855,7 @@ def test_overview_question_answers_with_labeled_lines(client):
 def test_overview_falls_back_to_prose_when_fields_empty(client):
     llm = _OverviewLLM({}, "lookup_drug_label")
     _use_llm(llm)
-    body = _ask(client, "감기약")
+    body = _ask(client, "종합감기정")
     assert llm.overview_calls == 1 and llm.systems and "효능:" not in body["reply"]
 
 
@@ -933,3 +935,104 @@ def test_reply_stops_repeating_sentences(client):
     _use_llm(_RepeatingLLM("search_our_drugs"))
     body = _ask(client, "타이레놀 부작용 알려줘")
     assert body["reply"].count("상의하세요") <= 1
+
+
+# ---------- 계획 중인 AI의 생각을 실시간으로 ----------
+class _ThinkingStreamLLM(_PlanningLLM):
+    """계획 JSON을 몇 글자씩 흘려 보내는 가짜 LLM (첫 계획만 정해 둔 생각, 그다음은 answer)."""
+
+    def __init__(self, thought, action="lookup_drug_label", query="해열진통정"):
+        super().__init__()
+        self.first = {"thought": thought, "action": action, "query": query}
+
+    def chat_json_stream(self, system, turns, schema, max_tokens=None):
+        if "action" not in schema.get("properties", {}):
+            yield "{}"
+            return
+        plan = self.first if not self.plans else {"thought": "", "action": "answer", "query": ""}
+        self.plans.append(system)
+        text = json.dumps(plan, ensure_ascii=False)
+        for i in range(0, len(text), 3):
+            yield text[i : i + 3]
+
+
+def test_plan_thought_streams_word_by_word(client):
+    _use_llm(_ThinkingStreamLLM("해열진통정의 부작용을 식약처 설명서에서 찾아볼게요"))
+    events = _stream(client, "해열진통정 부작용 알려줘")
+    thoughts = [e["text"] for e in events if e["type"] == "thought"]
+    # 받은 데까지의 전체 글이 점점 길어지며 오고, 마지막은 생각 전체
+    assert len(thoughts) >= 3
+    assert all(b.startswith(a) for a, b in zip(thoughts, thoughts[1:]))
+    assert thoughts[-1] == "해열진통정의 부작용을 식약처 설명서에서 찾아볼게요"
+    # 생각은 도구를 부르기 전에 온다
+    kinds = [e["type"] for e in events]
+    assert kinds.index("thought") < kinds.index("tool")
+
+
+def test_plan_thought_stream_stops_at_conclusion(client):
+    # 찾는다는 말이 없는 단정 문장, 결론처럼 보이는 말은 실시간으로도 보이지 않는다
+    _use_llm(_ThinkingStreamLLM("해열진통정은 진통제예요. 설명서를 찾아볼게요. 같이 먹어도 괜찮아 보여요 정말로"))
+    events = _stream(client, "해열진통정 콜라랑 먹어도 돼?")
+    thoughts = [e["text"] for e in events if e["type"] == "thought"]
+    assert thoughts
+    assert not any("괜찮" in t for t in thoughts)
+    # 끝난 단정 문장('진통제예요.')은 다음 문장이 오면 사라진다
+    assert "진통제예요" not in thoughts[-1] and "찾아볼게요" in thoughts[-1]
+
+
+def test_partial_thought_reads_unfinished_json():
+    from app.services.chat import _partial_thought, _visible_thought
+
+    assert _partial_thought('{"thou') is None
+    assert _partial_thought('{"thought": "약을 찾') == ("약을 찾", False)
+    assert _partial_thought('{"thought": "\\"타이\\" 찾기", "action') == ('"타이" 찾기', True)
+    # 끝나지 않은 마지막 낱말은 기다린다 ('없' → '없습니다'가 반쯤 보이지 않게)
+    assert _visible_thought("설명서에서 찾", False) == "설명서에서"
+    assert _visible_thought("정보가 없습니다 그래서", False) is None
+
+
+def test_label_lookup_skips_food_words():
+    # '콜라'로 식약처를 찾으면 콜라잘캡슐이 걸린다 — 음식 낱말은 약 이름 검색에 넣지 않는다
+    from app.services.chat_tools import lookup_drug_label
+
+    seen = []
+
+    class Label:
+        def lookup(self, query, max_results=3):
+            seen.append(query)
+            return []
+
+    class Ctx:
+        label, search_text, found_labels = Label(), "타이레놀 콜라랑 같이 먹어도 돼?", []
+
+    lookup_drug_label(Ctx())
+    assert seen == ["타이레놀 같이 먹어도 돼?"]
+    Ctx.search_text = "콜라"
+    seen.clear()
+    assert lookup_drug_label(Ctx()).observation == "" and seen == []
+
+
+def test_overview_streams_field_names_not_contents(client):
+    # 항목별 정리 칸을 받는 동안 '지금 채우는 칸 이름'만 알리고, 검사 전 칸 내용(근거 없는 '변비')은 보내지 않는다
+    fields = {
+        "efficacy": ["감기 증상 완화"], "usage": "", "avoid": [], "caution": [],
+        "common_side_effects": ["졸음", "입마름", "변비"],
+        "serious_side_effects": [], "key_points": [], "interactions": [], "special": [],
+    }
+
+    class StreamingOverviewLLM(_OverviewLLM):
+        def chat_json_stream(self, system, turns, schema, max_tokens=None):
+            if "common_side_effects" not in schema["properties"]:
+                yield from super().chat_json_stream(system, turns, schema, max_tokens)
+                return
+            self.overview_calls += 1
+            text = json.dumps(self.fields, ensure_ascii=False)
+            for i in range(0, len(text), 5):
+                yield text[i : i + 5]
+
+    _use_llm(StreamingOverviewLLM(fields, "lookup_drug_label"))
+    events = _stream(client, "종합감기정")
+    progress = [e["message"] for e in events if e["type"] == "answering"]
+    assert "효능 정리하는 중 (1/9)" in progress and "임부·어린이·고령자 정리하는 중 (9/9)" in progress
+    assert not any("변비" in json.dumps(e, ensure_ascii=False) for e in events)
+    assert "흔한 부작용: 졸음, 입마름 등" in events[-1]["response"]["reply"]

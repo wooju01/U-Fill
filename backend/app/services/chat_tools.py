@@ -21,6 +21,19 @@ from app.repositories.drugs import DrugsRepository
 from app.repositories.medications import MedicationsRepository
 from app.rules.chat_guard import ANIMAL_WORDS, interaction_warning
 from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
+from app.rules.symptoms import (
+    ALCOHOL_TALK,
+    CONSULT_ONLY,
+    SymptomDrug,
+    alcohol_quote,
+    efficacy_quote,
+    pick_drugs,
+    symptom_evidence,
+    symptom_observation,
+    symptom_phrase,
+    symptom_query_terms,
+    symptom_terms,
+)
 from app.schemas.chat import ChatSource, LabelSource, WebSource
 from app.schemas.drugs import DrugDetail
 
@@ -81,6 +94,9 @@ class ToolResult:
     prescription: bool = False
     # 병용 규칙이 찾은 경고: ((약마다 이름 후보들), 사용자에게 보여 줄 경고 문장). AI가 빠뜨려도 답에 넣는다
     warnings: list[tuple[tuple[tuple[str, ...], ...], str]] = field(default_factory=list)
+    # 증상으로 약 찾기: 답 아래에 규칙이 붙일 근거(효능 원문 목록)와 찾은 약 이름 (AI 답에서 목록 밖의 약을 거른다)
+    appendix: str = ""
+    drug_names: tuple[str, ...] | None = None
 
     @property
     def from_web(self) -> bool:
@@ -314,9 +330,15 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription)
 
 
+# 약 이름이 아닌 음식 낱말. 식약처 약 이름 검색에 넣지 않는다
+# (실측: '타이레놀 콜라'에서 타이레놀 조회가 비자 '콜라'로 콜라잘캡슐을 찾아 그 설명서로 답함)
+FOOD_WORDS = frozenset({"자몽", "우유", "커피", "콜라", "주스", "녹차", "맥주", "소주", "술", "음식"})
+
+
 def lookup_drug_label(ctx: ToolContext) -> ToolResult:
     """식약처 약 설명서 (e약은요 → 의약품 제품 허가정보). 부작용·상호작용까지 있는 공식 자료."""
-    labels = ctx.label.lookup(ctx.search_text)
+    query = " ".join(w for w in ctx.search_text.split() if re.sub(r"(이랑|랑|하고|와|과|은|는|이|가|을|를|도)$", "", w) not in FOOD_WORDS)
+    labels = ctx.label.lookup(query) if query else []
     ctx.found_labels.extend(labels)
     return _label_result(labels, ctx.last_question or ctx.asked) if labels else ToolResult("")
 
@@ -562,6 +584,56 @@ def get_food_cautions(ctx: ToolContext) -> ToolResult:
     return ToolResult("\n".join(lines))
 
 
+def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
+    """증상 → 식약처 e약은요 효능 검색. AI는 검색어에 증상 낱말을 적고, 약은 규칙이 고른다(효능 첫 문장에 그 증상이 있는 약).
+
+    AI가 사전에 없는 표현을 해석해 적은 구절('눈의 피로')을 먼저 찾고, 없으면 사전 낱말로 찾는다.
+    어지러움처럼 원인이 여러 가지인 증상은 찾지 않고 상담 안내만 넘긴다.
+    """
+    question = ctx.last_question or ctx.asked
+    terms = symptom_query_terms(ctx.search_text, question)
+    consult = [CONSULT_ONLY[t] for t in terms if t in CONSULT_ONLY]
+    terms = [t for t in terms if t not in CONSULT_ONLY]
+    found: dict[str, list[DrugLabel]] = {}
+    phrase = symptom_phrase(ctx.search_text)
+    if phrase and phrase not in terms and phrase not in CONSULT_ONLY and (labels := ctx.label.find_by_efficacy(phrase)):
+        found = {phrase: labels}
+    else:
+        found = {term: ctx.label.find_by_efficacy(term) for term in terms}
+    # 아무것도 못 찾으면 결과 없음 → AI가 다음 자료를 고르고, 끝내 자료가 없으면 일반 건강 정보로 답한다
+    # (예전에는 '찾지 못함' 문장을 결과로 넘겨 AI가 그 한 줄만 보고 답했음)
+    if not consult and not any(found.values()):
+        return ToolResult("")
+    by_name = {label.product_name: label for labels in found.values() for label in labels}
+    picked = pick_drugs(
+        {
+            term: [
+                SymptomDrug(label.product_name, label.section("효능"), f"{label.section('주의사항')}\n{label.section('상호작용')}")
+                for label in labels
+            ]
+            for term, labels in found.items()
+        }
+    )
+    labels = [by_name[d.name] for d in picked]
+    # 찾은 설명서는 응답 뒤에 우리 약 데이터에 저장한다 (다음에 그 약 이름을 물으면 우리 DB에서 찾음)
+    ctx.found_labels.extend(labels)
+    # 근거 카드: 약마다 효능 원문, 술 이야기면 음주 주의 원문도 (누르면 의약품안전나라 설명서)
+    sources: list[LabelSource] = []
+    for drug, label in zip(picked, labels, strict=True):
+        cite = {"product_name": label.product_name, "source": label.source, "url": label.url}
+        sources.append(LabelSource(section_type="효능", quote=efficacy_quote(drug), **cite))
+        if ALCOHOL_TALK.search(question) and (quote := alcohol_quote(drug)):
+            sources.append(LabelSource(section_type="주의사항", quote=quote, **cite))
+    # 근거 문구에는 약이 나온 낱말만 ('눈이·침침'처럼 결과 없는 낱말까지 보이지 않게)
+    shown = [t for t, labels in found.items() if labels] or list(found)
+    return ToolResult(
+        symptom_observation(shown, picked, question, consult),
+        label_sources=sources,
+        appendix=symptom_evidence(shown, picked, question, consult),
+        drug_names=tuple(d.name for d in picked),
+    )
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -579,6 +651,12 @@ TOOLS: dict[str, Tool] = {
         Tool("get_my_meds", "내 복약 목록", "사용자가 등록한 '내 약', 복용 중인 약, 복용 시간에 대한 질문", get_my_meds),
         Tool("check_interactions", "같이 먹어도 되는지 확인", "여러 약을 같이 먹어도 되는지, 겹치는 약이 있는지 (규칙으로 판정)", check_interactions),
         Tool("get_food_cautions", "음식 주의 정보", "약과 음식·술·음료를 같이 먹어도 되는지", get_food_cautions),
+        Tool(
+            "find_drugs_by_symptom",
+            "증상으로 약 찾기",
+            "약 이름 없이 증상(두통·졸음·속쓰림 등)을 말하며 쓸 약을 찾을 때. 식약처 설명서 효능에 그 증상이 적힌 약",
+            find_drugs_by_symptom,
+        ),
     )
 }
 

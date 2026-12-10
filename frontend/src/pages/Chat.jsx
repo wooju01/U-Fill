@@ -91,14 +91,19 @@ function fromStored(m) {
 
 // 진행 상황 이벤트를 답변 자리(마지막 메시지)에 반영한다
 function applyEvent(msg, event) {
-  if (event.type === 'tool') return { ...msg, steps: [...msg.steps, { ...event.step, pending: true }], status: event.message }
+  // 계획 중인 AI의 생각: 받은 데까지의 전체 글이 오므로 그대로 바꿔 끼운다 (도구를 부르면 지움)
+  if (event.type === 'thought') return { ...msg, liveThought: event.text }
+  if (event.type === 'tool') return { ...msg, steps: [...msg.steps, { ...event.step, pending: true }], status: event.message, liveThought: '' }
   if (event.type === 'tool_done') {
     const steps = [...msg.steps]
     steps[steps.length - 1] = { ...event.step, pending: false }
     return { ...msg, steps, status: event.message }
   }
   if (event.type === 'delta') return { ...msg, content: msg.content + event.text }
-  return { ...msg, status: event.message }
+  // 답을 쓰는 단계(answering)에는 단계 번호 대신 '답변'을 보인다. 다시 생각하면(thinking) 단계로 돌아간다
+  if (event.type === 'answering') return { ...msg, status: event.message, liveThought: '', answering: true }
+  if (event.type === 'thinking') return { ...msg, status: event.message, liveThought: '', answering: false }
+  return { ...msg, status: event.message, liveThought: '' }
 }
 
 export default function Chat() {

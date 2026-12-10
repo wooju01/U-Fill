@@ -159,6 +159,15 @@ def _drop_sentences(reply: str, bad) -> tuple[str, bool]:
     return "".join(kept).strip(), dropped
 
 
+# AI 자기 지식으로 답한 일반 건강 정보에 붙이는 표시 (근거 자료로 답한 것과 구분)
+GENERAL_HEALTH_NOTE = "※ AI가 알려 드리는 일반 건강 정보예요. 공식 약 설명서를 근거로 한 내용이 아니니 참고로만 보시고, 진단·치료는 의사·약사와 상의하세요."
+
+
+def drop_number_sentences(reply: str) -> tuple[str, bool]:
+    """숫자가 든 문장을 뺀다 — 근거 없이 쓴 기간·용량·횟수 (일반 건강 정보 답에서). (남은 답변, 뺀 문장이 있는지)."""
+    return _drop_sentences(reply, lambda s: bool(re.search(r"\d", s)))
+
+
 def drop_overconfident(reply: str) -> tuple[str, bool]:
     """'괜찮다·안전하다·먹어도 된다'고 단정하는 문장을 뺀다. (남은 답변, 뺀 문장이 있는지)."""
     return _drop_sentences(reply, has_overconfident_claim)
@@ -213,6 +222,15 @@ _ENDINGS: tuple[tuple[str, str], ...] = (
     ("없습니다", "없어요"),
     ("않습니다", "않아요"),
     ("좋습니다", "좋아요"),
+    # 실측: '술을 마시고 머리가 아플 때 먹는 약은 다음과 같습니다.'
+    ("같습니다", "같아요"),
+    ("겠습니다", "겠어요"),
+    ("했습니다", "했어요"),
+    ("였습니다", "였어요"),
+    ("었습니다", "었어요"),
+    ("았습니다", "았어요"),
+    ("받습니다", "받아요"),
+    ("드립니다", "드려요"),
     ("됩니다", "돼요"),
     ("합니다", "해요"),
     ("줍니다", "줘요"),
@@ -563,14 +581,22 @@ def missing_drug_note(name: str) -> str:
 # 실측: 식약처 조회가 실패해 네이버 요약(부작용 없음)만 있을 때 "복통, 구역, 구토, 설사, 어지러움 등"을 지어냄 — 숫자가 없어 숫자 검사로 못 막음
 UNVERIFIED_NOTE = "찾은 자료에서 확인되지 않은 내용은 뺐어요. 약 설명서를 보시거나 의사·약사에게 확인해 주세요."
 _LIST_MIN_ITEMS = 3
-_ITEM_END = re.compile(r"(?:\s*등.*|이나|나|과|와|이|가|을|를|은|는|의|도)$")
+# 항목 끝의 조사·'이에요/입니다' (실측: '…낙센정, 아낙스정이에요'의 '아낙스정이에요'를 근거에 없다고 보고 문장째 뺌)
+_ITEM_END = re.compile(r"(?:\s*등.*|이에요|예요|에요|입니다|이고|이며|이나|나|과|와|이|가|을|를|은|는|의|도)$")
+
+
+# 쉼표 앞이 나열 항목이 아니라 이어지는 말로 끝남 ('기침이 멈추지 않는다면, A, B, C …')
+_CLAUSE_END = re.compile(r"(?:면|는데|은데|ㄴ데|지만|니까|라서|어서|아서|해서|하고|이고|으며|에는|때는)$")
 
 
 def _list_items(sentence: str) -> list[str]:
     parts = [p.strip() for p in re.split(r"[,(]|\)", sentence) if p.strip()]
     if len(parts) < _LIST_MIN_ITEMS:
         return []
-    items = [parts[0].split()[-1], *parts[1:-1], parts[-1].split()[0]]
+    first = parts[0].split()[-1]
+    # 실측: '기침이 멈추지 않는다면, 프리비투스현탁액, …'의 '않는다면'을 근거에 없는 항목으로 보고 문장째 뺌
+    head = [] if _CLAUSE_END.search(first) else [first]
+    items = [*head, *parts[1:-1], parts[-1].split()[0]]
     cleaned = []
     for item in items:
         for _ in range(2):

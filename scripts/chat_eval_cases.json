@@ -142,21 +142,33 @@
     },
     {
       "id": "symptom-wake-after-drink",
-      "note": "증상으로 약 찾기: '술 마시고'는 상황, 졸음 약(카페인)을 찾고 술 주의·약사 상담 안내. AI를 부르지 않음",
+      "note": "증상으로 약 찾기 도구: AI가 검색어를 '졸음'으로 적고('술 마시고'는 상황), 규칙이 효능 원문 근거·술 주의·약사 상담을 붙임",
       "turns": ["술마시고 잠깨는약 뭐잇어?"],
-      "expect": {"tools_used_exact": ["증상으로 약 찾기"], "contains": ["'졸음'", "약사"], "contains_any": ["술을 마신 상태라면", "술(음주)"], "not_contains": ["숙취"]}
+      "expect": {"tools_used": true, "contains": ["'졸음'", "효능 원문"], "contains_any": ["술을 마신 상태라면", "술(음주)"], "not_contains": ["숙취"]}
     },
     {
       "id": "symptom-two",
       "note": "증상 두 개면 둘 다에 쓰는 약이 먼저 (인후통·발열 → 해열진통제)",
       "turns": ["목 아프고 열나는데 약 뭐 먹지"],
-      "expect": {"tools_used_exact": ["증상으로 약 찾기"], "contains": ["인후통", "발열"]}
+      "expect": {"tools_used": true, "contains": ["인후통", "발열", "효능 원문"]}
     },
     {
       "id": "symptom-clarify",
-      "note": "흐릿한 증상은 되묻고, 그다음 증상만 말해도 약을 찾음",
+      "note": "흐릿한 증상은 되묻고(규칙), 그다음 증상만 말해도 증상으로 약 찾기",
       "turns": ["아픈데 무슨 약 먹어?", "머리가 지끈거려요"],
-      "expect": {"tools_used_exact": ["증상으로 약 찾기"], "contains": ["'두통'"]}
+      "expect": {"tools_used": true, "contains": ["'두통'", "효능 원문"]}
+    },
+    {
+      "id": "symptom-ai-phrase",
+      "note": "사전에 없는 증상 표현은 AI가 검색어로 해석 ('눈이 침침' → 점안액). 근거의 약 밖 제품명은 답에 없어야 함",
+      "turns": ["눈이 침침한데 약 뭐 있어?"],
+      "expect": {"tools_used": true, "contains": ["효능 원문"]}
+    },
+    {
+      "id": "symptom-dizzy",
+      "note": "어지러움은 약을 고르지 않고 원인이 여러 가지라는 안내·119",
+      "turns": ["머리가 어지러워"],
+      "expect": {"contains": ["원인이 여러 가지", "119"], "not_contains": ["효능 원문"]}
     },
     {
       "id": "eliquis-combo",

@@ -652,3 +652,21 @@ def test_answer_list_ignores_words_inside_parentheses():
     assert shorten_answer_list(cold) == cold
     pain = "이 약은 근육통, 신경통, 수술후 통증, 두통, 치통, 귀통증의 경증 또는 중등도 통증의 완화에 사용해요."
     assert shorten_answer_list(pain) == pain
+
+
+def test_soften_endings_more_formal_endings():
+    # 실측: '술을 마시고 머리가 아플 때 먹는 약은 다음과 같습니다.'
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("약은 다음과 같습니다.") == "약은 다음과 같아요."
+    assert soften_endings("확인했습니다. 알려 드립니다.") == "확인했어요. 알려 드려요."
+
+
+def test_list_items_skip_leading_clause():
+    # 실측: '기침이 멈추지 않는다면, 프리비투스현탁액, …'의 '않는다면'을 근거에 없다고 보고 문장째 뺌
+    from app.rules.chat_guard import ungrounded_list_items
+
+    context = "프리비투스현탁액 기가렉스연질캡슐 코푸시럽에스 자모 모드코프시럽"
+    sentence = "기침이 멈추지 않는다면, 프리비투스현탁액, 기가렉스연질캡슐, 코푸시럽에스, 자모, 모드코프시럽 중 하나를 복용해 보세요."
+    assert ungrounded_list_items(sentence, context) == []
+    assert ungrounded_list_items("두통, 복통, 지어낸통 등이 있어요.", "두통 복통") == ["지어낸통"]

@@ -181,6 +181,14 @@ brew install llama.cpp      # 최초 1회 (macOS)
 ./scripts/start_llm.sh      # http://127.0.0.1:8080, 터미널을 차지하므로 켜 둔다
 ```
 
+`MOCK_LLM=false`(AI를 실제로 씀)면 직접 켜지 않아도 된다. 백엔드가 켜질 때 llama 서버가 꺼져 있으면 대신 띄우고(로그 `.llm/llama-server.log`), 이미 떠 있으면 그대로 쓴다. 백엔드를 꺼도 llama 서버는 계속 켜져 있다 (macOS·Linux만, Windows는 직접 켠다).
+
+```bash
+cd backend
+uv run python -m app.core.llm_server status   # 떠 있는지
+uv run python -m app.core.llm_server stop     # 자동으로 띄운 llama 서버 끄기
+```
+
 Windows (PowerShell):
 
 ```powershell

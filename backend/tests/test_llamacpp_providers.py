@@ -135,3 +135,20 @@ def test_llm_chat_json_waits_longer_for_long_output():
     llm.chat_json("sys", [ChatTurn("user", "q")], {})
     llm.chat_json("sys", [ChatTurn("user", "q")], {}, max_tokens=800)
     assert seen == [30, 80]
+
+
+def test_llm_chat_json_stream_sends_schema_and_yields_pieces():
+    # 계획 JSON도 스키마를 강제한 채 조각으로 받는다 (화면에 AI의 생각을 실시간으로 보여 주려고)
+    seen = {}
+    pieces = ['{"thought": "', "약을 찾", '아볼게요"}']
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        lines = [f"data: {json.dumps({'choices': [{'delta': {'content': p}}]}, ensure_ascii=False)}" for p in pieces]
+        return httpx.Response(200, text="\n\n".join(lines + ["data: [DONE]"]) + "\n\n")
+
+    llm = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler))
+    schema = {"type": "object", "properties": {"thought": {"type": "string"}}}
+    out = list(llm.chat_json_stream("sys", [ChatTurn("user", "약")], schema))
+    assert out == pieces and json.loads("".join(out)) == {"thought": "약을 찾아볼게요"}
+    assert seen["stream"] is True and seen["response_format"]["json_schema"]["schema"] == schema

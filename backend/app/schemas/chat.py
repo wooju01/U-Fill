@@ -114,11 +114,11 @@ class ChatEvent(BaseModel):
     """POST /api/v1/chat/stream이 한 줄씩 보내는 진행 상황 (NDJSON).
 
     status·thinking·answering: 지금 하는 일 / tool: 도구를 부르기 시작 / tool_done: 도구 결과
-    delta: 답변 문장 하나 (검사를 통과한 것만, text) /
+    thought: 계획 중인 AI의 생각(받은 데까지의 전체 글, text) / delta: 답변 문장 하나 (검사를 통과한 것만, text) /
     done: 최종 답변(response, 마지막 줄) / error: 처리 중 오류(error, 마지막 줄, 표준 오류 형식)
     """
 
-    type: Literal["status", "thinking", "tool", "tool_done", "answering", "delta", "done", "error"]
+    type: Literal["status", "thinking", "thought", "tool", "tool_done", "answering", "delta", "done", "error"]
     # 화면에 보여 줄 짧은 설명
     message: str = ""
     step: AgentStep | None = None

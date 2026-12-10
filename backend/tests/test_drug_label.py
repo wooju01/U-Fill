@@ -223,3 +223,15 @@ def test_name_candidates_adds_name_without_strength():
 
     assert name_candidates("타이레놀정500밀리그램") == ["타이레놀정500밀리그램", "타이레놀정"]
     assert name_candidates("프라네어캡슐 부작용") == ["프라네어캡슐"]
+
+
+def test_rank_drops_short_word_in_middle_of_name():
+    # 실측: '머리가 어지러워'의 '머리'로 찾아 둥근머리버물리겔(벌레 물린 데 바르는 약)을 근거로 씀
+    from app.providers.drug_label.base import DrugLabel
+    from app.providers.drug_label.mfds import rank
+
+    labels = [DrugLabel("둥근머리겔 (예시)", "", "", ""), DrugLabel("머리정 (예시)", "", "", "")]
+    assert [lb.product_name for lb in rank(labels, "머리")] == ["머리정 (예시)"]
+    # 3글자 이상은 이름 중간에 있어도 쓴다 ('타이레놀' → 어린이타이레놀)
+    labels = [DrugLabel("어린이타이레놀 (예시)", "", "", ""), DrugLabel("타이레놀정 (예시)", "", "", "")]
+    assert [lb.product_name for lb in rank(labels, "타이레놀")] == ["타이레놀정 (예시)", "어린이타이레놀 (예시)"]
