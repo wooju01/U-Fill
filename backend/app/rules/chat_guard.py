@@ -789,7 +789,14 @@ _CATEGORY_HEAD = re.compile(r"^[가-힣A-Za-z]+\s*:\s*")
 # 이어지는 말로 끝난 조각도 문장이 잘린 것 (실측: '조직 또는 기관으로부터의 치명적이거나')
 _PIECE_PARTICLE = re.compile(r"(?:이|가|을|를|의|에|은|는|과|와|및|또는|거나|이나|으로|부터|에서|하고|하며|하여|되어|되고|이며)$")
 # 심한 부작용으로만 보여 줄 말 (흔한 부작용에 넣지 않는다)
-_SERIOUS_WORDS = re.compile(r"쇼크|쇽|아나필락시스|혈소판|과립구|백혈구|폐렴|황달|간기능|간장애|횡문근|스티븐스|독성표피")
+# (실측: 타이레놀 흔한 부작용에 '천식발작'이 나옴)
+_SERIOUS_WORDS = re.compile(
+    r"쇼크|쇽|아나필락시스|혈소판|과립구|백혈구|폐렴|황달|간기능|간장애|간\s*손상|횡문근|스티븐스|독성표피"
+    r"|천식|호흡곤란|혈관부기|혈관부종|청색증|용혈|천공|위장출혈|저혈압|의식|경련|실신"
+)
+# 쇼크·과민 반응 뒤 괄호 속 증상 ('쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기, 두드러기 등)')은 그 반응의 증상이지 흔한 부작용이 아니다
+# (실측: AI가 '붉어짐', '혈관부기'를 따로 떼어 흔한 부작용에 넣음). 띄어쓰기를 지운 근거에서 찾는다
+_SERIOUS_PAREN = re.compile(r"(?:쇼크|쇽|아나필락시스|과민증상|과민반응)[가-힣]{0,4}\(([^()]*)\)")
 
 
 def _terms(fields: dict, key: str, plain_context: str) -> list[str]:
@@ -830,7 +837,11 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
         if key == "common_side_effects":
             # 심한 부작용 칸에 있거나 심한 증상이면 흔한 부작용에서 뺀다 (실측: 쇼크가 두 칸에 모두 들어감)
             serious = set(_terms(fields, "serious_side_effects", plain_context))
-            terms = [t for t in terms if t not in serious and not _SERIOUS_WORDS.search(t)]
+            serious_parens = " ".join(_SERIOUS_PAREN.findall(plain_context))
+            terms = [
+                t for t in terms
+                if t not in serious and not _SERIOUS_WORDS.search(t) and _plain(t) not in serious_parens
+            ]
         if not terms:
             return None
         if key == "efficacy":

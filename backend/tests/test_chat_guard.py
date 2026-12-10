@@ -533,3 +533,15 @@ def test_overview_drops_cut_off_pieces():
     # 칸 길이(70자)를 다 채운 용법은 마지막 복용량(과 바로 뒤 괄호)까지만
     cut = "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다) 필요 시 물 없이 혀 위에 올려 놓고 녹여서 복"
     assert len(cut) >= 69 and _usage(cut) == "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다)"
+
+
+def test_common_side_effects_skip_serious_and_shock_symptoms():
+    # 실측(타이레놀): 흔한 부작용에 '천식발작'과 쇽 증상 괄호 속 '붉어짐·혈관부기'가 나옴
+    from app.rules.chat_guard import _overview_line, _plain
+
+    context = (
+        "- 부작용: 쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기, 두드러기 등), 천식발작, 혈소판감소, "
+        "과민증상(얼굴부기, 땀이 남, 저혈압), 구역, 구토, 식욕부진, 발진 등"
+    )
+    fields = {"common_side_effects": ["붉어짐", "혈관부기", "천식발작", "구역", "구토", "발진"]}
+    assert _overview_line("common_side_effects", fields, context, _plain(context), False) == "구역, 구토, 발진 등"
