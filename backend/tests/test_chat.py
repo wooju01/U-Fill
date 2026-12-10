@@ -82,14 +82,16 @@ def test_chat_last_message_must_be_user(client):
 
 
 def test_chat_follow_up_uses_previous_question(client):
-    # 이번 질문에 약 이름이 없어도 앞 질문의 약 이름으로 찾는다 (음식 질문 → 음식 주의 도구)
+    # 이번 질문에 약 이름이 없어도 앞 질문의 약 이름으로 찾는다 (술 질문 → 식약처 설명서)
     messages = [
         {"role": "user", "content": "와파린 먹을 때 조심할 거 있어?"},
         {"role": "assistant", "content": "출혈에 주의하세요."},
         {"role": "user", "content": "그럼 술은 마셔도 돼?"},
     ]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    assert body["tools_used"] == ["음식 주의 정보"] and body["reply"].startswith("[mock 답변]")
+    # 술 질문은 식약처 설명서(주의사항·상호작용)부터 찾는다 (음식 주의 도구는 뺐음). 앞 질문의 약 이름(와파린)으로 찾는다
+    assert body["tools_used"][0] == "식약처 약 설명서"
+    assert all("와파린" in s["query"] for s in body["steps"]) and "지난 대화 참고" in body["reply"]
 
 
 def test_chat_blocks_ungrounded_numbers(client):
@@ -209,11 +211,12 @@ def test_agent_small_talk_uses_no_tool(client):
 
 def test_agent_gets_keyword_hint_but_decides_itself(client):
     # 키워드 규칙은 힌트로만 들어가고, AI가 고른 도구를 따른다
-    llm = _PlanningLLM("get_food_cautions")
+    llm = _PlanningLLM("search_encyclopedia")
     _use_llm(llm)
     body = _ask(client, "항응고정이랑 같이 먹으면 안 되는 음식 있어?")
-    assert "[힌트]" in llm.plans[0] and "check_interactions" in llm.plans[0] and "get_food_cautions" in llm.plans[0]
-    assert body["tools_used"] == ["음식 주의 정보"]
+    # 음식 질문의 힌트는 식약처 설명서(상호작용·주의사항). 음식 주의 도구는 없다 (음식 데이터는 넣지 않기로 함)
+    assert "[힌트]" in llm.plans[0] and "lookup_drug_label" in llm.plans[0] and "get_food_cautions" not in llm.plans[0]
+    assert body["tools_used"] == ["백과사전 검색"]
 
 
 def test_agent_follows_hint_when_ai_format_is_wrong(client):
@@ -221,7 +224,7 @@ def test_agent_follows_hint_when_ai_format_is_wrong(client):
     llm = _PlanningLLM("없는_도구")
     _use_llm(llm)
     body = _ask(client, "항응고정 먹고 술 마셔도 돼?")
-    assert body["tools_used"] == ["음식 주의 정보"]
+    assert body["tools_used"][0] == "식약처 약 설명서"
     assert body["steps"][0]["by_rule"] and body["steps"][0]["thought"].startswith("(규칙)")
 
 
@@ -234,13 +237,13 @@ def test_agent_invalid_plan_without_hint_searches_our_drugs(client):
 
 def test_agent_runs_several_tools_and_sees_previous_results(client):
     # AI가 여러 도구를 차례로 부르고, 다음 계획 때 앞 결과를 본다
-    llm = _PlanningLLM(("search_our_drugs", "와파린"), ("get_food_cautions", "와파린"))
+    llm = _PlanningLLM(("search_our_drugs", "와파린"), ("search_encyclopedia", "와파린"))
     _use_llm(llm)
-    body = _ask(client, "와파린 알려주고 피해야 할 음식도 알려줘")
-    assert body["tools_used"] == ["우리 약 정보 검색", "음식 주의 정보"]
+    body = _ask(client, "와파린 알려주고 부작용도 알려줘")
+    assert body["tools_used"] == ["우리 약 정보 검색", "백과사전 검색"]
     assert "항응고정 (예시)" in llm.plans[1]  # 두 번째 계획에 첫 도구 결과가 들어 있다
     assert [s["query"] for s in body["steps"]] == ["와파린", "와파린"]
-    assert "[우리 약 정보 검색]" in llm.systems[-1] and "[음식 주의 정보]" in llm.systems[-1]
+    assert "[우리 약 정보 검색]" in llm.systems[-1] and "[백과사전 검색]" in llm.systems[-1]
 
 
 def test_agent_cannot_answer_without_any_result(client):
@@ -279,15 +282,13 @@ def test_agent_adds_safety_note_to_overconfident_reply(client, my_meds):
     assert "안전하다는 뜻은 아니에요" in body["reply"] and "괜찮습니다" not in body["reply"]
 
 
-def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
-    # 모르는 약(타이레놀)의 음식 질문에 내 약 정보로 대신 답하지 않는다
-    llm = _PlanningLLM("get_food_cautions")
-    _use_llm(llm)
-    body = _ask(client, "타이레놀 먹고 술 마셔도 돼?")
-    # 음식 도구가 못 찾고 AI가 answer를 내면 규칙이 이어 간다. 음식·병용 다음은 설명서의 주의사항·상호작용을 보려고
-    # 식약처를 우리 데이터보다 먼저 본다 (우리 약 검색엔 병용·음식 정보가 없음). 그다음 우리 데이터 → 백과사전 (mock 웹 결과)
-    assert body["tools_used"] == ["음식 주의 정보", "식약처 약 설명서", "우리 약 정보 검색", "백과사전 검색"]
-    assert body["web_sources"]
+def test_no_food_tool_in_agent():
+    # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 늘 '결과 없음'인 도구로 한 단계를 쓰지 않게 뺐다
+    from app.services.chat import keyword_hints
+    from app.services.chat_tools import TOOLS
+
+    assert "get_food_cautions" not in TOOLS
+    assert keyword_hints("타이레놀 먹고 술 마셔도 돼?") == ["lookup_drug_label"]
 
 
 class _NumberWeb(WebSearchProvider):
@@ -350,11 +351,11 @@ def test_chat_answers_from_drug_label_before_web(client):
 
 def test_agent_retries_with_question_when_ai_query_finds_nothing(client):
     # AI가 검색어를 바꿔 적어 못 찾으면 원래 질문으로 다시 찾는다 (항응고정 → 비타민K 채소)
-    llm = _PlanningLLM(("get_food_cautions", "항응고제 음식"))
+    llm = _PlanningLLM(("search_our_drugs", "항응고제 부작용"))
     _use_llm(llm)
-    body = _ask(client, "항응고정이랑 같이 먹으면 안 되는 음식 있어?")
-    assert body["tools_used"] == ["음식 주의 정보"] and body["steps"][0]["found"]
-    assert "비타민K" in llm.systems[-1]
+    body = _ask(client, "항응고정 부작용 알려줘")
+    assert body["tools_used"][0] == "우리 약 정보 검색" and body["steps"][0]["found"]
+    assert body["steps"][0]["query"] == "항응고정 부작용 알려줘"
 
 
 def test_agent_same_drug_with_extra_words_counts_as_repeat(client):
@@ -453,7 +454,7 @@ def test_chat_stream_stops_before_sentence_with_ungrounded_number(client):
 def test_food_words_drop_interaction_hint():
     from app.services.chat import keyword_hints
 
-    assert keyword_hints("같이 먹으면 안되는 음식") == ["get_food_cautions"]
+    assert keyword_hints("같이 먹으면 안되는 음식") == ["lookup_drug_label"]
     assert keyword_hints("같이 먹으면 안되는 약은?") == ["check_interactions"]
 
 
@@ -468,7 +469,7 @@ def test_interactions_for_unknown_drug_moves_on_to_other_sources(client):
 
 def test_rule_step_uses_drug_name_ai_wrote_earlier(client):
     # AI가 '판콜'로 찾다가 결과 없이 답하려 하면, 규칙이 다음 자료를 문장 전체가 아니라 '판콜'로 찾는다
-    llm = _PlanningLLM(("get_food_cautions", "판콜"), "answer")
+    llm = _PlanningLLM(("search_our_drugs", "판콜"), "answer")
     _use_llm(llm)
     body = _ask(client, "판콜이랑 먹을때 주의해야할 음식있어?")
     rule_steps = [s for s in body["steps"] if s["by_rule"]]
@@ -1036,3 +1037,18 @@ def test_overview_streams_field_names_not_contents(client):
     assert "효능 정리하는 중 (1/9)" in progress and "임부·어린이·고령자 정리하는 중 (9/9)" in progress
     assert not any("변비" in json.dumps(e, ensure_ascii=False) for e in events)
     assert "흔한 부작용: 졸음, 입마름 등" in events[-1]["response"]["reply"]
+
+
+def test_rank_prefers_asked_form_then_tablet():
+    # 실측: '타이레놀정500밀리그람 뭐야?'에 AI가 '타이레놀 정 500mg'으로 찾아 가루약 타이레놀산이 먼저 나옴
+    from types import SimpleNamespace
+
+    from app.services.chat_tools import _rank, asked_form
+
+    tab = SimpleNamespace(product_name="타이레놀정500밀리그람(아세트아미노펜)")
+    powder = SimpleNamespace(product_name="타이레놀산500밀리그램(아세트아미노펜)")
+    words = ["타이레놀"]
+    assert asked_form("타이레놀정500밀리그람 뭐야?") == "정" and asked_form("타이레놀 정 500mg") == "정"
+    assert asked_form("정말 괜찮아?") is None
+    assert sorted([powder, tab], key=lambda d: _rank(d, words, "정"))[0] is tab
+    assert sorted([tab, powder], key=lambda d: _rank(d, words, "산"))[0] is powder

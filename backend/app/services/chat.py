@@ -23,6 +23,11 @@ from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
     ANIMAL_WORDS,
+    drop_missing_food_claims,
+    is_instruction_echo,
+    label_mentions_alcohol,
+    missing_foods,
+    soften_ungrounded_bans,
     GENERAL_HEALTH_NOTE,
     drop_number_sentences,
     to_vet_voice,
@@ -171,10 +176,12 @@ _NOT_DRUG_WORDS = {
 # 검색에 쓸 최근 사용자 질문 수 ("그럼 술은?" 같은 이어지는 질문도 앞 질문의 약 이름으로 찾도록)
 _SEARCH_TURNS = 3
 
+FOOD_HINT = "lookup_drug_label"
 # 힌트 키워드 (결정하지 않고 AI에게 알려만 준다). 맞는 것을 모두 알려 준다
 _KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
     (r"같이|함께|병용|겹치|중복", "check_interactions"),
-    (r"술|음주|자몽|우유|커피|음식", "get_food_cautions"),
+    # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 찾는다
+    (r"술|음주|자몽|우유|커피|콜라|주스|녹차|음식", FOOD_HINT),
     (r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중|등록한", "get_my_meds"),
     (r"^\s*(안녕|고마워|고맙|감사|반가|ㅎㅇ|하이|수고|잘\s*가|ㅋㅋ|ㅎㅎ)|누구(야|세요|니)\s*\??\s*$", NO_TOOL),
 )
@@ -184,9 +191,9 @@ def keyword_hints(question: str) -> list[str]:
     """질문 키워드로 맞을 가능성이 높은 행동들 (순서 = 규칙 순서)."""
     hints = [tool for pattern, tool in _KEYWORD_HINTS if re.search(pattern, question)]
     # '같이 먹으면 안 되는 음식'처럼 음식 낱말이 있으면 '같이'는 음식 이야기다
-    if "get_food_cautions" in hints and "check_interactions" in hints:
+    if FOOD_HINT in hints and "check_interactions" in hints:
         hints.remove("check_interactions")
-    return hints
+    return list(dict.fromkeys(hints))
 
 
 @dataclass(frozen=True)
@@ -220,8 +227,8 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
     used = {s.action for s in done}
     if SYMPTOM_ACTION in hints and SYMPTOM_ACTION not in used:
         return SYMPTOM_ACTION
-    # 병용·음식 규칙에서 못 찾았으면 식약처 설명서의 상호작용·주의사항을 먼저 본다 (우리 약 검색엔 병용 정보가 없음)
-    if used & {"check_interactions", "get_food_cautions"} and "lookup_drug_label" not in used:
+    # 병용 규칙에서 못 찾았으면 식약처 설명서의 상호작용·주의사항을 먼저 본다 (우리 약 검색엔 병용 정보가 없음)
+    if "check_interactions" in used and "lookup_drug_label" not in used:
         return "lookup_drug_label"
     return next((tool for tool in SEARCH_CHAIN if tool not in used), ANSWER)
 
@@ -487,7 +494,7 @@ _BARE_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])?\s*$")
 
 
 # 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다
-_ONCE_TOOLS = frozenset({"check_interactions", "get_my_meds", "get_food_cautions", "find_drugs_by_symptom"})
+_ONCE_TOOLS = frozenset({"check_interactions", "get_my_meds", "find_drugs_by_symptom"})
 SYMPTOM_ACTION = "find_drugs_by_symptom"
 # 약 이름으로 찾는 도구
 _NAME_TOOLS = frozenset({"search_our_drugs", "lookup_drug_label", "search_encyclopedia"})
@@ -505,7 +512,8 @@ _BARE_NO_WARNING = re.compile(r"^확인된\s*경고가\s*없(?:다|어요|습니
 
 
 def _filler(part: str) -> bool:
-    return bool(_BARE_NO_WARNING.match(part.strip()))
+    # 프롬프트 예시 문구만 남은 문장, 지시문을 답으로 옮겨 적은 문장 (스트리밍·최종 답 모두 뺀다)
+    return bool(_BARE_NO_WARNING.match(part.strip())) or is_instruction_echo(part)
 
 
 def _unfinished(part: str) -> bool:
@@ -669,9 +677,8 @@ def _chat_events(
     turns = [ChatTurn(m.role, m.content) for m in messages]
     hints = keyword_hints(question)
     if symptom:
-        # 증상 질문의 술 이야기는 상황이지 음식 주의를 묻는 게 아니다 — 음주 주의는 증상 도구가 설명서 원문으로 붙인다
-        # (실측: '술마시고 머리 아플때 먹는 약'에 증상 도구 다음 음식 주의 도구를 또 불러 5초 더 걸림)
-        hints = [SYMPTOM_ACTION, *[h for h in hints if h not in (SYMPTOM_ACTION, "get_food_cautions")]]
+        # 증상 질문의 술 이야기는 상황이지 술과 같이 먹어도 되는지 묻는 게 아니다 — 음주 주의는 증상 도구가 설명서 원문으로 붙인다
+        hints = [SYMPTOM_ACTION, *[h for h in hints if h not in (SYMPTOM_ACTION, FOOD_HINT)]]
 
     # 여러 약을 물으면 약마다 따로 찾는다 (한 문장으로 찾으면 첫 약만 찾고 나머지는 AI가 지어냄 — 실측).
     # 사진에서 고른 약은 이름이 오고, 글자로 친 질문은 약 이름 같은 낱말이 2개 이상일 때만 AI에게 약 이름을 뽑게 한다
@@ -782,9 +789,20 @@ def _chat_events(
         if reply:
             yield from _deltas(reply)
     if reply is None:
-        system = prompts.answer(context, _answer_length(prompts, question), from_web, symptom=bool(symptom_steps))
+        # 질문한 음식(우유 등)이 자료에 없으면 AI에게 먼저 알려 '없어요 → 대신 설명서의 술 주의' 순서로 쓰게 한다
+        foods = missing_foods(question, context)
+        system = prompts.answer(
+            context,
+            _answer_length(prompts, question),
+            from_web,
+            symptom=bool(symptom_steps),
+            missing_foods=foods,
+            label_alcohol=label_mentions_alcohol(context),
+        )
         raw, blocked = yield from _stream_reply(llm, system, turns, context, prescription)
         reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
+        # 안전망: AI가 지시를 어기고 음식(콜라 등)을 술 주의로 바꿔 말했거나 '없다'는 말을 빠뜨렸으면 규칙이 고친다
+        reply = drop_missing_food_claims(reply, question, context)
     # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
     reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
     # 증상으로 약 찾기: 찾은 약 밖의 제품명을 말한 문장은 빼고, 근거(효능 원문 목록)는 규칙이 답 아래에 붙인다
@@ -818,7 +836,7 @@ _EXTRACT_SCHEMA = {
     "required": ["drugs"],
 }
 # 병용·음식·내 약 질문은 여러 약이 나와도 그 도구가 맡는다 ('타이레놀이랑 와파린 같이 먹어도 돼?' → 병용 확인)
-_SEVERAL_SKIP_HINTS = {"check_interactions", "get_food_cautions", "get_my_meds", "find_drugs_by_symptom"}
+_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_meds", "find_drugs_by_symptom"}
 _JOINER_END = re.compile(r"(이랑|랑|하고|이나)$")
 
 
@@ -979,6 +997,8 @@ def _guard_reply(
     """AI 답변을 규칙으로 확정한다 (스트리밍 중 문장 검사와 같은 규칙을 답변 전체에 다시 적용)."""
     # 목록·굵은 글씨로 답하면 이어진 글로, '~습니다'는 '~요'로 바꾼다 (4B가 형식·말투 지시를 자주 어김)
     reply = shorten_answer_lists(soften_endings(flatten_markdown(raw)))
+    # 설명서가 '상의하라'고만 한 약을 '함께 먹으면 안 된다'고 말하면 설명서대로 되돌린다 (판정은 규칙)
+    reply = soften_ungrounded_bans(reply, context)
     if prescription:
         reply = no_self_stop_all(reply)
 

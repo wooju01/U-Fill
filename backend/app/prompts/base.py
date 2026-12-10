@@ -3,6 +3,12 @@
 from dataclasses import dataclass
 
 
+def _wa(word: str) -> str:
+    """'우유와', '자몽과'처럼 받침에 맞는 조사."""
+    last = word[-1]
+    return "과" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "와"
+
+
 @dataclass(frozen=True)
 class ChatPrompts:
     # backend/.env의 CHAT_MODEL (= scripts/llm-models.ini의 섹션 이름)
@@ -21,6 +27,9 @@ class ChatPrompts:
     answer_tail: str
     # 증상으로 약 찾기 결과로 답할 때 덧붙이는 지시
     symptom_rule: str
+    # 질문한 음식(우유 등)이 찾은 자료에 없을 때 맨 끝에 붙이는 지시 ({foods}, 자료에 술 주의가 있으면 {alcohol})
+    missing_food_rule: str
+    missing_food_alcohol: str
     # 답변 길이: 특정 항목을 콕 집어 물을 때 / 약을 통째로 물을 때 / 여러 약 중 하나를 쓸 때
     length_short: str
     length_overview: str
@@ -38,6 +47,20 @@ class ChatPrompts:
     summary: str
     extract: str
 
-    def answer(self, context: str, length: str, from_web: bool = False, symptom: bool = False) -> str:
+    def answer(
+        self,
+        context: str,
+        length: str,
+        from_web: bool = False,
+        symptom: bool = False,
+        missing_foods: tuple[str, ...] | list[str] = (),
+        label_alcohol: bool = False,
+    ) -> str:
         head = self.answer_head + (self.web_rule if from_web else "") + (self.symptom_rule if symptom else "")
-        return (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
+        text = (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
+        if missing_foods:
+            foods = "·".join(missing_foods)
+            fill = {"foods": foods, "foods_wa": foods + _wa(foods)}
+            alcohol = self.missing_food_alcohol.format(**fill) if label_alcohol else ""
+            text += self.missing_food_rule.format(alcohol=alcohol, **fill)
+        return text
