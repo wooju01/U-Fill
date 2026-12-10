@@ -1,0 +1,161 @@
+"""F07 WebSocket 채팅과 대화 기록 API (mock AI·메모리 저장소).
+
+질문하면 서버가 답을 끝까지 만들어 대화 기록에 저장하고, 연결이 끊겨도 이어받기(resume)로 받은 곳부터 다시 받는다.
+"""
+
+import time
+
+import pytest
+
+from tests.conftest import assert_error, assert_ok
+
+
+@pytest.fixture
+def token(auth_headers):
+    return auth_headers["Authorization"].split()[1]
+
+
+def _connect(client, token):
+    ws = client.websocket_connect("/api/v1/chat/ws")
+    conn = ws.__enter__()
+    conn.send_json({"type": "auth", "token": token})
+    assert conn.receive_json() == {"type": "ready"}
+    return ws, conn
+
+
+def _until_done(conn):
+    """done/error가 올 때까지 받은 진행 상황 (연결 확인 ping은 뺀다)."""
+    events = []
+    while True:
+        event = conn.receive_json()
+        if event["type"] == "ping":
+            continue
+        events.append(event)
+        if event["type"] in ("done", "error"):
+            return events
+
+
+def _wait_answer(client, headers, conversation_id, timeout=10):
+    """서버가 답을 다 만들 때까지 대화 기록을 다시 읽는다."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        detail = assert_ok(client.get(f"/api/v1/chat/conversations/{conversation_id}", headers=headers))
+        if detail["messages"][-1]["status"] != "pending":
+            return detail
+        time.sleep(0.05)
+    raise AssertionError("답변이 끝나지 않음")
+
+
+def test_ws_needs_valid_token(client):
+    with client.websocket_connect("/api/v1/chat/ws") as conn:
+        conn.send_json({"type": "auth", "token": "가짜"})
+        error = conn.receive_json()
+        assert error["type"] == "error" and error["error"]["status"] == 401
+
+
+def test_ws_ask_streams_and_saves_conversation(client, auth_headers, token):
+    ws, conn = _connect(client, token)
+    try:
+        conn.send_json({"type": "ask", "content": "해열진통정 부작용 알려줘"})
+        started = conn.receive_json()
+        assert started["type"] == "started"
+        events = _until_done(conn)
+    finally:
+        ws.__exit__(None, None, None)
+
+    # 진행 상황에는 답 번호와 순번이 붙는다 (이어받기 때 이 순번부터 다시 받는다)
+    assert [e["seq"] for e in events] == list(range(len(events)))
+    assert all(e["message_id"] == started["message_id"] for e in events)
+    reply = events[-1]["response"]["reply"]
+
+    # 대화 목록·내용에 남는다 (다른 기기에서 로그인해도 보인다)
+    items = assert_ok(client.get("/api/v1/chat/conversations", headers=auth_headers))["items"]
+    assert items[0]["id"] == started["conversation_id"] and items[0]["title"] == "해열진통정 부작용 알려줘"
+    detail = _wait_answer(client, auth_headers, started["conversation_id"])
+    assert [(m["role"], m["status"]) for m in detail["messages"]] == [("user", "done"), ("assistant", "done")]
+    assert detail["messages"][1]["content"] == reply
+    # 답이 끝나면 목록의 '답변 중'(answering)이 꺼진다
+    for _ in range(100):
+        items = assert_ok(client.get("/api/v1/chat/conversations", headers=auth_headers))["items"]
+        if not items[0]["answering"]:
+            break
+        time.sleep(0.02)
+    assert items[0]["answering"] is False
+
+
+def test_ws_answer_continues_after_disconnect_and_can_be_resumed(client, auth_headers, token):
+    # 질문을 보내고 바로 끊는다 (새로고침) — 서버는 답을 끝까지 만든다
+    ws, conn = _connect(client, token)
+    conn.send_json({"type": "ask", "content": "해열진통정 부작용 알려줘"})
+    started = conn.receive_json()
+    ws.__exit__(None, None, None)
+
+    detail = _wait_answer(client, auth_headers, started["conversation_id"])
+    assert detail["messages"][-1]["status"] == "done"
+
+    # 다시 연결해 이어받기: 받은 곳(2번째)부터 끝까지
+    ws, conn = _connect(client, token)
+    try:
+        conn.send_json({"type": "resume", "message_id": started["message_id"], "from_seq": 2})
+        events = _until_done(conn)
+    finally:
+        ws.__exit__(None, None, None)
+    assert events[0]["seq"] == 2 and events[-1]["type"] == "done"
+    assert events[-1]["response"]["reply"] == detail["messages"][-1]["content"]
+
+
+def test_ws_follow_up_uses_saved_history(client, auth_headers, token):
+    # 같은 대화방에 이어서 묻는다 (대화 기록은 화면이 아니라 서버가 DB에서 읽는다)
+    ws, conn = _connect(client, token)
+    try:
+        conn.send_json({"type": "ask", "content": "해열진통정 뭐야?"})
+        started = conn.receive_json()
+        _until_done(conn)
+        _wait_answer(client, auth_headers, started["conversation_id"])
+        conn.send_json({"type": "ask", "conversation_id": started["conversation_id"], "content": "요약해줘"})
+        again = conn.receive_json()
+        events = _until_done(conn)
+    finally:
+        ws.__exit__(None, None, None)
+    assert again["conversation_id"] == started["conversation_id"]
+    # 앞 답변을 대화 기록에서 읽어 요약했다 (도구 없이)
+    assert events[-1]["response"]["tools_used"] == ["앞 답변 요약"]
+    detail = _wait_answer(client, auth_headers, started["conversation_id"])
+    assert [m["role"] for m in detail["messages"]] == ["user", "assistant", "user", "assistant"]
+
+
+def test_ws_rejects_bad_requests_but_stays_open(client, token):
+    ws, conn = _connect(client, token)
+    try:
+        conn.send_json({"type": "ask", "content": ""})
+        error = conn.receive_json()
+        assert error["type"] == "error" and error["error"]["code"] == "VALIDATION_ERROR"
+        # 남의 대화방·없는 답은 404
+        conn.send_json({"type": "ask", "conversation_id": 999999, "content": "q"})
+        assert conn.receive_json()["error"]["status"] == 404
+        conn.send_json({"type": "resume", "message_id": 999999})
+        assert conn.receive_json()["error"]["status"] == 404
+        # 연결은 그대로
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}
+    finally:
+        ws.__exit__(None, None, None)
+
+
+def test_conversation_api_needs_login_and_deletes(client, auth_headers, token):
+    ws, conn = _connect(client, token)
+    try:
+        conn.send_json({"type": "ask", "content": "해열진통정 뭐야?"})
+        started = conn.receive_json()
+        _until_done(conn)
+    finally:
+        ws.__exit__(None, None, None)
+    conv_id = started["conversation_id"]
+    _wait_answer(client, auth_headers, conv_id)
+
+    # 로그인 필수
+    assert_error(client.get("/api/v1/chat/conversations"), 401, "UNAUTHORIZED")
+    # 남의 대화방은 저장소가 막는다 (test_chat_history). 지우면 내용도 사라진다
+    assert assert_ok(client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers))["id"] == conv_id
+    assert_error(client.get(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers), 404, "NOT_FOUND")
+    assert_error(client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers), 404, "NOT_FOUND")

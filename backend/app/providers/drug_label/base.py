@@ -7,6 +7,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import date
 
 # 항목 종류 (e약은요 기준). 허가정보도 이 이름으로 맞춘다
 SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법")
@@ -27,6 +28,11 @@ class DrugLabel:
     sections: list[LabelSection] = field(default_factory=list)
     # 전문의약품인지 (허가정보의 ETC_OTC_CODE). 전문의약품은 스스로 끊으면 위험할 수 있다
     prescription: bool = False
+    # DB 저장용 (채팅에서 찾은 약을 우리 약 데이터에 넣을 때). 품목기준코드가 없으면 저장하지 않는다
+    item_code: str = ""
+    image_url: str | None = None
+    etc_otc: str = ""  # 전문의약품 / 일반의약품 (허가정보)
+    updated_at: date | None = None  # e약은요 수정일
 
     def section(self, section_type: str) -> str:
         """같은 종류 항목을 이어 붙인 글. 없으면 빈 글."""

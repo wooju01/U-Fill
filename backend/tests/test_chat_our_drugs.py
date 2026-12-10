@@ -13,9 +13,10 @@ DUR = "식약처 DUR"
 ANIMAL = "농림축산검역본부 동물용의약품 허가"
 
 
-def _drug(id_, name, kind="human", sections=None, ingredients=(), etc_otc=None):
+def _drug(id_, name, kind="human", sections=None, ingredients=(), etc_otc=None, item_code=None):
     return DrugDetail(
         id=id_, kind=kind, product_name=name, company_name="예시제약", ingredients=list(ingredients), etc_otc=etc_otc,
+        item_code=item_code,
         sections=sections or [], source=E if kind == "human" else ANIMAL, updated_at=date(2026, 1, 1),
     )
 
@@ -37,6 +38,9 @@ DRUGS = [
         sections=[DrugSection(section_type="효능", body="항응고제", source=DUR), DrugSection(section_type="주의사항", body="노인주의", source=DUR)],
         etc_otc="전문의약품",
     ),
+    # 실제 DUR 병용금기를 조회할 약 (함량만 다른 두 제품, 채팅이 저장한 약처럼 성분 칸이 비어 있음)
+    _drug(105, "예시응고정10밀리그램(예시반)", item_code="900000001"),
+    _drug(106, "예시응고정20밀리그램(예시반)", item_code="900000002"),
     _drug(201, "하트가드플러스츄어블", kind="animal", sections=[DrugSection(section_type="허가정보", body="구분: 동물용의약품.", source=ANIMAL)]),
     _drug(202, "힘백 뉴캣슬 생백신", kind="animal", sections=[DrugSection(section_type="허가정보", body="구분: 동물용의약품.", source=ANIMAL)]),
 ]
@@ -118,3 +122,102 @@ def test_animal_drugs_only_when_asked_or_named():
 def test_food_cautions_move_on_when_db_has_none():
     # DB 약은 음식 주의 정보를 아직 적재하지 않는다 → '없습니다'로 끝내지 않고 다음 자료로
     assert get_food_cautions(_ctx("타이레놀", "타이레놀이랑 술")).observation == ""
+
+
+def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():
+    # 여러 약을 스레드로 동시에 찾을 때 우리 DB(요청 하나의 세션)는 한 번에 하나씩만 쓴다
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+
+    from app.services.chat import _search_one_drug
+
+    state = {"inside": 0, "max": 0}
+    guard = threading.Lock()
+
+    class SlowRetriever(FakeRetriever):
+        def search_by_name(self, query, kind, top_k):
+            with guard:
+                state["inside"] += 1
+                state["max"] = max(state["max"], state["inside"])
+            time.sleep(0.05)
+            with guard:
+                state["inside"] -= 1
+            return super().search_by_name(query, kind, top_k)
+
+    base = replace(_ctx("타이레놀"), retriever=SlowRetriever())
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda n: _search_one_drug(base, n, [], n), ["타이레놀", "우먼스타이레놀", "타이레놀콜드"]))
+
+    assert state["max"] == 1
+    assert all(steps and steps[0].result.observation for steps in results)
+
+
+def test_animal_answer_says_vet(monkeypatch):
+    # 동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 (스트리밍 문장·최종 답 모두)
+    from app.schemas.chat import ChatEvent, ChatMessage, ChatResponse, ChatSource
+    from app.services import chat as service
+
+    def fake(kind):
+        def events(*args, **kwargs):
+            yield ChatEvent(type="delta", text="자세한 건 의사나 약사와 상담하세요.")
+            src = ChatSource(drug_id=1, kind=kind, product_name="(예시)정", section_type="허가정보", source="s")
+            yield ChatEvent(type="done", message="완료", response=ChatResponse(
+                reply="자세한 건 의사나 약사와 상담하세요.", sources=[src], emergency=False))
+        return events
+
+    def run(question, kind):
+        monkeypatch.setattr(service, "_chat_events", fake(kind))
+        return list(service.chat_events(None, None, None, None, [ChatMessage(role="user", content=question)]))
+
+    delta, done = run("강아지 하트가드 뭐야?", "animal")
+    assert delta.text == done.response.reply == "자세한 건 수의사와 상담하세요."
+    # 질문에 동물이 없어도 동물용 약 자료로 답했으면 최종 답은 수의사
+    delta, done = run("하트가드 뭐야?", "animal")
+    assert done.response.reply == "자세한 건 수의사와 상담하세요."
+    # 사람 약은 그대로
+    delta, done = run("타이레놀 뭐야?", "human")
+    assert delta.text == done.response.reply == "자세한 건 의사나 약사와 상담하세요."
+
+
+def test_check_interactions_uses_real_dur_combo_taboos():
+    # 실제 DUR 병용금기(지원님 상세 화면과 같은 조회·저장)를 채팅 병용 확인에 쓴다
+    from dataclasses import replace
+
+    from app.services.chat_tools import check_interactions
+
+    calls = []
+
+    def combo(drug_id, item_code):
+        calls.append(drug_id)
+        return [
+            {"ingredient": "이트라코나졸", "ingredient_en": None, "reason": "혈중농도가 상승하여 출혈위험 증가", "products": ["(예시)스포정"]},
+            {"ingredient": "리토나비르", "ingredient_en": None, "reason": "출혈위험 증가", "products": []},
+        ], 2, False
+
+    # 약 하나만 물으면: 함께 쓰면 안 되는 성분 목록 (함량만 다른 두 제품은 하나로 보고 한 번만 조회)
+    ctx = replace(_ctx("예시응고정", "예시응고정이랑 같이 먹으면 안 되는 약 있어?"), combo_taboos=combo)
+    result = check_interactions(ctx)
+    assert "[식약처 DUR 병용금기] 예시응고정 — 함께 쓰면 안 되는 성분 2개" in result.observation
+    assert "- 이트라코나졸: 혈중농도가 상승하여 출혈위험 증가" in result.observation
+    assert calls == [105]
+
+    # 상대 약이 질문에 있으면(우리 데이터에 없어도) 병용금기 경고 — 부른 이름('예시응고정')으로
+    ctx = replace(_ctx("예시응고정", "예시응고정이랑 이트라코나졸 같이 먹어도 돼?"), combo_taboos=combo)
+    result = check_interactions(ctx)
+    assert "- 병용금기(식약처 DUR): 예시응고정 + 이트라코나졸 (이트라코나졸)" in result.observation
+    assert result.warnings and result.warnings[0][1].startswith("예시응고정과 이트라코나졸은 함께 먹으면 안 되는 조합")
+
+    # 금기 목록에 없는 상대는 경고를 지어내지 않는다 (금기 성분 목록과 '목록에 없다고 안전하지 않다'만 넘긴다)
+    ctx = replace(_ctx("예시응고정", "예시응고정이랑 아세트아미노펜 같이 먹어도 돼?"), combo_taboos=combo)
+    result = check_interactions(ctx)
+    assert not result.warnings and "아세트아미노펜" not in result.observation
+    assert "이 목록에 없다고 함께 먹어도 안전하다는 뜻은 아닙니다." in result.observation
+
+    # 조회가 실패하면 mock 규칙·설명서로 넘어간다 (오류로 채팅을 멈추지 않음)
+    def broken(drug_id, item_code):
+        raise RuntimeError("DUR 실패")
+
+    ctx = replace(_ctx("예시응고정", "예시응고정이랑 같이 먹으면 안 되는 약 있어?"), combo_taboos=broken)
+    assert check_interactions(ctx).observation == ""

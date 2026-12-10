@@ -117,6 +117,10 @@ class _PlanningLLM(LLMProvider):
         self.actions, self.plans, self.systems = list(actions), [], []
 
     def chat_json(self, system, turns, schema, max_tokens=None):
+        # 계획(행동 고르기)만 기록한다. 항목별 정리 칸 채우기 등 다른 JSON 요청은 빈 칸으로 답한다
+        # (예전에는 이것도 계획으로 세고 정해 둔 행동을 하나 써 버렸다)
+        if "action" not in schema.get("properties", {}):
+            return {}
         self.plans.append(system)
         action = self.actions.pop(0) if self.actions else "answer"
         if isinstance(action, tuple):
@@ -257,9 +261,10 @@ def test_agent_repeating_same_search_is_redirected(client):
 def test_agent_stops_after_max_steps(client):
     from app.services.chat import MAX_STEPS
 
-    llm = _PlanningLLM(*[("get_my_meds", f"q{i}") for i in range(10)])
+    # 검색어가 다른 검색은 반복으로 보지 않는다 (병용·내 약·음식 도구는 한 번만 — 아래 테스트)
+    llm = _PlanningLLM(*[("search_our_drugs", f"해열진통정{i}") for i in range(10)])
     _use_llm(llm)
-    body = _ask(client, "내 약 계속 보여줘")
+    body = _ask(client, "해열진통정 계속 찾아줘")
     assert len(body["tools_used"]) == MAX_STEPS and len(llm.systems) == 1
 
 
@@ -278,8 +283,9 @@ def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
     llm = _PlanningLLM("get_food_cautions")
     _use_llm(llm)
     body = _ask(client, "타이레놀 먹고 술 마셔도 돼?")
-    # 음식 도구가 못 찾고 AI가 answer를 내면 규칙이 우리 데이터 → 식약처 → 백과사전으로 이어 간다 (mock 웹 결과)
-    assert body["tools_used"] == ["음식 주의 정보", "우리 약 정보 검색", "식약처 약 설명서", "백과사전 검색"]
+    # 음식 도구가 못 찾고 AI가 answer를 내면 규칙이 이어 간다. 음식·병용 다음은 설명서의 주의사항·상호작용을 보려고
+    # 식약처를 우리 데이터보다 먼저 본다 (우리 약 검색엔 병용·음식 정보가 없음). 그다음 우리 데이터 → 백과사전 (mock 웹 결과)
+    assert body["tools_used"] == ["음식 주의 정보", "식약처 약 설명서", "우리 약 정보 검색", "백과사전 검색"]
     assert body["web_sources"]
 
 
@@ -532,6 +538,9 @@ def test_rewrite_target_detects_summary_request():
     assert rewrite_target(msgs("좀 더 쉽게 말해줘")) is None
     assert rewrite_target(msgs("다시 알려줘")) is None
     assert rewrite_target(msgs("프라네어캡슐 짧게 정리해줘")) is not None
+    # 요약 요청에 같이 쓰는 말은 약 이름으로 보지 않는다 (실측: '대신 요약해줘'에 처음부터 다시 답함)
+    for q in ("대신 요약해줘", "이거 요약해줘", "위에 내용 요약해줘", "각각 요약해줘", "한번 요약해줘"):
+        assert rewrite_target(msgs(q)) is not None, q
     # 앞 답변에 없는 약 이름이면 새 질문
     assert rewrite_target(msgs("타이레놀 요약해줘")) is None
     # 요약 요청이 아니면 새 질문
@@ -889,3 +898,38 @@ def test_interaction_warning_is_added_when_ai_says_no_warning(client, my_meds):
     assert "경고가 없" not in body["reply"]
     # 내 약을 묻지 않았으면 내 약(해열진통정)을 섞지 않는다
     assert "해열진통정" not in llm.systems[-1]
+
+
+def test_agent_does_not_repeat_whole_question_tools(client, my_meds):
+    # 병용·내 약·음식 도구는 질문 전체로 동작해 검색어만 바꿔 다시 불러도 결과가 같다 — 한 번만 부른다
+    # (실측: '엘리퀴스랑 같이 먹으면 안되는거있어?'에 병용 확인을 세 번 부름)
+    llm = _PlanningLLM(("check_interactions", "엘리퀴스"), ("check_interactions", "엘리퀴스 병용"), ("check_interactions", "아픽사반"))
+    _use_llm(llm)
+    body = _ask(client, "해열진통정이랑 같이 먹으면 안되는거있어?")
+    assert body["tools_used"].count("같이 먹어도 되는지 확인") == 1
+
+
+def test_tidy_reply_drops_repeats_and_cut_tail():
+    from app.services.chat import tidy_reply
+
+    raw = "가는 약이에요. 나는 약이에요.\n가는 약이에요. 다른 문장이에요. 이 약은 아졸계와 같은 전신"
+    assert tidy_reply(raw) == "가는 약이에요.\n나는 약이에요.\n다른 문장이에요."
+    # 목록 항목·끝맺은 문장은 마침표가 없어도 남긴다
+    assert tidy_reply("흔한 부작용이에요.\n- 두통") == "흔한 부작용이에요.\n- 두통"
+    assert tidy_reply("출혈이 생길 수 있어요") == "출혈이 생길 수 있어요"
+    # 약 이름 없이 프롬프트 문구만 베낀 문장은 뺀다
+    assert tidy_reply("A약과 함께 복용하면 안 돼요. 확인된 경고가 없다.") == "A약과 함께 복용하면 안 돼요."
+
+
+class _RepeatingLLM(_PlanningLLM):
+    """답변에서 같은 문장을 계속 되풀이하는 가짜 LLM (MedGemma가 출력 한도까지 반복한 실측)."""
+
+    def chat(self, system, turns):
+        self.systems.append(system)
+        return "출혈 위험이 있어요. " + "의사나 약사와 상의하세요. " * 6
+
+
+def test_reply_stops_repeating_sentences(client):
+    _use_llm(_RepeatingLLM("search_our_drugs"))
+    body = _ask(client, "타이레놀 부작용 알려줘")
+    assert body["reply"].count("상의하세요") <= 1

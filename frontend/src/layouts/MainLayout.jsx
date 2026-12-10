@@ -10,6 +10,7 @@ export default function MainLayout() {
   const location = useLocation()
   const navigate = useNavigate()
   const [me, setMe] = useState(null)
+  const fullScreen = location.pathname === ROUTES.chat
 
   // 화면이 바뀔 때마다 로그인 상태를 다시 확인한다
   useEffect(() => {
@@ -33,7 +34,7 @@ export default function MainLayout() {
 
   return (
     /* w-screen breakout이 스크롤바 폭만큼 삐져나와도 페이지 가로스크롤이 안 생기게 clip (sticky 유지) */
-    <div className="min-h-screen overflow-x-clip">
+    <div className={fullScreen ? 'flex h-dvh flex-col overflow-hidden' : 'min-h-screen overflow-x-clip'}>
       <div className="sticky top-0 z-20 shadow-sm">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
@@ -70,7 +71,8 @@ export default function MainLayout() {
       </header>
       <DisclaimerBanner />
       </div>
-      <main className="mx-auto max-w-4xl px-4 py-6">
+      {/* AI 채팅은 좌우 여백 없이 남은 화면을 꽉 채운다 */}
+      <main className={fullScreen ? 'min-h-0 flex-1' : 'mx-auto max-w-4xl px-4 py-6'}>
         <Outlet />
       </main>
     </div>

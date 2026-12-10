@@ -3,7 +3,21 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ARRAY, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import (
+    ARRAY,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.db.vector import embedding_type
@@ -21,6 +35,9 @@ DRUG_KINDS = ("human", "animal", "supplement", "plant")
 SECTION_TYPES = ("효능", "사용법", "주의사항", "상호작용", "부작용", "보관법", "허가정보")
 RULE_TYPES = ("병용금기", "효능군중복")
 OCR_STATUSES = ("pending", "done", "failed")
+CHAT_ROLES = ("user", "assistant")
+# pending: 서버가 답을 만드는 중 / done: 끝남 / error: 실패하거나 서버가 다시 켜져 중단됨
+CHAT_STATUSES = ("pending", "done", "error")
 
 
 class Drug(Base):
@@ -168,4 +185,42 @@ class OcrJob(Base):
     status: Mapped[str] = mapped_column(String(20))
     extracted_names: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatConversation(Base):
+    """AI 채팅 대화방 (F07). 다른 기기에서 로그인해도 같은 대화를 본다."""
+
+    __tablename__ = "chat_conversations"
+    __table_args__ = (Index("ix_chat_conversations_user_updated", "user_id", "updated_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # 목록에 보일 제목 (첫 질문 앞부분)
+    title: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # 마지막 대화 시각 (목록은 최근 순)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatMessage(Base):
+    """대화방의 말 하나. 답은 만드는 동안 pending으로 먼저 넣고, 끝나면 내용·근거를 채운다.
+
+    사진 약 이름 확인 카드는 저장하지 않는다 (사진에 처방전 개인정보가 있을 수 있음).
+    """
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        CheckConstraint(_in("role", CHAT_ROLES), name="ck_chat_messages_role"),
+        CheckConstraint(_in("status", CHAT_STATUSES), name="ck_chat_messages_status"),
+        Index("ix_chat_messages_conversation", "conversation_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("chat_conversations.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="done")
+    # 화면에 다시 그릴 것: 근거 카드·단계·이름 제안·응급 여부 (ChatResponse에서 reply를 뺀 나머지)
+    extra: Mapped[dict | None] = mapped_column(JSONB, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -158,6 +158,7 @@ def test_label_tool_picks_sections_from_last_question_only():
         # 최근 질문을 합친 것 — 앞 질문의 '뭐야'가 섞여 있다
         asked="탁센 뭐야? 요약해서 알려줘 프라네어캡슐은?",
         last_question="프라네어캡슐은?",
+        found_labels=[],
     )
     result = lookup_drug_label(ctx)
     # 마지막 질문에 항목 낱말이 없으니 기본(효능·부작용·주의사항)을 넘긴다
@@ -190,7 +191,8 @@ def test_label_result_overview_shows_default_sections_shorter():
     assert [s.section_type for s in result.label_sources] == ["효능", "부작용", "주의사항", "상호작용"]
     assert "사용법 항목이 없습니다" in result.observation
     lines = {line.split(":", 1)[0]: line for line in result.observation.splitlines() if line.startswith("- ")}
-    assert len(lines["- 효능"]) < 230 and len(lines["- 상호작용"]) < 380
+    # 상호작용은 뒤쪽 괄호의 약 이름이 잘리지 않게 400자까지 (_OVERVIEW_LIMITS)
+    assert len(lines["- 효능"]) < 230 and len(lines["- 상호작용"]) < 430
     asked = _label_result([label], "해열정 부작용 알려줘")
     assert len(asked.observation) > 500
 

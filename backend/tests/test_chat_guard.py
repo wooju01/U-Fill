@@ -216,6 +216,11 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "검은 변이 나와요",
         "약 먹고 가슴이 아파요",
         "어지러워서 쓰러질 것 같아",
+        # 멈추지 않는 출혈 (실측: 약 검색으로 넘어가 '찾지 못했어요'로 끝남)
+        "피가 안멈춰 어떻게?",
+        "코피가 계속 안 멈춰요",
+        "지혈이 안 돼",
+        "출혈이 멈추지 않아요",
     ]:
         assert check_message(text).emergency, text
     # 정보를 묻는 말·가벼운 증상은 응급이 아니다
@@ -224,6 +229,8 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "탁센 먹고 속쓰림 있으면 어떻게 해?",
         "타이레놀 먹고 두드러기 났는데 어떻게 해야 돼?",
         "목감기에 먹는 약 알려줘",
+        "와파린 먹으면 피가 잘 안 멈춰?",
+        "와파린 출혈 부작용 있어?",
     ]:
         assert not check_message(text).emergency, text
 
@@ -357,7 +364,9 @@ def test_compose_overview_needs_two_lines():
     from app.rules.chat_guard import compose_overview
 
     # 확인된 줄이 하나뿐이면 None (글로 답하는 방식으로 돌아간다)
-    assert compose_overview({"efficacy": ["기관지천식"]}, _FRANE) is None
+    # 상호작용 항목이 있으면 AI가 비워도 설명서 괄호 속 약 이름으로 한 줄을 만들므로, 상호작용이 없는 설명서로 본다
+    no_interaction = _FRANE.split("\n- 상호작용")[0]
+    assert compose_overview({"efficacy": ["기관지천식"]}, no_interaction) is None
     assert compose_overview(None, _FRANE) is None
 
 
@@ -452,7 +461,7 @@ def test_compose_overview_splits_cut_terms():
         _E_DRUG,
         consult=False,
     )
-    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통에 쓰는 약이에요." in reply
+    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통, 근육통에 쓰는 약이에요." in reply  # 잘린 '근'은 설명서에서 이어 붙임
     # 심한 증상(쇽)은 흔한 부작용에 넣지 않고, 조사로 끝난 조각('온몸이')도 뺀다
     assert "흔한 부작용: 구역, 구토 등" in reply
 
@@ -506,3 +515,130 @@ def test_compose_overview_ignores_symptoms_inside_parentheses():
         consult=False,
     )
     assert "흔한 부작용: 구토 등" in reply and "식은땀" not in reply
+
+
+def test_overview_drops_cut_off_pieces():
+    # 실측(와파린·타이레놀 항목별 정리): 칸 길이에서 잘린 조각이 그대로 보였다
+    from app.rules.chat_guard import _person, _person_pieces, _terms, _usage
+
+    # 닫히지 않은 괄호는 그 앞에서 자른다
+    assert [_person(p) for p in _person_pieces("활동적인 궤양형성 또는 명백한 출혈과 관련되는 출혈경향 환자 (출혈의 위")] == [
+        "활동적인 궤양형성 또는 명백한 출혈과 관련되는 출혈경향이 있는 사람"
+    ]
+    # 목록을 한 칸에 넣고 잘렸으면 마지막 조각('이러한')을 뺀다
+    assert _person_pieces("감정불안, 고령자, 허약자, 활동성 결핵, 중증 당뇨병, 위장관궤양 질환, 이러한") == [
+        "감정불안", "고령자", "허약자", "활동성 결핵", "중증 당뇨병", "위장관궤양 질환",
+    ]
+    # 이어지는 말로 끝난 낱말 조각은 뺀다
+    context = "조직또는기관으로부터의치명적이거나중대한출혈,피부괴사"
+    fields = {"serious_side_effects": ["조직 또는 기관으로부터의 치명적이거나", "피부괴사"]}
+    assert _terms(fields, "serious_side_effects", context) == ["피부괴사"]
+    # 용법: '복용'을 빼면 '…직접'으로 끝나는 경우는 남기고, 끝맺지 못한 괄호 덧말은 뺀다
+    assert _usage("성인은 1회 1~2포씩 1일 3~4회 물 없이 혀 위에 놓고 직접 복용").endswith("직접 복용")
+    assert _usage("성인 : 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다.") == "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"
+    assert _usage("1일 2~5 mg, 1일 2~10 mg (개인별로 차이가 있으나)") == "1일 2~5 mg, 1일 2~10 mg"
+    # 칸 길이(70자)를 다 채운 용법은 마지막 복용량(과 바로 뒤 괄호)까지만
+    cut = "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다) 필요 시 물 없이 혀 위에 올려 놓고 녹여서 복"
+    assert len(cut) >= 69 and _usage(cut) == "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다)"
+
+
+def test_common_side_effects_skip_serious_and_shock_symptoms():
+    # 실측(타이레놀): 흔한 부작용에 '천식발작'과 쇽 증상 괄호 속 '붉어짐·혈관부기'가 나옴
+    from app.rules.chat_guard import _overview_line, _plain
+
+    context = (
+        "- 부작용: 쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기, 두드러기 등), 천식발작, 혈소판감소, "
+        "과민증상(얼굴부기, 땀이 남, 저혈압), 구역, 구토, 식욕부진, 발진 등"
+    )
+    fields = {"common_side_effects": ["붉어짐", "혈관부기", "천식발작", "구역", "구토", "발진"]}
+    assert _overview_line("common_side_effects", fields, context, _plain(context), False) == "구역, 구토, 발진 등"
+
+
+def test_overview_completes_cut_fields_from_label():
+    # JSON 스키마의 칸 길이(maxLength)가 낱말 중간에서 끊는다 → 설명서 원문에서 이어 붙인다 (실측: 자렐토)
+    from app.rules.chat_guard import _overview_line, _plain
+
+    context = (
+        "- 효능: 1. 비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위험 감소\n"
+        "2. 하지의 주요 정형외과 수술(슬관절 또는 고관절 치환술)을 받은 성인 환자의 정맥혈전색전증 예방\n"
+        "- 사용법: 이 약 10 mg은 식사와 관계없이 투여하며, 15 mg 및 20 mg은 식사와 함께 투여한다.\n"
+        "- 부작용: 4) 국외 시판후 조사 다음 이상반응들이 보고되었다. 소아: 출혈 후 빈혈, 두통\n"
+        "- 주의사항: 2. 다음 환자에는 투여하지 말 것.\n"
+        "1) 이 약의 주성분 또는 구성성분에 과민반응이 있는 환자\n"
+        "2) 임상적으로 유의한 출혈 환자(예, 두개내 출혈, 위장관 출혈)\n"
+        "- 상호작용: 강력한 CYP3A4 억제제인 아졸계 항진균제(예, 케토코나졸, 이트라코나졸)의 병용투여를 피한다."
+    )
+    plain = _plain(context)
+    fields = {
+        # 30자에서 끊김 ('…색전증의 위'), 괄호 덧말 뒤가 끊김
+        "efficacy": ["비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위", "하지의 주요 정형외과 수술(슬관절 또는 고관절 치환술)"],
+        "usage": "이 약 10 mg은 식사와 관계없이 투여하며, 15 mg 및 20 mg은 식사와 함께 투여한다.",
+        "avoid": ["이 약의 주성분 또는 구성성분에 과민반응이 있는 환자", "임상적으로 유의한 출혈 환자(예, 두개내 출혈, 위장관 출혈)"],
+        # 설명서 구성 말은 부작용이 아니다
+        "common_side_effects": ["국외 시판후 조사 다음 이상", "소아", "출혈 후 빈혈", "두통"],
+        "interactions": [],
+    }
+    assert _overview_line("efficacy", fields, context, plain, False) == (
+        "비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위험 감소, "
+        "하지의 주요 정형외과 수술을 받은 성인 환자의 정맥혈전색전증 예방에 쓰는 약이에요."
+    )
+    # '…함께 투여한다'에서 '투여'만 빼면 '…함께'로 끝나 잘린 것처럼 보인다
+    assert '식사와 함께 복용"' in _overview_line("usage", fields, context, plain, False)
+    # '있는 환자' → '있는 사람' ('있는이 있는 사람'이 아니게), 괄호가 붙은 '환자'도 바꾸고 괄호 속 쉼표에서 나누지 않는다
+    assert _overview_line("avoid", fields, context, plain, False) == (
+        "이 약의 주성분 또는 구성성분에 과민반응이 있는 사람, 임상적으로 유의한 출혈이 있는 사람(예, 두개내 출혈, 위장관 출혈)"
+    )
+    assert _overview_line("common_side_effects", fields, context, plain, False) == "출혈 후 빈혈, 두통 등"
+    # 설명서 괄호 속 '(예, 케토코나졸, …)'의 '예'는 약 이름이 아니다
+    assert _overview_line("interactions", fields, context, plain, False).startswith("설명서에 케토코나졸, 이트라코나졸 등과")
+
+
+def test_vet_voice_for_animal_answers():
+    # 동물용 약 답변은 상담 대상을 수의사로 (사용자 요청)
+    from app.rules.chat_guard import to_vet_voice
+
+    assert to_vet_voice("자세한 건 의사나 약사와 상담하세요.") == "자세한 건 수의사와 상담하세요."
+    assert to_vet_voice("복용량은 의사·약사 안내를 따르세요.") == "복용량은 수의사 안내를 따르세요."
+    assert to_vet_voice("정확한 내용은 의사 또는 약사와 상담하세요.") == "정확한 내용은 수의사와 상담하세요."
+    assert to_vet_voice("처방한 의사에게 바로 연락하세요.") == "처방한 수의사에게 바로 연락하세요."
+    # 이미 수의사거나 다른 낱말이면 그대로
+    assert to_vet_voice("수의사와 상담하세요.") == "수의사와 상담하세요."
+    assert to_vet_voice("의사용 문장") == "의사용 문장"
+
+
+def test_answer_list_keeps_text_after_list():
+    # 나열 뒤에 이어지는 쉼표 조각은 나열이 아니다
+    # (실측: '…베라파밀, 퀴니딘 등 … 기대되지만, 그래도 의사나 약사와 상담…'을 '…베라파밀 등과 상담하는 것이 좋아요'로 줄임)
+    from app.rules.chat_guard import shorten_answer_list
+
+    sentence = "딜티아젬, 나프록센, 클래리트로마이신, 아미오다론, 베라파밀, 퀴니딘 등은 농도를 높일 수 있지만, 그래도 의사나 약사와 상담하세요."
+    assert shorten_answer_list(sentence) == "딜티아젬, 나프록센, 클래리트로마이신, 아미오다론, 베라파밀 등은 농도를 높일 수 있지만, 그래도 의사나 약사와 상담하세요."
+    assert shorten_answer_list("발진, 두통, 구역, 구토, 설사, 복통에 주의하세요.") == "발진, 두통, 구역, 구토, 설사 등에 주의하세요."
+
+
+def test_soften_plain_da_endings():
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("확인된 경고가 없다.") == "확인된 경고가 없어요."
+    assert soften_endings("함께 먹으면 안 된다.") == "함께 먹으면 안 돼요."
+    assert soften_endings("부작용이 있다고 해요.") == "부작용이 있다고 해요."
+
+
+def test_patient_voice_keeps_combination_warnings():
+    # '병용투여를 권고하지 않아요'는 의사용 문장이라고 빼지 않고 환자용 말로 바꾼다 (실측: 엘리퀴스 병용 답의 핵심 문장이 빠짐)
+    from app.rules.chat_guard import shorten_answer_list, to_patient_voice
+
+    assert to_patient_voice("강력한 저해제와 병용투여를 권고하지 않아요.") == "강력한 저해제와 함께 복용하지 않는 것이 좋아요."
+    assert to_patient_voice("이 약과 병용투여시 출혈 위험이 커져요.") == "이 약과 함께 복용하면 출혈 위험이 커져요."
+    # 괄호 속 나열을 줄여도 닫는 괄호는 남긴다
+    assert shorten_answer_list("약(예, 가정, 나정, 다정, 라정, 마정, 바정)은 주의하세요.") == "약(예, 가정, 나정, 다정, 라정 등)은 주의하세요."
+
+
+def test_drops_safe_to_combine_claims():
+    # 실측(엘리퀴스): '다른 약과 함께 먹어도 되는 약은 …(예, 딜티아젬, …)은 농도를 더 적게 높일 것으로 기대돼요.'
+    from app.rules.chat_guard import drop_overconfident
+
+    reply, dropped = drop_overconfident(
+        "강력한 저해제와 함께 복용하면 안 돼요. 다른 약과 함께 먹어도 되는 약은 딜티아젬 등이에요."
+    )
+    assert dropped and "먹어도 되는" not in reply and "복용하면 안 돼요" in reply

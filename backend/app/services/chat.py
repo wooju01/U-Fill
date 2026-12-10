@@ -21,6 +21,8 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
+    ANIMAL_WORDS,
+    to_vet_voice,
     emergency_reply,
     NO_SOURCE_REPLY,
     SAFETY_NOTE,
@@ -70,6 +72,7 @@ from app.services.chat_tools import (
     ToolResult,
     asked_topics,
     missing_topics,
+    run_tool,
 )
 
 # 한 질문에 부를 수 있는 도구 수
@@ -127,6 +130,13 @@ _REWRITE_REQUEST = re.compile(r"요약|간략|짧게|간단(?:히|하게)|한\s*
 # 요청 낱말을 뺀 뒤 남는 동사 조각 ('해서', '해줘')은 약 이름이 아니다
 _VERB_PIECE = re.compile(r"(?:해|줘|요|서|게|고)$")
 REWRITE_TOOL = "앞 답변 요약"
+# 요약 요청에 같이 쓰는 말 — 약 이름이 아니다 ('대신 요약해줘'·'이거 요약해줘'·'위에 내용 요약해줘')
+# (실측: '대신'을 앞 답변에 없는 새 약 이름으로 보고 처음부터 다시 찾아 답함)
+_REWRITE_FILLER = {
+    "대신", "그럼", "그냥", "다시", "한번", "한번만", "좀", "조금", "방금", "아까", "지금",
+    "이거", "이것", "그거", "그것", "저거", "저것", "위", "위에", "앞", "앞에", "내용", "답변", "대답", "설명", "정보", "말",
+    "각각", "둘다", "셋다", "모두", "전부", "다들", "약들", "이것들", "그것들", "모든", "전체",
+}
 
 
 def rewrite_target(messages: list[ChatMessage]) -> str | None:
@@ -138,7 +148,10 @@ def rewrite_target(messages: list[ChatMessage]) -> str | None:
     previous = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant"), None)
     if not previous or not _REWRITE_REQUEST.search(question):
         return None
-    rest = [w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5) if not _VERB_PIECE.search(w)]
+    rest = [
+        w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5)
+        if not _VERB_PIECE.search(w) and w not in _REWRITE_FILLER
+    ]
     return previous if all(w in previous for w in rest) else None
 
 
@@ -283,6 +296,10 @@ def decide(
         reason = "아직 찾은 자료가 없어 다음 자료를 찾음"
     elif action in TOOLS and (action, _search_key(query)) in previous:
         reason = "같은 검색을 반복해서 규칙으로 진행"
+    elif action in _ONCE_TOOLS and any(s.action == action for s in done):
+        # 병용·내 약·음식 도구는 검색어가 아니라 질문 전체를 보므로 다시 불러도 결과가 같다
+        # (실측: '엘리퀴스랑 같이 먹으면 안되는거있어?'에 검색어만 바꿔 병용 확인을 세 번 부름)
+        reason = "같은 확인을 반복해서 규칙으로 진행"
 
     if reason is None:
         return action, query, _clean_thought(thought, action), False
@@ -349,6 +366,45 @@ _SENTENCE_END = re.compile(r"(?<=[.!?。])[ \t]+|\n+")
 _BARE_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])?\s*$")
 
 
+# 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다
+_ONCE_TOOLS = frozenset({"check_interactions", "get_my_meds", "get_food_cautions"})
+# AI가 같은 문장을 이만큼 되풀이하면 출력을 그만 받는다 (실측: MedGemma가 같은 문장을 출력 한도까지 반복)
+_REPEAT_STOP = 2
+# 끝맺은 문장 끝 ('…요.', '…다.', '…요?' 또는 마침표·물음표·느낌표)
+_FINISHED = re.compile(r"[.!?。)）\"'”’]\s*$|[요다]\s*$")
+# 목록 항목('- 두통', '1. 출혈')은 마침표 없이 끝나도 잘린 조각이 아니다
+_LIST_ITEM = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s")
+
+
+# 약 이름 없이 프롬프트 문구만 베낀 문장 — 어느 약 이야기인지 없고 앞의 경고와 모순된다
+# (실측: '…강력한 저해제와 함께 복용하면 안 돼요. 확인된 경고가 없어요.')
+_BARE_NO_WARNING = re.compile(r"^확인된\s*경고가\s*없(?:다|어요|습니다)[.!]?$")
+
+
+def _filler(part: str) -> bool:
+    return bool(_BARE_NO_WARNING.match(part.strip()))
+
+
+def _unfinished(part: str) -> bool:
+    return not _FINISHED.search(part) and not _LIST_ITEM.match(part)
+
+
+def tidy_reply(raw: str) -> str:
+    """AI 답 원문에서 되풀이된 문장과 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
+    parts = [x.strip() for x in _SENTENCE_END.split(raw) if x and x.strip()]
+    out: list[str] = []
+    seen: set[str] = set()
+    for i, part in enumerate(parts):
+        key = re.sub(r"\s+", "", part)
+        if key in seen or _filler(part):
+            continue
+        if i == len(parts) - 1 and out and _unfinished(part):
+            continue  # 끝맺지 못한 마지막 조각 ('…와 같은 전신')
+        seen.add(key)
+        out.append(part)
+    return "\n".join(out)
+
+
 def _stream_reply(
     llm: LLMProvider,
     system: str,
@@ -363,6 +419,8 @@ def _stream_reply(
     돌려주는 값: (AI 답변 원문, 숫자 검사로 막혔는지). 최종 답변은 done이 원문 전체를 다시 검사해 확정한다.
     """
     raw = buffer = ""
+    seen: set[str] = set()
+    repeats = 0
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
 
@@ -383,6 +441,16 @@ def _stream_reply(
                 raw += piece
                 buffer += piece
             for sentence in sentences(final=piece is None):
+                key = re.sub(r"\s+", "", sentence)
+                if key in seen:
+                    # 되풀이된 문장은 보내지 않고, 계속 되풀이하면 그만 받는다
+                    repeats += 1
+                    if repeats >= _REPEAT_STOP:
+                        return tidy_reply(raw), False
+                    continue
+                seen.add(key)
+                if _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
+                    continue  # 출력 한도에서 잘린 마지막 조각
                 text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
                 if prescription:
                     text = no_self_stop(text)
@@ -400,7 +468,7 @@ def _stream_reply(
         close = getattr(stream, "close", None)
         if close:
             close()  # 막혀서 일찍 멈추면 AI 서버 스트림도 닫는다
-    return raw, False
+    return tidy_reply(raw), False
 
 
 def chat_events(
@@ -415,7 +483,28 @@ def chat_events(
 
     ctx_factory(search_text, query_vector) -> ToolContext (라우터가 저장소·프로바이더를 묶어 넘긴다).
     prompts: 지금 채팅 모델(CHAT_MODEL)에 맞춘 프롬프트 묶음 (app/prompts/).
+    동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
     """
+    by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
+    for event in _chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names):
+        if event.type == "delta" and by_question and event.text:
+            event = event.model_copy(update={"text": to_vet_voice(event.text)})
+        elif event.type == "done" and event.response is not None and not event.response.emergency:
+            # 질문에 동물이 없어도('하트가드 뭐야?') 동물용 약 자료로 답했으면 바꾼다 (화면은 최종 답으로 바꿔 보여 준다)
+            if by_question or any(src.kind == "animal" for src in event.response.sources):
+                response = event.response.model_copy(update={"reply": to_vet_voice(event.response.reply)})
+                event = event.model_copy(update={"response": response})
+        yield event
+
+
+def _chat_events(
+    embedder: EmbeddingProvider,
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    ctx_factory: Callable[[str, list[float]], ToolContext],
+    messages: list[ChatMessage],
+    drug_names: Sequence[str] = (),
+) -> Iterator[ChatEvent]:
     question = messages[-1].content
 
     # 1) 응급 표현은 규칙이 판정한다
@@ -485,13 +574,13 @@ def chat_events(
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule)
         yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
         ai_query = query
-        result = TOOLS[action].run(replace(base_ctx, search_text=query))
+        result = run_tool(action, replace(base_ctx, search_text=query))
         # AI가 검색어를 바꿔 적어(예: '항응고제 음식') 못 찾으면 원래 질문 문장으로 한 번 더 찾는다
         # (뽑히는 약 이름이 같으면 결과도 같으므로 다시 부르지 않는다 — 느린 외부 API를 두 번 부르지 않도록)
         if not result.observation and _search_key(query) != _search_key(search_text):
             yield ChatEvent(type="status", message=f"{label}: 원래 질문으로 다시 찾는 중")
             query = search_text
-            result = TOOLS[action].run(replace(base_ctx, search_text=query))
+            result = run_tool(action, replace(base_ctx, search_text=query))
         done.append(_Step(action, query, ai_query, thought, by_rule, result))
         found = bool(result.observation)
         yield ChatEvent(
@@ -625,7 +714,8 @@ def _search_one_drug(base_ctx: ToolContext, name: str, vector: list[float], ques
     steps: list[_Step] = []
     ctx = replace(base_ctx, search_text=name, query_vector=vector, question=name, last_question=question)
     for action in SEARCH_CHAIN:
-        result = TOOLS[action].run(ctx)
+        # 약마다 스레드에서 돈다 — 우리 DB 검색은 잠금으로 하나씩, 식약처·백과사전 조회는 동시에
+        result = run_tool(action, ctx)
         steps.append(_Step(action, name, name, f"'{name}' 정보를 찾아요", True, result))
         if result.observation:
             break

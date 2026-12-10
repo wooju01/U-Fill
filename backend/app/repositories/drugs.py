@@ -7,11 +7,13 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import SECTION_TYPES, Drug, DrugChunk, DrugComboTaboo, DrugComboTabooFetch
 from app.db.models import DrugSection as DrugSectionRow
+from app.providers.drug_label.mfds import PERMIT_SOURCE
+from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.providers.public_data.e_drug import SOURCE as PRIMARY_SOURCE
 from app.providers.public_data.e_drug import FetchedDrug
 from app.rag.indexer import ChunkVector
@@ -118,11 +120,11 @@ class SqlDrugsRepository:
         return bool(chunk_count)
 
     def sections_to_store(self, fetched: FetchedDrug, source: str) -> FetchedDrug:
-        """보조 출처(DUR)는 e약은요 정보가 이미 있는 약이면 '주의사항'만 남긴다. 임베딩 전에 부른다."""
-        if source == PRIMARY_SOURCE:
+        """보조 출처(DUR)는 설명서(e약은요, 채팅이 넣은 허가정보)가 이미 있는 약이면 '주의사항'만 남긴다. 임베딩 전에 부른다."""
+        if source in (PRIMARY_SOURCE, PERMIT_SOURCE):
             return fetched
         d = self._drug_by_code(fetched.item_code)
-        if d is None or not self._has_source(d.id, PRIMARY_SOURCE):
+        if d is None or not (self._has_source(d.id, PRIMARY_SOURCE) or self._has_source(d.id, PERMIT_SOURCE)):
             return fetched
         return replace(fetched, sections=[s for s in fetched.sections if s.section_type == "주의사항"])
 
@@ -156,8 +158,12 @@ class SqlDrugsRepository:
         # 항목을 지우면 청크도 CASCADE로 지워진다
         stale = DrugSectionRow.source == source
         if source == PRIMARY_SOURCE:
-            # e약은요가 들어오면 DUR이 대신 채워 둔 효능·보관법은 지우고 DUR '주의사항'만 남긴다
-            stale = or_(stale, DrugSectionRow.section_type != "주의사항")
+            # e약은요가 들어오면 DUR이 대신 채워 둔 효능·보관법과 채팅이 넣은 허가정보는 지우고 DUR '주의사항'만 남긴다
+            stale = or_(stale, DrugSectionRow.section_type != "주의사항", DrugSectionRow.source == PERMIT_SOURCE)
+        elif source == PERMIT_SOURCE:
+            # 허가정보(채팅이 식약처에서 찾은 설명서)가 들어오면 DUR이 대신 채운 효능(약효 분류 한 줄)·보관법만 지운다
+            # DUR '주의사항'(임부금기·노인주의 등)은 남긴다
+            stale = or_(stale, and_(DrugSectionRow.source == DUR_SOURCE, DrugSectionRow.section_type != "주의사항"))
         self.session.execute(delete(DrugSectionRow).where(DrugSectionRow.drug_id == d.id, stale))
         rows = [
             DrugSectionRow(drug_id=d.id, section_type=s.section_type, body=s.body, source=s.source)

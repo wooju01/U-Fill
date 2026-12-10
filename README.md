@@ -203,7 +203,7 @@ winget install llama.cpp    # 최초 1회, 설치 후 터미널을 다시 연다
 
 ```bash
 git pull --rebase
-cd backend && uv sync && uv run alembic upgrade head   # 0005(허가정보 항목)·0006(허가 상태)·0008(병용금기 저장) 등 새 마이그레이션 반영
+cd backend && uv sync && uv run alembic upgrade head   # 0005(허가정보 항목)·0006(허가 상태)·0008(병용금기 저장·채팅 대화 기록)·0009(두 갈래 합침) 등 새 마이그레이션 반영
 ```
 
 #### 5-2. `backend/.env` 설정
@@ -368,7 +368,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | 약 상세 하단 | `services/foods.py` | |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | 하루 일정 | `services/schedule.py` | |
 | F12 | 복용 상태 요약 | `GET /api/v1/summary` | 홈 상단 카드 | `services/summary.py` | |
-| F07 | AI 채팅 (생각하고 도구를 부르는 에이전트) | `POST /api/v1/chat`, `POST /api/v1/chat/stream`, `POST /api/v1/chat/photo` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `services/chat_photo.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `providers/drug_label/mfds.py`, `mcp_servers/encyclopedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
+| F07 | AI 채팅 (생각하고 도구를 부르는 에이전트, 대화 기록 저장) | `WS /api/v1/chat/ws`, `GET/DELETE /api/v1/chat/conversations`, `POST /api/v1/chat`, `POST /api/v1/chat/stream`, `POST /api/v1/chat/photo` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `services/chat_jobs.py`, `repositories/chat_history.py`, `services/chat_photo.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `providers/drug_label/mfds.py`, `mcp_servers/encyclopedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` (501) | - | `routers/drugs_plant.py` | |
 
 ## DB 테이블
@@ -381,5 +381,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 | `medications` | 사용자 복약 목록 (시연용 가짜 프로필 `demo`) |
 | `drug_combo_taboos` | 병용금기 — 상세 화면에서 조회한 약의 상대 성분·사유·제품 (DUR, 30일마다 갱신) |
 | `drug_combo_taboo_fetches` | 병용금기 조회 기록 (약마다 조회 시각·건수, 0건도 기록) |
+| `chat_conversations` | AI 채팅 대화방 (사용자별, 제목은 첫 질문) |
+| `chat_messages` | AI 채팅 말 (질문·답, 답 상태 pending/done/error, 근거·단계는 `extra` JSONB). 사진·OCR 원문은 저장하지 않음 |
 | `interaction_rules` | DUR 규칙 (병용금기 / 효능군중복) |
 | `ocr_jobs` | 봉투 사진 분석 기록 (원본 사진은 저장하지 않음) |

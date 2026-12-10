@@ -9,7 +9,7 @@
 | `routers/` | HTTP 경로. API 하나당 파일 하나. 요청 검증 후 서비스 호출만. 사진 업로드 검사는 `_image.py` 공통 | FastAPI, services, schemas, dependencies |
 | `dependencies.py` | `Settings.is_mock(part)`(`MOCK_LLM`·`MOCK_EMBEDDING`·`MOCK_DRUG_DB`·`MOCK_WEB`, 비우면 `USE_MOCK`)에 따라 provider·repository 구현을 골라 라우터에 주입 | 전부 |
 | `services/` | 기능 로직. **순수 함수**, 필요한 것은 인자로 받음 | schemas, rules, prompts, repositories·providers의 *인터페이스* |
-| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장 | db, schemas |
+| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장, `chat_history.py`는 AI 채팅 대화방·메시지(질문, 답 pending/done/error) | db, schemas |
 | `rules/` | 판정 (DUR 조합 경고, 섭취량 합산). dataclass 기반 순수 함수 | 표준 라이브러리만 |
 | `providers/` | 외부 연동 (llm, embedding, ocr, public_data, drug_label — 채팅용 식약처 약 설명서 조회 `mfds.py`(e약은요 → 의약품 제품 허가정보), web_search — MCP 클라이언트 `mcp_client.py`, 네이버 지식백과 `naver.py`, 위키백과 `wikipedia.py`, 공통 글자 처리 `text.py`). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
 | `prompts/` | 채팅 모델별 프롬프트 묶음(`ChatPrompts`). `medgemma.py`(MedGemma 4B 실측으로 맞춘 문장). `CHAT_MODEL`로 고르고(`dependencies.prompts_dep`), 등록 안 된 모델이면 채팅이 오류(PROMPTS_NOT_FOUND)를 냄 — 다른 모델용 프롬프트를 그대로 쓰지 않도록 | 표준 라이브러리만 |
@@ -19,7 +19,9 @@
 | `db/` | 엔진, SQLAlchemy 모델, pgvector 컬럼 | sqlalchemy |
 | `core/` | 설정(.env), 표준 오류, 로깅. `exceptions.py`는 FastAPI 비의존. `Settings.is_mock(part)`로 부분별 mock 판단 | - |
 
-`backend/scripts/` — 일회성 작업 스크립트. `ingest_e_drug.py`: e약은요 API(`providers/public_data/e_drug.py`) → `rag/indexer.py`(청킹·임베딩) → `repositories/drugs.py`(저장). `ingest_dur.py`: DUR 품목정보 API(`providers/public_data/dur.py`) → 같은 경로. `ingest_animal_csv.py`: 동물용 약 CSV(`providers/public_data/animal_csv.py`) → 저장 후 '허가정보' 항목만 임베딩. 항목(`drug_sections`)은 출처(`source`)별로 저장하고, 같은 출처끼리만 덮어쓴다.
+AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시지로 `{type:"auth", token}`(브라우저 WebSocket은 헤더를 못 붙임) → `ready` ② `ask`가 오면 `services/chat_jobs.start_answer`가 질문과 빈 답(pending)을 대화 기록에 넣고 `started`(대화방·답 번호)를 보냄 ③ 답은 백그라운드 스레드(`routers/chat.ChatAnswerer._work`)가 `services/chat.chat_events`를 끝까지 돌려 만든다. 진행 상황은 작업 버퍼(`ChatJob`)에 쌓이고 순번(`seq`)을 붙여 보내며, 끝나면 최종 답·근거를 대화 기록에 채운다(done/error) ④ 연결이 끊겨도 ③은 계속되고, 화면은 `resume`(답 번호, 받은 순번)으로 이어받는다. 메모리에 작업이 없으면(끝나고 10분 지남·서버 재시작) 대화 기록의 답(`stored`)을 받는다. AI에게 넘기는 대화 기록은 서버가 DB에서 읽는다(답까지 끝난 질문·답 짝 + 지금 질문, 최근 20개). 답은 서버 전체에서 한 번에 하나씩(`ChatJobs.turn`, 기다리면 '답변 대기 중'), 식약처 설명서 저장 뒤 임베딩은 답변이 없을 때(`ChatJobs.wait_idle`). 작업은 서버 메모리에만 있어 백엔드 프로세스가 하나일 때만 이어받을 수 있고, 서버가 다시 켜지면 만들던 답은 error로 바꾼다(`main.py` lifespan → `fail_interrupted_answers`). WebSocket 경로는 `ws_router`로 따로 두어 전역 `current_user_dep`(헤더 토큰)를 거치지 않고 첫 메시지 토큰으로 직접 확인한다(`dependencies.verify_access_token`).
+
+`backend/scripts/` — 일회성 작업 스크립트. `ingest_e_drug.py`: e약은요 API(`providers/public_data/e_drug.py`) → `rag/indexer.py`(청킹·임베딩) → `repositories/drugs.py`(저장). `ingest_dur.py`: DUR 품목정보 API(`providers/public_data/dur.py`) → 같은 경로. `ingest_animal_csv.py`: 동물용 약 CSV(`providers/public_data/animal_csv.py`) → 저장 후 '허가정보' 항목만 임베딩. 항목(`drug_sections`)은 출처(`source`)별로 저장하고, 같은 출처끼리만 덮어쓴다. AI 채팅이 식약처에서 찾은 설명서도 응답 뒤에 같은 경로로 저장·임베딩한다(`services/drug_loader.save_labels`·`embed_labels`, 출처 `식약처 e약은요`·`식약처 의약품 제품 허가정보`).
 
 검색 흐름(F06, 화면은 `/api/v1/search/stream`): 먼저 DB에서 제품명이 그대로 맞는 약을 찾아 있으면 그것만 보여 주고 끝. 없을 때만 공공 API(사람: e약은요·DUR 목록, 동물: 검역본부)를 동시에 부르고 먼저 응답한 API부터 저장 후 NDJSON 한 줄씩 보낸다(DB 검색 결과는 섞지 않음). DUR 상세·임베딩은 응답 뒤 BackgroundTasks. API에서 못 찾거나 문장 검색이면 의미 검색. 아래는 일반 `/api/v1/search` 흐름 — ① 제품명 일치(ILIKE 또는 pg_trgm `word_similarity` ≥ 0.5, 오타 허용) 결과를 먼저 ② 남은 자리는 질문 임베딩과 `drug_chunks.embedding <=> 질문벡터`(코사인 거리)로 채운다. 약 하나당 결과 하나. ③ 검색 대상(`kind`: 사람/동물)을 고른다. 검색어가 띄어쓰기 없는 짧은 단어면 `services/drug_loader.py`가 공공 API에서 실시간으로 그 이름을 찾아(사람: e약은요 → DUR 품목정보, 동물: 검역본부 허가 현황 odcloud `cond[품목명::LIKE]`) 새 약을 바로 저장하고(제품명 검색에 즉시 나옴), 청킹·임베딩은 FastAPI BackgroundTasks로 돌린다. 같은 (대상, 검색어)는 10분 동안 다시 부르지 않는다. 제품명이 그대로 들어간 약이 있으면 그 약들만 보여 준다. 임베딩 입력은 `"제품명 · 항목: 본문"`, 저장 본문은 청크 원문.
 
@@ -43,7 +45,7 @@
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge`, `Pagination` |
 | `components/drug/` | 약 관련 UI: `DrugCard` |
-| `components/chat/` | AI 채팅 UI: `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드) |
+| `components/chat/` | AI 채팅 UI: `ConversationList`(왼쪽 내 대화 목록, 답변 중·대기 중 표시), `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드). WebSocket 연결·이어받기는 `api/chat.js`(`askChat`·`resumeChat`) |
 | `utils/` | 화면과 무관한 도구 함수: `image.js`(사진을 보내기 전에 브라우저에서 줄이기) |
 | `pages/` | 화면 하나당 파일 하나 |
 | `styles/` | `index.css`(Tailwind import), `classes.js`(자주 쓰는 클래스 묶음) |

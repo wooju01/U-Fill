@@ -1,0 +1,225 @@
+"""F07 AI 채팅 답변 작업: 연결과 상관없이 서버가 답을 끝까지 만들고 대화 기록(DB)에 저장한다.
+
+흐름
+1. 질문이 오면 사용자 질문과 빈 답(pending)을 대화 기록에 먼저 넣는다 (start_answer)
+2. 백그라운드 스레드가 chat_events를 끝까지 돌리며 진행 상황을 작업 버퍼에 쌓는다 (run_answer)
+3. 끝나면 최종 답·근거를 대화 기록에 채운다 (done / error)
+4. 화면(WebSocket)은 버퍼를 읽어 실시간으로 보여 준다. 새로고침 뒤에는 받은 곳부터 다시 읽는다 (ChatJob.wait_from)
+
+연결이 끊겨도 2~3은 계속된다. 서버가 다시 켜지면 만들던 답은 이어 갈 수 없어 시작할 때 error로 바꾼다 (fail_pending).
+작업은 서버 메모리에만 있으므로 서버 프로세스가 하나일 때만 이어받을 수 있다 (여럿이면 Redis 같은 공유 저장소 필요).
+FastAPI·DB에 의존하지 않는다 — 저장소·답변 함수는 인자로 받는다.
+"""
+
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.core.exceptions import AppError
+from app.repositories.chat_history import ChatHistoryRepository
+from app.schemas.chat import ChatEvent, ChatMessage
+from app.schemas.chat_history import Conversation, StoredMessage
+
+logger = logging.getLogger(__name__)
+
+# AI에게 넘기는 대화 기록 최대 개수 (ChatRequest.messages 상한과 같음)
+HISTORY_LIMIT = 20
+# 끝난 작업을 메모리에 두는 시간(초). 그 뒤 이어받기는 대화 기록(DB)의 최종 답으로 한다
+FINISHED_TTL_SECONDS = 600
+# 답이 끝난 뒤 임베딩이 다른 답변이 끝나기를 기다리는 최대 시간(초). 넘으면 그냥 임베딩한다
+IDLE_WAIT_SECONDS = 600
+# 다른 답을 만드는 중이라 차례를 기다릴 때 보여 주는 말
+WAITING_TURN = "다른 질문의 답을 만드는 중이라 차례를 기다리고 있어요"
+# 답을 만드는 중 실패했을 때 대화 기록에 남기는 말
+FAILED_REPLY = "답변을 만드는 중에 오류가 났어요. 다시 물어봐 주세요."
+
+
+@dataclass
+class ChatJob:
+    """답 하나를 만드는 작업. 진행 상황(ChatEvent를 JSON으로 바꾼 것)을 차례로 쌓는다."""
+
+    message_id: int  # 대화 기록의 답(assistant) 번호 — 작업 번호로 쓴다
+    user_id: int
+    conversation_id: int
+    events: list[dict[str, Any]] = field(default_factory=list)
+    done: bool = False
+    waiting: bool = False  # 다른 답이 끝나기를 기다리는 중 (목록에 '답변 대기 중')
+    finished_at: float | None = None
+    _cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+    def push(self, event: dict[str, Any]) -> None:
+        with self._cond:
+            self.events.append(event)
+            self._cond.notify_all()
+
+    def finish(self) -> None:
+        with self._cond:
+            self.done, self.finished_at = True, time.monotonic()
+            self._cond.notify_all()
+
+    def wait_from(self, index: int, timeout: float = 15.0) -> tuple[list[dict[str, Any]], bool]:
+        """index번째부터 쌓인 진행 상황과 끝났는지. 새 것이 없고 안 끝났으면 timeout까지 기다린다."""
+        with self._cond:
+            if index >= len(self.events) and not self.done:
+                self._cond.wait(timeout)
+            return self.events[index:], self.done
+
+
+class ChatJobs:
+    """지금 서버에서 돌고 있는(또는 막 끝난) 답변 작업들. 사용자는 자기 작업만 이어받는다."""
+
+    def __init__(self, finished_ttl: float = FINISHED_TTL_SECONDS) -> None:
+        self._jobs: dict[int, ChatJob] = {}
+        self._lock = threading.Lock()
+        self._ttl = finished_ttl
+        # 답은 서버 전체에서 한 번에 하나씩 만든다: llama 서버는 모델을 하나만 올려 두는데, 두 답이 겹치면
+        # 질문 임베딩(bge-m3)과 답(MedGemma)을 번갈아 올리느라 둘 다 시간 초과로 실패했음
+        self._turn = threading.Lock()
+
+    @contextmanager
+    def turn(self, job: ChatJob) -> Iterator[None]:
+        """이 작업의 차례가 올 때까지 기다린다. 기다려야 하면 화면에 기다린다는 진행 상황을 먼저 보낸다."""
+        if not self._turn.acquire(blocking=False):
+            job.waiting = True
+            job.push(_event_json(ChatEvent(type="status", message=WAITING_TURN)))
+            self._turn.acquire()
+            job.waiting = False
+        try:
+            yield
+        finally:
+            self._turn.release()
+
+    def add(self, job: ChatJob) -> None:
+        with self._lock:
+            self._cleanup()
+            self._jobs[job.message_id] = job
+
+    def get(self, message_id: int, user_id: int) -> ChatJob | None:
+        with self._lock:
+            self._cleanup()
+            job = self._jobs.get(message_id)
+        return job if job and job.user_id == user_id else None
+
+    def running_in(self, conversation_id: int) -> ChatJob | None:
+        """이 대화방에서 아직 끝나지 않은 작업 (한 대화방에서는 한 번에 하나만 답한다)."""
+        with self._lock:
+            return next((j for j in self._jobs.values() if j.conversation_id == conversation_id and not j.done), None)
+
+    def wait_idle(self, timeout: float = IDLE_WAIT_SECONDS, poll: float = 1.0) -> bool:
+        """돌고 있는 답변 작업이 없을 때까지 기다린다. 시간 안에 비면 True.
+
+        답이 끝난 뒤의 임베딩(설명서 저장)이 씀: llama 서버는 모델을 하나만 올려 두므로, 답변 중에 임베딩을 하면
+        채팅·임베딩 모델을 번갈아 올리느라 답변이 시간 초과로 실패한다.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            with self._lock:
+                busy = any(not j.done for j in self._jobs.values())
+            if not busy:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(poll)
+
+    def _cleanup(self) -> None:
+        now = time.monotonic()
+        for mid in [m for m, j in self._jobs.items() if j.done and j.finished_at and now - j.finished_at > self._ttl]:
+            del self._jobs[mid]
+
+
+def history_messages(history: ChatHistoryRepository, conversation_id: int) -> list[ChatMessage]:
+    """AI에게 넘길 대화 기록: 답까지 끝난 질문·답 짝 + 마지막에 지금 답을 만드는 질문. 최근 HISTORY_LIMIT개.
+
+    화면이 보내지 않고 서버가 DB에서 읽는다. 사용자·AI 말이 번갈아 와야 한다: MedGemma(Gemma) 대화 양식은
+    'Conversation roles must alternate'로 거절한다 (실측: 답이 실패한 질문만 남겨 질문이 연달아 오자,
+    그 대화방에서는 무엇을 물어도 400 오류). 그래서 답이 실패·중단된 질문은 질문까지 뺀다.
+    """
+    messages = history.list_messages(conversation_id)
+    turns: list[ChatMessage] = []
+    for i, m in enumerate(messages):
+        if m.role != "user" or not m.content.strip():
+            continue
+        answer = messages[i + 1] if i + 1 < len(messages) and messages[i + 1].role == "assistant" else None
+        if answer is not None and answer.status == "done" and answer.content.strip():
+            turns += [ChatMessage(role="user", content=m.content[:2000]), ChatMessage(role="assistant", content=answer.content[:2000])]
+        elif i == len(messages) - 2 and answer is not None and answer.status == "pending":
+            # 지금 답을 만드는 질문 (맨 끝)
+            turns.append(ChatMessage(role="user", content=m.content[:2000]))
+    turns = turns[-HISTORY_LIMIT:]
+    # 자르고 나서 AI 답으로 시작하면 뺀다 (사용자 말로 시작해야 번갈아 온다)
+    return turns[1:] if turns and turns[0].role == "assistant" else turns
+
+
+@dataclass(frozen=True)
+class StartedAnswer:
+    conversation: Conversation
+    question: StoredMessage
+    answer: StoredMessage  # pending
+
+
+def start_answer(
+    history: ChatHistoryRepository, jobs: ChatJobs, user_id: int, conversation_id: int | None, question: str
+) -> StartedAnswer:
+    """질문과 빈 답(pending)을 대화 기록에 넣는다. 대화방이 없으면 첫 질문으로 만든다.
+
+    남의 대화방이거나 없는 대화방이면 404, 이 대화방에서 아직 답을 만드는 중이면 409.
+    """
+    if conversation_id is None:
+        conversation = history.create_conversation(user_id, question)
+    else:
+        found = history.get_conversation(user_id, conversation_id)
+        if found is None:
+            raise AppError("NOT_FOUND", "대화를 찾을 수 없어요.", 404)
+        if jobs.running_in(found.id):
+            raise AppError("CHAT_BUSY", "이 대화에서 아직 답변을 만드는 중이에요. 끝난 뒤에 다시 물어봐 주세요.", 409)
+        conversation = found
+    asked = history.add_message(conversation.id, "user", question)
+    answer = history.add_message(conversation.id, "assistant", "", status="pending")
+    return StartedAnswer(conversation, asked, answer)
+
+
+def _event_json(event: ChatEvent) -> dict[str, Any]:
+    return event.model_dump(mode="json", exclude_none=True)
+
+
+def run_answer(job: ChatJob, events: Iterator[ChatEvent], history: ChatHistoryRepository) -> None:
+    """답을 끝까지 만들며 진행 상황을 job에 쌓고, 끝나면 대화 기록에 최종 답을 채운다 (백그라운드 스레드에서).
+
+    화면 연결과 상관없이 끝까지 돈다. 오류가 나도 대화 기록의 답을 error로 바꿔 pending으로 남지 않게 한다.
+    """
+    try:
+        for event in events:
+            job.push(_event_json(event))
+            if event.type == "done" and event.response is not None:
+                response = event.response
+                extra = response.model_dump(mode="json", exclude={"reply", "disclaimer"})
+                history.finish_message(job.message_id, response.reply, "done", extra)
+    except AppError as exc:
+        _fail(job, history, exc.message, exc.code, exc.status)
+    except Exception:
+        logger.exception("채팅 답변 작업 실패 (message_id=%s)", job.message_id)
+        _fail(job, history, FAILED_REPLY, "INTERNAL_ERROR", 500)
+    finally:
+        job.finish()
+
+
+def _fail(job: ChatJob, history: ChatHistoryRepository, message: str, code: str, status: int) -> None:
+    job.push({"type": "error", "message": message, "error": {"code": code, "message": message, "status": status}})
+    try:
+        history.finish_message(job.message_id, message, "error", None)
+    except Exception:
+        logger.exception("채팅 답변 실패 기록 저장 실패 (message_id=%s)", job.message_id)
+
+
+def start_in_background(
+    jobs: ChatJobs, job: ChatJob, work: Callable[[ChatJob], None], name: str = "chat-answer"
+) -> threading.Thread:
+    """작업을 등록하고 백그라운드 스레드로 돌린다. 요청·연결이 끝나도 스레드는 끝까지 돈다."""
+    jobs.add(job)
+    thread = threading.Thread(target=work, args=(job,), name=f"{name}-{job.message_id}", daemon=True)
+    thread.start()
+    return thread
