@@ -9,7 +9,7 @@
 | `routers/` | HTTP 경로. API 하나당 파일 하나. 요청 검증 후 서비스 호출만. 사진 업로드 검사는 `_image.py` 공통 | FastAPI, services, schemas, dependencies |
 | `dependencies.py` | `Settings.is_mock(part)`(`MOCK_LLM`·`MOCK_EMBEDDING`·`MOCK_DRUG_DB`·`MOCK_WEB`, 비우면 `USE_MOCK`)에 따라 provider·repository 구현을 골라 라우터에 주입 | 전부 |
 | `services/` | 기능 로직. **순수 함수**, 필요한 것은 인자로 받음 | schemas, rules, prompts, repositories·providers의 *인터페이스* |
-| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장 | db, schemas |
+| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장, `medications.py` + `care_visits.py`는 심평원 PDF 가져오기(투약·진료 분리) 저장 | db, schemas |
 | `rules/` | 판정 (DUR 조합 경고, 섭취량 합산). dataclass 기반 순수 함수 | 표준 라이브러리만 |
 | `providers/` | 외부 연동 (llm, embedding, ocr, public_data, drug_label — 채팅용 식약처 약 설명서 조회 `mfds.py`(e약은요 → 의약품 제품 허가정보), web_search — MCP 클라이언트 `mcp_client.py`, 네이버 지식백과 `naver.py`, 위키백과 `wikipedia.py`, 공통 글자 처리 `text.py`). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
 | `prompts/` | 채팅 모델별 프롬프트 묶음(`ChatPrompts`). `medgemma.py`(MedGemma 4B 실측으로 맞춘 문장). `CHAT_MODEL`로 고르고(`dependencies.prompts_dep`), 등록 안 된 모델이면 채팅이 오류(PROMPTS_NOT_FOUND)를 냄 — 다른 모델용 프롬프트를 그대로 쓰지 않도록 | 표준 라이브러리만 |

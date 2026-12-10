@@ -3,16 +3,28 @@
 from fastapi import APIRouter, Depends
 
 from app.core.rate_limit import auth_rate_limit
-from app.dependencies import current_user_dep, drugs_repo_dep, medications_repo_dep
+from app.dependencies import care_visits_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drugs_repo_dep, medications_repo_dep
+from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.date_memos import DateMemosRepository
+from app.repositories.consents import ConsentsRepository
 from app.repositories.drugs import DrugsRepository
 from app.schemas.auth import UserPublic
 from app.schemas.medications import (
     MedicationCreate,
+    MedicationDateDeleteResponse,
+    MedicationDeleteResponse,
+    MedicationImportPdfRequest,
+    MedicationImportPdfResponse,
     MedicationImportRequest,
     MedicationImportResponse,
     MedicationListResponse,
     MedicationResponse,
 )
+from app.schemas.care_visits import CareVisitCreate, CareVisitDeleteResponse, CareVisitListResponse, CareVisitResponse
+from app.schemas.date_memos import DateMemoListResponse, DateMemoResponse, DateMemoUpsertRequest
+from app.services import care_visits as care_service
+from app.services import date_memos as memo_service
+from app.services import consents as consent_service
 from app.services import medications as service
 from app.repositories.medications import MedicationsRepository
 
@@ -25,6 +37,100 @@ def list_medications(
     user: UserPublic = Depends(current_user_dep),
 ) -> MedicationListResponse:
     return service.list_medications(repo, str(user.id))
+
+
+@router.put("/{med_id}", response_model=MedicationResponse)
+def update_medication(
+    med_id: int,
+    body: MedicationCreate,
+    repo: MedicationsRepository = Depends(medications_repo_dep),
+    client: DrugsRepository = Depends(drugs_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationResponse:
+    """약 한 건을 고친다. 남의 약은 404."""
+    return service.update_medication(repo, client, str(user.id), med_id, body)
+
+
+@router.delete("/by-date/{day}", response_model=MedicationDateDeleteResponse)
+def delete_by_date(
+    day: str,
+    meds_repo: MedicationsRepository = Depends(medications_repo_dep),
+    visits_repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    memos_repo: DateMemosRepository = Depends(date_memos_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationDateDeleteResponse:
+    """그날 약·진찰·메모를 지운다. 사용자별로만 지운다."""
+    return service.delete_by_date(meds_repo, visits_repo, memos_repo, str(user.id), day)
+
+
+@router.delete("/{med_id}", response_model=MedicationDeleteResponse)
+def delete_medication(
+    med_id: int,
+    repo: MedicationsRepository = Depends(medications_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationDeleteResponse:
+    """약 한 건을 지운다. 남의 약은 404."""
+    return service.delete_medication(repo, str(user.id), med_id)
+
+
+@router.get("/date-memos", response_model=DateMemoListResponse)
+def list_date_memos(
+    repo: DateMemosRepository = Depends(date_memos_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> DateMemoListResponse:
+    """일자별 메모 목록. 사용자별로 분리된다."""
+    return memo_service.list_date_memos(repo, str(user.id))
+
+
+@router.put("/date-memos/{memo_date}", response_model=DateMemoResponse)
+def upsert_date_memo(
+    memo_date: str,
+    body: DateMemoUpsertRequest,
+    repo: DateMemosRepository = Depends(date_memos_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> DateMemoResponse:
+    """일자별 메모를 쓴다. 빈 글이면 지운다."""
+    return memo_service.upsert_date_memo(repo, str(user.id), memo_date, body.text)
+
+
+@router.get("/visits", response_model=CareVisitListResponse)
+def list_care_visits(
+    repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> CareVisitListResponse:
+    """저장된 진찰 기록 목록. 사용자별로 분리된다."""
+    return care_service.list_visits(repo, str(user.id))
+
+
+@router.post("/visits", response_model=CareVisitResponse, status_code=201)
+def add_care_visit(
+    body: CareVisitCreate,
+    repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> CareVisitResponse:
+    """진찰 기록 1건을 직접 등록한다. 사용자별로 저장된다."""
+    return care_service.add_visit(repo, str(user.id), body)
+
+
+@router.put("/visits/{visit_id}", response_model=CareVisitResponse)
+def update_care_visit(
+    visit_id: int,
+    body: CareVisitCreate,
+    repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> CareVisitResponse:
+    """진찰 기록 1건을 고친다. 남의 기록은 404."""
+    return care_service.update_visit(repo, str(user.id), visit_id, body)
+
+
+@router.delete("/visits/{visit_id}", response_model=CareVisitDeleteResponse)
+def delete_care_visit(
+    visit_id: int,
+    repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> CareVisitDeleteResponse:
+    """진찰 기록 1건을 지운다. 남의 기록은 404."""
+    return care_service.delete_visit(repo, str(user.id), visit_id)
 
 
 @router.post("", response_model=MedicationResponse, status_code=201)
@@ -53,3 +159,50 @@ def import_medications(
 ) -> MedicationImportResponse:
     """편집된 행을 저장한다. 11컬럼 해시로 사용자별 중복을 막는다."""
     return service.import_medications(repo, client, str(user.id), body)
+
+
+@router.post(
+    "/import-pdf",
+    response_model=MedicationImportPdfResponse,
+    status_code=201,
+    dependencies=[Depends(auth_rate_limit("import"))],
+)
+def import_medications_pdf(
+    body: MedicationImportPdfRequest,
+    repo: MedicationsRepository = Depends(medications_repo_dep),
+    visits_repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    consents_repo: ConsentsRepository = Depends(consents_repo_dep),
+    # 약 카탈로그: MOCK_DRUG_DB=false면 DB(약 검색 데이터) — medications.drug_id 외래키와 같은 번호
+    client: DrugsRepository = Depends(drugs_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationImportPdfResponse:
+    """내 진료정보 열람 PDF에서 뽑은 투약·진료 행을 따로 저장한다. 투약은 11컬럼 해시, 진료는 5컬럼 해시로 중복을 막는다."""
+    # 동의 버전이 다르면 여기서 422로 막고 행은 하나도 저장하지 않는다
+    profile_id = str(user.id)
+    consent_service.require_consent(
+        consents_repo, profile_id, consent_service.HIRA_PDF_IMPORT_KEY, body.consent_version.strip()
+    )
+    # 요청 검사가 빈 목록을 막으므로 doses·visits 중 하나는 반드시 있다 (둘 다 비면 422)
+    if body.doses:
+        dose_items, dose_skipped, dose_duplicates = service.import_pdf_doses(
+            repo, client, str(user.id), body.doses
+        )
+    else:
+        dose_items, dose_skipped, dose_duplicates = [], [], []
+    if body.visits:
+        visit_result = care_service.import_visits(visits_repo, str(user.id), body.visits)
+        visit_items, visit_skipped, visit_duplicates = (
+            visit_result.items,
+            visit_result.skipped,
+            visit_result.duplicates,
+        )
+    else:
+        visit_items, visit_skipped, visit_duplicates = [], [], []
+    return MedicationImportPdfResponse(
+        dose_items=dose_items,
+        dose_skipped=dose_skipped,
+        dose_duplicates=dose_duplicates,
+        visit_items=visit_items,
+        visit_skipped=visit_skipped,
+        visit_duplicates=visit_duplicates,
+    )

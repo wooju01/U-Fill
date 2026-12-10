@@ -1,1 +1,24 @@
 @import "tailwindcss";
+
+/* 빠른 플릭이 끝에 닿아도 제스처가 페이지로 넘어가지 않게 타임라인 안에 가둔다 (바깥으로 넘어가면 방이 생겨도 돌아오지 않아 굳기 때문) */
+.timeline-vscroll {
+  overscroll-behavior-y: contain;
+}
+/* 가로 덱 끝에서 뒤로가기 스와이프로 새지 않게 가둔다 */
+.hstrip {
+  overscroll-behavior-x: contain;
+}
+html, body {
+  overscroll-behavior-x: none;
+}
+/* 타임라인 세로 네이티브 바는 옆 칸 커스텀 바로 대신한다 (가로 바는 그대로 둔다) */
+.timeline-vscroll::-webkit-scrollbar:vertical {
+  width: 0;
+  background: transparent;
+}
+.timeline-vscroll::-webkit-scrollbar-track:vertical,
+.timeline-vscroll::-webkit-scrollbar-thumb:vertical,
+.timeline-vscroll::-webkit-scrollbar-button:vertical {
+  background: transparent;
+  border: 0;
+}

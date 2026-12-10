@@ -31,6 +31,17 @@ from app.providers.public_data.e_drug import SOURCE as E_DRUG_SOURCE
 from app.providers.public_data.mock import MOCK_DRUGS, MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import MockRetriever, PgVectorRetriever, Retriever
+from app.repositories.care_visits import (
+    CareVisitsRepository,
+    InMemoryCareVisitsRepository,
+    SqlCareVisitsRepository,
+)
+from app.repositories.consents import ConsentsRepository, InMemoryConsentsRepository, SqlConsentsRepository
+from app.repositories.date_memos import (
+    DateMemosRepository,
+    InMemoryDateMemosRepository,
+    SqlDateMemosRepository,
+)
 from app.repositories.drugs import DrugsRepository, SqlDrugsRepository
 from app.repositories.medications import InMemoryMedicationsRepository, MedicationsRepository, SqlMedicationsRepository
 from app.repositories.ocr_jobs import InMemoryOcrJobsRepository, OcrJobsRepository, SqlOcrJobsRepository
@@ -41,6 +52,9 @@ from app.schemas.search import SearchHit
 from app.services import drug_loader
 
 # mock 저장소 (서버 재시작 시 초기화)
+_care_visits_memory = InMemoryCareVisitsRepository()
+_consents_memory = InMemoryConsentsRepository()
+_date_memos_memory = InMemoryDateMemosRepository()
 _medications_memory = InMemoryMedicationsRepository()
 _ocr_jobs_memory = InMemoryOcrJobsRepository()
 _users_memory = InMemoryUsersRepository()
@@ -308,6 +322,27 @@ def medications_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator
         yield _medications_memory
     else:
         yield from (SqlMedicationsRepository(s) for s in db_session_dep())
+
+
+def care_visits_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[CareVisitsRepository]:
+    if settings.use_mock_db:
+        yield _care_visits_memory
+    else:
+        yield from (SqlCareVisitsRepository(s) for s in db_session_dep())
+
+
+def date_memos_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[DateMemosRepository]:
+    if settings.use_mock_db:
+        yield _date_memos_memory
+    else:
+        yield from (SqlDateMemosRepository(s) for s in db_session_dep())
+
+
+def consents_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[ConsentsRepository]:
+    if settings.use_mock_db:
+        yield _consents_memory
+    else:
+        yield from (SqlConsentsRepository(s) for s in db_session_dep())
 
 
 def ocr_jobs_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[OcrJobsRepository]:
