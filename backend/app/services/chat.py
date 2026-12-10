@@ -70,6 +70,7 @@ from app.services.chat_tools import (
     ToolResult,
     asked_topics,
     missing_topics,
+    run_tool,
 )
 
 # 한 질문에 부를 수 있는 도구 수
@@ -127,6 +128,13 @@ _REWRITE_REQUEST = re.compile(r"요약|간략|짧게|간단(?:히|하게)|한\s*
 # 요청 낱말을 뺀 뒤 남는 동사 조각 ('해서', '해줘')은 약 이름이 아니다
 _VERB_PIECE = re.compile(r"(?:해|줘|요|서|게|고)$")
 REWRITE_TOOL = "앞 답변 요약"
+# 요약 요청에 같이 쓰는 말 — 약 이름이 아니다 ('대신 요약해줘'·'이거 요약해줘'·'위에 내용 요약해줘')
+# (실측: '대신'을 앞 답변에 없는 새 약 이름으로 보고 처음부터 다시 찾아 답함)
+_REWRITE_FILLER = {
+    "대신", "그럼", "그냥", "다시", "한번", "한번만", "좀", "조금", "방금", "아까", "지금",
+    "이거", "이것", "그거", "그것", "저거", "저것", "위", "위에", "앞", "앞에", "내용", "답변", "대답", "설명", "정보", "말",
+    "각각", "둘다", "셋다", "모두", "전부", "다들", "약들", "이것들", "그것들", "모든", "전체",
+}
 
 
 def rewrite_target(messages: list[ChatMessage]) -> str | None:
@@ -138,7 +146,10 @@ def rewrite_target(messages: list[ChatMessage]) -> str | None:
     previous = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant"), None)
     if not previous or not _REWRITE_REQUEST.search(question):
         return None
-    rest = [w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5) if not _VERB_PIECE.search(w)]
+    rest = [
+        w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5)
+        if not _VERB_PIECE.search(w) and w not in _REWRITE_FILLER
+    ]
     return previous if all(w in previous for w in rest) else None
 
 
@@ -485,13 +496,13 @@ def chat_events(
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule)
         yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
         ai_query = query
-        result = TOOLS[action].run(replace(base_ctx, search_text=query))
+        result = run_tool(action, replace(base_ctx, search_text=query))
         # AI가 검색어를 바꿔 적어(예: '항응고제 음식') 못 찾으면 원래 질문 문장으로 한 번 더 찾는다
         # (뽑히는 약 이름이 같으면 결과도 같으므로 다시 부르지 않는다 — 느린 외부 API를 두 번 부르지 않도록)
         if not result.observation and _search_key(query) != _search_key(search_text):
             yield ChatEvent(type="status", message=f"{label}: 원래 질문으로 다시 찾는 중")
             query = search_text
-            result = TOOLS[action].run(replace(base_ctx, search_text=query))
+            result = run_tool(action, replace(base_ctx, search_text=query))
         done.append(_Step(action, query, ai_query, thought, by_rule, result))
         found = bool(result.observation)
         yield ChatEvent(
@@ -625,7 +636,8 @@ def _search_one_drug(base_ctx: ToolContext, name: str, vector: list[float], ques
     steps: list[_Step] = []
     ctx = replace(base_ctx, search_text=name, query_vector=vector, question=name, last_question=question)
     for action in SEARCH_CHAIN:
-        result = TOOLS[action].run(ctx)
+        # 약마다 스레드에서 돈다 — 우리 DB 검색은 잠금으로 하나씩, 식약처·백과사전 조회는 동시에
+        result = run_tool(action, ctx)
         steps.append(_Step(action, name, name, f"'{name}' 정보를 찾아요", True, result))
         if result.observation:
             break

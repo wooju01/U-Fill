@@ -118,3 +118,33 @@ def test_animal_drugs_only_when_asked_or_named():
 def test_food_cautions_move_on_when_db_has_none():
     # DB 약은 음식 주의 정보를 아직 적재하지 않는다 → '없습니다'로 끝내지 않고 다음 자료로
     assert get_food_cautions(_ctx("타이레놀", "타이레놀이랑 술")).observation == ""
+
+
+def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():
+    # 여러 약을 스레드로 동시에 찾을 때 우리 DB(요청 하나의 세션)는 한 번에 하나씩만 쓴다
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+
+    from app.services.chat import _search_one_drug
+
+    state = {"inside": 0, "max": 0}
+    guard = threading.Lock()
+
+    class SlowRetriever(FakeRetriever):
+        def search_by_name(self, query, kind, top_k):
+            with guard:
+                state["inside"] += 1
+                state["max"] = max(state["max"], state["inside"])
+            time.sleep(0.05)
+            with guard:
+                state["inside"] -= 1
+            return super().search_by_name(query, kind, top_k)
+
+    base = replace(_ctx("타이레놀"), retriever=SlowRetriever())
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda n: _search_one_drug(base, n, [], n), ["타이레놀", "우먼스타이레놀", "타이레놀콜드"]))
+
+    assert state["max"] == 1
+    assert all(steps and steps[0].result.observation for steps in results)

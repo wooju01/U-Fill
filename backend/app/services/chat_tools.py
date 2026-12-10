@@ -7,6 +7,7 @@ FastAPI·DB에 의존하지 않는다 — 필요한 것은 ToolContext로 받는
 """
 
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -50,6 +51,9 @@ class ToolContext:
     # 식약처에서 찾은 설명서를 모아 둔다 (자르기 전 원문). 라우터가 응답 뒤에 우리 약 데이터에 저장한다.
     # 여러 약을 동시에 찾을 때도 같은 목록을 함께 쓴다 (append만 하므로 스레드끼리 섞여도 된다)
     found_labels: list[DrugLabel] = field(default_factory=list)
+    # 우리 DB를 쓰는 도구는 이 잠금 안에서 하나씩 돈다 (run_tool). 저장소·검색기가 요청 하나의 DB 세션을 같이 쓰는데,
+    # 여러 약을 동시에 찾을 때 세션을 여러 스레드가 함께 쓰면 안 된다. replace()로 만든 약별 ctx도 같은 잠금을 쓴다
+    db_lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
     def drug_repo(self) -> DrugsRepository:
@@ -468,6 +472,19 @@ TOOLS: dict[str, Tool] = {
         Tool("get_food_cautions", "음식 주의 정보", "약과 음식·술·음료를 같이 먹어도 되는지", get_food_cautions),
     )
 }
+
+# 우리 DB(약 데이터·내 약 목록)를 읽는 도구. 식약처·백과사전은 DB를 쓰지 않아 동시에 돌아도 된다
+# (식약처 결과 저장은 응답 뒤 백그라운드에서 따로 세션을 열어 한다)
+DB_TOOLS = frozenset({"search_our_drugs", "get_my_meds", "check_interactions", "get_food_cautions"})
+
+
+def run_tool(action: str, ctx: ToolContext) -> ToolResult:
+    """도구 하나를 실행한다. DB를 쓰는 도구는 요청 안에서 한 번에 하나씩 (ctx.db_lock)."""
+    if action in DB_TOOLS:
+        with ctx.db_lock:
+            return TOOLS[action].run(ctx)
+    return TOOLS[action].run(ctx)
+
 
 # 약 자체에 대한 질문을 찾는 순서 (AI에게 알려 주고, AI가 결과 없이 멈추면 규칙이 이 순서로 이어 간다)
 SEARCH_CHAIN = ("search_our_drugs", "lookup_drug_label", "search_encyclopedia")

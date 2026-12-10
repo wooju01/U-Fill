@@ -508,3 +508,28 @@ def test_compose_overview_ignores_symptoms_inside_parentheses():
         consult=False,
     )
     assert "흔한 부작용: 구토 등" in reply and "식은땀" not in reply
+
+
+def test_overview_drops_cut_off_pieces():
+    # 실측(와파린·타이레놀 항목별 정리): 칸 길이에서 잘린 조각이 그대로 보였다
+    from app.rules.chat_guard import _person, _person_pieces, _terms, _usage
+
+    # 닫히지 않은 괄호는 그 앞에서 자른다
+    assert [_person(p) for p in _person_pieces("활동적인 궤양형성 또는 명백한 출혈과 관련되는 출혈경향 환자 (출혈의 위")] == [
+        "활동적인 궤양형성 또는 명백한 출혈과 관련되는 출혈경향이 있는 사람"
+    ]
+    # 목록을 한 칸에 넣고 잘렸으면 마지막 조각('이러한')을 뺀다
+    assert _person_pieces("감정불안, 고령자, 허약자, 활동성 결핵, 중증 당뇨병, 위장관궤양 질환, 이러한") == [
+        "감정불안", "고령자", "허약자", "활동성 결핵", "중증 당뇨병", "위장관궤양 질환",
+    ]
+    # 이어지는 말로 끝난 낱말 조각은 뺀다
+    context = "조직또는기관으로부터의치명적이거나중대한출혈,피부괴사"
+    fields = {"serious_side_effects": ["조직 또는 기관으로부터의 치명적이거나", "피부괴사"]}
+    assert _terms(fields, "serious_side_effects", context) == ["피부괴사"]
+    # 용법: '복용'을 빼면 '…직접'으로 끝나는 경우는 남기고, 끝맺지 못한 괄호 덧말은 뺀다
+    assert _usage("성인은 1회 1~2포씩 1일 3~4회 물 없이 혀 위에 놓고 직접 복용").endswith("직접 복용")
+    assert _usage("성인 : 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다.") == "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"
+    assert _usage("1일 2~5 mg, 1일 2~10 mg (개인별로 차이가 있으나)") == "1일 2~5 mg, 1일 2~10 mg"
+    # 칸 길이(70자)를 다 채운 용법은 마지막 복용량(과 바로 뒤 괄호)까지만
+    cut = "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다) 필요 시 물 없이 혀 위에 올려 놓고 녹여서 복"
+    assert len(cut) >= 69 and _usage(cut) == "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다)"

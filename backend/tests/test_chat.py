@@ -537,6 +537,9 @@ def test_rewrite_target_detects_summary_request():
     assert rewrite_target(msgs("좀 더 쉽게 말해줘")) is None
     assert rewrite_target(msgs("다시 알려줘")) is None
     assert rewrite_target(msgs("프라네어캡슐 짧게 정리해줘")) is not None
+    # 요약 요청에 같이 쓰는 말은 약 이름으로 보지 않는다 (실측: '대신 요약해줘'에 처음부터 다시 답함)
+    for q in ("대신 요약해줘", "이거 요약해줘", "위에 내용 요약해줘", "각각 요약해줘", "한번 요약해줘"):
+        assert rewrite_target(msgs(q)) is not None, q
     # 앞 답변에 없는 약 이름이면 새 질문
     assert rewrite_target(msgs("타이레놀 요약해줘")) is None
     # 요약 요청이 아니면 새 질문

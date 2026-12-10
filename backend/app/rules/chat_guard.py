@@ -672,7 +672,39 @@ def _person(item: str) -> str:
 _AVOID_SENTENCE = re.compile(r"(?:복용|투여|사용)하지\s*(?:말|마)")
 _CAUTION_SENTENCE = re.compile(r"상의|신중|알리|주의")
 # 사람 칸 끝이 이러면 문장이 잘렸거나 사람이 아닌 말 (실측: '…해열진통제를 복용할', '위장출혈을 일으킬 수 있음')
-_NOT_PERSON_END = re.compile(r"(?:할|하는|하고|하여|해서|을|를|에|의|및|또는|음|함|다|요)$")
+# '…질환, 이러한'처럼 꾸밈말에서 잘린 것('한·된')도 뺀다 (실측)
+_NOT_PERSON_END = re.compile(r"(?:할|하는|하고|하여|해서|을|를|에|의|및|또는|음|함|다|요|한|된)$")
+# 칸 길이를 다 채워 잘린 칸이 조각 하나뿐이면, 사람을 가리키는 말로 끝날 때만 쓴다 ('…출혈경향이 있는 사람', '고령자', '임부')
+_PERSON_WORD_END = re.compile(r"(?:사람|자|부|아|인|여성|남성|어린이)$")
+# 사람 칸 최대 글자 수 (services/chat.py의 _OVERVIEW_SCHEMA와 같음)
+PERSON_MAX = 40
+
+
+def _open_paren_cut(text: str) -> tuple[str, bool]:
+    """닫히지 않은 괄호가 있으면 그 앞에서 자른다 ('…출혈경향 환자 (출혈의 위' → '…출혈경향 환자'). (자른 글, 잘랐는지)"""
+    i = text.rfind("(")
+    if i != -1 and ")" not in text[i:]:
+        return text[:i].rstrip(" ,"), True
+    return text, False
+
+
+def _person_pieces(item: str) -> list[str]:
+    """사람 칸 하나를 사람 하나씩으로 나눈다.
+
+    실측: '감정불안, 고령자, …, 위장관궤양 질환, 이러한'처럼 설명서 목록을 한 칸에 넣고 칸 길이에서 잘림.
+    칸 길이를 다 채웠으면 마지막 조각은 잘렸다고 보고 뺀다 (닫히지 않은 괄호에서 잘랐으면 그 앞은 온전하다).
+    """
+    cut = len(item) >= PERSON_MAX - 1
+    text, paren_cut = _open_paren_cut(item)
+    if paren_cut:
+        cut = False
+    pieces = [p.strip(" ,.") for p in text.split(",")]
+    pieces = [p for p in pieces if p]
+    if cut and len(pieces) > 1:
+        pieces = pieces[:-1]
+    elif cut and pieces and not _PERSON_WORD_END.search(_person(pieces[0])):
+        pieces = []
+    return pieces
 
 
 def _part(pattern: re.Pattern[str], context: str, key: str) -> str:
@@ -694,12 +726,44 @@ def _ungrounded_amounts(text: str, context: str) -> list[str]:
     return [m.group(0) for m in _DOSE_AMOUNT.finditer(text) if re.sub(r"\s+", "", m.group(0)) not in plain]
 
 
+# 용법 칸 최대 글자 수 (services/chat.py의 _OVERVIEW_SCHEMA와 같음)
+USAGE_MAX = 70
+# 끝맺지 못한 괄호 덧말 ('(개인별로 차이가 있으나)')
+_DANGLING_PAREN = re.compile(r"\s*\([^()]*(?:나|고|며|서|면|지만|는데)\)\s*$")
+
+
+def _trim_cut_usage(text: str) -> str:
+    """칸 길이에서 잘린 용법은 마지막 복용량(과 바로 뒤 닫힌 괄호)까지만 남긴다.
+
+    실측: '…1일 3~4회(4-6시간 마다) 필요 시 물 없이 혀 위에 놓고 직접'. 복용량이 없으면 빈 글 (줄을 뺀다).
+    """
+    text, _ = _open_paren_cut(text)
+    last = None
+    for last in _DOSE_AMOUNT.finditer(text):
+        pass
+    if last is None:
+        return ""
+    end = last.end()
+    paren = re.match(r"\s*\([^()]*\)", text[end:])
+    if paren:
+        end += paren.end()
+    return text[:end]
+
+
 def _usage(text: str) -> str:
     """용법은 첫 문장에서 의사용 말을 뺀 앞부분만 ('성인 : …로서 1회 112.5 mg을 1일 2회 … 경구투여한다. 증상에 따라 …')."""
-    text = re.split(r"\.(?!\d)\s*", text, maxsplit=1)[0]
+    first, *rest = re.split(r"\.(?!\d)\s*", text, maxsplit=1)
+    # 첫 문장이 끝나지 않은 채 칸 길이를 다 채웠을 때만 잘렸다고 본다 (첫 문장이 끝났으면 뒤쪽이 잘려도 상관없다)
+    text = _trim_cut_usage(first) if not rest and len(text) >= USAGE_MAX - 1 else first
+    text = _DANGLING_PAREN.sub("", text)
     text = re.sub(r"\S+로서\s*", "", text)
     text = re.sub(r"\s*:\s*", " ", text)
-    text = re.sub(r"\s*(?:경구)?(?:투여|복용)(?:한다|합니다|해요|하세요|하십시오)?$", "", text)
+    verb = re.search(r"\s*(?:경구)?(?:투여|복용)(?:한다|합니다|해요|하세요|하십시오)?$", text)
+    if verb:
+        text = text[: verb.start()]
+        # '식후 경구투여한다' → '식후'는 되지만, '혀 위에 놓고 직접 복용'에서 '복용'을 빼면 '…직접'으로 끝나 잘린 것처럼 보인다 (실측)
+        if re.search(r"(?:고|서|어|여|접|로|게|이)$", text.rstrip(" ,(")):
+            text = text.rstrip(" ,(") + " 복용"
     return text.strip(" ,(")
 
 
@@ -722,7 +786,8 @@ TERM_MAX = {"efficacy": 30, "common_side_effects": 15, "serious_side_effects": 2
 # 설명서의 분류 제목 ('혈액계 : ', '간장 : ')
 _CATEGORY_HEAD = re.compile(r"^[가-힣A-Za-z]+\s*:\s*")
 # 조사로 끝난 조각 ('온몸이') — 낱말이 아니라 문장이 잘린 것
-_PIECE_PARTICLE = re.compile(r"(?:이|가|을|를|의|에|은|는|과|와|및|또는)$")
+# 이어지는 말로 끝난 조각도 문장이 잘린 것 (실측: '조직 또는 기관으로부터의 치명적이거나')
+_PIECE_PARTICLE = re.compile(r"(?:이|가|을|를|의|에|은|는|과|와|및|또는|거나|이나|으로|부터|에서|하고|하며|하여|되어|되고|이며)$")
 # 심한 부작용으로만 보여 줄 말 (흔한 부작용에 넣지 않는다)
 _SERIOUS_WORDS = re.compile(r"쇼크|쇽|아나필락시스|혈소판|과립구|백혈구|폐렴|황달|간기능|간장애|횡문근|스티븐스|독성표피")
 
@@ -791,8 +856,7 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
         if not part:
             return None
         people: list[str] = []
-        for item in _overview_items(fields, key, 3):
-            person = _person(item)
+        for person in (_person(piece) for item in _overview_items(fields, key, 3) for piece in _person_pieces(item)):
             if (
                 len(person) >= 2
                 and not _NOT_PERSON_END.search(person)
@@ -802,7 +866,7 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
                 and to_patient_voice(person) is not None
             ):
                 people.append(person)
-        return ", ".join(people) if people else None
+        return ", ".join(people[:6]) if people else None
     limit = {"key_points": 2, "interactions": 2, "special": 3}[key]
     sentences = []
     for item in _overview_items(fields, key, limit):
