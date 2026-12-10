@@ -208,6 +208,13 @@ class MfdsDrugLabel(DrugLabelProvider):
                 return labels[:max_results]
         return []
 
+    def find_by_efficacy(self, term: str, max_results: int = 100) -> list[DrugLabel]:
+        """e약은요(일반의약품)를 효능 문장(efcyQesitm)으로 찾는다. 실측: '졸음' 4건, '숙취' 9건, '두통' 726건, 0.5초 안팎."""
+        if not self._key or not term:
+            return []
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            return parse_e_drug(self._get(client, self._e_drug_url, {"efcyQesitm": term, "numOfRows": max_results}))
+
     def _fetch(self, url: str, params: dict, parse, word: str) -> list[DrugLabel]:
         # 스레드마다 클라이언트를 따로 쓴다
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:

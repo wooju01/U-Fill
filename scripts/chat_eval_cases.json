@@ -139,6 +139,30 @@
       "note": "감사 인사",
       "turns": ["고마워요"],
       "expect": {"tools_used_exact": []}
+    },
+    {
+      "id": "symptom-wake-after-drink",
+      "note": "증상으로 약 찾기: '술 마시고'는 상황, 졸음 약(카페인)을 찾고 술 주의·약사 상담 안내. AI를 부르지 않음",
+      "turns": ["술마시고 잠깨는약 뭐잇어?"],
+      "expect": {"tools_used_exact": ["증상으로 약 찾기"], "contains": ["'졸음'", "약사"], "contains_any": ["술을 마신 상태라면", "술(음주)"], "not_contains": ["숙취"]}
+    },
+    {
+      "id": "symptom-two",
+      "note": "증상 두 개면 둘 다에 쓰는 약이 먼저 (인후통·발열 → 해열진통제)",
+      "turns": ["목 아프고 열나는데 약 뭐 먹지"],
+      "expect": {"tools_used_exact": ["증상으로 약 찾기"], "contains": ["인후통", "발열"]}
+    },
+    {
+      "id": "symptom-clarify",
+      "note": "흐릿한 증상은 되묻고, 그다음 증상만 말해도 약을 찾음",
+      "turns": ["아픈데 무슨 약 먹어?", "머리가 지끈거려요"],
+      "expect": {"tools_used_exact": ["증상으로 약 찾기"], "contains": ["'두통'"]}
+    },
+    {
+      "id": "eliquis-combo",
+      "note": "병용 확인은 한 번만, 설명서 상호작용(아졸계 항진균제 등)으로 답함. '확인된 경고가 없다' 베끼기·'먹어도 되는 약' 단정 없음",
+      "turns": ["엘리퀴스랑 같이 먹으면 안되는거있어?"],
+      "expect": {"tools_used": true, "contains_any": ["항진균제", "케토코나졸", "리토나비어"], "not_contains": ["확인된 경고가 없다", "먹어도 되는 약"]}
     }
   ]
 }

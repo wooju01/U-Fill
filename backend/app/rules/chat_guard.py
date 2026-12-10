@@ -369,7 +369,7 @@ SUMMARY_CONSULT = "자세한 건 의사나 약사와 상담하세요."
 
 
 # 마지막 항목(세 낱말까지) + 조사 + 나머지. '신장애 분은'처럼 사람을 가리키면 줄이지 않는다 ('A, B, C 등은'이 어색해서)
-_LIST_TAIL = re.compile(r"^((?:\S+\s){0,2}?\S+?)(에|을|를|이|가|은|는|과|와|으로|로)(\s.*)$")
+_LIST_TAIL = re.compile(r"^((?:\S+\s){0,2}?\S+?)(에|을|를|이|가|은|(?<!또)는|과|와|으로|로)(\s.*)$")
 # '등'은 받침이 있어서 조사를 맞춘다 ('수유부는' → '등은')
 _AFTER_DEUNG = {"는": "은", "가": "이", "를": "을", "와": "과", "로": "으로"}
 _PERSON_END = ("분", "환자", "사람")
@@ -383,19 +383,33 @@ def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
     # 나열이 끝나는 조각: ' 등'이 있거나 조사로 다음 말에 이어지는 첫 조각. 그 뒤 쉼표 조각은 나열이 아니라 그대로 둔다
     # (실측: '…베라파밀, 퀴니딘 등 … 기대되지만, 그래도 의사나 약사와 상담하는 것이 좋아요'의 마지막 조각을 나열 끝으로 보고
     #  '…베라파밀 등과 상담하는 것이 좋아요'로 줄임)
-    end = next((i for i, p in enumerate(parts[1:], 1) if " 등" in p or _LIST_TAIL.match(p)), len(parts) - 1)
+    opened = parts[0].count("(") > parts[0].count(")")
+
+    def tail_of(part: str) -> re.Match[str] | None:
+        # 괄호 속 말('오한(춥고 떨리는 증상)'의 '는')은 조사가 아니다. 괄호 속 나열이 닫히는 곳(')은')만 예외
+        # (실측: 판콜에이내복액 효능 '…(콧물, …, 오한(춥고 떨리는 증상), …)의 완화'를 '…등은 증상), …'으로 줄임)
+        if not (m := _LIST_TAIL.match(part)):
+            return None
+        o, c = m.group(1).count("("), m.group(1).count(")")
+        return m if o == c or (opened and o == 0 and c == 1 and m.group(1).endswith(")")) else None
+
+    end = next((i for i, p in enumerate(parts[1:], 1) if " 등" in p or tail_of(p)), len(parts) - 1)
     if end < limit:
         return sentence
     last = parts[end]
     if " 등" in last:
         tail = last[last.index(" 등") :]
-    elif (m := _LIST_TAIL.match(last)) and not m.group(1).endswith(_PERSON_END):
+    elif (m := tail_of(last)) and not m.group(1).endswith(_PERSON_END):
         # 괄호 속 나열이면 닫는 괄호를 남긴다 ('(예, A, …, F)은' → '(예, A, …, E 등)은')
         close = ")" if m.group(1).endswith(")") else ""
         tail = " 등" + close + _AFTER_DEUNG.get(m.group(2), m.group(2)) + m.group(3)  # '발치후 동통에 사용되는' → ' 등에 사용되는'
     else:
         return sentence
-    return ", ".join([", ".join(parts[:limit]) + tail, *parts[end + 1 :]])
+    out = ", ".join([", ".join(parts[:limit]) + tail, *parts[end + 1 :]])
+    # 괄호 속 나열을 잘라 괄호 짝이 깨지면 줄이지 않는다 (실측: 아나리바정 효능 '…근육통 등)에 사용해요')
+    if out.count("(") - out.count(")") != sentence.count("(") - sentence.count(")"):
+        return sentence
+    return out
 
 
 def summarize(reply: str) -> str:

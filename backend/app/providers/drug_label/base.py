@@ -43,3 +43,7 @@ class DrugLabelProvider(ABC):
     @abstractmethod
     def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
         """질문에서 약 이름을 뽑아 찾는다. 실패하거나 없으면 빈 목록 (채팅이 멈추지 않도록)."""
+
+    def find_by_efficacy(self, term: str, max_results: int = 100) -> list[DrugLabel]:
+        """효능 문장에 term('졸음', '두통' 등)이 들어간 약 — 증상으로 약 찾기. 지원하지 않거나 실패하면 빈 목록."""
+        return []
