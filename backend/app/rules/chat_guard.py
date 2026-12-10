@@ -82,6 +82,8 @@ _NO_SIDE_EFFECTS = re.compile(
 _OVERCONFIDENT = re.compile(
     r"괜찮(습니다|아요|다)|안전(합니다|해요|하다)|문제\s*(없습니다|없어요|없다)|복용하셔도\s*됩니다"
     r"|(먹어|드셔|복용해|마셔)도\s*(됩니다|돼요|되요)"
+    # '함께 먹어도 되는 약은 …' — 설명서의 '농도를 덜 높이는 약'을 거꾸로 읽어 안전하다고 단정함 (실측: 엘리퀴스 병용 질문)
+    r"|(먹어|드셔|복용해|복용하셔|마셔)도\s*되는\s*(약|것|음식|성분)"
 )
 
 # 숫자 하나 (1, 500, 0.5, 1,000)
@@ -230,6 +232,9 @@ _SENT_END = r"(?=[.!]|\s*$)"
 _BANMAL_IYA = re.compile(r"([가-힣])이야" + _SENT_END, re.MULTILINE)
 _BANMAL_YA = re.compile(r"([가-힣])야" + _SENT_END, re.MULTILINE)
 _BANMAL_EO = re.compile(r"(있어|없어|돼|해|좋아|않아|같아|봐|줘)" + _SENT_END, re.MULTILINE)
+# '~다'로 끝난 평서문 (실측: 프롬프트의 '확인된 경고가 없다'를 그대로 베껴 '확인된 경고가 없다.'로 답함)
+_PLAIN_DA = re.compile(r"(없|있|된|않|좋|한)다" + _SENT_END, re.MULTILINE)
+_PLAIN_DA_TO = {"없": "없어요", "있": "있어요", "된": "돼요", "않": "않아요", "좋": "좋아요", "한": "해요"}
 # '해야.', '먹어야.'처럼 '야'가 '~해야'의 끝인 말은 바꾸지 않는다
 _NOT_YA = set("해어아워와려")
 
@@ -239,6 +244,7 @@ def _soften_banmal(reply: str) -> str:
     reply = _BANMAL_YA.sub(
         lambda m: m.group(0) if m.group(1) in _NOT_YA or _has_batchim(m.group(1)) else m.group(1) + "예요", reply
     )
+    reply = _PLAIN_DA.sub(lambda m: _PLAIN_DA_TO[m.group(1)], reply)
     return _BANMAL_EO.sub(lambda m: m.group(1) + "요", reply)
 
 
@@ -320,6 +326,12 @@ _PATIENT_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"\s*환자(?:에게는|에게|는|의\s*경우에는)?\s*신중(?:히|하게)\s*투여(?:해야\s*(?:해요|합니다|한다)|한다|하세요|해요)"),
         r" 분은 복용 전에 의사나 약사에게 꼭 알리세요",
     ),
+    # 병용 표현: '~와 병용투여를 권고하지 않아요' → '~와 함께 복용하지 않는 것이 좋아요', '병용투여하지 말 것' → '함께 복용하면 안 돼요'
+    # (실측: 엘리퀴스 병용 질문의 핵심 문장 '…강력한 저해제와 병용투여를 권고하지 않습니다'가 '투여' 때문에 통째로 빠짐)
+    (re.compile(r"병용\s*투여(?:를|는)?\s*권(?:고|장)하지\s*않(?:아요|습니다|는다|음)"), "함께 복용하지 않는 것이 좋아요"),
+    (re.compile(r"병용\s*투여하(?:지\s*(?:않아야|말아야)\s*(?:해요|합니다|한다)|지\s*말\s*것|면\s*안\s*(?:돼요|됩니다|된다))"), "함께 복용하면 안 돼요"),
+    (re.compile(r"병용\s*투여\s*(?:시|할\s*때|하면)"), "함께 복용하면"),
+    (re.compile(r"병용\s*투여"), "함께 복용"),
     # '~있으므로 주의깊게 관찰해야 해요' / '~약물이 아니므로 충분히 설명해야 해요' → 앞부분만 남긴다
     (re.compile(r"있(?:으므로|으니까?|기\s*때문에)\s*,?\s*[^.!?]*?(?:관찰|처치|설명해야|설명한다|설명해요|설명할\s*필요)[^.!?]*"), "있어요"),
     (re.compile(r"아니(?:므로|니까?|기\s*때문에)\s*,?\s*[^.!?]*?(?:관찰|처치|설명해야|설명한다|설명해요|설명할\s*필요)[^.!?]*"), "아니에요"),
@@ -368,14 +380,22 @@ def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
     parts = sentence.split(", ")
     if len(parts) <= limit:
         return sentence
-    last = parts[-1]
+    # 나열이 끝나는 조각: ' 등'이 있거나 조사로 다음 말에 이어지는 첫 조각. 그 뒤 쉼표 조각은 나열이 아니라 그대로 둔다
+    # (실측: '…베라파밀, 퀴니딘 등 … 기대되지만, 그래도 의사나 약사와 상담하는 것이 좋아요'의 마지막 조각을 나열 끝으로 보고
+    #  '…베라파밀 등과 상담하는 것이 좋아요'로 줄임)
+    end = next((i for i, p in enumerate(parts[1:], 1) if " 등" in p or _LIST_TAIL.match(p)), len(parts) - 1)
+    if end < limit:
+        return sentence
+    last = parts[end]
     if " 등" in last:
         tail = last[last.index(" 등") :]
     elif (m := _LIST_TAIL.match(last)) and not m.group(1).endswith(_PERSON_END):
-        tail = " 등" + _AFTER_DEUNG.get(m.group(2), m.group(2)) + m.group(3)  # '발치후 동통에 사용되는' → ' 등에 사용되는'
+        # 괄호 속 나열이면 닫는 괄호를 남긴다 ('(예, A, …, F)은' → '(예, A, …, E 등)은')
+        close = ")" if m.group(1).endswith(")") else ""
+        tail = " 등" + close + _AFTER_DEUNG.get(m.group(2), m.group(2)) + m.group(3)  # '발치후 동통에 사용되는' → ' 등에 사용되는'
     else:
         return sentence
-    return ", ".join(parts[:limit]) + tail
+    return ", ".join([", ".join(parts[:limit]) + tail, *parts[end + 1 :]])
 
 
 def summarize(reply: str) -> str:

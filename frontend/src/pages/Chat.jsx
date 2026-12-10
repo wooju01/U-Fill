@@ -332,7 +332,7 @@ export default function Chat() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-11rem)] overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm">
+    <div className="flex h-full overflow-hidden bg-slate-50">
       <ConversationList
         items={conversations}
         currentId={currentId}

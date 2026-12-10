@@ -461,7 +461,7 @@ def test_compose_overview_splits_cut_terms():
         _E_DRUG,
         consult=False,
     )
-    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통에 쓰는 약이에요." in reply
+    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통, 근육통에 쓰는 약이에요." in reply  # 잘린 '근'은 설명서에서 이어 붙임
     # 심한 증상(쇽)은 흔한 부작용에 넣지 않고, 조사로 끝난 조각('온몸이')도 뺀다
     assert "흔한 부작용: 구역, 구토 등" in reply
 
@@ -604,3 +604,41 @@ def test_vet_voice_for_animal_answers():
     # 이미 수의사거나 다른 낱말이면 그대로
     assert to_vet_voice("수의사와 상담하세요.") == "수의사와 상담하세요."
     assert to_vet_voice("의사용 문장") == "의사용 문장"
+
+
+def test_answer_list_keeps_text_after_list():
+    # 나열 뒤에 이어지는 쉼표 조각은 나열이 아니다
+    # (실측: '…베라파밀, 퀴니딘 등 … 기대되지만, 그래도 의사나 약사와 상담…'을 '…베라파밀 등과 상담하는 것이 좋아요'로 줄임)
+    from app.rules.chat_guard import shorten_answer_list
+
+    sentence = "딜티아젬, 나프록센, 클래리트로마이신, 아미오다론, 베라파밀, 퀴니딘 등은 농도를 높일 수 있지만, 그래도 의사나 약사와 상담하세요."
+    assert shorten_answer_list(sentence) == "딜티아젬, 나프록센, 클래리트로마이신, 아미오다론, 베라파밀 등은 농도를 높일 수 있지만, 그래도 의사나 약사와 상담하세요."
+    assert shorten_answer_list("발진, 두통, 구역, 구토, 설사, 복통에 주의하세요.") == "발진, 두통, 구역, 구토, 설사 등에 주의하세요."
+
+
+def test_soften_plain_da_endings():
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("확인된 경고가 없다.") == "확인된 경고가 없어요."
+    assert soften_endings("함께 먹으면 안 된다.") == "함께 먹으면 안 돼요."
+    assert soften_endings("부작용이 있다고 해요.") == "부작용이 있다고 해요."
+
+
+def test_patient_voice_keeps_combination_warnings():
+    # '병용투여를 권고하지 않아요'는 의사용 문장이라고 빼지 않고 환자용 말로 바꾼다 (실측: 엘리퀴스 병용 답의 핵심 문장이 빠짐)
+    from app.rules.chat_guard import shorten_answer_list, to_patient_voice
+
+    assert to_patient_voice("강력한 저해제와 병용투여를 권고하지 않아요.") == "강력한 저해제와 함께 복용하지 않는 것이 좋아요."
+    assert to_patient_voice("이 약과 병용투여시 출혈 위험이 커져요.") == "이 약과 함께 복용하면 출혈 위험이 커져요."
+    # 괄호 속 나열을 줄여도 닫는 괄호는 남긴다
+    assert shorten_answer_list("약(예, 가정, 나정, 다정, 라정, 마정, 바정)은 주의하세요.") == "약(예, 가정, 나정, 다정, 라정 등)은 주의하세요."
+
+
+def test_drops_safe_to_combine_claims():
+    # 실측(엘리퀴스): '다른 약과 함께 먹어도 되는 약은 …(예, 딜티아젬, …)은 농도를 더 적게 높일 것으로 기대돼요.'
+    from app.rules.chat_guard import drop_overconfident
+
+    reply, dropped = drop_overconfident(
+        "강력한 저해제와 함께 복용하면 안 돼요. 다른 약과 함께 먹어도 되는 약은 딜티아젬 등이에요."
+    )
+    assert dropped and "먹어도 되는" not in reply and "복용하면 안 돼요" in reply

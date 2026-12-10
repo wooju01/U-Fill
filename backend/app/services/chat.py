@@ -296,6 +296,10 @@ def decide(
         reason = "아직 찾은 자료가 없어 다음 자료를 찾음"
     elif action in TOOLS and (action, _search_key(query)) in previous:
         reason = "같은 검색을 반복해서 규칙으로 진행"
+    elif action in _ONCE_TOOLS and any(s.action == action for s in done):
+        # 병용·내 약·음식 도구는 검색어가 아니라 질문 전체를 보므로 다시 불러도 결과가 같다
+        # (실측: '엘리퀴스랑 같이 먹으면 안되는거있어?'에 검색어만 바꿔 병용 확인을 세 번 부름)
+        reason = "같은 확인을 반복해서 규칙으로 진행"
 
     if reason is None:
         return action, query, _clean_thought(thought, action), False
@@ -362,6 +366,45 @@ _SENTENCE_END = re.compile(r"(?<=[.!?。])[ \t]+|\n+")
 _BARE_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])?\s*$")
 
 
+# 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다
+_ONCE_TOOLS = frozenset({"check_interactions", "get_my_meds", "get_food_cautions"})
+# AI가 같은 문장을 이만큼 되풀이하면 출력을 그만 받는다 (실측: MedGemma가 같은 문장을 출력 한도까지 반복)
+_REPEAT_STOP = 2
+# 끝맺은 문장 끝 ('…요.', '…다.', '…요?' 또는 마침표·물음표·느낌표)
+_FINISHED = re.compile(r"[.!?。)）\"'”’]\s*$|[요다]\s*$")
+# 목록 항목('- 두통', '1. 출혈')은 마침표 없이 끝나도 잘린 조각이 아니다
+_LIST_ITEM = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s")
+
+
+# 약 이름 없이 프롬프트 문구만 베낀 문장 — 어느 약 이야기인지 없고 앞의 경고와 모순된다
+# (실측: '…강력한 저해제와 함께 복용하면 안 돼요. 확인된 경고가 없어요.')
+_BARE_NO_WARNING = re.compile(r"^확인된\s*경고가\s*없(?:다|어요|습니다)[.!]?$")
+
+
+def _filler(part: str) -> bool:
+    return bool(_BARE_NO_WARNING.match(part.strip()))
+
+
+def _unfinished(part: str) -> bool:
+    return not _FINISHED.search(part) and not _LIST_ITEM.match(part)
+
+
+def tidy_reply(raw: str) -> str:
+    """AI 답 원문에서 되풀이된 문장과 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
+    parts = [x.strip() for x in _SENTENCE_END.split(raw) if x and x.strip()]
+    out: list[str] = []
+    seen: set[str] = set()
+    for i, part in enumerate(parts):
+        key = re.sub(r"\s+", "", part)
+        if key in seen or _filler(part):
+            continue
+        if i == len(parts) - 1 and out and _unfinished(part):
+            continue  # 끝맺지 못한 마지막 조각 ('…와 같은 전신')
+        seen.add(key)
+        out.append(part)
+    return "\n".join(out)
+
+
 def _stream_reply(
     llm: LLMProvider,
     system: str,
@@ -376,6 +419,8 @@ def _stream_reply(
     돌려주는 값: (AI 답변 원문, 숫자 검사로 막혔는지). 최종 답변은 done이 원문 전체를 다시 검사해 확정한다.
     """
     raw = buffer = ""
+    seen: set[str] = set()
+    repeats = 0
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
 
@@ -396,6 +441,16 @@ def _stream_reply(
                 raw += piece
                 buffer += piece
             for sentence in sentences(final=piece is None):
+                key = re.sub(r"\s+", "", sentence)
+                if key in seen:
+                    # 되풀이된 문장은 보내지 않고, 계속 되풀이하면 그만 받는다
+                    repeats += 1
+                    if repeats >= _REPEAT_STOP:
+                        return tidy_reply(raw), False
+                    continue
+                seen.add(key)
+                if _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
+                    continue  # 출력 한도에서 잘린 마지막 조각
                 text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
                 if prescription:
                     text = no_self_stop(text)
@@ -413,7 +468,7 @@ def _stream_reply(
         close = getattr(stream, "close", None)
         if close:
             close()  # 막혀서 일찍 멈추면 AI 서버 스트림도 닫는다
-    return raw, False
+    return tidy_reply(raw), False
 
 
 def chat_events(
