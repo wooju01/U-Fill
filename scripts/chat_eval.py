@@ -4,6 +4,9 @@
 자동 확인(expect)과 모든 답에 거는 공통 확인(습니다체·목록·단정 표현)을 하고, 답 전문은 보고서에 남긴다.
 자동 확인을 통과해도 답 내용이 맞는지는 사람이 읽어 봐야 한다.
 
+채팅 API는 로그인이 필요하다. 회원가입한 아이디·비밀번호를 환경 변수 CHAT_EVAL_LOGIN_ID·CHAT_EVAL_PASSWORD로
+주거나, 없으면 실행할 때 묻는다 (비밀번호는 화면에 보이지 않고 어디에도 저장하지 않음).
+
 사용법 (백엔드·llama 서버를 켠 뒤):
     python3 scripts/chat_eval.py                         # 전체 (질문당 10~60초)
     python3 scripts/chat_eval.py --only overview-rx typo # 고른 것만
@@ -16,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -40,17 +44,37 @@ COMMON_CHECKS = (
 OVERVIEW_LINE = re.compile(r"^(효능|용법|먹으면 안 되는 사람|조심할 사람|흔한 부작용|드물지만 심한 부작용|꼭 알아 둘 것|같이 먹을 때 주의|임부·어린이·고령자): ", re.MULTILINE)
 
 
-def ask(base_url: str, messages: list[dict], drug_names: list[str]) -> dict:
-    body = json.dumps({"messages": messages, "drug_names": drug_names}).encode()
-    request = urllib.request.Request(
-        f"{base_url}/api/v1/chat", data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
+# 로그인 토큰. 응답마다 서버가 새 토큰(X-Access-Token)을 주면 바꿔 쓴다 (질문 세트가 오래 걸려도 만료되지 않게)
+_token = ""
+
+
+def _post(url: str, payload: dict, token: str = "") -> tuple[dict, str]:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            return json.loads(response.read())
+            return json.loads(response.read()), response.headers.get("X-Access-Token", "")
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")[:300]
         raise RuntimeError(f"HTTP {error.code}: {detail}") from error
+
+
+def login(base_url: str) -> None:
+    """환경 변수 또는 입력으로 받은 계정으로 로그인한다. 비밀번호는 저장·출력하지 않는다."""
+    global _token
+    login_id = os.environ.get("CHAT_EVAL_LOGIN_ID") or input("로그인 아이디: ").strip()
+    password = os.environ.get("CHAT_EVAL_PASSWORD") or getpass.getpass("비밀번호: ")
+    data, _ = _post(f"{base_url}/api/v1/auth/login", {"login_id": login_id, "password": password})
+    _token = data["access_token"]
+
+
+def ask(base_url: str, messages: list[dict], drug_names: list[str]) -> dict:
+    global _token
+    data, refreshed = _post(f"{base_url}/api/v1/chat", {"messages": messages, "drug_names": drug_names}, _token)
+    _token = refreshed or _token
+    return data
 
 
 def run_case(base_url: str, case: dict) -> dict:
@@ -163,6 +187,12 @@ def main() -> int:
             print(f"없는 id: {', '.join(sorted(unknown))}", file=sys.stderr)
             return 2
         cases = [c for c in cases if c["id"] in args.only]
+
+    try:
+        login(args.base_url)
+    except (RuntimeError, urllib.error.URLError, OSError) as exc:
+        print(f"로그인 실패: {exc}", file=sys.stderr)
+        return 2
 
     summary = {"통과": 0, "실패": 0, "오류": 0}
     os.makedirs(args.out, exist_ok=True)

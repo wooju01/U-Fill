@@ -243,3 +243,17 @@ def test_symptom_answer_introduces_without_recommending():
     assert to_introduction("가나정, 다라정 중 하나를 드셔 보세요.") == "가나정, 다라정 등이 있어요."
     # 상담·설명서를 권하는 말은 그대로
     assert to_introduction("약사와 상담해 보세요. 설명서를 읽어 보세요.") == "약사와 상담해 보세요. 설명서를 읽어 보세요."
+
+
+def test_to_introduction_drops_urging_without_names():
+    # 실측(질문 세트): '기침이 안멈춰' → '약사와 상담 후 복용해 보세요.', 술+두통 → '…상의 후 복용하는 것이 좋습니다.'
+    from app.rules.symptoms import to_introduction
+
+    reply = "프리비투스현탁액, 기가렉스연질캡슐이 있어요.\n\n약사와 상담 후 복용해 보세요."
+    assert to_introduction(reply) == "프리비투스현탁액, 기가렉스연질캡슐이 있어요."
+    assert to_introduction("두통약으로 크로낙정이 있어요. 의사 또는 약사와 상의 후 복용하는 것이 좋아요.") == (
+        "두통약으로 크로낙정이 있어요."
+    )
+    # 권하지 않는 안내는 남긴다
+    kept = "크로낙정 등이 있어요. 술을 마셨다면 약사에게 꼭 말하세요."
+    assert to_introduction("크로낙정 등을 복용해 보세요. 술을 마셨다면 약사에게 꼭 말하세요.") == kept

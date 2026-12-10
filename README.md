@@ -155,6 +155,7 @@ uv run uvicorn app.main:app --reload  # http://localhost:8000, 터미널을 차�
 uv run python -m pytest -q            # 테스트 (DB 없이 실행됨, 다른 터미널에서)
 # AI 채팅 답변 품질 질문 세트 (백엔드·llama 서버를 켠 뒤, 저장소 루트에서) → eval-results/chat-<날짜>.md
 # python3 scripts/chat_eval.py [--only overview-rx typo] [--list]
+# 채팅은 로그인이 필요해서 실행할 때 아이디·비밀번호를 묻는다 (CHAT_EVAL_LOGIN_ID·CHAT_EVAL_PASSWORD 환경 변수로도 가능)
 ```
 
 확인: http://localhost:8000/docs (API 문서), http://localhost:8000/health (`db`가 `"up"`이면 DB 연결 정상).

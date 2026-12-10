@@ -343,9 +343,29 @@ _TRY_IT = re.compile(
 )
 
 
+# 약 이름 없이 먹으라고 권하는 문장 (실측: '약사와 상담 후 복용해 보세요.', '의사 또는 약사와 상의 후 복용하는 것이 좋습니다.')
+_URGE = re.compile(
+    r"(?:복용|사용|드셔|먹어)\s*(?:해\s*)?보(?:세요|시는|시길|시기)|복용하세요|드세요|드시면\s*돼요|드셔도\s*돼요"
+    r"|(?:복용|사용)하(?:는\s*(?:것이|게)|시는\s*(?:것이|게))\s*좋|(?:먹|드시)는\s*(?:것이|게)\s*좋"
+    r"|(?:상의|상담)\s*(?:후|하고|하신\s*뒤)\s*(?:복용|드|드셔|먹)"
+)
+_SENTENCE_GAP = re.compile(r"((?<=[.!?])[ \t]+|\n+)")
+
+
 def to_introduction(reply: str) -> str:
-    """'A, B 등을 복용해 보세요' → 'A, B 등이 있어요'. 증상으로 찾은 약은 소개만 하고 권하지 않는다."""
-    return _TRY_IT.sub(" 등이 있어요", reply).replace("등 등이", "등이")
+    """증상으로 찾은 약은 소개만 하고 권하지 않는다.
+
+    'A, B 등을 복용해 보세요' → 'A, B 등이 있어요'. 약 이름 없이 권하기만 하는 문장('상담 후 복용해 보세요')은 뺀다
+    (약사·의사 확인 안내는 근거 아래에 규칙이 따로 붙인다).
+    """
+    reply = _TRY_IT.sub(" 등이 있어요", reply).replace("등 등이", "등이")
+    parts = _SENTENCE_GAP.split(reply)
+    kept = [
+        parts[i] + (parts[i + 1] if i + 1 < len(parts) else "")
+        for i in range(0, len(parts), 2)
+        if not _URGE.search(parts[i])
+    ]
+    return re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip()
 
 
 # 제품명처럼 보이는 낱말 (제형으로 끝남). 목록에 없는 약을 AI가 말하면 그 문장을 뺀다
