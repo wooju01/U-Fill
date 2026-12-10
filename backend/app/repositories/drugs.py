@@ -4,13 +4,13 @@ mock 모드에서는 MockPublicDataClient가 같은 인터페이스(search_drugs
 """
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import SECTION_TYPES, Drug, DrugChunk
+from app.db.models import SECTION_TYPES, Drug, DrugChunk, DrugComboTaboo, DrugComboTabooFetch
 from app.db.models import DrugSection as DrugSectionRow
 from app.providers.public_data.e_drug import SOURCE as PRIMARY_SOURCE
 from app.providers.public_data.e_drug import FetchedDrug
@@ -20,6 +20,8 @@ from app.schemas.foods import FoodCaution
 
 # 목록 조회 최대 건수 (검색어 없이 전체를 부를 때 너무 많지 않게)
 LIST_LIMIT = 300
+# 저장한 병용금기를 다시 조회하는 주기 (식약처 자료가 바뀔 수 있어서)
+COMBO_TABOO_REFRESH = timedelta(days=30)
 
 
 class DrugsRepository(Protocol):
@@ -167,3 +169,36 @@ class SqlDrugsRepository:
             DrugChunk(section_id=rows[c.section_index].id, body=c.body, embedding=c.embedding) for c in chunks
         )
         return d.id
+
+
+    # ---------- 병용금기 (상세 화면에서 조회한 약만 저장) ----------
+    def get_combo_taboos(self, drug_id: int) -> tuple[list[dict], int, bool] | None:
+        """저장된 병용금기 (상대 성분별 묶음, 전체 건수, 일부만 받았는지). 없거나 30일이 지났으면 None."""
+        fetch = self.session.get(DrugComboTabooFetch, drug_id)
+        if fetch is None or datetime.now(timezone.utc) - fetch.fetched_at > COMBO_TABOO_REFRESH:
+            return None
+        rows = self.session.scalars(
+            select(DrugComboTaboo).where(DrugComboTaboo.drug_id == drug_id).order_by(DrugComboTaboo.ingredient, DrugComboTaboo.id)
+        )
+        items = [
+            {"ingredient": r.ingredient, "ingredient_en": r.ingredient_en, "reason": r.reason, "products": list(r.products or [])}
+            for r in rows
+        ]
+        return items, fetch.total_rows, fetch.truncated
+
+    def save_combo_taboos(self, drug_id: int, items: list[dict], total_rows: int, truncated: bool) -> None:
+        """조회한 병용금기를 저장한다 (예전 것은 지우고 새로). 0건이어도 조회 기록은 남긴다."""
+        self.session.execute(delete(DrugComboTaboo).where(DrugComboTaboo.drug_id == drug_id))
+        self.session.add_all(
+            DrugComboTaboo(
+                drug_id=drug_id, ingredient=g["ingredient"][:300], ingredient_en=(g.get("ingredient_en") or None),
+                reason=g.get("reason") or "", products=list(g.get("products") or []),
+            )
+            for g in items
+        )
+        fetch = self.session.get(DrugComboTabooFetch, drug_id)
+        if fetch is None:
+            self.session.add(DrugComboTabooFetch(drug_id=drug_id, total_rows=total_rows, truncated=truncated))
+        else:
+            fetch.total_rows, fetch.truncated, fetch.fetched_at = total_rows, truncated, datetime.now(timezone.utc)
+        self.session.commit()
