@@ -12,7 +12,7 @@
 | `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장, `chat_history.py`는 AI 채팅 대화방·메시지(질문, 답 pending/done/error) | db, schemas |
 | `rules/` | 판정 (DUR 조합 경고, 섭취량 합산, 채팅 안전 규칙 `chat_guard.py`, 증상 → 효능 낱말·약 고르기 `symptoms.py`). dataclass 기반 순수 함수 | 표준 라이브러리만 (rules끼리는 서로 써도 됨) |
 | `providers/` | 외부 연동 (llm, embedding, ocr, public_data, drug_label — 채팅용 식약처 약 설명서 조회 `mfds.py`(e약은요 → 의약품 제품 허가정보), web_search — MCP 클라이언트 `mcp_client.py`, 네이버 지식백과 `naver.py`, 위키백과 `wikipedia.py`, 공통 글자 처리 `text.py`). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
-| `prompts/` | 채팅 모델별 프롬프트 묶음(`ChatPrompts`). `medgemma.py`(MedGemma 4B 실측으로 맞춘 문장). `CHAT_MODEL`로 고르고(`dependencies.prompts_dep`), 등록 안 된 모델이면 채팅이 오류(PROMPTS_NOT_FOUND)를 냄 — 다른 모델용 프롬프트를 그대로 쓰지 않도록 | 표준 라이브러리만 |
+| `prompts/` | 채팅 모델별 프롬프트 묶음(`ChatPrompts`) = 공통 프롬프트 `common.py`(모든 모델이 같이 씀: 안전 지시·해요체·계획 규칙·칸 정의) + 모델별 세부 프롬프트 `<모델>.py`(`build_prompts`로 공통과 다른 것만 덮어씀, 화면 이름 `label`). 지금은 `medgemma.py`(MedGemma 4B: 계획 결과 400자, 끝 지시). `CHAT_MODEL`로 고르고(`dependencies.prompts_dep`), 등록 안 된 모델이면 채팅이 오류(PROMPTS_NOT_FOUND)를 냄 — 다른 모델용 프롬프트를 그대로 쓰지 않도록 | 표준 라이브러리만 |
 | `mcp_servers/` | 우리가 만든 MCP 서버. 지금은 `encyclopedia.py`(도구 `search_encyclopedia`·`suggest_drug_names`(오타 이름 제안), `WEB_SEARCH_PROVIDER`로 네이버·위키백과 선택). 백엔드가 요청마다 stdio로 띄움 | providers, core |
 | `rag/` | 청크 분할, 인덱싱, 검색기 (mock / pgvector 자리) | providers, schemas |
 | `schemas/` | Pydantic 요청·응답 모델. 성공 응답은 모두 `ApiResponse`(disclaimer 포함) 상속 | pydantic |
@@ -29,7 +29,7 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 - `services/`와 `rules/`는 **FastAPI와 DB(sqlalchemy)를 import하지 않는다** — 나중에 Rust로 옮기기 쉽게.
 - 판정은 `rules/`가 하고, AI(LLM)는 판정 결과를 설명하는 문장만 만든다.
 - 새 외부 연동은 `providers/<이름>/base.py` + `mock.py`를 먼저 만들고 `providers/factory.py`에 연결한다.
-- 채팅 모델을 바꾸면 `prompts/<모델>.py`를 그 모델로 시험해 만들고 `prompts/__init__.py`의 `PROMPTS`에 등록한다. 안전 규칙(숫자·단정·복용량 검사 등)은 `rules/`에 있어 모델과 무관하게 그대로 적용된다.
+- 채팅 모델을 바꾸면 `scripts/llm-models.ini`에 섹션을 넣고, `prompts/<모델>.py`에 그 모델로 시험해 공통과 다른 부분만 `build_prompts(...)`로 적은 뒤 `prompts/__init__.py`의 `PROMPTS`에 등록하고 `scripts/chat_eval.py`로 확인한다. 공통 문장을 바꾸면 등록된 모든 모델에 적용된다. 안전 규칙(숫자·단정·복용량 검사 등)은 `rules/`에 있어 모델과 무관하게 그대로 적용된다.
 - 새 저장소는 `repositories/<테이블>.py`에 Protocol + InMemory + Sql을 두고 `dependencies.py`에 연결한다.
 
 새 API 추가 순서: `schemas/` → `rules/`(판정이 있으면) → `services/` → `routers/` → `main.py`의 `ROUTERS` → `tests/test_<이름>.py`
@@ -45,7 +45,7 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge`, `Pagination` |
 | `components/drug/` | 약 관련 UI: `DrugCard` |
-| `components/chat/` | AI 채팅 UI: `ConversationList`(왼쪽 내 대화 목록, 답변 중·대기 중 표시), `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드). WebSocket 연결·이어받기는 `api/chat.js`(`askChat`·`resumeChat`) |
+| `components/chat/` | AI 채팅 UI: `ConversationList`(왼쪽 내 대화 목록, 답변 중·대기 중 표시), `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드), `ModelPicker`(머리말의 AI 모델 고르기, 고른 값은 브라우저에 기억). WebSocket 연결·이어받기는 `api/chat.js`(`askChat`·`resumeChat`) |
 | `utils/` | 화면과 무관한 도구 함수: `image.js`(사진을 보내기 전에 브라우저에서 줄이기) |
 | `pages/` | 화면 하나당 파일 하나 |
 | `styles/` | `index.css`(Tailwind import), `classes.js`(자주 쓰는 클래스 묶음) |

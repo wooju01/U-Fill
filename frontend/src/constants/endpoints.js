@@ -23,6 +23,7 @@ export const ENDPOINTS = {
   chatPhoto: '/api/v1/chat/photo', // F07 (사진에서 약 이름 찾기)
   chatWs: '/api/v1/chat/ws', // F07 WebSocket (질문·이어받기, 답은 서버가 끝까지 만들어 저장)
   chatConversations: '/api/v1/chat/conversations', // F07 내 대화 목록·내용·지우기
+  chatModels: '/api/v1/chat/models', // F07 고를 수 있는 채팅 모델
   searchStream: '/api/v1/search/stream', // F06 공공 API 결과를 오는 대로 (NDJSON)
   interactions: '/api/v1/interactions', // F08, F09
   foods: '/api/v1/foods', // F10

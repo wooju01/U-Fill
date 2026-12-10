@@ -22,6 +22,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import get_request_id
 from app.core.exceptions import AppError, NotFoundError
 from app.dependencies import (
+    chat_model_parts,
     ChatAnswerDbOpener,
     chat_answer_db_dep,
     chat_history_repo_dep,
@@ -43,7 +44,8 @@ from app.dependencies import (
     verify_access_token,
     web_search_dep,
 )
-from app.prompts import ChatPrompts
+from app.core import llm_server
+from app.prompts import PROMPTS, ChatPrompts
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
@@ -58,7 +60,16 @@ from app.repositories.sessions import SessionsRepository
 from app.repositories.users import UsersRepository
 from app.schemas.auth import UserPublic
 from app.routers._image import MAX_IMAGE_BYTES, check_image
-from app.schemas.chat import ChatAsk, ChatEvent, ChatPhotoResponse, ChatRequest, ChatResponse, ChatResume
+from app.schemas.chat import (
+    ChatAsk,
+    ChatEvent,
+    ChatModelOption,
+    ChatModels,
+    ChatPhotoResponse,
+    ChatRequest,
+    ChatResponse,
+    ChatResume,
+)
 from app.schemas.chat_history import ConversationDeleted, ConversationDetail, ConversationList, StoredMessage
 from app.schemas.common import ErrorResponse
 from app.services import chat as service
@@ -143,22 +154,33 @@ class ChatAnswerer:
     jobs: ChatJobs
     settings: Settings
 
-    def start(self, user_id: int, conversation_id: int | None, question: str, drug_names: list[str]) -> ChatJob:
-        """질문·빈 답을 대화 기록에 넣고 백그라운드로 답을 만든다. 돌려준 작업으로 진행 상황을 읽는다."""
+    def start(
+        self,
+        user_id: int,
+        conversation_id: int | None,
+        question: str,
+        drug_names: list[str],
+        model: str | None = None,
+    ) -> ChatJob:
+        """질문·빈 답을 대화 기록에 넣고 백그라운드로 답을 만든다. 돌려준 작업으로 진행 상황을 읽는다.
+
+        model: 화면에서 고른 채팅 모델(비우면 CHAT_MODEL). 고를 수 없는 모델이면 질문을 저장하기 전에 오류를 낸다.
+        """
+        llm, prompts = (self.llm, self.prompts) if not model else chat_model_parts(self.settings, model)
         with self.open_db() as db:
             started = start_answer(db.history, self.jobs, user_id, conversation_id, question)
         job = ChatJob(message_id=started.answer.id, user_id=user_id, conversation_id=started.conversation.id)
-        start_in_background(self.jobs, job, lambda j: self._work(j, drug_names))
+        start_in_background(self.jobs, job, lambda j: self._work(j, drug_names, llm, prompts))
         return job
 
-    def _work(self, job: ChatJob, drug_names: list[str]) -> None:
+    def _work(self, job: ChatJob, drug_names: list[str], llm: LLMProvider, prompts: ChatPrompts) -> None:
         found: list[DrugLabel] = []
         with self.jobs.turn(job), self.open_db() as db:
             ctx_factory = tool_context_factory(
                 db.retriever, self.web, self.label, self.client, db.drugs, db.my_meds, job.user_id, self.settings, found
             )
             messages = history_messages(db.history, job.conversation_id)
-            events = service.chat_events(self.embedder, self.llm, self.prompts, ctx_factory, messages, drug_names)
+            events = service.chat_events(self.embedder, llm, prompts, ctx_factory, messages, drug_names)
             run_answer(job, events, db.history)
         # 답을 다 만든 뒤: 식약처에서 찾은 설명서를 우리 약 데이터에 저장·임베딩 (HTTP 채팅과 같음)
         save_chat_labels_in_background(found, self.settings)
@@ -181,6 +203,21 @@ def chat_answerer_dep(
 def _error_line(error: ErrorResponse) -> str:
     # 표준 오류 형식은 details가 비어 있어도 키를 남긴다
     return ChatEvent(type="error", message=error.message, error=error).model_dump_json(exclude={"step", "response"}) + "\n"
+
+
+@router.get("/models", response_model=ChatModels)
+def chat_models(settings: Settings = Depends(get_settings)) -> ChatModels:
+    """채팅에서 고를 수 있는 모델: 프롬프트가 등록된(팀이 시험한) 모델. 기본값(CHAT_MODEL)이 맨 앞.
+
+    llama 서버 설정에 없는 모델은 available=false (AI가 mock이면 모두 고를 수 있음).
+    """
+    served = None if settings.is_mock("llm") else llm_server.served_models(settings.llm_base_url)
+    options = [
+        ChatModelOption(id=p.model, label=p.label or p.model, available=settings.is_mock("llm") or bool(served and p.model in served))
+        for p in PROMPTS.values()
+    ]
+    options.sort(key=lambda o: o.id != settings.chat_model)
+    return ChatModels(models=options, default=settings.chat_model)
 
 
 @router.post("", response_model=ChatResponse)
@@ -375,7 +412,7 @@ async def chat_ws(
                 if kind == "ask":
                     ask = ChatAsk.model_validate(data)
                     job = await run_in_threadpool(
-                        answerer.start, user_id, ask.conversation_id, ask.content, ask.drug_names
+                        answerer.start, user_id, ask.conversation_id, ask.content, ask.drug_names, ask.model
                     )
                     await websocket.send_json(
                         {"type": "started", "conversation_id": job.conversation_id, "message_id": job.message_id}

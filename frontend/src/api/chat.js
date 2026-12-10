@@ -5,6 +5,8 @@ import { ApiError, TOKEN_KEY, handleUnauthorized, request, requestStream } from 
 export const listConversations = () => request(ENDPOINTS.chatConversations)
 export const getConversation = (id) => request(`${ENDPOINTS.chatConversations}/${id}`)
 export const deleteConversation = (id) => request(`${ENDPOINTS.chatConversations}/${id}`, { method: 'DELETE' })
+// 고를 수 있는 채팅 모델 { models: [{ id, label, available }], default }
+export const listChatModels = () => request(ENDPOINTS.chatModels)
 
 // ---------- WebSocket 채팅 ----------
 // 질문하면 서버가 연결과 상관없이 답을 끝까지 만들어 대화 기록에 저장한다.
@@ -70,9 +72,10 @@ function runSocket(first, onMessage, signal) {
 
 // 질문한다. onStarted({ conversation_id, message_id }): 서버가 질문을 저장했을 때 (대화방이 없었으면 새로 만든 번호)
 // onEvent(event): 진행 상황 (event.seq: 0부터 순번, 이어받기에 씀). 끝나면 최종 답(ChatResponse)을 돌려준다
-export function askChat({ conversationId, content, drugNames = [] }, onStarted, onEvent, signal) {
+export function askChat({ conversationId, content, drugNames = [], model = null }, onStarted, onEvent, signal) {
   const first = { type: 'ask', content, conversation_id: conversationId ?? null }
   if (drugNames.length) first.drug_names = drugNames
+  if (model) first.model = model // 비우면 서버 기본 모델
   return runSocket(first, (event) => {
     if (event.type === 'started') return void onStarted(event)
     if (event.type === 'done') return { response: event.response }

@@ -39,6 +39,8 @@ class ChatAsk(BaseModel):
     conversation_id: int | None = None
     content: str = Field(min_length=1, max_length=2000)
     drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+    # 답할 채팅 모델 (GET /chat/models의 id). 비우면 서버 기본값(CHAT_MODEL)
+    model: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class ChatResume(BaseModel):
@@ -143,3 +145,17 @@ class ChatPhotoResponse(ApiResponse):
     """채팅 사진 첨부: 사진에서 찾은 약 이름들. 사진과 OCR 원문은 저장하지 않는다."""
 
     drugs: list[PhotoDrug]
+
+
+class ChatModelOption(BaseModel):
+    """채팅에서 고를 수 있는 모델 (프롬프트가 등록된 = 팀이 시험한 모델)."""
+
+    id: str
+    label: str
+    # llama 서버 설정(scripts/llm-models.ini)에 있는지. 없으면 고를 수 없다
+    available: bool
+
+
+class ChatModels(ApiResponse):
+    models: list[ChatModelOption]
+    default: str

@@ -149,6 +149,15 @@ def _model_state(root: str, model: str) -> str | None:
     return None
 
 
+def served_models(base_url: str) -> set[str] | None:
+    """llama 라우터가 내놓는 모델 이름들 (scripts/llm-models.ini 섹션 등). 묻지 못하면 None."""
+    try:
+        data = httpx.get(f"{_root_url(base_url)}/models", timeout=5).json().get("data", [])
+    except (httpx.HTTPError, ValueError):
+        return None
+    return {str(item.get("id")) for item in data if item.get("id")}
+
+
 def _wait_server(base_url: str) -> bool:
     deadline = time.monotonic() + WAIT_SERVER_SECONDS
     while time.monotonic() < deadline:

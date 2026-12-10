@@ -6,17 +6,21 @@ import {
   deleteConversation,
   findPhotoDrugs,
   getConversation,
+  listChatModels,
   listConversations,
   resumeChat,
 } from '../api'
 import ChatComposer from '../components/chat/ChatComposer.jsx'
 import ConversationList from '../components/chat/ConversationList.jsx'
 import MessageBubble from '../components/chat/MessageBubble.jsx'
+import ModelPicker from '../components/chat/ModelPicker.jsx'
 import { ErrorMessage } from '../components/common/Status.jsx'
 import { shrinkImage } from '../utils/image.js'
 
 // 지금 보고 있던 대화방 번호 (새로고침해도 같은 대화를 연다). 대화 내용은 서버(내 계정)에 있다
 const CURRENT_KEY = 'ufill_chat_current'
+// 고른 AI 모델 (새로고침해도 유지). 서버 목록에 없거나 쓸 수 없게 되면 서버 기본 모델로 돌아간다
+const MODEL_KEY = 'ufill_chat_model'
 // 연결이 끊겼을 때 이어받기를 다시 시도하는 횟수·간격
 const RESUME_TRIES = 3
 const RESUME_WAIT_MS = 1500
@@ -114,6 +118,8 @@ export default function Chat() {
   const [image, setImage] = useState(null) // { file, preview }
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [models, setModels] = useState([])
+  const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY))
   const bottomRef = useRef(null)
   // 만드는 중인 답의 번호와 받은 진행 상황 개수 (끊기면 여기부터 이어받는다)
   const pendingRef = useRef({ messageId: null, seq: 0 })
@@ -134,6 +140,7 @@ export default function Chat() {
     if (openedRef.current) return
     openedRef.current = true
     refreshList()
+    loadModels()
     if (currentId) openConversation(currentId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -146,6 +153,22 @@ export default function Chat() {
     return () => clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anyBusy])
+
+  // 고를 수 있는 모델. 못 읽으면 고르기를 숨기고 서버 기본 모델로 답한다
+  async function loadModels() {
+    try {
+      const data = await listChatModels()
+      setModels(data.models)
+      setModel((saved) => (data.models.some((m) => m.id === saved && m.available) ? saved : data.default))
+    } catch {
+      setModels([])
+    }
+  }
+
+  function chooseModel(id) {
+    setModel(id)
+    localStorage.setItem(MODEL_KEY, id)
+  }
 
   const updateLast = (fn) => setMessages((prev) => [...prev.slice(0, -1), fn(prev[prev.length - 1])])
 
@@ -253,7 +276,7 @@ export default function Chat() {
     pendingRef.current = { messageId: null, seq: 0 }
     const { signal } = viewRef.current
     try {
-      const result = await askChat({ conversationId: currentId, content: question, drugNames }, (started) => {
+      const result = await askChat({ conversationId: currentId, content: question, drugNames, model }, (started) => {
         pendingRef.current.messageId = started.message_id
         updateLast((msg) => ({ ...msg, id: started.message_id }))
         if (started.conversation_id !== currentId) rememberCurrent(started.conversation_id)
@@ -355,6 +378,7 @@ export default function Chat() {
           </h1>
           <p className="truncate text-xs text-slate-500">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
         </div>
+        <ModelPicker models={models} value={model} onChange={chooseModel} disabled={loading} />
         {messages.length > 0 && (
           <button
             type="button"

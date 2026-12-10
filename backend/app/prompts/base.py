@@ -1,6 +1,6 @@
-"""채팅 모델 하나에 맞춘 프롬프트 묶음. 모델을 바꾸면 이 묶음도 통째로 바뀐다 (표준 라이브러리만 쓴다)."""
+"""채팅 모델 하나에 맞춘 프롬프트 묶음 = 공통 프롬프트(common.py) + 그 모델의 세부 프롬프트(<모델>.py) (표준 라이브러리만 쓴다)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 
 def _wa(word: str) -> str:
@@ -47,6 +47,9 @@ class ChatPrompts:
     summary: str
     extract: str
 
+    # 화면에 보일 모델 이름 (나중에 사용자가 시험을 마친 모델 중에서 고를 때 쓴다)
+    label: str = ""
+
     def answer(
         self,
         context: str,
@@ -64,3 +67,19 @@ class ChatPrompts:
             alcohol = self.missing_food_alcohol.format(**fill) if label_alcohol else ""
             text += self.missing_food_rule.format(alcohol=alcohol, **fill)
         return text
+
+
+def build_prompts(model: str, label: str, plan_observation_limit: int, **overrides: str) -> ChatPrompts:
+    """공통 프롬프트에 그 모델의 세부 프롬프트(다른 부분만)를 덮어써 묶음을 만든다.
+
+    plan_observation_limit은 모델 문맥 크기에 따라 달라서 모델마다 꼭 정한다. answer_tail(도구 결과 뒤에 붙이는 끝 지시)은
+    작은 모델용이라 공통에 없고, 필요한 모델만 세부에 둔다. 없는 칸 이름을 쓰면 바로 오류를 낸다(오타로 공통이 그대로 쓰이지 않게).
+    """
+    from app.prompts.common import COMMON
+
+    known = {f.name for f in fields(ChatPrompts)}
+    unknown = set(overrides) - known
+    if unknown:
+        raise ValueError(f"프롬프트 칸 이름이 아님: {', '.join(sorted(unknown))}")
+    values = {"answer_tail": "", **COMMON, **overrides}
+    return ChatPrompts(model=model, label=label, plan_observation_limit=plan_observation_limit, **values)
