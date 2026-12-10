@@ -140,6 +140,25 @@ def _complete_in_background(drugs, name: str, settings: Settings) -> None:
         logging.getLogger(__name__).exception("백그라운드 정보 채우기·임베딩 실패")
 
 
+def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
+    """채팅 응답 뒤: 채팅이 식약처에서 찾은 설명서를 우리 약 데이터에 넣고 임베딩한다.
+
+    저장을 먼저 커밋하므로 임베딩이 실패해도 다음 질문의 '우리 약 검색'(제품명)에는 나온다.
+    """
+    if not labels or settings.is_mock("drug_db"):
+        return
+    log = logging.getLogger(__name__)
+    try:
+        with get_sessionmaker()() as session:
+            repo = SqlDrugsRepository(session)
+            saved = drug_loader.save_labels(labels, repo)
+            if saved:
+                log.info("채팅 식약처 설명서 저장: %d건", len(saved))
+                drug_loader.embed_labels(saved, factory.make_embedding(settings), repo)
+    except Exception:
+        log.exception("채팅 식약처 설명서 저장·임베딩 실패")
+
+
 # 늦은 공공 API 응답을 뒤에서 기다리는 최대 시간(초)
 LATE_API_WAIT = 120
 

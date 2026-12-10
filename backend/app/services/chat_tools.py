@@ -47,6 +47,9 @@ class ToolContext:
     web_max_results: int = 3
     # 우리 약 데이터의 약 상세 (retriever와 같은 곳: MOCK_DRUG_DB=false면 DB). 비우면 client를 쓴다 (mock은 둘이 같음)
     drugs: DrugsRepository | None = None
+    # 식약처에서 찾은 설명서를 모아 둔다 (자르기 전 원문). 라우터가 응답 뒤에 우리 약 데이터에 저장한다.
+    # 여러 약을 동시에 찾을 때도 같은 목록을 함께 쓴다 (append만 하므로 스레드끼리 섞여도 된다)
+    found_labels: list[DrugLabel] = field(default_factory=list)
 
     @property
     def drug_repo(self) -> DrugsRepository:
@@ -304,6 +307,7 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
 def lookup_drug_label(ctx: ToolContext) -> ToolResult:
     """식약처 약 설명서 (e약은요 → 의약품 제품 허가정보). 부작용·상호작용까지 있는 공식 자료."""
     labels = ctx.label.lookup(ctx.search_text)
+    ctx.found_labels.extend(labels)
     return _label_result(labels, ctx.last_question or ctx.asked) if labels else ToolResult("")
 
 

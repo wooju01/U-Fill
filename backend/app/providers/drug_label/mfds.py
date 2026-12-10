@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider, LabelSection
+from app.providers.public_data.e_drug import parse_date
 from app.providers.web_search.text import keywords
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,16 @@ def parse_e_drug(data: Any) -> list[DrugLabel]:
         ]
         if name and sections:
             labels.append(
-                DrugLabel(name, clean_text(item.get("entpName")), E_DRUG_SOURCE, DETAIL_URL.format(item.get("itemSeq", "")), sections)
+                DrugLabel(
+                    name,
+                    clean_text(item.get("entpName")),
+                    E_DRUG_SOURCE,
+                    DETAIL_URL.format(item.get("itemSeq", "")),
+                    sections,
+                    item_code=str(item.get("itemSeq") or ""),
+                    image_url=item.get("itemImage") or None,
+                    updated_at=parse_date(item.get("updateDe")) or parse_date(item.get("openDe")),
+                )
             )
     return labels
 
@@ -131,6 +141,8 @@ def parse_permit(data: Any) -> list[DrugLabel]:
                     DETAIL_URL.format(item.get("ITEM_SEQ", "")),
                     sections,
                     prescription="전문" in clean_text(item.get("ETC_OTC_CODE")),
+                    item_code=str(item.get("ITEM_SEQ") or ""),
+                    etc_otc=clean_text(item.get("ETC_OTC_CODE")),
                 )
             )
     return labels

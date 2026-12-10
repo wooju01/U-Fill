@@ -117,6 +117,10 @@ class _PlanningLLM(LLMProvider):
         self.actions, self.plans, self.systems = list(actions), [], []
 
     def chat_json(self, system, turns, schema, max_tokens=None):
+        # 계획(행동 고르기)만 기록한다. 항목별 정리 칸 채우기 등 다른 JSON 요청은 빈 칸으로 답한다
+        # (예전에는 이것도 계획으로 세고 정해 둔 행동을 하나 써 버렸다)
+        if "action" not in schema.get("properties", {}):
+            return {}
         self.plans.append(system)
         action = self.actions.pop(0) if self.actions else "answer"
         if isinstance(action, tuple):
@@ -278,8 +282,9 @@ def test_food_tool_does_not_answer_with_my_meds_for_unknown_drug(client):
     llm = _PlanningLLM("get_food_cautions")
     _use_llm(llm)
     body = _ask(client, "타이레놀 먹고 술 마셔도 돼?")
-    # 음식 도구가 못 찾고 AI가 answer를 내면 규칙이 우리 데이터 → 식약처 → 백과사전으로 이어 간다 (mock 웹 결과)
-    assert body["tools_used"] == ["음식 주의 정보", "우리 약 정보 검색", "식약처 약 설명서", "백과사전 검색"]
+    # 음식 도구가 못 찾고 AI가 answer를 내면 규칙이 이어 간다. 음식·병용 다음은 설명서의 주의사항·상호작용을 보려고
+    # 식약처를 우리 데이터보다 먼저 본다 (우리 약 검색엔 병용·음식 정보가 없음). 그다음 우리 데이터 → 백과사전 (mock 웹 결과)
+    assert body["tools_used"] == ["음식 주의 정보", "식약처 약 설명서", "우리 약 정보 검색", "백과사전 검색"]
     assert body["web_sources"]
 
 

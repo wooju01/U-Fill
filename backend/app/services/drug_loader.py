@@ -8,10 +8,14 @@
 from dataclasses import dataclass, replace
 from typing import Protocol
 
+from app.providers.drug_label.base import DrugLabel
+from app.providers.drug_label.mfds import E_DRUG_SOURCE as LABEL_E_DRUG_SOURCE
+from app.providers.drug_label.mfds import PERMIT_SOURCE
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.providers.public_data.e_drug import FetchedDrug
 from app.rag.indexer import build_chunk_vectors
+from app.schemas.drugs import DrugSection
 
 # 한 번에 받아 오는 최대 건수
 FETCH_LIMIT = 30
@@ -123,4 +127,61 @@ def embed_and_save(items: list[tuple[FetchedDrug, NameApi]], embedder: Embedding
     for d, na in items:
         skip = SKIP_EMBED_BY_SOURCE.get(na.source, frozenset())
         repo.save_drug(na.kind, d, na.source, build_chunk_vectors(d.product_name, d.sections, embedder, skip))
+        repo.commit()
+
+
+# ---------- AI 채팅(F07)에서 식약처 약 설명서를 찾았을 때 ----------
+# 채팅이 식약처에서 받은 설명서를 버리지 않고 우리 약 데이터에 넣는다. 다음 질문은 '우리 약 검색'에서 바로 찾는다.
+# 저장은 AI에게 넘기려고 자르기 전 원문 그대로 한다 (자른 글을 넣으면 DB가 반쪽 설명서가 된다).
+# 백과사전(네이버·위키백과)은 요약뿐이고 공식 자료가 아니라 넣지 않는다.
+LABEL_SOURCES = (LABEL_E_DRUG_SOURCE, PERMIT_SOURCE)
+
+
+def label_to_fetched(label: DrugLabel) -> FetchedDrug:
+    """설명서를 적재와 같은 모양으로 바꾼다. 같은 항목은 줄을 바꿔 하나로 합친다 (e약은요 적재와 같게)."""
+    merged: dict[str, list[str]] = {}
+    for s in label.sections:
+        merged.setdefault(s.section_type, []).append(s.body)
+    return FetchedDrug(
+        item_code=label.item_code,
+        product_name=label.product_name,
+        company_name=label.company_name or None,
+        image_url=label.image_url,
+        updated_at=label.updated_at,
+        sections=[
+            DrugSection(section_type=t, body="\n".join(bodies), source=label.source)  # type: ignore[arg-type]
+            for t, bodies in merged.items()
+        ],
+        etc_otc=label.etc_otc or None,
+    )
+
+
+def save_labels(labels: list[DrugLabel], repo: DrugWriter) -> list[tuple[FetchedDrug, str]]:
+    """채팅에서 찾은 설명서를 임베딩 없이 바로 저장한다. 돌려주는 값: 새로 저장한 (약, 출처) — 임베딩용.
+
+    좋은 자료를 못한 자료로 덮지 않는다:
+    - 같은 출처가 이미 있는 약은 다시 넣지 않는다
+    - e약은요가 있는 약에는 허가정보를 넣지 않는다 (e약은요가 기본 정보)
+    - DUR만 있던 약은 허가정보가 효능(약효 분류 한 줄)을 대신한다 — 저장소(save_drug)가 처리
+    """
+    saved: list[tuple[FetchedDrug, str]] = []
+    for label in labels:
+        code = label.item_code
+        if not code or label.source not in LABEL_SOURCES or not label.sections:
+            continue
+        if repo.has_source(code, label.source):
+            continue
+        if label.source == PERMIT_SOURCE and repo.has_source(code, LABEL_E_DRUG_SOURCE):
+            continue
+        fetched = label_to_fetched(label)
+        repo.save_drug("human", fetched, label.source, [])
+        repo.commit()
+        saved.append((fetched, label.source))
+    return saved
+
+
+def embed_labels(saved: list[tuple[FetchedDrug, str]], embedder: EmbeddingProvider, repo: DrugWriter) -> None:
+    """save_labels로 넣은 약의 청크를 임베딩해 저장한다 (채팅 응답 뒤 백그라운드)."""
+    for fetched, source in saved:
+        repo.save_drug("human", fetched, source, build_chunk_vectors(fetched.product_name, fetched.sections, embedder))
         repo.commit()

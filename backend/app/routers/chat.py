@@ -8,7 +8,7 @@
 import logging
 from collections.abc import Callable, Iterator
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.core.config import Settings, get_settings
@@ -25,10 +25,11 @@ from app.dependencies import (
     prompts_dep,
     public_data_dep,
     retriever_dep,
+    save_chat_labels_in_background,
     web_search_dep,
 )
 from app.prompts import ChatPrompts
-from app.providers.drug_label.base import DrugLabelProvider
+from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
@@ -53,6 +54,7 @@ CtxFactory = Callable[[str, list[float]], ToolContext]
 
 
 def ctx_factory_dep(
+    background: BackgroundTasks,
     retriever: Retriever = Depends(retriever_dep),
     web: WebSearchProvider = Depends(web_search_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
@@ -62,7 +64,13 @@ def ctx_factory_dep(
     user: UserPublic = Depends(current_user_dep),
     settings: Settings = Depends(get_settings),
 ) -> CtxFactory:
-    """도구가 쓸 저장소·프로바이더를 묶는다. 검색어·질문 벡터는 서비스가 채운다."""
+    """도구가 쓸 저장소·프로바이더를 묶는다. 검색어·질문 벡터는 서비스가 채운다.
+
+    식약처에서 찾은 설명서는 응답이 끝난 뒤(스트리밍도 마지막 줄을 보낸 뒤) 우리 약 데이터에 저장·임베딩한다.
+    채팅 중에 임베딩하면 llama 서버가 채팅 모델을 내리고 임베딩 모델을 올려 답이 늦어진다.
+    """
+    found: list[DrugLabel] = []
+    background.add_task(save_chat_labels_in_background, found, settings)
 
     def factory(search_text: str, query_vector: list[float]) -> ToolContext:
         return ToolContext(
@@ -77,6 +85,7 @@ def ctx_factory_dep(
             search_text=search_text,
             query_vector=query_vector,
             web_max_results=settings.web_search_max_results,
+            found_labels=found,
         )
 
     return factory

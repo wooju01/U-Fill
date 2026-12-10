@@ -357,7 +357,9 @@ def test_compose_overview_needs_two_lines():
     from app.rules.chat_guard import compose_overview
 
     # 확인된 줄이 하나뿐이면 None (글로 답하는 방식으로 돌아간다)
-    assert compose_overview({"efficacy": ["기관지천식"]}, _FRANE) is None
+    # 상호작용 항목이 있으면 AI가 비워도 설명서 괄호 속 약 이름으로 한 줄을 만들므로, 상호작용이 없는 설명서로 본다
+    no_interaction = _FRANE.split("\n- 상호작용")[0]
+    assert compose_overview({"efficacy": ["기관지천식"]}, no_interaction) is None
     assert compose_overview(None, _FRANE) is None
 
 

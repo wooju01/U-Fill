@@ -688,6 +688,12 @@ def _part(pattern: re.Pattern[str], context: str, key: str) -> str:
     return " ".join(sentences)
 
 
+def _ungrounded_amounts(text: str, context: str) -> list[str]:
+    """'2정', '3회'처럼 숫자+단위가 근거에 같은 단위로 없는 것. 숫자만 따로 보면 다른 곳의 숫자('2)', 'CYP3A4')로 통과된다."""
+    plain = re.sub(r"\s+", "", context)
+    return [m.group(0) for m in _DOSE_AMOUNT.finditer(text) if re.sub(r"\s+", "", m.group(0)) not in plain]
+
+
 def _usage(text: str) -> str:
     """용법은 첫 문장에서 의사용 말을 뺀 앞부분만 ('성인 : …로서 1회 112.5 mg을 1일 2회 … 경구투여한다. 증상에 따라 …')."""
     text = re.split(r"\.(?!\d)\s*", text, maxsplit=1)[0]
@@ -770,6 +776,10 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
     if key == "usage":
         usage = _usage(next(iter(_overview_items(fields, key, 1)), ""))
         if not usage or not re.search(r"\d", usage) or ungrounded_numbers(usage, context):
+            return None
+        # 설명서를 옮긴다고 말하므로 복용량은 설명서와 같아야 한다
+        # (테스트: 설명서는 '1회 112.5 mg을 1일 2회'인데 AI가 쓴 '1회 2정, 1일 3회'가 숫자 검사를 통과해 그대로 나감)
+        if _ungrounded_amounts(usage, context):
             return None
         if not _grounded_phrase(usage, plain_context):
             return None

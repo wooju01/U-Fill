@@ -25,10 +25,11 @@ def test_name_query_shows_only_name_matches(client):
     assert [h.drug_id for h in res.hits] == [1]
 
 
-def test_unified_search_stream(client):
+def test_unified_search_stream(client, auth_headers):
     import json
 
-    res = client.get("/api/v1/search/stream", params={"q": "와파린"})
+    # 검색도 로그인 필수 (health·auth 외 전 API)
+    res = client.get("/api/v1/search/stream", params={"q": "와파린"}, headers=auth_headers)
     assert res.status_code == 200 and res.headers["content-type"].startswith("application/x-ndjson")
     events = [json.loads(line) for line in res.text.splitlines() if line]
     assert events[0]["type"] == "start" and events[0]["disclaimer"]

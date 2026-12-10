@@ -59,7 +59,7 @@ def clean_text(value: str | None) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _parse_date(value: str | None) -> date | None:
+def parse_date(value: str | None) -> date | None:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) < 8:
         return None
@@ -85,7 +85,7 @@ def parse_item(item: dict) -> FetchedDrug:
         product_name=clean_text(item.get("itemName")) or str(item["itemSeq"]),
         company_name=clean_text(item.get("entpName")) or None,
         image_url=item.get("itemImage") or None,
-        updated_at=_parse_date(item.get("updateDe")) or _parse_date(item.get("openDe")),
+        updated_at=parse_date(item.get("updateDe")) or parse_date(item.get("openDe")),
         sections=sections,
     )
 
