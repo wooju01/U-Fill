@@ -159,3 +159,41 @@ def test_conversation_api_needs_login_and_deletes(client, auth_headers, token):
     assert assert_ok(client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers))["id"] == conv_id
     assert_error(client.get(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers), 404, "NOT_FOUND")
     assert_error(client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers), 404, "NOT_FOUND")
+
+
+def test_chat_models_lists_registered_models_default_first(client, auth_headers):
+    body = assert_ok(client.get("/api/v1/chat/models", headers=auth_headers))
+    ids = [m["id"] for m in body["models"]]
+    assert ids[0] == body["default"] and {"medgemma", "medgemma2"} <= set(ids)
+    assert {m["id"]: m["label"] for m in body["models"]}["medgemma2"] == "MedGemma 2 E4B"
+    # AI가 mock이면 모두 고를 수 있다
+    assert all(m["available"] for m in body["models"])
+    assert_error(client.get("/api/v1/chat/models"), 401, "UNAUTHORIZED")
+
+
+def test_ws_ask_with_chosen_model(client, auth_headers, token, monkeypatch):
+    from app.routers import chat as chat_router
+
+    chosen = []
+    real = chat_router.chat_model_parts
+
+    def spy(settings, model=None):
+        chosen.append(model)
+        return real(settings, model)
+
+    monkeypatch.setattr(chat_router, "chat_model_parts", spy)
+    ws, conn = _connect(client, token)
+    try:
+        conn.send_json({"type": "ask", "content": "타이레놀 부작용 알려줘", "model": "medgemma2"})
+        started = conn.receive_json()
+        assert started["type"] == "started"
+        assert _until_done(conn)[-1]["type"] == "done"
+        assert chosen == ["medgemma2"]
+        # 프롬프트가 등록되지 않은 모델은 질문을 저장하기 전에 거절
+        before = len(assert_ok(client.get("/api/v1/chat/conversations", headers=auth_headers))["items"])
+        conn.send_json({"type": "ask", "content": "q", "model": "없는모델"})
+        error = conn.receive_json()
+        assert error["type"] == "error" and error["error"]["code"] == "MODEL_NOT_FOUND"
+        assert len(assert_ok(client.get("/api/v1/chat/conversations", headers=auth_headers))["items"]) == before
+    finally:
+        ws.__exit__(None, None, None)

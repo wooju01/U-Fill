@@ -60,16 +60,28 @@ def llm_dep(settings: Settings = Depends(get_settings)) -> LLMProvider:
     return factory.make_llm(settings)
 
 
-def prompts_dep(settings: Settings = Depends(get_settings)) -> ChatPrompts:
-    """CHAT_MODEL에 맞춘 프롬프트 묶음. 없으면 다른 모델용 프롬프트를 쓰지 않고 오류를 낸다."""
-    prompts = prompts_for(settings.chat_model)
+def chat_model_parts(settings: Settings, model: str | None = None) -> tuple[LLMProvider, ChatPrompts]:
+    """채팅 모델 하나의 AI 연결과 프롬프트 묶음. model을 비우면 CHAT_MODEL.
+
+    프롬프트가 등록되지 않은 모델은 다른 모델용 프롬프트를 쓰지 않고 오류를 낸다.
+    """
+    name = model or settings.chat_model
+    prompts = prompts_for(name)
     if prompts is None:
+        if model:  # 화면에서 고른 모델
+            raise AppError("MODEL_NOT_FOUND", f"고를 수 없는 채팅 모델이에요: {model}", 422)
         raise AppError(
             "PROMPTS_NOT_FOUND",
-            f"채팅 모델 '{settings.chat_model}'에 맞춘 프롬프트가 없어요. app/prompts/에 만들고 PROMPTS에 등록하세요.",
+            f"채팅 모델 '{name}'에 맞춘 프롬프트가 없어요. app/prompts/에 만들고 PROMPTS에 등록하세요.",
             500,
         )
-    return prompts
+    llm = factory.make_llm(settings if name == settings.chat_model else settings.model_copy(update={"chat_model": name}))
+    return llm, prompts
+
+
+def prompts_dep(settings: Settings = Depends(get_settings)) -> ChatPrompts:
+    """CHAT_MODEL에 맞춘 프롬프트 묶음. 없으면 다른 모델용 프롬프트를 쓰지 않고 오류를 낸다."""
+    return chat_model_parts(settings)[1]
 
 
 def embedding_dep(settings: Settings = Depends(get_settings)) -> EmbeddingProvider:

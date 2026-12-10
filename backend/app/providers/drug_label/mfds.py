@@ -148,8 +148,16 @@ def parse_permit(data: Any) -> list[DrugLabel]:
     return labels
 
 
+# 이 글자 수보다 짧은 검색어는 제품명이 그 글자로 시작할 때만 쓴다
+# (실측: '머리가 어지러워'의 '머리'로 찾아 이름 중간에 '머리'가 든 둥근머리버물리겔(벌레 물린 데 바르는 약)을 근거로 씀)
+_SHORT_WORD = 3
+
+
 def rank(labels: list[DrugLabel], keyword: str) -> list[DrugLabel]:
-    """약 이름이 검색어로 시작하는 제품을 앞에 둔다 ("타이레놀" → 타이레놀정이 어린이타이레놀보다 먼저)."""
+    """약 이름이 검색어로 시작하는 제품을 앞에 둔다 ("타이레놀" → 타이레놀정이 어린이타이레놀보다 먼저).
+    짧은 검색어(2글자)는 이름 중간에만 든 제품을 버린다."""
+    if len(keyword) < _SHORT_WORD:
+        labels = [label for label in labels if label.product_name.replace(" ", "").startswith(keyword)]
     return sorted(labels, key=lambda label: not label.product_name.startswith(keyword))
 
 

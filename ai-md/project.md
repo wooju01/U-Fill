@@ -28,10 +28,10 @@
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
 | F06 | 통합 검색 (공공 API 실시간 조회, 사람/동물 선택. 화면은 스트리밍) | `GET /api/v1/search/stream?kind=human\|animal` (NDJSON), `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
-| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인(실제 DUR 병용금기, 상세 화면과 같은 저장)·음식 주의, 동물용 약 답은 수의사 상담 안내, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 증상으로 약 찾기('술 마시고 잠 깨는 약 뭐 있어?', '머리 아픈데 무슨 약?'): 규칙이 증상을 효능 낱말로 바꿔 식약처 e약은요 효능 검색 → 그 증상에 맞춘 약 5개와 약사 상담 안내(AI 안 부름, 흐릿하면 되묻기). 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음. 대화 기록은 DB에 저장, 답은 서버 백그라운드에서 한 번에 하나씩 만들고 끊겨도 이어받음) | `WS /api/v1/chat/ws`(화면이 씀: 질문·이어받기, 첫 메시지로 토큰), `GET /api/v1/chat/conversations[/{id}]`·`DELETE /api/v1/chat/conversations/{id}`(내 대화 목록·내용·지우기), `POST /api/v1/chat`·`POST /api/v1/chat/stream`(대화를 저장하지 않는 HTTP 방식, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
+| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인(실제 DUR 병용금기, 상세 화면과 같은 저장)·증상으로 약 찾기. 음식 데이터는 넣지 않기로 해서 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 답하고 설명서에 없는 음식은 없다고 알림, 동물용 약 답은 수의사 상담 안내, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 증상으로 약 찾기 도구('술 마시고 잠 깨는 약 뭐 있어?', '머리 아파'): AI가 증상 낱말을 검색어로 적고 식약처 e약은요 효능 검색 → 규칙이 그 증상에 맞춘 약 5개를 고르고 AI 답 아래에 효능 원문 근거를 붙임(목록 밖 약 이름 문장은 뺌, 흐릿하면 되묻기, 어지러움은 상담 안내). 약 이름 없이 증상을 물었는데 자료가 없으면 MedGemma가 일반 건강 정보로 답함('AI 일반 정보' 표시, 숫자·약 이름 문장은 뺌). 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음. 대화 기록은 DB에 저장, 답은 서버 백그라운드에서 한 번에 하나씩 만들고 끊겨도 이어받음) | `WS /api/v1/chat/ws`(화면이 씀: 질문·이어받기, 첫 메시지로 토큰), `GET /api/v1/chat/models`(고를 수 있는 채팅 모델: 프롬프트가 등록된 모델, 질문마다 `ask.model`로 고름, 비우면 `CHAT_MODEL`), `GET /api/v1/chat/conversations[/{id}]`·`DELETE /api/v1/chat/conversations/{id}`(내 대화 목록·내용·지우기), `POST /api/v1/chat`·`POST /api/v1/chat/stream`(대화를 저장하지 않는 HTTP 방식, NDJSON), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
 | F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
 | F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
-| F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock |
+| F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock (음식 데이터는 넣지 않기로 함, 채팅 도구에서도 뺌) |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
 | F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
@@ -42,13 +42,14 @@
 - Backend: `cd backend && uv run uvicorn app.main:app --reload` → http://localhost:8000/docs (최초 1회는 `uv sync`, DB 테이블은 `uv run alembic upgrade head`)
 - Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
 - 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)
-- AI 채팅 답변 품질 확인: 백엔드·llama 서버를 켠 뒤 `python3 scripts/chat_eval.py` (질문은 `scripts/chat_eval_cases.json`, 보고서는 `eval-results/`, git 제외). 실측으로 고친 사례를 새로 찾으면 질문을 추가한다
+- AI 채팅 답변 품질 확인: 백엔드·llama 서버를 켠 뒤 `python3 scripts/chat_eval.py`(채팅은 로그인 필요: 실행할 때 아이디·비밀번호를 묻고, `CHAT_EVAL_LOGIN_ID`·`CHAT_EVAL_PASSWORD` 환경 변수로도 줄 수 있음. 몇 개만은 `--only <id>`) (질문은 `scripts/chat_eval_cases.json`, 보고서는 `eval-results/`, git 제외). 실측으로 고친 사례를 새로 찾으면 질문을 추가한다
 
 ### 임베딩 서버 (bge-m3, llama.cpp `llama-server`)
 
 모델: `gpustack/bge-m3-GGUF:Q8_0` (약 635MB, 1024차원, 한국어 포함 다국어). 저장소 밖에 둔다.
 
 - 기본(팀 공통): `./scripts/start_llm.sh` — 라우터 모드, 포트 8080. 요청의 `model`=`bge-m3`이면 임베딩 모델을 올린다 (`scripts/llm-models.ini`).
+- 자동 실행(macOS·Linux): `MOCK_LLM=false`면 백엔드가 켜질 때 꺼져 있는 llama 서버를 띄우고, 기본 모델 2개(bge-m3·채팅 모델)를 뒤에서 미리 올린다 — 처음이면 이때 Hugging Face에서 받는다(로그 `.llm/llama-server.log`, 백엔드를 꺼도 llama 서버는 그대로). 확인·끄기·미리 올리기: `cd backend && uv run python -m app.core.llm_server status|stop|preload`
 - 임베딩만 따로 띄우기 (Windows 등 `start_llm.sh`를 못 쓸 때): [llama.cpp 릴리스](https://github.com/ggml-org/llama.cpp/releases)의 `llama-*-bin-win-cpu-x64.zip`을 풀고
   `llama-server.exe -m <경로>\bge-m3-Q8_0.gguf --embedding --pooling cls -c 8192 -b 8192 -ub 8192 --host 127.0.0.1 --port 8081`
   → `backend/.env`의 `LLM_BASE_URL=http://127.0.0.1:8081/v1` (단독 서버는 `model` 값을 무시한다)

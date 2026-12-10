@@ -88,7 +88,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
         {message.failed && <p className="mb-1 text-xs font-semibold text-amber-700">⚠️ 답변을 만들지 못했어요 — 다시 물어봐 주세요</p>}
-        <AgentTrace steps={message.steps ?? []} live={message.pending} status={working ? message.status : '답변 쓰는 중'} />
+        <AgentTrace steps={message.steps ?? []} live={message.pending} status={working ? message.status : '답변 쓰는 중'} thought={message.liveThought} answering={message.answering || !working} />
         {shown && (
           <p className="whitespace-pre-wrap">
             <ReplyText text={shown} />

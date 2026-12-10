@@ -19,3 +19,6 @@ backend/data/
 
 # AI 채팅 질문 세트 결과 (scripts/chat_eval.py)
 eval-results/
+
+# llama 서버 자동 실행 상태(pid·로그, backend/app/core/llm_server.py)
+.llm/

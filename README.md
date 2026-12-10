@@ -155,6 +155,7 @@ uv run uvicorn app.main:app --reload  # http://localhost:8000, 터미널을 차�
 uv run python -m pytest -q            # 테스트 (DB 없이 실행됨, 다른 터미널에서)
 # AI 채팅 답변 품질 질문 세트 (백엔드·llama 서버를 켠 뒤, 저장소 루트에서) → eval-results/chat-<날짜>.md
 # python3 scripts/chat_eval.py [--only overview-rx typo] [--list]
+# 채팅은 로그인이 필요해서 실행할 때 아이디·비밀번호를 묻는다 (CHAT_EVAL_LOGIN_ID·CHAT_EVAL_PASSWORD 환경 변수로도 가능)
 ```
 
 확인: http://localhost:8000/docs (API 문서), http://localhost:8000/health (`db`가 `"up"`이면 DB 연결 정상).
@@ -179,6 +180,15 @@ npm run dev            # http://localhost:5173, 터미널을 차지하므로 켜
 ```bash
 brew install llama.cpp      # 최초 1회 (macOS)
 ./scripts/start_llm.sh      # http://127.0.0.1:8080, 터미널을 차지하므로 켜 둔다
+```
+
+`MOCK_LLM=false`(AI를 실제로 씀)면 직접 켜지 않아도 된다. 백엔드가 켜질 때 llama 서버가 꺼져 있으면 대신 띄우고(로그 `.llm/llama-server.log`), 이미 떠 있으면 그대로 쓴다. 그다음 기본 모델 2개(bge-m3·채팅 모델)를 뒤에서 미리 올리고, 처음이면 이때 Hugging Face에서 받는다(몇 GB, 받는 동안 첫 채팅은 시간 초과가 날 수 있음). 백엔드를 꺼도 llama 서버는 계속 켜져 있다 (macOS·Linux만, Windows는 직접 켠다).
+
+```bash
+cd backend
+uv run python -m app.core.llm_server status   # 떠 있는지
+uv run python -m app.core.llm_server stop     # 자동으로 띄운 llama 서버 끄기
+uv run python -m app.core.llm_server preload  # 기본 모델 2개 받기·올리기 (백엔드가 켜질 때 자동으로 함)
 ```
 
 Windows (PowerShell):

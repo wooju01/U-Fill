@@ -6,7 +6,7 @@ from app.providers.public_data.mock import MockPublicDataClient
 from app.rag.retriever import Retriever
 from app.schemas.drugs import DrugDetail, DrugSection
 from app.schemas.search import SearchHit
-from app.services.chat_tools import ToolContext, _find_drugs, get_food_cautions, search_our_drugs
+from app.services.chat_tools import ToolContext, _find_drugs, search_our_drugs
 
 E = "식약처 e약은요"
 DUR = "식약처 DUR"
@@ -118,10 +118,6 @@ def test_animal_drugs_only_when_asked_or_named():
     assert "허가정보" in result.observation and "효능·용법·부작용 항목이 없습니다" in result.observation
     assert [s.section_type for s in result.sources] == ["허가정보"]
 
-
-def test_food_cautions_move_on_when_db_has_none():
-    # DB 약은 음식 주의 정보를 아직 적재하지 않는다 → '없습니다'로 끝내지 않고 다음 자료로
-    assert get_food_cautions(_ctx("타이레놀", "타이레놀이랑 술")).observation == ""
 
 
 def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():

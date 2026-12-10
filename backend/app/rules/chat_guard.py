@@ -159,6 +159,29 @@ def _drop_sentences(reply: str, bad) -> tuple[str, bool]:
     return "".join(kept).strip(), dropped
 
 
+# AI가 프롬프트의 지시문(또는 지시문 같은 말)을 답으로 옮겨 적은 문장
+# 실측: '…술(알코올)에 대한 주의를 쉬운 해요체로 풀어 쓴다.', '3인칭으로 말하고 쉬운 해요체로 말한다.'
+_INSTRUCTION_ECHO = re.compile(
+    r"해요체|인칭|존댓말|반말로|말투|풀어\s*쓴|그대로\s*옮기|(?:첫|마지막)\s*문장[은을]|말로\s*끝내"
+    r"|\[(?:중요|참고|도구 결과|답하기 전에|이번 답)\]|도구\s*결과|목록\s*없이"
+    r"|(?:쓴|말한|답한|끝낸|옮긴|고른|줄인)다[.!]?\s*$"
+)
+
+
+def is_instruction_echo(sentence: str) -> bool:
+    """답에 섞인 지시문인지 (문장 쓰는 법·말투를 말하거나 '~쓴다·~말한다'로 끝남)."""
+    return bool(_INSTRUCTION_ECHO.search(sentence.strip()))
+
+
+# AI 자기 지식으로 답한 일반 건강 정보에 붙이는 표시 (근거 자료로 답한 것과 구분)
+GENERAL_HEALTH_NOTE = "※ AI가 알려 드리는 일반 건강 정보예요. 공식 약 설명서를 근거로 한 내용이 아니니 참고로만 보시고, 진단·치료는 의사·약사와 상의하세요."
+
+
+def drop_number_sentences(reply: str) -> tuple[str, bool]:
+    """숫자가 든 문장을 뺀다 — 근거 없이 쓴 기간·용량·횟수 (일반 건강 정보 답에서). (남은 답변, 뺀 문장이 있는지)."""
+    return _drop_sentences(reply, lambda s: bool(re.search(r"\d", s)))
+
+
 def drop_overconfident(reply: str) -> tuple[str, bool]:
     """'괜찮다·안전하다·먹어도 된다'고 단정하는 문장을 뺀다. (남은 답변, 뺀 문장이 있는지)."""
     return _drop_sentences(reply, has_overconfident_claim)
@@ -213,6 +236,15 @@ _ENDINGS: tuple[tuple[str, str], ...] = (
     ("없습니다", "없어요"),
     ("않습니다", "않아요"),
     ("좋습니다", "좋아요"),
+    # 실측: '술을 마시고 머리가 아플 때 먹는 약은 다음과 같습니다.'
+    ("같습니다", "같아요"),
+    ("겠습니다", "겠어요"),
+    ("했습니다", "했어요"),
+    ("였습니다", "였어요"),
+    ("었습니다", "었어요"),
+    ("았습니다", "았어요"),
+    ("받습니다", "받아요"),
+    ("드립니다", "드려요"),
     ("됩니다", "돼요"),
     ("합니다", "해요"),
     ("줍니다", "줘요"),
@@ -235,6 +267,26 @@ _BANMAL_EO = re.compile(r"(있어|없어|돼|해|좋아|않아|같아|봐|줘)" 
 # '~다'로 끝난 평서문 (실측: 프롬프트의 '확인된 경고가 없다'를 그대로 베껴 '확인된 경고가 없다.'로 답함)
 _PLAIN_DA = re.compile(r"(없|있|된|않|좋|한)다" + _SENT_END, re.MULTILINE)
 _PLAIN_DA_TO = {"없": "없어요", "있": "있어요", "된": "돼요", "않": "않아요", "좋": "좋아요", "한": "해요"}
+# 설명서 말투 '~었다·~는다' (실측: AI가 허가정보를 그대로 옮겨 '…입증되었다.', '…병용하지 않는다.', '…영향을 미친다.')
+_PLAIN_MORE: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(old + _SENT_END, re.MULTILINE), new)
+    for old, new in (
+        # ㅆ 받침 + 다 ('되었다·했다·갔다·그랬다') → '~어요'
+        (r"([가-힣])다", lambda m: m.group(1) + "어요" if (ord(m.group(1)) - 0xAC00) % 28 == 20 else m.group(0)),
+        (r"하다", "해요"),
+        (r"않는다", "않아요"),
+        (r"없는다", "없어요"),
+        (r"미친다", "미쳐요"),
+        (r"나타난다", "나타나요"),
+        (r"생긴다", "생겨요"),
+        (r"([높늘줄])인다", lambda m: m.group(1) + "여요"),
+        (r"([시걸])킨다", r"\1켜요"),
+        (r"걸린다", "걸려요"),
+        (r"준다", "줘요"),
+        (r"것이다", "거예요"),
+        (r"([가-힣])이다", lambda m: m.group(1) + ("이에요" if _has_batchim(m.group(1)) else "예요")),
+    )
+)
 # '해야.', '먹어야.'처럼 '야'가 '~해야'의 끝인 말은 바꾸지 않는다
 _NOT_YA = set("해어아워와려")
 
@@ -244,6 +296,8 @@ def _soften_banmal(reply: str) -> str:
     reply = _BANMAL_YA.sub(
         lambda m: m.group(0) if m.group(1) in _NOT_YA or _has_batchim(m.group(1)) else m.group(1) + "예요", reply
     )
+    for pattern, new in _PLAIN_MORE:
+        reply = pattern.sub(new, reply)
     reply = _PLAIN_DA.sub(lambda m: _PLAIN_DA_TO[m.group(1)], reply)
     return _BANMAL_EO.sub(lambda m: m.group(1) + "요", reply)
 
@@ -563,14 +617,22 @@ def missing_drug_note(name: str) -> str:
 # 실측: 식약처 조회가 실패해 네이버 요약(부작용 없음)만 있을 때 "복통, 구역, 구토, 설사, 어지러움 등"을 지어냄 — 숫자가 없어 숫자 검사로 못 막음
 UNVERIFIED_NOTE = "찾은 자료에서 확인되지 않은 내용은 뺐어요. 약 설명서를 보시거나 의사·약사에게 확인해 주세요."
 _LIST_MIN_ITEMS = 3
-_ITEM_END = re.compile(r"(?:\s*등.*|이나|나|과|와|이|가|을|를|은|는|의|도)$")
+# 항목 끝의 조사·'이에요/입니다' (실측: '…낙센정, 아낙스정이에요'의 '아낙스정이에요'를 근거에 없다고 보고 문장째 뺌)
+_ITEM_END = re.compile(r"(?:\s*등.*|이에요|예요|에요|입니다|이고|이며|이나|나|과|와|이|가|을|를|은|는|의|도)$")
+
+
+# 쉼표 앞이 나열 항목이 아니라 이어지는 말로 끝남 ('기침이 멈추지 않는다면, A, B, C …')
+_CLAUSE_END = re.compile(r"(?:면|는데|은데|ㄴ데|지만|니까|라서|어서|아서|해서|하고|이고|으며|에는|때는)$")
 
 
 def _list_items(sentence: str) -> list[str]:
     parts = [p.strip() for p in re.split(r"[,(]|\)", sentence) if p.strip()]
     if len(parts) < _LIST_MIN_ITEMS:
         return []
-    items = [parts[0].split()[-1], *parts[1:-1], parts[-1].split()[0]]
+    first = parts[0].split()[-1]
+    # 실측: '기침이 멈추지 않는다면, 프리비투스현탁액, …'의 '않는다면'을 근거에 없는 항목으로 보고 문장째 뺌
+    head = [] if _CLAUSE_END.search(first) else [first]
+    items = [*head, *parts[1:-1], parts[-1].split()[0]]
     cleaned = []
     for item in items:
         for _ in range(2):
@@ -1126,3 +1188,166 @@ def ensure_warnings(reply: str, warnings: list[tuple[tuple[tuple[str, ...], ...]
     if not missing:
         return reply
     return PARAGRAPH_GAP.join([" ".join(missing), reply]) if reply.strip() else " ".join(missing)
+
+
+# ---------- 설명서의 '상의'를 '금지'로 바꿔 말한 문장 되돌리기 ----------
+# 실측(타이레놀정): 설명서는 '…와파린, 플루클록사실린을 복용하는 환자는 의사 또는 약사와 상의하십시오'인데
+# AI가 '와파린, 플루클록사실린도 함께 복용하면 안 돼요'라고 금지로 말함. 같은 성분이라도 제품마다 다르다
+# (타이레놀산 설명서는 '바르비탈계 약물, 삼환계 항우울제, 알코올과 함께 복용하지 마십시오').
+_REPLY_BAN = re.compile(r"(?:함께|같이)\s*(?:복용|먹|드시|드|사용)\S*\s*안\s*(?:돼|되)\S*|(?:함께|같이)\s*(?:복용하|먹|드시)지\s*마\S*")
+_LABEL_BAN = re.compile(r"(?:복용|투여|사용|병용)하지\s*(?:마|말)|먹지\s*마|병용\s*금기|금기")
+_LABEL_CONSULT = re.compile(r"상의|상담|주의|신중|알리|모니터")
+_LABEL_SENTENCE_END = re.compile(r"(?<=[.!?])\s*|\n+")
+_ITEM_SPLIT = re.compile(r",|\s및\s|(?<=[가-힣])(?:과|와|이랑|랑)\s")
+_ITEM_JOSA = re.compile(r"(?:이랑|랑|과|와|도|을|를|이|가|은|는|의)$")
+
+
+def _ban_items(sentence: str) -> list[str]:
+    """'X은 A, B, C와 함께 복용하면 안 돼요'의 A·B·C (앞의 'X은'은 그 약 자신이라 뺀다)."""
+    m = _REPLY_BAN.search(sentence)
+    if not m:
+        return []
+    head = sentence[: m.start()].strip()
+    head = re.sub(r"^\S+(?:은|는)\s+", "", head)  # 'X은 ' — 주어(그 약)
+    items = []
+    for part in _ITEM_SPLIT.split(head):
+        item = _ITEM_JOSA.sub("", part.strip()).strip()
+        if len(item) >= 2:
+            items.append(item)
+    return items
+
+
+def _label_says(item: str, sentences: list[str]) -> str | None:
+    """설명서에서 그 약(성분)이 나온 문장이 금지('ban')인지 상의('consult')인지. 설명서에 없으면 None."""
+    key = re.sub(r"\s", "", item)
+    hits = [s for s in sentences if key in re.sub(r"\s", "", s)]
+    if not hits:
+        return None
+    if any(_LABEL_BAN.search(s) for s in hits):
+        return "ban"
+    return "consult" if any(_LABEL_CONSULT.search(s) for s in hits) else None
+
+
+def _join_items(items: list[str], josa_pair: tuple[str, str]) -> str:
+    joined = ", ".join(items)
+    last = joined.rstrip()[-1]
+    with_batchim, without = josa_pair
+    return joined + (with_batchim if "가" <= last <= "힣" and _has_batchim(last) else without)
+
+
+def soften_ungrounded_bans(reply: str, context: str) -> str:
+    """설명서가 '상의하라'고만 한 약을 '함께 먹으면 안 된다'고 말한 문장을 설명서대로 '상의' 문장으로 바꾼다.
+
+    설명서에 금지('복용하지 마십시오')로 적힌 약은 그대로 금지로 두고, 설명서에서 못 찾은 약이 섞이면 건드리지 않는다.
+    """
+    sentences = [s for s in _LABEL_SENTENCE_END.split(context) if s.strip()]
+    parts = _SENTENCE_GAP.split(reply)
+    out: list[str] = []
+    pending: list[str] = []  # 이어진 문장들의 '상의' 약은 한 문장으로 모은다
+
+    def flush(gap: str) -> None:
+        if pending:
+            out.append(f"{_join_items(pending, ('을', '를'))} 복용 중이라면 이 약을 먹기 전에 의사나 약사와 상의해야 해요." + gap)
+            pending.clear()
+
+    for i in range(0, len(parts), 2):
+        sentence, gap = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
+        items = _ban_items(sentence)
+        says = {item: _label_says(item, sentences) for item in items}
+        consult = [x for x, v in says.items() if v == "consult"]
+        if items and consult and None not in says.values():
+            ban = [x for x, v in says.items() if v == "ban"]
+            if ban:
+                flush(" ")
+                out.append(f"{_join_items(ban, ('과', '와'))} 함께 복용하면 안 돼요. ")
+            pending.extend(x for x in consult if x not in pending)
+            if "\n" in gap:
+                flush(gap)
+            continue
+        flush(" " if "\n" not in gap else gap)
+        out.append(sentence + gap)
+    flush("")
+    return "".join(out).strip()
+
+
+# ---------- 질문한 음식이 자료에 없을 때 ----------
+# 약이 아닌 음식 낱말 (식약처 약 이름 검색에서도 뺀다)
+FOOD_WORDS = frozenset({"자몽", "우유", "커피", "콜라", "주스", "녹차", "맥주", "소주", "술", "음식"})
+_ALCOHOL_FOODS = frozenset({"술", "맥주", "소주"})
+_CAFFEINE_FOODS = frozenset({"커피", "콜라", "녹차"})
+_ALCOHOL_IN_LABEL = re.compile(r"알코올|알콜|음주|(?<![가-힣])술(?=[을이은과와에도\s·,)]|$)")
+
+
+def _food_in(word: str, text: str) -> bool:
+    return bool(re.search(rf"{word}(?=[을를이가은는과와랑도의에\s·,.)]|이랑|$)", text))
+
+
+def missing_foods(question: str, context: str) -> list[str]:
+    """질문에 나온 음식 중 찾은 자료에 없는 것 ('콜라').
+
+    술 종류는 자료에 알코올·음주가, 커피·콜라·녹차는 카페인이 있으면 있는 것으로 본다.
+    """
+    out = []
+    for word in sorted(FOOD_WORDS - {"음식"}):
+        if not _food_in(word, question) or word in context:
+            continue
+        if word in _ALCOHOL_FOODS and _ALCOHOL_IN_LABEL.search(context):
+            continue
+        # 설명서는 커피·콜라·녹차 대신 '카페인'으로 적는 경우가 많다 ('카페인을 함유하는 음료')
+        if word in _CAFFEINE_FOODS and "카페인" in context:
+            continue
+        out.append(word)
+    return out
+
+
+def label_mentions_alcohol(context: str) -> bool:
+    """찾은 자료에 술(알코올·음주) 주의가 있는지."""
+    return bool(_ALCOHOL_IN_LABEL.search(context))
+
+
+# AI가 음식을 말해도 남겨 두는 문장: '자료에 없다'는 말, 약사에게 확인하라는 말
+_FOOD_NO_INFO = re.compile(r"(?:내용|정보|이야기|언급)[이은가는]?\s*(?:없|나와\s*있지|적혀\s*있지)|(?:나와|적혀)\s*있지\s*않")
+_FOOD_ASK = re.compile(r"(?:약사|의사).*(?:확인|상의|상담|물어)")
+_ALCOHOL_IN_REPLY = re.compile(r"알코올|알콜|음주|(?<![가-힣])술(?=[을이은과와에도\s·,(]|$)")
+
+
+_LEADING_JOIN = re.compile(r"^(?:하지만|그러나|다만|그런데|그래도|대신)[,\s]+")
+
+
+def _josa_wa(word: str) -> str:
+    last = word[-1]
+    return "과" if "가" <= last <= "힣" and _has_batchim(last) else "와"
+
+
+def drop_missing_food_claims(reply: str, question: str, context: str) -> str:
+    """자료에 없는 음식(콜라 등)을 말한 문장은 빼고, 맨 앞에 '자료에 그 음식 이야기가 없다'를 둔다.
+
+    AI에게는 미리 '없어요 → 대신 설명서의 술 주의' 순서로 쓰라고 알리고(prompts.missing_food_rule), 이건 지키지 않았을 때의 안전망.
+    실측: '콜라랑 졸피뎀이랑 같이 먹어도 돼?'에 설명서의 알코올 주의를 보고 '콜라랑 졸피뎀이랑 같이 먹으면 안 돼요'.
+    """
+    foods = missing_foods(question, context)
+    if not foods:
+        return reply
+
+    def claims(sentence: str) -> bool:
+        if not any(_food_in(f, sentence) for f in foods):
+            return False
+        return not (_FOOD_NO_INFO.search(sentence) or _FOOD_ASK.search(sentence))
+
+    reply, _ = _drop_sentences(reply, claims)
+    joined = "·".join(foods)
+    sentences = _SENTENCE_GAP.split(reply)[::2]
+    said_none = any(_FOOD_NO_INFO.search(x) and any(_food_in(f, x) for f in foods) for x in sentences)
+    said_ask = any(_FOOD_ASK.search(x) and any(_food_in(f, x) for f in foods) for x in sentences)
+    head = ""
+    if not said_none:
+        head = f"찾은 약 설명서에는 {joined}에 대한 내용이 없어요."
+        if label_mentions_alcohol(context) and _ALCOHOL_IN_REPLY.search(reply) and not set(foods) & _ALCOHOL_FOODS:
+            head += " 대신 설명서에는 술(알코올)에 대한 주의가 있어요."
+    tail = "" if said_ask else f"{joined}{_josa_wa(joined)} 같이 먹어도 되는지는 약사에게 확인해 주세요."
+    if head:
+        # 앞 문장('커피랑 같이 먹어도 괜찮아요')이 빠져 남은 이음말('하지만 알코올은…')을 뗀다
+        reply = _LEADING_JOIN.sub("", reply, count=1)
+    # '괜찮다' 단정을 빼며 붙은 안내는 음식 안내(약사 확인)와 겹치므로 뺀다
+    reply = reply.replace(SAFETY_NOTE, "").strip()
+    return "\n\n".join(x for x in [head, reply, tail] if x)

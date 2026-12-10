@@ -57,27 +57,38 @@ class LlamaCppLLM(LLMProvider):
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
             raise AppError("LLM_BAD_RESPONSE", "AI 서버 응답 형식이 올바르지 않습니다.", 502) from exc
 
+    def _json_payload(self, system: str, turns: list[ChatTurn], schema: dict, tokens: int) -> dict:
+        messages = [{"role": "system", "content": system}]
+        messages += [{"role": t.role, "content": t.content} for t in turns]
+        return {
+            "model": self.model,
+            "messages": messages,
+            # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
+            "max_tokens": tokens,
+            "temperature": 0,
+            "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
+        }
+
+    def chat_json_stream(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[str]:
+        # 스키마 강제(문법)는 스트리밍에서도 그대로 된다. 조각마다 기다리므로 설정 타임아웃이면 충분하다
+        url = f"{self.base_url}/chat/completions"
+        for data in stream_events(url, self._json_payload(system, turns, schema, max_tokens or 192), self.timeout, self.transport):
+            try:
+                piece = data["choices"][0]["delta"].get("content")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if piece:
+                yield piece
+
     def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
         # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
         # 스트리밍이 아니라 다 만들어질 때까지 기다리므로, 출력을 길게 요청하면 그만큼 더 기다린다
         # (실측: 자렐토 항목별 정리 659토큰, 초당 26.7토큰 → 31초로 30초 제한을 넘겼음)
         tokens = max_tokens or 192
         timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
-        messages = [{"role": "system", "content": system}]
-        messages += [{"role": t.role, "content": t.content} for t in turns]
-        data = post_json(
-            f"{self.base_url}/chat/completions",
-            {
-                "model": self.model,
-                "messages": messages,
-                # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
-                "max_tokens": tokens,
-                "temperature": 0,
-                "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
-            },
-            timeout,
-            self.transport,
-        )
+        data = post_json(f"{self.base_url}/chat/completions", self._json_payload(system, turns, schema, tokens), timeout, self.transport)
         try:
             parsed = json.loads(data["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError):

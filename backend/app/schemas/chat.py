@@ -39,6 +39,8 @@ class ChatAsk(BaseModel):
     conversation_id: int | None = None
     content: str = Field(min_length=1, max_length=2000)
     drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+    # 답할 채팅 모델 (GET /chat/models의 id). 비우면 서버 기본값(CHAT_MODEL)
+    model: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class ChatResume(BaseModel):
@@ -114,11 +116,11 @@ class ChatEvent(BaseModel):
     """POST /api/v1/chat/stream이 한 줄씩 보내는 진행 상황 (NDJSON).
 
     status·thinking·answering: 지금 하는 일 / tool: 도구를 부르기 시작 / tool_done: 도구 결과
-    delta: 답변 문장 하나 (검사를 통과한 것만, text) /
+    thought: 계획 중인 AI의 생각(받은 데까지의 전체 글, text) / delta: 답변 문장 하나 (검사를 통과한 것만, text) /
     done: 최종 답변(response, 마지막 줄) / error: 처리 중 오류(error, 마지막 줄, 표준 오류 형식)
     """
 
-    type: Literal["status", "thinking", "tool", "tool_done", "answering", "delta", "done", "error"]
+    type: Literal["status", "thinking", "thought", "tool", "tool_done", "answering", "delta", "done", "error"]
     # 화면에 보여 줄 짧은 설명
     message: str = ""
     step: AgentStep | None = None
@@ -143,3 +145,17 @@ class ChatPhotoResponse(ApiResponse):
     """채팅 사진 첨부: 사진에서 찾은 약 이름들. 사진과 OCR 원문은 저장하지 않는다."""
 
     drugs: list[PhotoDrug]
+
+
+class ChatModelOption(BaseModel):
+    """채팅에서 고를 수 있는 모델 (프롬프트가 등록된 = 팀이 시험한 모델)."""
+
+    id: str
+    label: str
+    # llama 서버 설정(scripts/llm-models.ini)에 있는지. 없으면 고를 수 없다
+    available: bool
+
+
+class ChatModels(ApiResponse):
+    models: list[ChatModelOption]
+    default: str

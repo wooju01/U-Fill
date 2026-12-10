@@ -652,3 +652,121 @@ def test_answer_list_ignores_words_inside_parentheses():
     assert shorten_answer_list(cold) == cold
     pain = "이 약은 근육통, 신경통, 수술후 통증, 두통, 치통, 귀통증의 경증 또는 중등도 통증의 완화에 사용해요."
     assert shorten_answer_list(pain) == pain
+
+
+def test_soften_endings_more_formal_endings():
+    # 실측: '술을 마시고 머리가 아플 때 먹는 약은 다음과 같습니다.'
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("약은 다음과 같습니다.") == "약은 다음과 같아요."
+    assert soften_endings("확인했습니다. 알려 드립니다.") == "확인했어요. 알려 드려요."
+
+
+def test_list_items_skip_leading_clause():
+    # 실측: '기침이 멈추지 않는다면, 프리비투스현탁액, …'의 '않는다면'을 근거에 없다고 보고 문장째 뺌
+    from app.rules.chat_guard import ungrounded_list_items
+
+    context = "프리비투스현탁액 기가렉스연질캡슐 코푸시럽에스 자모 모드코프시럽"
+    sentence = "기침이 멈추지 않는다면, 프리비투스현탁액, 기가렉스연질캡슐, 코푸시럽에스, 자모, 모드코프시럽 중 하나를 복용해 보세요."
+    assert ungrounded_list_items(sentence, context) == []
+    assert ungrounded_list_items("두통, 복통, 지어낸통 등이 있어요.", "두통 복통") == ["지어낸통"]
+
+
+def test_soften_ungrounded_bans_follows_label_wording():
+    # 실측(타이레놀정): 설명서는 '와파린…을 복용하는 환자는 상의하십시오'인데 AI가 '함께 복용하면 안 돼요'로 말함
+    from app.rules.chat_guard import soften_ungrounded_bans
+
+    consult = "바르비탈계 약물, 삼환계 항우울제 및 알코올을 투여한 환자, 와파린, 플루클록사실린을 복용하는 환자는 의사 또는 약사와 상의하십시오."
+    ban = "바르비탈계 약물, 삼환계 항우울제, 알코올과 함께 복용하지 마십시오.\n와파린, 플루클록사실린 등을 투여 받고 있는 사람은 의사 또는 약사와 상의하십시오."
+    reply = "와파린, 플루클록사실린도 함께 복용하면 안 돼요."
+    fixed = "와파린, 플루클록사실린을 복용 중이라면 이 약을 먹기 전에 의사나 약사와 상의해야 해요."
+    assert soften_ungrounded_bans(reply, consult) == fixed
+    assert soften_ungrounded_bans(reply, ban) == fixed
+    # 설명서가 금지로 적은 약은 그대로 금지
+    kept = "타이레놀은 바르비탈계 약물, 삼환계 항우울제, 알코올과 함께 복용하면 안 돼요."
+    assert soften_ungrounded_bans(kept, ban) == kept
+    # 설명서에서 못 찾은 약이 섞이면 건드리지 않는다
+    assert soften_ungrounded_bans("가나정과 함께 복용하면 안 돼요.", consult) == "가나정과 함께 복용하면 안 돼요."
+
+
+def test_missing_food_is_not_answered_with_alcohol_caution():
+    # 실측: '콜라랑 졸피뎀이랑 같이 먹어도 돼?'에 설명서의 알코올 주의를 보고 '콜라랑 졸피뎀이랑 같이 먹으면 안 돼요'
+    from app.rules.chat_guard import drop_missing_food_claims, missing_foods
+
+    ctx = "졸피드정10밀리그램\n- 상호작용: 알코올과 병용하면 진정 효과가 증가하므로 병용하지 않는다."
+    reply = "콜라랑 졸피뎀이랑 같이 먹으면 안 돼요. 알코올과 함께 복용하면 진정 효과가 증가할 수 있어요."
+    out = drop_missing_food_claims(reply, "콜라랑 졸피뎀이랑 같이먹어도돼?", ctx)
+    assert "콜라랑 졸피뎀이랑 같이 먹으면 안 돼요" not in out
+    assert "알코올과 함께 복용하면" in out
+    # '없다'가 먼저, 그다음 '대신' 설명서의 술 주의, 마지막에 약사 확인
+    assert out.startswith("찾은 약 설명서에는 콜라에 대한 내용이 없어요. 대신 설명서에는 술(알코올)에 대한 주의가 있어요.")
+    assert out.endswith("콜라와 같이 먹어도 되는지는 약사에게 확인해 주세요.")
+    # AI가 지시대로 '없다'·약사 확인을 이미 말했으면 그 문장은 남기고 다시 붙이지 않는다
+    good = (
+        "찾은 약 설명서에는 우유에 대한 내용이 없어요. 대신 설명서에는 술(알코올)에 대한 주의가 있어요. "
+        "술과 함께 먹으면 졸음이 심해질 수 있어요. 우유와 같이 먹어도 되는지는 약사에게 확인해 주세요."
+    )
+    assert drop_missing_food_claims(good, "우유랑 졸피뎀 같이먹으면 안돼?", ctx) == good
+    # 실측(커피): '괜찮아요' 문장이 빠지고 남은 '하지만'·겹치는 안전 안내는 뗀다
+    from app.rules.chat_guard import SAFETY_NOTE
+
+    cut = f"하지만 알코올은 주의해야 해요.\n\n{SAFETY_NOTE}"
+    out = drop_missing_food_claims(cut, "커피랑 졸피뎀 같이 먹어도 돼?", ctx)
+    assert "하지만" not in out and SAFETY_NOTE not in out
+    assert "알코올은 주의해야 해요." in out and out.endswith("약사에게 확인해 주세요.")
+    # 술 종류는 설명서의 알코올·음주 주의로 답한 것이 맞다
+    assert missing_foods("소주랑 졸피뎀 먹어도 돼?", ctx) == []
+    # 자료에 있으면, 또는 낱말 일부(콜라겐)면 건드리지 않는다
+    assert missing_foods("자몽주스랑 먹어도 돼?", "자몽주스와 함께 복용하지 마십시오") == []
+    assert missing_foods("콜라겐이랑 먹어도 돼?", ctx) == []
+    # 커피·콜라·녹차는 설명서의 '카페인'으로 적힌 주의가 있으면 있는 것으로 본다
+    caffeine = "판피린정\n- 주의사항: 카페인을 함유하는 다른 의약품, 음료와 함께 복용하지 마십시오."
+    assert missing_foods("커피랑 판피린 먹어도 돼?", caffeine) == []
+    assert missing_foods("콜라랑 녹차랑 먹어도 돼?", caffeine) == []
+    assert missing_foods("우유랑 판피린 먹어도 돼?", caffeine) == ["우유"]
+
+
+def test_label_voice_endings_become_haeyo():
+    # 실측: AI가 허가정보를 그대로 옮겨 '…입증되었다.', '…병용하지 않는다.', '…영향을 미친다.'
+    from app.rules.chat_guard import soften_endings
+
+    assert soften_endings("효과는 입증되었다. 병용하지 않는다. 운전에 영향을 미친다.") == (
+        "효과는 입증되었어요. 병용하지 않아요. 운전에 영향을 미쳐요."
+    )
+    assert soften_endings("주의가 필요하다. 이 약은 수면제이다. 혈중농도를 높인다.") == (
+        "주의가 필요해요. 이 약은 수면제예요. 혈중농도를 높여요."
+    )
+    # 묻는 말은 그대로
+    assert soften_endings("같이 먹어도 되었다?") == "같이 먹어도 되었다?"
+
+
+def test_answer_prompt_tells_ai_missing_food_first():
+    # 실측: '우유랑 졸피뎀 같이 먹으면 안 돼?'에 자료가 알코올 주의뿐이라 AI가 우유 이야기 없이 설명서 원문을 옮김
+    from app.prompts.medgemma import MEDGEMMA
+
+    plain = MEDGEMMA.answer("자료", "2~4문장의")
+    assert "[참고]" not in plain
+    text = MEDGEMMA.answer("자료", "2~4문장의", missing_foods=["우유"], label_alcohol=True)
+    # 작은 모델이 잘 따르도록 맨 끝에 붙는다. 따라 적기 쉬운 따옴표 예시 문장은 넣지 않는다
+    assert text.rstrip().endswith("1~2문장 쓴다.")
+    assert "우유는 위 결과에 나오지 않는다" in text and "술(알코올) 주의만" in text
+    assert "술(알코올)" not in MEDGEMMA.answer("자료", "2~4문장의", missing_foods=["자몽"])
+
+
+def test_instruction_echo_is_dropped():
+    # 실측: 4B가 지시문을 답으로 옮겨 적음
+    from app.rules.chat_guard import is_instruction_echo
+
+    for echo in (
+        "술(알코올)에 대한 주의를 설명서 문장을 그대로 옮기지 않고 쉬운 해요체로 풀어 쓴다.",
+        "설명서 문장을 그대로 옮기지 않아요.",
+        "우유와 같이 먹어도 되는지 약사에게 확인하라는 말로 끝낸다.",
+        "3인칭으로 말하고 쉬운 해요체로 말한다.",
+    ):
+        assert is_instruction_echo(echo), echo
+    for ok in (
+        "술과 같이 먹으면 졸음이 심해질 수 있어요.",
+        "찾은 약 설명서에는 우유에 대한 내용이 없어요.",
+        "우유와 같이 먹어도 되는지는 약사에게 확인해 주세요.",
+    ):
+        assert not is_instruction_echo(ok), ok
