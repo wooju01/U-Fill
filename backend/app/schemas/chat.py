@@ -65,6 +65,8 @@ class LabelSource(BaseModel):
     section_type: str
     source: str
     url: str
+    # 답의 근거가 된 설명서 원문 문장 (증상으로 약 찾기: 효능 첫 문장·음주 주의 문장). 없으면 항목 이름만 보여 준다
+    quote: str | None = None
 
 
 class WebSource(BaseModel):

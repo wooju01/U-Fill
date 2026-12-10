@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { ROUTES } from '../../constants/routes.js'
 
 // 답변 근거. 출처 종류마다 색을 달리한다: 식약처(공식) / 우리 약 정보 / 백과사전(확인 필요)
-function SourceCard({ tone, badge, title, sub, href, to }) {
+function SourceCard({ tone, badge, title, sub, quotes = [], href, to }) {
   const tones = {
     official: 'border-emerald-200 bg-emerald-50 text-emerald-900',
     ours: 'border-sky-200 bg-sky-50 text-sky-900',
@@ -15,6 +15,12 @@ function SourceCard({ tone, badge, title, sub, href, to }) {
       <span className="min-w-0">
         <span className="block truncate font-medium">{title}</span>
         {sub && <span className="block truncate opacity-70">{sub}</span>}
+        {/* 답의 근거가 된 설명서 원문 문장 (증상으로 약 찾기) */}
+        {quotes.map((q) => (
+          <span key={q.section} className="mt-0.5 block line-clamp-3 opacity-90">
+            {q.section}: “{q.text}”
+          </span>
+        ))}
       </span>
     </>
   )
@@ -27,8 +33,9 @@ function SourceCard({ tone, badge, title, sub, href, to }) {
 function groupLabels(labelSources) {
   const groups = new Map()
   for (const s of labelSources) {
-    const g = groups.get(s.url) ?? { ...s, sections: [] }
+    const g = groups.get(s.url) ?? { ...s, sections: [], quotes: [] }
     g.sections.push(s.section_type)
+    if (s.quote) g.quotes.push({ section: s.section_type, text: s.quote })
     groups.set(s.url, g)
   }
   return [...groups.values()]
@@ -41,7 +48,7 @@ export default function SourceList({ sources = [], labelSources = [], webSources
       <p className="text-[11px] font-medium text-slate-400">근거 자료</p>
       <div className="grid gap-1.5 sm:grid-cols-2">
         {groupLabels(labelSources).map((s) => (
-          <SourceCard key={s.url} tone="official" badge="식약처" title={s.product_name} sub={`${s.sections.join('·')} · ${s.source}`} href={s.url} />
+          <SourceCard key={s.url} tone="official" badge="식약처" title={s.product_name} sub={`${s.sections.join('·')} · ${s.source}`} quotes={s.quotes} href={s.url} />
         ))}
         {sources.map((s, i) => (
           <SourceCard key={i} tone="ours" badge="우리 약" title={s.product_name} sub={s.section_type} to={ROUTES.drugDetail(s.kind, s.drug_id)} />

@@ -642,3 +642,13 @@ def test_drops_safe_to_combine_claims():
         "강력한 저해제와 함께 복용하면 안 돼요. 다른 약과 함께 먹어도 되는 약은 딜티아젬 등이에요."
     )
     assert dropped and "먹어도 되는" not in reply and "복용하면 안 돼요" in reply
+
+
+def test_answer_list_ignores_words_inside_parentheses():
+    # 괄호 속 말('오한(춥고 떨리는 증상)'의 '는')·'또는'은 나열 끝이 아니다 (실측: 판콜에이내복액 효능이 '…기침 등은 증상), …'으로 망가짐)
+    from app.rules.chat_guard import shorten_answer_list
+
+    cold = "이 약은 감기의 여러 증상(콧물, 코막힘, 재채기, 인후(목구멍)통, 기침, 가래, 오한(춥고 떨리는 증상), 발열, 두통)의 완화에 사용해요."
+    assert shorten_answer_list(cold) == cold
+    pain = "이 약은 근육통, 신경통, 수술후 통증, 두통, 치통, 귀통증의 경증 또는 중등도 통증의 완화에 사용해요."
+    assert shorten_answer_list(pain) == pain

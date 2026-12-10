@@ -15,6 +15,31 @@ MOCK_LABEL = DrugLabel(
 )
 
 
+# 증상으로 약 찾기 mock (실제 약 정보가 아니다)
+MOCK_SYMPTOM_LABELS = [
+    DrugLabel(
+        product_name="졸음방지정 (예시)",
+        company_name="예시제약",
+        source="mock 식약처",
+        url="https://example.com/mock-drug-label/1",
+        sections=[
+            LabelSection("효능", "이 약은 졸음, 피로회복에 사용합니다."),
+            LabelSection("주의사항", "음주 후에는 복용 전에 약사와 상의하라는 예시 문장입니다."),
+        ],
+    ),
+    DrugLabel(
+        product_name="두통진통정 (예시)",
+        company_name="예시제약",
+        source="mock 식약처",
+        url="https://example.com/mock-drug-label/2",
+        sections=[LabelSection("효능", "이 약은 두통, 치통, 생리통, 근육통, 관절통, 신경통, 발열에 사용합니다.")],
+    ),
+]
+
+
 class MockDrugLabel(DrugLabelProvider):
     def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
         return [MOCK_LABEL][:max_results] if "감기약" in query else []
+
+    def find_by_efficacy(self, term: str, max_results: int = 100) -> list[DrugLabel]:
+        return [label for label in MOCK_SYMPTOM_LABELS if term in label.section("효능")][:max_results]

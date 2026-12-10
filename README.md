@@ -275,6 +275,26 @@ curl http://127.0.0.1:8081/health   # {"status":"ok"}
 | `drug_combo_taboos` | 약마다 상대 성분 하나가 한 줄: 성분(한글·영문), 금기 사유, 그 성분이 든 제품 목록 |
 | `drug_combo_taboo_fetches` | 약마다 조회 시각·API 전체 건수·일부만 받았는지. 병용금기가 0건인 약도 기록해 다시 부르지 않음 |
 
+### 6. AI 채팅 대화 기록 (F07)
+
+AI 채팅 대화는 계정별로 DB에 저장됩니다. 다른 기기에서 로그인해도 내 대화 목록이 보이고, 답변 중에 새로고침해도 서버가 답을 끝까지 만들어 저장합니다.
+
+- 저장 테이블(마이그레이션 `0008_chat_history`). 저장소를 받은 뒤 한 번 실행합니다:
+
+```bash
+cd backend && uv run alembic upgrade head
+```
+
+| 테이블 | 내용 |
+|---|---|
+| `chat_conversations` | 대화방. 사용자별, 제목은 첫 질문 |
+| `chat_messages` | 질문·답 한 줄씩. 답 상태 pending(만드는 중)/done/error, 근거·단계는 `extra`(JSONB). 사진·OCR 원문은 저장하지 않음 |
+
+- 병용금기(5-6절)도 같은 날 0008을 만들어서 `0009_merge_combo_chat`이 두 갈래를 합칩니다. 어느 쪽 0008까지 올린 DB든 `alembic upgrade head` 한 번이면 0009까지 올라갑니다.
+- 확인: `uv run alembic current` → `0009_merge_combo_chat (head)`. 테이블은 `psql -d ufill -c '\dt chat_*'`.
+- 테이블이 없으면 채팅 화면의 대화 목록이 비어 있고 질문할 때 오류가 납니다. 업그레이드 뒤 백엔드를 다시 켜세요.
+- 백엔드를 다시 켜면 만들던 답은 error로 바뀝니다("답변을 만들지 못했어요 — 다시 물어봐 주세요").
+
 ### 매일 켤 때(요약)
 
 ```bash
@@ -368,7 +388,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | 약 상세 하단 | `services/foods.py` | |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | 하루 일정 | `services/schedule.py` | |
 | F12 | 복용 상태 요약 | `GET /api/v1/summary` | 홈 상단 카드 | `services/summary.py` | |
-| F07 | AI 채팅 (생각하고 도구를 부르는 에이전트, 대화 기록 저장) | `WS /api/v1/chat/ws`, `GET/DELETE /api/v1/chat/conversations`, `POST /api/v1/chat`, `POST /api/v1/chat/stream`, `POST /api/v1/chat/photo` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `services/chat_jobs.py`, `repositories/chat_history.py`, `services/chat_photo.py`, `rules/chat_guard.py`, `providers/llm/llamacpp.py`, `providers/drug_label/mfds.py`, `mcp_servers/encyclopedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
+| F07 | AI 채팅 (생각하고 도구를 부르는 에이전트, 대화 기록 저장, 증상으로 약 찾기) | `WS /api/v1/chat/ws`, `GET/DELETE /api/v1/chat/conversations`, `POST /api/v1/chat`, `POST /api/v1/chat/stream`, `POST /api/v1/chat/photo` | AI 채팅 | `services/chat.py`, `services/chat_tools.py`, `services/chat_jobs.py`, `repositories/chat_history.py`, `services/chat_photo.py`, `rules/chat_guard.py`, `rules/symptoms.py`, `providers/llm/llamacpp.py`, `providers/drug_label/mfds.py`, `mcp_servers/encyclopedia.py`, `providers/web_search/mcp_client.py` | 김우주 |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` (501) | - | `routers/drugs_plant.py` | |
 
 ## DB 테이블

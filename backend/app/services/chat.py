@@ -62,7 +62,18 @@ from app.rules.chat_guard import (
     topics_not_found_reply,
 )
 from app.providers.web_search.text import clean_query, keywords
-from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
+from app.rules.symptoms import (
+    ALCOHOL_TALK,
+    CLARIFY_REPLY,
+    SYMPTOM_TOOL,
+    SymptomDrug,
+    alcohol_quote,
+    compose_symptom_reply,
+    efficacy_quote,
+    pick_drugs,
+    symptom_request,
+)
+from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, LabelSource, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
     NO_TOOL,
@@ -525,6 +536,13 @@ def _chat_events(
         yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=[REWRITE_TOOL], steps=[step]))
         return
 
+    # 증상으로 약 찾기 ('술 마시고 잠 깨는 약 뭐 있어?') — 규칙이 식약처 e약은요 효능 검색으로 찾아 정리한다 (AI를 부르지 않음)
+    clarified = len(messages) >= 2 and messages[-2].role == "assistant" and messages[-2].content.startswith(CLARIFY_REPLY[:20])
+    terms = symptom_request(question, clarified)
+    if terms is not None:
+        yield from _symptom_events(ctx_factory(question, []), question, terms)
+        return
+
     # 2) 검색어 = 최근 사용자 질문들. 임베딩을 먼저 해 둔다
     yield ChatEvent(type="status", message="질문을 살펴보는 중")
     # 마지막 질문에 약 이름 같은 낱말이 있으면 그 질문만으로 찾는다 (앞 질문을 섞으면 다른 약 이름이 끼어든다 —
@@ -853,6 +871,48 @@ def _guard_reply(
         notes.append(CLINICIAN_NOTE)
     # 뺄 문장을 다 뺀 뒤 주제별 짧은 문단으로 나누고, 안내 문장은 따로 붙인다
     return "\n\n".join(x for x in [paragraphize(reply, names), *notes] if x)
+
+
+def _symptom_events(ctx: ToolContext, question: str, terms: list[str]) -> Iterator[ChatEvent]:
+    """증상 낱말마다 e약은요 효능 검색 → 효능이 좁은 약부터 5개 → 규칙이 답을 만든다. 증상이 흐릿하면 되묻는다."""
+    if not terms:
+        yield _done(ChatResponse(reply=CLARIFY_REPLY, sources=[], emergency=False))
+        return
+    step = AgentStep(thought="증상에 쓰는 약을 식약처 설명서에서 찾아요", tool=SYMPTOM_TOOL, query="·".join(terms), found=False, by_rule=True)
+    yield ChatEvent(type="tool", message=f"{SYMPTOM_TOOL} 찾는 중", step=step)
+    found = {term: ctx.label.find_by_efficacy(term) for term in terms}
+    by_name = {label.product_name: label for labels in found.values() for label in labels}
+    picked = pick_drugs(
+        {
+            term: [
+                SymptomDrug(label.product_name, label.section("효능"), f"{label.section('주의사항')}\n{label.section('상호작용')}")
+                for label in labels
+            ]
+            for term, labels in found.items()
+        }
+    )
+    labels = [by_name[d.name] for d in picked]
+    # 근거 카드: 약마다 효능 원문, 술 이야기면 음주 주의 원문도 (누르면 의약품안전나라 설명서)
+    sources: list[LabelSource] = []
+    for drug, label in zip(picked, labels, strict=True):
+        cite = {"product_name": label.product_name, "source": label.source, "url": label.url}
+        sources.append(LabelSource(section_type="효능", quote=efficacy_quote(drug), **cite))
+        if ALCOHOL_TALK.search(question) and (quote := alcohol_quote(drug)):
+            sources.append(LabelSource(section_type="주의사항", quote=quote, **cite))
+    # 찾은 설명서는 응답 뒤에 우리 약 데이터에 저장한다 (다음에 '지엘타이밍정 알려줘'를 물으면 우리 DB에서 찾음)
+    ctx.found_labels.extend(labels)
+    step = step.model_copy(update={"found": bool(picked)})
+    yield ChatEvent(type="tool_done", message=f"{SYMPTOM_TOOL}: {'찾음' if picked else '결과 없음'}", step=step)
+    yield _done(
+        ChatResponse(
+            reply=compose_symptom_reply(terms, picked, question),
+            sources=[],
+            label_sources=sources,
+            emergency=False,
+            tools_used=[SYMPTOM_TOOL],
+            steps=[step],
+        )
+    )
 
 
 def _done(response: ChatResponse) -> ChatEvent:
