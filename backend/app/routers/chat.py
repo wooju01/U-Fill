@@ -1,20 +1,31 @@
 """F07 AI 채팅 (생각하고 도구를 부르는 에이전트).
 
-- POST /api/v1/chat: 최종 답변만 한 번에
-- POST /api/v1/chat/stream: 진행 상황(생각 중·도구 호출·결과)을 한 줄씩 보내고 마지막 줄에 최종 답변 (NDJSON)
+- WS /api/v1/chat/ws: 채팅 화면이 쓰는 주소. 질문(ask)을 받으면 서버가 연결과 상관없이 답을 끝까지 만들어 대화 기록(DB)에
+  저장하고, 진행 상황을 실시간으로 보낸다. 새로고침 뒤에는 이어받기(resume)로 받은 곳부터 다시 보낸다
+- GET/DELETE /api/v1/chat/conversations[/{id}]: 내 대화 목록·내용·지우기 (다른 기기에서 로그인해도 같은 대화)
+- POST /api/v1/chat: 최종 답변만 한 번에 (대화 기록을 화면이 보냄, 저장하지 않음 — 테스트·다른 용도)
+- POST /api/v1/chat/stream: 진행 상황을 한 줄씩 (NDJSON, 저장하지 않음)
 - POST /api/v1/chat/photo: 사진에서 약 이름을 찾아 확인한다 (답변은 사용자가 이름을 확인한 뒤 글자 질문으로)
 """
 
+import asyncio
 import logging
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
 from app.core.errors import get_request_id
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, NotFoundError
 from app.dependencies import (
+    ChatAnswerDbOpener,
+    chat_answer_db_dep,
+    chat_history_repo_dep,
+    chat_jobs_dep,
     current_user_dep,
     drug_label_dep,
     drugs_repo_dep,
@@ -26,6 +37,9 @@ from app.dependencies import (
     public_data_dep,
     retriever_dep,
     save_chat_labels_in_background,
+    sessions_repo_dep,
+    users_repo_dep,
+    verify_access_token,
     web_search_dep,
 )
 from app.prompts import ChatPrompts
@@ -37,13 +51,18 @@ from app.providers.public_data.base import PublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.drugs import DrugsRepository
+from app.repositories.chat_history import ChatHistoryRepository
 from app.repositories.medications import MedicationsRepository
+from app.repositories.sessions import SessionsRepository
+from app.repositories.users import UsersRepository
 from app.schemas.auth import UserPublic
 from app.routers._image import MAX_IMAGE_BYTES, check_image
-from app.schemas.chat import ChatEvent, ChatPhotoResponse, ChatRequest, ChatResponse
+from app.schemas.chat import ChatAsk, ChatEvent, ChatPhotoResponse, ChatRequest, ChatResponse, ChatResume
+from app.schemas.chat_history import ConversationDeleted, ConversationDetail, ConversationList, StoredMessage
 from app.schemas.common import ErrorResponse
 from app.services import chat as service
 from app.services import chat_photo
+from app.services.chat_jobs import ChatJob, ChatJobs, history_messages, run_answer, start_answer, start_in_background
 from app.services.chat_tools import ToolContext
 
 logger = logging.getLogger(__name__)
@@ -71,6 +90,21 @@ def ctx_factory_dep(
     """
     found: list[DrugLabel] = []
     background.add_task(save_chat_labels_in_background, found, settings)
+    return tool_context_factory(retriever, web, label, client, drugs, my_meds, user.id, settings, found)
+
+
+def tool_context_factory(
+    retriever: Retriever,
+    web: WebSearchProvider,
+    label: DrugLabelProvider,
+    client: PublicDataClient,
+    drugs: DrugsRepository,
+    my_meds: MedicationsRepository,
+    user_id: int,
+    settings: Settings,
+    found: list[DrugLabel],
+) -> CtxFactory:
+    """도구가 쓸 저장소·프로바이더를 묶는 함수를 만든다 (HTTP 채팅과 답변 작업이 함께 쓴다)."""
 
     def factory(search_text: str, query_vector: list[float]) -> ToolContext:
         return ToolContext(
@@ -81,7 +115,7 @@ def ctx_factory_dep(
             drugs=drugs,
             my_meds=my_meds,
             # 로그인한 사용자의 내 약 목록 (지훈님 F01: 사용자별 복약 목록)
-            profile_id=str(user.id),
+            profile_id=str(user_id),
             search_text=search_text,
             query_vector=query_vector,
             web_max_results=settings.web_search_max_results,
@@ -89,6 +123,55 @@ def ctx_factory_dep(
         )
 
     return factory
+
+
+@dataclass(frozen=True)
+class ChatAnswerer:
+    """답변 작업 하나를 끝까지 도는 데 필요한 것. 요청이 끝난 뒤에도 쓰므로 DB 저장소는 작업 안에서 따로 연다."""
+
+    embedder: EmbeddingProvider
+    llm: LLMProvider
+    prompts: ChatPrompts
+    web: WebSearchProvider
+    label: DrugLabelProvider
+    client: PublicDataClient
+    open_db: ChatAnswerDbOpener
+    jobs: ChatJobs
+    settings: Settings
+
+    def start(self, user_id: int, conversation_id: int | None, question: str, drug_names: list[str]) -> ChatJob:
+        """질문·빈 답을 대화 기록에 넣고 백그라운드로 답을 만든다. 돌려준 작업으로 진행 상황을 읽는다."""
+        with self.open_db() as db:
+            started = start_answer(db.history, self.jobs, user_id, conversation_id, question)
+        job = ChatJob(message_id=started.answer.id, user_id=user_id, conversation_id=started.conversation.id)
+        start_in_background(self.jobs, job, lambda j: self._work(j, drug_names))
+        return job
+
+    def _work(self, job: ChatJob, drug_names: list[str]) -> None:
+        found: list[DrugLabel] = []
+        with self.jobs.turn(job), self.open_db() as db:
+            ctx_factory = tool_context_factory(
+                db.retriever, self.web, self.label, self.client, db.drugs, db.my_meds, job.user_id, self.settings, found
+            )
+            messages = history_messages(db.history, job.conversation_id)
+            events = service.chat_events(self.embedder, self.llm, self.prompts, ctx_factory, messages, drug_names)
+            run_answer(job, events, db.history)
+        # 답을 다 만든 뒤: 식약처에서 찾은 설명서를 우리 약 데이터에 저장·임베딩 (HTTP 채팅과 같음)
+        save_chat_labels_in_background(found, self.settings)
+
+
+def chat_answerer_dep(
+    embedder: EmbeddingProvider = Depends(embedding_dep),
+    llm: LLMProvider = Depends(llm_dep),
+    prompts: ChatPrompts = Depends(prompts_dep),
+    web: WebSearchProvider = Depends(web_search_dep),
+    label: DrugLabelProvider = Depends(drug_label_dep),
+    client: PublicDataClient = Depends(public_data_dep),
+    open_db: ChatAnswerDbOpener = Depends(chat_answer_db_dep),
+    jobs: ChatJobs = Depends(chat_jobs_dep),
+    settings: Settings = Depends(get_settings),
+) -> ChatAnswerer:
+    return ChatAnswerer(embedder, llm, prompts, web, label, client, open_db, jobs, settings)
 
 
 def _error_line(error: ErrorResponse) -> str:
@@ -151,3 +234,167 @@ def chat_photo_drugs(
     # 식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
     return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, drugs, label, web, data))
+
+
+# ---------- 대화 기록 (다른 기기에서 로그인해도 같은 대화) ----------
+
+
+@router.get("/conversations", response_model=ConversationList)
+def list_conversations(
+    user: UserPublic = Depends(current_user_dep),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+    jobs: ChatJobs = Depends(chat_jobs_dep),
+) -> ConversationList:
+    """내 대화 목록 (최근 대화가 위). 답을 만드는 중이면 answering, 다른 답이 끝나기를 기다리는 중이면 waiting."""
+    items = []
+    for c in history.list_conversations(user.id):
+        job = jobs.running_in(c.id)
+        waiting = job is not None and job.waiting
+        items.append(c.model_copy(update={"answering": job is not None and not waiting, "waiting": waiting}))
+    return ConversationList(items=items)
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
+def get_conversation(
+    conversation_id: int,
+    user: UserPublic = Depends(current_user_dep),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+) -> ConversationDetail:
+    """대화 내용. 답이 pending이면 아직 만드는 중 — 화면은 WebSocket resume으로 이어받는다."""
+    conversation = history.get_conversation(user.id, conversation_id)
+    if conversation is None:
+        raise NotFoundError("대화를 찾을 수 없어요.")
+    return ConversationDetail(conversation=conversation, messages=history.list_messages(conversation.id))
+
+
+@router.delete("/conversations/{conversation_id}", response_model=ConversationDeleted)
+def delete_conversation(
+    conversation_id: int,
+    user: UserPublic = Depends(current_user_dep),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+) -> ConversationDeleted:
+    """대화를 지운다 (말도 함께). 답을 만드는 중이었으면 끝난 답은 버려진다."""
+    if not history.delete_conversation(user.id, conversation_id):
+        raise NotFoundError("대화를 찾을 수 없어요.")
+    return ConversationDeleted(id=conversation_id)
+
+
+# ---------- WebSocket 채팅 ----------
+# 브라우저 WebSocket은 헤더를 붙일 수 없어 연결 뒤 첫 메시지로 토큰을 받는다 (주소에 넣으면 로그에 남을 수 있음).
+# 그래서 이 주소는 전 API 공통 로그인 확인(main.py) 밖의 라우터에 둔다.
+#
+# 화면 → 서버: {"type":"auth","token"} (처음 한 번) / {"type":"ask", ChatAsk} / {"type":"resume", ChatResume} / {"type":"ping"}
+# 서버 → 화면: {"type":"ready"} / {"type":"started","conversation_id","message_id"} /
+#   진행 상황 ChatEvent + {"message_id","seq"} (seq: 0부터, 이어받기 때 from_seq로 보냄) /
+#   {"type":"stored","message"} (작업이 이미 메모리에 없으면 대화 기록의 답) / {"type":"error","error"} / {"type":"ping"}
+# 연결이 끊겨도 답은 서버에서 끝까지 만들어져 대화 기록에 저장된다.
+ws_router = APIRouter(prefix="/api/v1/chat", tags=["F07 AI 채팅"])
+
+# 연결 뒤 토큰을 기다리는 시간(초)
+WS_AUTH_TIMEOUT = 10
+# 새 진행 상황이 없을 때 연결 확인 메시지를 보내는 간격(초)
+WS_PING_SECONDS = 15
+# 로그인 실패로 닫을 때의 코드 (4000번대는 앱이 정하는 코드)
+WS_CLOSE_UNAUTHORIZED = 4401
+
+
+def _ws_error(exc: AppError) -> dict:
+    return {
+        "type": "error",
+        "message": exc.message,
+        "error": {"code": exc.code, "message": exc.message, "status": exc.status, "details": exc.details},
+    }
+
+
+def _release(*repos: object) -> None:
+    """로그인 확인에 쓴 DB 세션을 돌려준다 (연결 내내 DB 연결 하나를 붙잡지 않도록)."""
+    for repo in repos:
+        session = getattr(repo, "session", None)
+        if session is not None:
+            session.close()
+
+
+async def _send_job(websocket: WebSocket, job: ChatJob, from_seq: int) -> None:
+    """작업의 진행 상황을 from_seq번째부터 끝까지 보낸다. 연결이 끊기면 멈추지만 작업은 계속된다."""
+    seq = from_seq
+    while True:
+        new, done = await run_in_threadpool(job.wait_from, seq, WS_PING_SECONDS)
+        for event in new:
+            await websocket.send_json({**event, "message_id": job.message_id, "seq": seq})
+            seq += 1
+        if done and not new:
+            return
+        if not new:
+            await websocket.send_json({"type": "ping"})
+
+
+def _stored_answer(answerer: ChatAnswerer, user_id: int, message_id: int) -> StoredMessage:
+    """메모리에 작업이 없을 때(끝난 지 오래됐거나 서버가 다시 켜짐) 대화 기록의 답을 읽는다. 내 것만."""
+    with answerer.open_db() as db:
+        message = db.history.get_message(message_id)
+        if message is None or db.history.get_conversation(user_id, message.conversation_id) is None:
+            raise NotFoundError("답변을 찾을 수 없어요.")
+        return message
+
+
+@ws_router.websocket("/ws")
+async def chat_ws(
+    websocket: WebSocket,
+    users: UsersRepository = Depends(users_repo_dep),
+    sessions: SessionsRepository = Depends(sessions_repo_dep),
+    answerer: ChatAnswerer = Depends(chat_answerer_dep),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    await websocket.accept()
+    try:
+        first = await asyncio.wait_for(websocket.receive_json(), WS_AUTH_TIMEOUT)
+        if not isinstance(first, dict) or first.get("type") != "auth":
+            raise AppError("UNAUTHORIZED", "로그인이 필요합니다.", 401)
+        auth = await run_in_threadpool(verify_access_token, str(first.get("token") or ""), users, sessions, settings)
+    except AppError as exc:
+        await websocket.send_json(_ws_error(exc))
+        await websocket.close(WS_CLOSE_UNAUTHORIZED)
+        return
+    except (TimeoutError, ValueError, WebSocketDisconnect):
+        await websocket.close(WS_CLOSE_UNAUTHORIZED)
+        return
+    finally:
+        _release(users, sessions)
+    user_id = auth.user.id
+    await websocket.send_json({"type": "ready"})
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            kind = data.get("type") if isinstance(data, dict) else None
+            try:
+                if kind == "ask":
+                    ask = ChatAsk.model_validate(data)
+                    job = await run_in_threadpool(
+                        answerer.start, user_id, ask.conversation_id, ask.content, ask.drug_names
+                    )
+                    await websocket.send_json(
+                        {"type": "started", "conversation_id": job.conversation_id, "message_id": job.message_id}
+                    )
+                    await _send_job(websocket, job, 0)
+                elif kind == "resume":
+                    resume = ChatResume.model_validate(data)
+                    job = answerer.jobs.get(resume.message_id, user_id)
+                    if job is not None:
+                        await _send_job(websocket, job, resume.from_seq)
+                    else:
+                        message = await run_in_threadpool(_stored_answer, answerer, user_id, resume.message_id)
+                        await websocket.send_json({"type": "stored", "message": message.model_dump(mode="json")})
+                elif kind == "ping":
+                    await websocket.send_json({"type": "pong"})
+                else:
+                    raise AppError("INVALID_REQUEST", "알 수 없는 요청이에요.", 422)
+            except ValidationError as exc:
+                details = exc.errors(include_url=False, include_input=False, include_context=False)
+                await websocket.send_json(_ws_error(AppError("VALIDATION_ERROR", "요청 형식이 올바르지 않아요.", 422, details)))
+            except AppError as exc:
+                await websocket.send_json(_ws_error(exc))
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        # 화면이 닫혀도 만들던 답은 서버에서 끝까지 만들어 대화 기록에 저장된다
+        # (보내는 중에 끊기면 서버 구현에 따라 RuntimeError·OSError로 올 수 있다)
+        return

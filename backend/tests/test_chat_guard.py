@@ -216,6 +216,11 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "검은 변이 나와요",
         "약 먹고 가슴이 아파요",
         "어지러워서 쓰러질 것 같아",
+        # 멈추지 않는 출혈 (실측: 약 검색으로 넘어가 '찾지 못했어요'로 끝남)
+        "피가 안멈춰 어떻게?",
+        "코피가 계속 안 멈춰요",
+        "지혈이 안 돼",
+        "출혈이 멈추지 않아요",
     ]:
         assert check_message(text).emergency, text
     # 정보를 묻는 말·가벼운 증상은 응급이 아니다
@@ -224,6 +229,8 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "탁센 먹고 속쓰림 있으면 어떻게 해?",
         "타이레놀 먹고 두드러기 났는데 어떻게 해야 돼?",
         "목감기에 먹는 약 알려줘",
+        "와파린 먹으면 피가 잘 안 멈춰?",
+        "와파린 출혈 부작용 있어?",
     ]:
         assert not check_message(text).emergency, text
 
@@ -545,3 +552,42 @@ def test_common_side_effects_skip_serious_and_shock_symptoms():
     )
     fields = {"common_side_effects": ["붉어짐", "혈관부기", "천식발작", "구역", "구토", "발진"]}
     assert _overview_line("common_side_effects", fields, context, _plain(context), False) == "구역, 구토, 발진 등"
+
+
+def test_overview_completes_cut_fields_from_label():
+    # JSON 스키마의 칸 길이(maxLength)가 낱말 중간에서 끊는다 → 설명서 원문에서 이어 붙인다 (실측: 자렐토)
+    from app.rules.chat_guard import _overview_line, _plain
+
+    context = (
+        "- 효능: 1. 비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위험 감소\n"
+        "2. 하지의 주요 정형외과 수술(슬관절 또는 고관절 치환술)을 받은 성인 환자의 정맥혈전색전증 예방\n"
+        "- 사용법: 이 약 10 mg은 식사와 관계없이 투여하며, 15 mg 및 20 mg은 식사와 함께 투여한다.\n"
+        "- 부작용: 4) 국외 시판후 조사 다음 이상반응들이 보고되었다. 소아: 출혈 후 빈혈, 두통\n"
+        "- 주의사항: 2. 다음 환자에는 투여하지 말 것.\n"
+        "1) 이 약의 주성분 또는 구성성분에 과민반응이 있는 환자\n"
+        "2) 임상적으로 유의한 출혈 환자(예, 두개내 출혈, 위장관 출혈)\n"
+        "- 상호작용: 강력한 CYP3A4 억제제인 아졸계 항진균제(예, 케토코나졸, 이트라코나졸)의 병용투여를 피한다."
+    )
+    plain = _plain(context)
+    fields = {
+        # 30자에서 끊김 ('…색전증의 위'), 괄호 덧말 뒤가 끊김
+        "efficacy": ["비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위", "하지의 주요 정형외과 수술(슬관절 또는 고관절 치환술)"],
+        "usage": "이 약 10 mg은 식사와 관계없이 투여하며, 15 mg 및 20 mg은 식사와 함께 투여한다.",
+        "avoid": ["이 약의 주성분 또는 구성성분에 과민반응이 있는 환자", "임상적으로 유의한 출혈 환자(예, 두개내 출혈, 위장관 출혈)"],
+        # 설명서 구성 말은 부작용이 아니다
+        "common_side_effects": ["국외 시판후 조사 다음 이상", "소아", "출혈 후 빈혈", "두통"],
+        "interactions": [],
+    }
+    assert _overview_line("efficacy", fields, context, plain, False) == (
+        "비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위험 감소, "
+        "하지의 주요 정형외과 수술을 받은 성인 환자의 정맥혈전색전증 예방에 쓰는 약이에요."
+    )
+    # '…함께 투여한다'에서 '투여'만 빼면 '…함께'로 끝나 잘린 것처럼 보인다
+    assert '식사와 함께 복용"' in _overview_line("usage", fields, context, plain, False)
+    # '있는 환자' → '있는 사람' ('있는이 있는 사람'이 아니게), 괄호가 붙은 '환자'도 바꾸고 괄호 속 쉼표에서 나누지 않는다
+    assert _overview_line("avoid", fields, context, plain, False) == (
+        "이 약의 주성분 또는 구성성분에 과민반응이 있는 사람, 임상적으로 유의한 출혈이 있는 사람(예, 두개내 출혈, 위장관 출혈)"
+    )
+    assert _overview_line("common_side_effects", fields, context, plain, False) == "출혈 후 빈혈, 두통 등"
+    # 설명서 괄호 속 '(예, 케토코나졸, …)'의 '예'는 약 이름이 아니다
+    assert _overview_line("interactions", fields, context, plain, False).startswith("설명서에 케토코나졸, 이트라코나졸 등과")

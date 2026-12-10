@@ -121,3 +121,17 @@ def test_embedding_sends_in_batches():
     vectors = emb.embed(texts)
     assert sizes == [16, 16, 8]
     assert [v[0] for v in vectors] == [float(len(t)) for t in texts]
+
+
+def test_llm_chat_json_waits_longer_for_long_output():
+    # 항목별 정리(800토큰)처럼 출력이 길면 설정 타임아웃(30초)보다 오래 기다린다. 짧은 답은 설정 그대로
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    llm = LlamaCppLLM(BASE, "medgemma", 30, transport=_transport(handler))
+    llm.chat_json("sys", [ChatTurn("user", "q")], {})
+    llm.chat_json("sys", [ChatTurn("user", "q")], {}, max_tokens=800)
+    assert seen == [30, 80]

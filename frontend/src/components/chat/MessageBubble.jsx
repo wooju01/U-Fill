@@ -54,7 +54,7 @@ function Suggestions({ items, onPick }) {
 }
 
 export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
-  const { shown, typing } = useTypewriter(message.content ?? '', message.animate)
+  const { shown, typing } = useTypewriter(message.content ?? '', Boolean(message.animate))
 
   if (message.role === 'user') {
     return (
@@ -79,10 +79,15 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
       <Avatar />
       <div
         className={`max-w-[85%] rounded-2xl rounded-tl-md px-4 py-3 text-sm leading-6 shadow-sm ${
-          message.emergency ? 'border border-red-300 bg-red-50 text-red-900' : 'border border-slate-100 bg-white text-slate-800'
+          message.emergency
+            ? 'border border-red-300 bg-red-50 text-red-900'
+            : message.failed
+              ? 'border border-amber-200 bg-amber-50 text-amber-900'
+              : 'border border-slate-100 bg-white text-slate-800'
         }`}
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
+        {message.failed && <p className="mb-1 text-xs font-semibold text-amber-700">⚠️ 답변을 만들지 못했어요 — 다시 물어봐 주세요</p>}
         <AgentTrace steps={message.steps ?? []} live={message.pending} status={working ? message.status : '답변 쓰는 중'} />
         {shown && (
           <p className="whitespace-pre-wrap">

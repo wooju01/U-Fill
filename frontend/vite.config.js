@@ -16,8 +16,8 @@ export default defineConfig(({ mode }) => {
 
 
     server: {
-      // 개발 중에는 백엔드로 프록시해서 CORS 설정 없이 호출한다
-      proxy: target ? { '/api': target, '/health': target } : undefined,
+      // 개발 중에는 백엔드로 프록시해서 CORS 설정 없이 호출한다. ws: AI 채팅 WebSocket(/api/v1/chat/ws)도 넘긴다
+      proxy: target ? { '/api': { target, ws: true }, '/health': target } : undefined,
     },
   }
 })

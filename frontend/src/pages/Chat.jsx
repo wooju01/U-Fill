@@ -1,12 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
-import { findPhotoDrugs, streamChat } from '../api'
+import {
+  SOCKET_ABORTED,
+  SOCKET_CLOSED,
+  askChat,
+  deleteConversation,
+  findPhotoDrugs,
+  getConversation,
+  listConversations,
+  resumeChat,
+} from '../api'
 import ChatComposer from '../components/chat/ChatComposer.jsx'
+import ConversationList from '../components/chat/ConversationList.jsx'
 import MessageBubble from '../components/chat/MessageBubble.jsx'
 import { ErrorMessage } from '../components/common/Status.jsx'
 import { shrinkImage } from '../utils/image.js'
 
-// 서버에 보낼 지난 대화 수 (백엔드 최대 20개)
-const MAX_HISTORY = 20
+// 지금 보고 있던 대화방 번호 (새로고침해도 같은 대화를 연다). 대화 내용은 서버(내 계정)에 있다
+const CURRENT_KEY = 'ufill_chat_current'
+// 연결이 끊겼을 때 이어받기를 다시 시도하는 횟수·간격
+const RESUME_TRIES = 3
+const RESUME_WAIT_MS = 1500
+// 답변 중·대기 중인 대화방이 있을 때 목록을 다시 읽는 간격
+const LIST_POLL_MS = 3000
 
 const EXAMPLES = [
   { icon: '💊', label: '부작용', q: '타이레놀 부작용 알려줘' },
@@ -55,6 +70,25 @@ function photoQuestion(names, text) {
   return names.length === 1 ? `${list} 어떤 약이야?` : `${list} 각각 어떤 약이야?`
 }
 
+// 최종 답(ChatResponse)의 근거·단계 등을 말풍선 모양으로 (서버 대화 기록의 extra도 같은 모양)
+function responseFields(res) {
+  return {
+    steps: res?.steps ?? [],
+    sources: res?.sources,
+    labelSources: res?.label_sources,
+    webSources: res?.web_sources,
+    emergency: res?.emergency,
+    suggestions: res?.suggestions,
+  }
+}
+
+// 대화 기록(DB)의 말 하나 → 말풍선
+function fromStored(m) {
+  if (m.role === 'user') return { id: m.id, role: 'user', content: m.content }
+  if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], status: '이어서 받는 중', pending: true }
+  return { id: m.id, role: 'assistant', content: m.content, failed: m.status === 'error', ...responseFields(m.extra) }
+}
+
 // 진행 상황 이벤트를 답변 자리(마지막 메시지)에 반영한다
 function applyEvent(msg, event) {
   if (event.type === 'tool') return { ...msg, steps: [...msg.steps, { ...event.step, pending: true }], status: event.message }
@@ -68,54 +102,194 @@ function applyEvent(msg, event) {
 }
 
 export default function Chat() {
+  const [conversations, setConversations] = useState([])
+  const [currentId, setCurrentId] = useState(() => Number(localStorage.getItem(CURRENT_KEY)) || null)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [image, setImage] = useState(null) // { file, preview }
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const bottomRef = useRef(null)
+  // 만드는 중인 답의 번호와 받은 진행 상황 개수 (끊기면 여기부터 이어받는다)
+  const pendingRef = useRef({ messageId: null, seq: 0 })
+  // 개발 모드(StrictMode)는 처음 효과를 두 번 돌린다 — 이어받기를 두 번 열면 문장이 두 번 붙는다
+  const openedRef = useRef(false)
+  // 지금 보고 있는 대화의 연결·불러오기. 다른 대화로 옮기면 abort해서 늦게 온 결과가 새 화면을 덮지 않게 한다
+  // (답은 서버에서 계속 만들어지고, 그 대화로 돌아오면 다시 이어받는다)
+  const viewRef = useRef(new AbortController())
+  // 대화마다 쓰다 만 입력 (다른 대화로 옮겨도 글이 따라가지 않고, 돌아오면 다시 채운다). 새 대화는 'new'
+  const draftsRef = useRef(new Map())
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages])
 
+  // 처음 열 때: 대화 목록, 보던 대화 (만드는 중인 답이 있으면 이어받기)
+  useEffect(() => {
+    if (openedRef.current) return
+    openedRef.current = true
+    refreshList()
+    if (currentId) openConversation(currentId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 답변 중·대기 중인 대화방이 있으면 끝날 때까지 목록을 몇 초마다 다시 읽는다 (대기 → 답변 중 → 끝 표시가 바뀐다)
+  const anyBusy = conversations.some((c) => c.answering || c.waiting)
+  useEffect(() => {
+    if (!anyBusy) return undefined
+    const timer = setInterval(refreshList, LIST_POLL_MS)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anyBusy])
+
   const updateLast = (fn) => setMessages((prev) => [...prev.slice(0, -1), fn(prev[prev.length - 1])])
+
+  function rememberCurrent(id) {
+    setCurrentId(id)
+    if (id) localStorage.setItem(CURRENT_KEY, String(id))
+    else localStorage.removeItem(CURRENT_KEY)
+  }
+
+  function refreshList() {
+    listConversations()
+      .then((res) => setConversations(res.items))
+      .catch(() => {}) // 목록을 못 불러와도 채팅은 된다
+  }
+
+  function onProgress(event) {
+    if (typeof event.seq === 'number') pendingRef.current.seq = event.seq + 1
+    updateLast((msg) => applyEvent(msg, event))
+  }
+
+  // 답이 끝났을 때: 최종 답(response) 또는 대화 기록에서 읽은 답(stored)으로 확정한다
+  function settle(result) {
+    if (result.stored) updateLast(() => fromStored(result.stored))
+    else updateLast((msg) => ({ ...msg, pending: false, content: result.response.reply, ...responseFields(result.response) }))
+    pendingRef.current = { messageId: null, seq: 0 }
+    refreshList()
+  }
+
+  // 만드는 중인 답을 이어받는다 (새로고침·연결 끊김 뒤). 서버는 그동안에도 답을 만들고 있었다
+  async function follow(tries = RESUME_TRIES) {
+    const { messageId, seq } = pendingRef.current
+    const { signal } = viewRef.current
+    setLoading(true)
+    try {
+      settle(await resumeChat(messageId, seq, onProgress, signal))
+    } catch (err) {
+      if (err.code === SOCKET_ABORTED || signal.aborted) return // 다른 대화로 옮김
+      if (err.code === SOCKET_CLOSED && tries > 1) {
+        await new Promise((r) => setTimeout(r, RESUME_WAIT_MS))
+        if (signal.aborted) return
+        return follow(tries - 1)
+      }
+      if (err.code === SOCKET_CLOSED) {
+        // 서버에 닿지 못함 — 답은 서버에서 계속 만들어지고 있을 수 있어 실패로 적지 않는다
+        updateLast((msg) => ({ ...msg, pending: false }))
+        setError(err)
+      } else {
+        // 답을 만들다 실패(AI 서버 오류 등): 서버 대화 기록에도 실패로 남아 있다
+        updateLast((msg) => ({ ...msg, pending: false, failed: true, content: err.message }))
+      }
+    } finally {
+      if (!signal.aborted) setLoading(false)
+    }
+  }
+
+  // 지금 대화에서 떠난다: 받던 연결만 닫는다 (서버는 답을 계속 만든다).
+  // 쓰다 만 입력은 떠나는 대화에 맡기고 가려는 대화(nextId, 새 대화면 null)의 입력을 꺼낸다. 첨부 사진은 비운다
+  function leave(nextId) {
+    draftsRef.current.set(currentId ?? 'new', input)
+    setInput(draftsRef.current.get(nextId ?? 'new') ?? '')
+    attach(null)
+    viewRef.current.abort()
+    viewRef.current = new AbortController()
+    pendingRef.current = { messageId: null, seq: 0 }
+    setLoading(false)
+    setError(null)
+    refreshList() // 떠난 대화가 답변 중이면 목록에 표시
+    return viewRef.current.signal
+  }
+
+  async function openConversation(id) {
+    const signal = leave(id)
+    try {
+      const res = await getConversation(id)
+      if (signal.aborted) return // 그사이 다른 대화를 눌렀다
+      rememberCurrent(id)
+      const loaded = res.messages.map(fromStored)
+      setMessages(loaded)
+      const last = loaded[loaded.length - 1]
+      if (last?.pending) {
+        // 처음(0)부터 다시 받아 생각 과정·문장을 다시 그린다
+        pendingRef.current = { messageId: last.id, seq: 0 }
+        follow()
+      }
+    } catch (err) {
+      if (signal.aborted) return
+      if (err.status === 404) newChat() // 지운 대화거나 다른 계정의 대화
+      else setError(err)
+    }
+  }
 
   async function send(text, drugNames = []) {
     const question = text.trim()
     if (!question || loading) return
-    // 서버에는 끝난 대화의 role·content만 보낸다 (사진 확인 카드처럼 이 화면에만 있는 메시지는 빼고)
-    const history = [...messages.filter((m) => !m.local), { role: 'user', content: question }]
-      .slice(-MAX_HISTORY)
-      .map(({ role, content }) => ({ role, content }))
-    // 답변 자리를 먼저 만들고, 진행 상황·문장이 올 때마다 채운다
+    // 대화 기록은 보내지 않는다 — 서버가 대화방(DB)에서 읽는다. 답변 자리를 먼저 만들고 진행 상황이 올 때마다 채운다
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: question },
       { role: 'assistant', content: '', steps: [], status: '보내는 중', pending: true, animate: true },
     ])
     setInput('')
+    draftsRef.current.delete(currentId ?? 'new') // 보낸 글은 다시 채우지 않는다
     setError(null)
     setLoading(true)
+    pendingRef.current = { messageId: null, seq: 0 }
+    const { signal } = viewRef.current
     try {
-      const res = await streamChat(history, (event) => updateLast((msg) => applyEvent(msg, event)), drugNames)
-      // 최종 답변으로 확정한다 (규칙이 붙인 안내 문장, 숫자 검사 결과 포함)
-      updateLast((msg) => ({
-        ...msg,
-        pending: false,
-        content: res.reply,
-        steps: res.steps,
-        sources: res.sources,
-        labelSources: res.label_sources,
-        webSources: res.web_sources,
-        emergency: res.emergency,
-        suggestions: res.suggestions,
-      }))
+      const result = await askChat({ conversationId: currentId, content: question, drugNames }, (started) => {
+        pendingRef.current.messageId = started.message_id
+        updateLast((msg) => ({ ...msg, id: started.message_id }))
+        if (started.conversation_id !== currentId) rememberCurrent(started.conversation_id)
+        refreshList() // 새 대화방이 생기거나, 이 대화가 '답변 중·대기 중'으로 바뀐다
+      }, onProgress, signal)
+      settle(result)
     } catch (err) {
-      setMessages((prev) => prev.slice(0, -1)) // 채우던 답변 자리는 지운다
-      setError(err)
+      if (err.code === SOCKET_ABORTED || signal.aborted) return // 다른 대화로 옮김 — 답은 서버에서 계속 만든다
+      if (pendingRef.current.messageId && err.code === SOCKET_CLOSED) {
+        // 질문은 저장됐고 서버가 답을 만드는 중 — 받은 곳부터 이어받는다 (끝날 때까지 기다려야 입력창이 일찍 풀리지 않는다)
+        return await follow()
+      }
+      if (pendingRef.current.messageId) {
+        // 답을 만들다 실패: 서버 대화 기록에도 실패로 남는다
+        updateLast((msg) => ({ ...msg, pending: false, failed: true, content: err.message }))
+      } else {
+        setMessages((prev) => prev.slice(0, -2)) // 질문이 저장되지 않았으면 방금 넣은 두 말풍선을 지운다
+        setInput(question)
+        setError(err)
+      }
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
+    }
+  }
+
+  function newChat() {
+    leave(null)
+    messages.forEach((m) => m.image && URL.revokeObjectURL(m.image))
+    rememberCurrent(null)
+    setMessages([])
+    setError(null)
+  }
+
+  async function removeConversation(id) {
+    if (!window.confirm('이 대화를 지울까요? 지운 대화는 되돌릴 수 없어요.')) return
+    try {
+      await deleteConversation(id)
+      if (id === currentId) newChat()
+      refreshList()
+    } catch (err) {
+      setError(err)
     }
   }
 
@@ -137,14 +311,17 @@ export default function Chat() {
     setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다
     setError(null)
     setLoading(true)
+    const { signal } = viewRef.current
     try {
       const res = await findPhotoDrugs(await shrinkImage(file))
+      if (signal.aborted) return
       updateLast((msg) => ({ ...msg, pending: false, photo: { drugs: res.drugs, question: text.trim(), used: false } }))
     } catch (err) {
+      if (signal.aborted) return
       setMessages((prev) => prev.slice(0, -1))
       setError(err)
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }
 
@@ -154,28 +331,30 @@ export default function Chat() {
     send(question, names)
   }
 
-  function clearChat() {
-    messages.forEach((m) => m.image && URL.revokeObjectURL(m.image))
-    setMessages([])
-    setError(null)
-  }
-
   return (
-    <div className="flex h-[calc(100vh-11rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm">
+    <div className="flex h-[calc(100vh-11rem)] overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm">
+      <ConversationList
+        items={conversations}
+        currentId={currentId}
+        busyId={loading ? currentId : null}
+        onSelect={(id) => id !== currentId && openConversation(id)}
+        onNew={newChat}
+        onDelete={removeConversation}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-lg">💊</div>
         <div className="min-w-0 flex-1">
           <h1 className="text-sm font-semibold text-slate-900">
             U-Fill 복약 도우미 <span className="ml-1 text-xs font-normal text-slate-400">F07</span>
           </h1>
-          <p className="truncate text-xs text-slate-500">찾은 자료로만 답해요 · 대화 내용은 저장하지 않아요</p>
+          <p className="truncate text-xs text-slate-500">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
         </div>
         {messages.length > 0 && (
           <button
             type="button"
-            disabled={loading}
-            onClick={clearChat}
-            className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            onClick={newChat}
+            className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
           >
             새 대화
           </button>
@@ -213,6 +392,7 @@ export default function Chat() {
           />
           <p className="text-center text-[11px] text-slate-400">AI 답변은 틀릴 수 있어요. 복용 전 의사·약사와 꼭 상담하세요.</p>
         </div>
+      </div>
       </div>
     </div>
   )

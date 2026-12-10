@@ -3,6 +3,7 @@
 import logging
 import time
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from app.providers.public_data.e_drug import SOURCE as E_DRUG_SOURCE
 from app.providers.public_data.mock import MOCK_DRUGS, MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import MockRetriever, PgVectorRetriever, Retriever
+from app.repositories.chat_history import ChatHistoryRepository, InMemoryChatHistoryRepository, SqlChatHistoryRepository
 from app.repositories.drugs import DrugsRepository, SqlDrugsRepository
 from app.repositories.medications import InMemoryMedicationsRepository, MedicationsRepository, SqlMedicationsRepository
 from app.repositories.ocr_jobs import InMemoryOcrJobsRepository, OcrJobsRepository, SqlOcrJobsRepository
@@ -38,6 +40,7 @@ from app.repositories.sessions import InMemorySessionsRepository, SessionsReposi
 from app.repositories.users import InMemoryUsersRepository, SqlUsersRepository, UsersRepository
 from app.schemas.auth import UserPublic
 from app.schemas.search import SearchHit
+from app.services.chat_jobs import ChatJobs
 from app.services import drug_loader
 
 # mock 저장소 (서버 재시작 시 초기화)
@@ -45,6 +48,7 @@ _medications_memory = InMemoryMedicationsRepository()
 _ocr_jobs_memory = InMemoryOcrJobsRepository()
 _users_memory = InMemoryUsersRepository()
 _sessions_memory = InMemorySessionsRepository()
+_chat_history_memory = InMemoryChatHistoryRepository()
 
 # Authorization: Bearer <토큰> 헤더를 읽는다 (없어도 오류를 내지 않고 None 반환)
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -144,6 +148,8 @@ def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
     """채팅 응답 뒤: 채팅이 식약처에서 찾은 설명서를 우리 약 데이터에 넣고 임베딩한다.
 
     저장을 먼저 커밋하므로 임베딩이 실패해도 다음 질문의 '우리 약 검색'(제품명)에는 나온다.
+    임베딩은 약마다 돌고 있는 답변이 끝나기를 기다린 뒤 한다 (모델을 하나만 올리는 llama 서버에서
+    답변과 임베딩이 겹치면 두 모델을 번갈아 올리느라 답변이 시간 초과로 실패했음).
     """
     if not labels or settings.is_mock("drug_db"):
         return
@@ -154,7 +160,7 @@ def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
             saved = drug_loader.save_labels(labels, repo)
             if saved:
                 log.info("채팅 식약처 설명서 저장: %d건", len(saved))
-                drug_loader.embed_labels(saved, factory.make_embedding(settings), repo)
+                drug_loader.embed_labels(saved, factory.make_embedding(settings), repo, before_each=_chat_jobs.wait_idle)
     except Exception:
         log.exception("채팅 식약처 설명서 저장·임베딩 실패")
 
@@ -329,6 +335,82 @@ def medications_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator
         yield from (SqlMedicationsRepository(s) for s in db_session_dep())
 
 
+def chat_history_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[ChatHistoryRepository]:
+    """F07 대화 기록 (요청 안에서 쓰는 것). 답을 만드는 백그라운드 작업은 open_chat_history로 따로 연다."""
+    yield from open_chat_history(settings)
+
+
+def open_chat_history(settings: Settings) -> Iterator[ChatHistoryRepository]:
+    """대화 기록 저장소를 연다. 요청이 끝난 뒤에도 도는 백그라운드 작업은 요청 세션을 쓸 수 없어 자기 세션을 연다.
+
+    쓰는 법: `for repo in open_chat_history(settings): ...` (끝나면 세션을 닫는다)
+    """
+    if settings.use_mock_db:
+        yield _chat_history_memory
+    else:
+        yield from (SqlChatHistoryRepository(s) for s in db_session_dep())
+
+
+@dataclass
+class ChatAnswerDb:
+    """답변 작업(백그라운드 스레드)이 쓰는 저장소 묶음. 요청이 끝난 뒤에도 쓰므로 자기 DB 세션을 연다."""
+
+    history: ChatHistoryRepository
+    drugs: DrugsRepository
+    retriever: Retriever
+    my_meds: MedicationsRepository
+
+
+@contextmanager
+def open_chat_answer_db(settings: Settings) -> Iterator[ChatAnswerDb]:
+    """답변 작업용 저장소를 연다 (끝나면 세션을 닫는다). 대화 기록·내 약은 USE_MOCK_DB, 약 데이터는 MOCK_DRUG_DB를 따른다.
+
+    세션 하나를 함께 쓴다: 대화 기록은 답을 만들기 전·후에만 쓰고, 여러 약을 동시에 찾을 때 약 데이터는
+    도구 잠금(ToolContext.db_lock)으로 하나씩 쓴다.
+    """
+    need_db = not settings.use_mock_db or not settings.is_mock("drug_db")
+    session = get_sessionmaker()() if need_db else None
+    try:
+        if settings.is_mock("drug_db"):
+            drugs, retriever = MockPublicDataClient(), MockRetriever(MOCK_DRUGS)
+        else:
+            drugs, retriever = SqlDrugsRepository(session), PgVectorRetriever(session)
+        if settings.use_mock_db:
+            history, my_meds = _chat_history_memory, _medications_memory
+        else:
+            history, my_meds = SqlChatHistoryRepository(session), SqlMedicationsRepository(session)
+        yield ChatAnswerDb(history=history, drugs=drugs, retriever=retriever, my_meds=my_meds)
+    finally:
+        if session is not None:
+            session.close()
+
+
+ChatAnswerDbOpener = Callable[[], AbstractContextManager[ChatAnswerDb]]
+
+
+def chat_answer_db_dep(settings: Settings = Depends(get_settings)) -> ChatAnswerDbOpener:
+    """답변 작업이 쓸 저장소를 여는 함수 (테스트는 이 의존성을 바꿔 메모리 저장소를 넣는다)."""
+    return lambda: open_chat_answer_db(settings)
+
+
+# 지금 서버에서 돌고 있는 답변 작업 (서버 프로세스 하나 기준)
+_chat_jobs = ChatJobs()
+
+
+def chat_jobs_dep() -> ChatJobs:
+    return _chat_jobs
+
+
+def fail_interrupted_answers(settings: Settings) -> int:
+    """서버가 시작할 때: 지난번에 만들던 답(pending)은 이어 갈 수 없으므로 error로 바꾼다. DB가 꺼져 있으면 넘어간다."""
+    try:
+        for repo in open_chat_history(settings):
+            return repo.fail_pending()
+    except Exception:
+        logging.getLogger(__name__).warning("중단된 채팅 답변 정리 실패 (DB 연결 확인)", exc_info=True)
+    return 0
+
+
 def ocr_jobs_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[OcrJobsRepository]:
     if settings.use_mock_db:
         yield _ocr_jobs_memory
@@ -360,6 +442,8 @@ class AuthContext:
 
     user: UserPublic
     sid: str
+    # 최초 로그인 시각 (토큰을 갱신해도 그대로 물려준다 — 절대 수명 계산용)
+    login_at: datetime | None = None
 
 
 def auth_context_dep(
@@ -372,7 +456,23 @@ def auth_context_dep(
     """Bearer 토큰을 검증하고 현재 로그인 사용자·세션을 돌려준다. 없거나 유효하지 않으면 401 오류."""
     if credentials is None:
         raise AppError("UNAUTHORIZED", "로그인이 필요합니다.", 401)
-    claims = decode_access_token(credentials.credentials, settings.jwt_secret_key)
+    ctx = verify_access_token(credentials.credentials, repo, sessions, settings)
+    # 접속할 때마다 같은 세션(sid·최초 로그인 시각)으로 만료시간만 연장한다 (슬라이딩 세션)
+    response.headers[REFRESHED_TOKEN_HEADER] = create_access_token(
+        subject=str(ctx.user.id),
+        sid=ctx.sid,
+        secret_key=settings.jwt_secret_key,
+        expires_minutes=settings.jwt_expire_minutes,
+        login_at=ctx.login_at,
+    )
+    return ctx
+
+
+def verify_access_token(
+    token: str, repo: UsersRepository, sessions: SessionsRepository, settings: Settings
+) -> AuthContext:
+    """토큰을 검증한다 (HTTP 요청과 WebSocket이 함께 쓴다). 유효하지 않으면 401 오류."""
+    claims = decode_access_token(token, settings.jwt_secret_key)
     try:
         user = repo.get_by_id(int(claims.subject)) if claims is not None else None
     except (TypeError, ValueError):
@@ -384,17 +484,10 @@ def auth_context_dep(
         raise AppError("SESSION_EXPIRED", "로그인 유효기간이 지났습니다. 다시 로그인하세요.", 401)
     if sessions.is_revoked(claims.sid):
         raise AppError("REVOKED_TOKEN", "로그아웃된 토큰입니다. 다시 로그인하세요.", 401)
-    # 접속할 때마다 같은 세션(sid·최초 로그인 시각)으로 만료시간만 연장한다 (슬라이딩 세션)
-    response.headers[REFRESHED_TOKEN_HEADER] = create_access_token(
-        subject=str(user.id),
-        sid=claims.sid,
-        secret_key=settings.jwt_secret_key,
-        expires_minutes=settings.jwt_expire_minutes,
-        login_at=claims.login_at,
-    )
     return AuthContext(
         user=UserPublic(id=user.id, login_id=user.login_id, nickname=user.nickname, created_at=user.created_at),
         sid=claims.sid,
+        login_at=claims.login_at,
     )
 
 

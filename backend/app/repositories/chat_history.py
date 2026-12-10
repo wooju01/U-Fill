@@ -1,0 +1,204 @@
+"""F07 AI 채팅 대화 기록 저장소: 인터페이스 + 메모리(mock) 구현 + SQL 구현.
+
+답은 만드는 동안 pending으로 먼저 넣고, 끝나면 finish_message로 내용·근거를 채운다.
+서버가 다시 켜지면 만들던 답은 이어 갈 수 없으므로 fail_pending으로 error로 바꾼다.
+대화방은 사용자 것만 보이게, 모든 조회·삭제에 user_id를 함께 받는다.
+"""
+
+import threading
+from datetime import datetime, timezone
+from typing import Any, Protocol
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
+
+from app.db.models import ChatConversation as DbConversation
+from app.db.models import ChatMessage as DbMessage
+from app.schemas.chat_history import TITLE_MAX, ChatRole, ChatStatus, Conversation, StoredMessage
+
+# 대화 목록 최대 개수
+LIST_LIMIT = 100
+# 서버가 다시 켜져 끊긴 답에 넣는 안내
+INTERRUPTED_REPLY = "답변을 만드는 중에 서버가 다시 시작돼 중단됐어요. 다시 물어봐 주세요."
+
+
+def make_title(question: str) -> str:
+    """첫 질문으로 대화방 제목을 만든다 (줄바꿈·연속 공백 정리, 길면 자름)."""
+    title = " ".join(question.split())
+    return title if len(title) <= TITLE_MAX else title[: TITLE_MAX - 1] + "…"
+
+
+class ChatHistoryRepository(Protocol):
+    def create_conversation(self, user_id: int, title: str) -> Conversation: ...
+    def list_conversations(self, user_id: int, limit: int = LIST_LIMIT) -> list[Conversation]: ...
+    def get_conversation(self, user_id: int, conversation_id: int) -> Conversation | None: ...
+    def delete_conversation(self, user_id: int, conversation_id: int) -> bool: ...
+    def add_message(
+        self, conversation_id: int, role: ChatRole, content: str, status: ChatStatus = "done",
+        extra: dict[str, Any] | None = None,
+    ) -> StoredMessage: ...
+    def list_messages(self, conversation_id: int) -> list[StoredMessage]: ...
+    def get_message(self, message_id: int) -> StoredMessage | None: ...
+    def finish_message(self, message_id: int, content: str, status: ChatStatus, extra: dict[str, Any] | None) -> None: ...
+    def fail_pending(self) -> int: ...
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class InMemoryChatHistoryRepository:
+    """mock 저장소. 서버를 재시작하면 초기화된다. 답을 만드는 백그라운드 작업과 요청이 함께 쓰므로 잠금을 건다."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._conversations: dict[int, Conversation] = {}
+        self._messages: dict[int, StoredMessage] = {}
+
+    def create_conversation(self, user_id: int, title: str) -> Conversation:
+        with self._lock:
+            now = _now()
+            conv = Conversation(
+                id=max(self._conversations, default=0) + 1, user_id=user_id, title=make_title(title),
+                created_at=now, updated_at=now,
+            )
+            self._conversations[conv.id] = conv
+            return conv
+
+    def list_conversations(self, user_id: int, limit: int = LIST_LIMIT) -> list[Conversation]:
+        with self._lock:
+            mine = [c for c in self._conversations.values() if c.user_id == user_id]
+        return sorted(mine, key=lambda c: (c.updated_at, c.id), reverse=True)[:limit]
+
+    def get_conversation(self, user_id: int, conversation_id: int) -> Conversation | None:
+        conv = self._conversations.get(conversation_id)
+        return conv if conv and conv.user_id == user_id else None
+
+    def delete_conversation(self, user_id: int, conversation_id: int) -> bool:
+        with self._lock:
+            conv = self._conversations.get(conversation_id)
+            if not conv or conv.user_id != user_id:
+                return False
+            del self._conversations[conversation_id]
+            for mid in [m.id for m in self._messages.values() if m.conversation_id == conversation_id]:
+                del self._messages[mid]
+            return True
+
+    def add_message(
+        self, conversation_id: int, role: ChatRole, content: str, status: ChatStatus = "done",
+        extra: dict[str, Any] | None = None,
+    ) -> StoredMessage:
+        with self._lock:
+            now = _now()
+            msg = StoredMessage(
+                id=max(self._messages, default=0) + 1, conversation_id=conversation_id, role=role,
+                content=content, status=status, extra=extra, created_at=now,
+            )
+            self._messages[msg.id] = msg
+            conv = self._conversations.get(conversation_id)
+            if conv:
+                self._conversations[conversation_id] = conv.model_copy(update={"updated_at": now})
+            return msg
+
+    def list_messages(self, conversation_id: int) -> list[StoredMessage]:
+        with self._lock:
+            return sorted((m for m in self._messages.values() if m.conversation_id == conversation_id), key=lambda m: m.id)
+
+    def get_message(self, message_id: int) -> StoredMessage | None:
+        return self._messages.get(message_id)
+
+    def finish_message(self, message_id: int, content: str, status: ChatStatus, extra: dict[str, Any] | None) -> None:
+        with self._lock:
+            msg = self._messages.get(message_id)
+            if msg:  # 그 사이 대화방을 지웠으면 아무것도 하지 않는다
+                self._messages[message_id] = msg.model_copy(update={"content": content, "status": status, "extra": extra})
+
+    def fail_pending(self) -> int:
+        with self._lock:
+            pending = [m for m in self._messages.values() if m.status == "pending"]
+            for m in pending:
+                self._messages[m.id] = m.model_copy(update={"content": INTERRUPTED_REPLY, "status": "error"})
+            return len(pending)
+
+
+def _conversation(row: DbConversation) -> Conversation:
+    return Conversation(id=row.id, user_id=row.user_id, title=row.title, created_at=row.created_at, updated_at=row.updated_at)
+
+
+def _message(row: DbMessage) -> StoredMessage:
+    return StoredMessage(
+        id=row.id, conversation_id=row.conversation_id, role=row.role, content=row.content or "",
+        status=row.status, extra=row.extra, created_at=row.created_at,
+    )
+
+
+class SqlChatHistoryRepository:
+    """chat_conversations · chat_messages 테이블 저장소. 쓰기마다 커밋한다 (백그라운드 작업이 따로 세션을 연다)."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def create_conversation(self, user_id: int, title: str) -> Conversation:
+        row = DbConversation(user_id=user_id, title=make_title(title))
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return _conversation(row)
+
+    def list_conversations(self, user_id: int, limit: int = LIST_LIMIT) -> list[Conversation]:
+        rows = self.session.scalars(
+            select(DbConversation)
+            .where(DbConversation.user_id == user_id)
+            .order_by(DbConversation.updated_at.desc(), DbConversation.id.desc())
+            .limit(limit)
+        )
+        return [_conversation(r) for r in rows]
+
+    def get_conversation(self, user_id: int, conversation_id: int) -> Conversation | None:
+        row = self.session.get(DbConversation, conversation_id)
+        return _conversation(row) if row and row.user_id == user_id else None
+
+    def delete_conversation(self, user_id: int, conversation_id: int) -> bool:
+        # 말은 FK ON DELETE CASCADE로 함께 지워진다
+        result = self.session.execute(
+            delete(DbConversation).where(DbConversation.id == conversation_id, DbConversation.user_id == user_id)
+        )
+        self.session.commit()
+        return result.rowcount > 0
+
+    def add_message(
+        self, conversation_id: int, role: ChatRole, content: str, status: ChatStatus = "done",
+        extra: dict[str, Any] | None = None,
+    ) -> StoredMessage:
+        row = DbMessage(conversation_id=conversation_id, role=role, content=content, status=status, extra=extra)
+        self.session.add(row)
+        self.session.execute(
+            update(DbConversation).where(DbConversation.id == conversation_id).values(updated_at=_now())
+        )
+        self.session.commit()
+        self.session.refresh(row)
+        return _message(row)
+
+    def list_messages(self, conversation_id: int) -> list[StoredMessage]:
+        rows = self.session.scalars(
+            select(DbMessage).where(DbMessage.conversation_id == conversation_id).order_by(DbMessage.id)
+        )
+        return [_message(r) for r in rows]
+
+    def get_message(self, message_id: int) -> StoredMessage | None:
+        row = self.session.get(DbMessage, message_id)
+        return _message(row) if row else None
+
+    def finish_message(self, message_id: int, content: str, status: ChatStatus, extra: dict[str, Any] | None) -> None:
+        # 그 사이 대화방을 지웠으면 바뀌는 행이 없다
+        self.session.execute(
+            update(DbMessage).where(DbMessage.id == message_id).values(content=content, status=status, extra=extra)
+        )
+        self.session.commit()
+
+    def fail_pending(self) -> int:
+        result = self.session.execute(
+            update(DbMessage).where(DbMessage.status == "pending").values(content=INTERRUPTED_REPLY, status="error")
+        )
+        self.session.commit()
+        return result.rowcount

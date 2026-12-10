@@ -1,10 +1,12 @@
 """U-Fill API 진입점."""
 
+import logging
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
 
-from app.dependencies import current_user_dep
+from app.dependencies import current_user_dep, fail_interrupted_answers
 from app.routers import (
     auth,
     chat,
@@ -48,7 +50,15 @@ def create_app() -> FastAPI:
     settings = get_settings()
     setup_logging(settings.log_level)
 
-    app = FastAPI(title="U-Fill API", version="0.1.0", description=DISCLAIMER)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        # 서버가 다시 켜지면 만들던 채팅 답은 이어 갈 수 없다 → error로 바꿔 '만드는 중'으로 남지 않게
+        failed = fail_interrupted_answers(settings)
+        if failed:
+            logging.getLogger(__name__).info("중단된 채팅 답변 %d개를 오류로 표시", failed)
+        yield
+
+    app = FastAPI(title="U-Fill API", version="0.1.0", description=DISCLAIMER, lifespan=lifespan)
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
@@ -66,6 +76,8 @@ def create_app() -> FastAPI:
             app.include_router(router)
         else:
             app.include_router(router, dependencies=[Depends(current_user_dep)])
+    # WebSocket 채팅은 헤더를 붙일 수 없어 첫 메시지의 토큰으로 직접 로그인을 확인한다 (routers/chat.py)
+    app.include_router(chat.ws_router)
     return app
 
 

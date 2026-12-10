@@ -5,6 +5,7 @@
 저장은 바로 하고(제품명 검색에 곧장 나옴), 청킹·임베딩은 시간이 걸리므로 호출하는 쪽이 백그라운드로 돌린다.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -180,8 +181,18 @@ def save_labels(labels: list[DrugLabel], repo: DrugWriter) -> list[tuple[Fetched
     return saved
 
 
-def embed_labels(saved: list[tuple[FetchedDrug, str]], embedder: EmbeddingProvider, repo: DrugWriter) -> None:
-    """save_labels로 넣은 약의 청크를 임베딩해 저장한다 (채팅 응답 뒤 백그라운드)."""
+def embed_labels(
+    saved: list[tuple[FetchedDrug, str]],
+    embedder: EmbeddingProvider,
+    repo: DrugWriter,
+    before_each: Callable[[], object] | None = None,
+) -> None:
+    """save_labels로 넣은 약의 청크를 임베딩해 저장한다 (채팅 응답 뒤 백그라운드).
+
+    before_each: 약 하나를 임베딩하기 전에 부름 — 진행 중인 채팅 답변이 끝나기를 기다리는 데 쓴다.
+    """
     for fetched, source in saved:
+        if before_each:
+            before_each()
         repo.save_drug("human", fetched, source, build_chunk_vectors(fetched.product_name, fetched.sections, embedder))
         repo.commit()

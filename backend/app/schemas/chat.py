@@ -1,4 +1,7 @@
-"""F07 AI 채팅 모델. 대화 기록은 서버에 저장하지 않고 클라이언트가 매번 보낸다."""
+"""F07 AI 채팅 모델.
+
+HTTP 채팅(/chat, /chat/stream)은 화면이 대화 기록을 매번 보내고, WebSocket 채팅(/chat/ws)은 서버가 대화방(DB)에서 읽는다.
+"""
 
 from typing import Annotated, Literal
 
@@ -25,6 +28,24 @@ class ChatRequest(BaseModel):
         if v[-1].role != "user":
             raise ValueError("마지막 메시지는 사용자 질문이어야 합니다.")
         return v
+
+
+class ChatAsk(BaseModel):
+    """WebSocket 질문 (type: ask). 대화 기록은 보내지 않는다 — 서버가 대화방(DB)에서 읽는다.
+
+    conversation_id가 없으면 새 대화방을 만든다.
+    """
+
+    conversation_id: int | None = None
+    content: str = Field(min_length=1, max_length=2000)
+    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+
+
+class ChatResume(BaseModel):
+    """WebSocket 이어받기 (type: resume). 답(assistant) 번호와, 이미 받은 진행 상황 개수(from_seq)."""
+
+    message_id: int
+    from_seq: int = Field(default=0, ge=0)
 
 
 class ChatSource(BaseModel):

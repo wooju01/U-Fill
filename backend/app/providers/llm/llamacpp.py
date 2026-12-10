@@ -9,6 +9,10 @@ from app.core.exceptions import AppError
 from app.providers.llamacpp_http import post_json, stream_events
 from app.providers.llm.base import ChatTurn, LLMProvider
 
+# JSON 답을 기다릴 때 가정하는 가장 느린 생성 속도(토큰/초). 800토큰 항목별 정리면 80초까지 기다린다.
+# 짧은 답(에이전트 한 단계, 192토큰)은 설정의 타임아웃(30초)이 더 길어 그대로 쓴다
+JSON_MIN_TOKENS_PER_SECOND = 10
+
 
 class LlamaCppLLM(LLMProvider):
     def __init__(
@@ -55,6 +59,10 @@ class LlamaCppLLM(LLMProvider):
 
     def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
         # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
+        # 스트리밍이 아니라 다 만들어질 때까지 기다리므로, 출력을 길게 요청하면 그만큼 더 기다린다
+        # (실측: 자렐토 항목별 정리 659토큰, 초당 26.7토큰 → 31초로 30초 제한을 넘겼음)
+        tokens = max_tokens or 192
+        timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
         messages = [{"role": "system", "content": system}]
         messages += [{"role": t.role, "content": t.content} for t in turns]
         data = post_json(
@@ -63,11 +71,11 @@ class LlamaCppLLM(LLMProvider):
                 "model": self.model,
                 "messages": messages,
                 # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
-                "max_tokens": max_tokens or 192,
+                "max_tokens": tokens,
                 "temperature": 0,
                 "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
             },
-            self.timeout,
+            timeout,
             self.transport,
         )
         try:
