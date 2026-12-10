@@ -9,6 +9,8 @@ export const ENDPOINTS = {
   },
   medications: '/api/v1/medications', // F01
   medicationsImport: '/api/v1/medications/import', // F01 심평원 엑셀 가져오기
+  // 사람 약 상세 뒤에 붙는 병용금기 경로 (/api/v1/drugs/human/{id}/combo-taboos)
+  comboTaboos: '/combo-taboos',
   drugs: {
     human: '/api/v1/drugs/human', // F02
     animal: '/api/v1/drugs/animal', // F03

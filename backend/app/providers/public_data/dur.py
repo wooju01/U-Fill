@@ -3,7 +3,7 @@
 e약은요에 없는 약(대부분 전문의약품, 약 2만 3천 건)을 보강한다.
 - 품목 목록(getDurPrdlstInfoList03): 제품명·업체·성분·약효 분류·보관법·DUR 유형
 - 유형별 상세(임부금기·노인주의 등): 성분과 금기 내용 → '주의사항' 항목
-병용금기(약 79만 건)는 조합 경고(F08)용이라 여기서는 받지 않는다.
+병용금기(약 79만 건)는 적재하지 않고, 약 상세 화면에서 그 약 하나만 실시간으로 조회한다(getUsjntTabooInfoList03).
 """
 
 import re
@@ -23,6 +23,10 @@ SOURCE = "식약처 DUR"
 _RETRIES = 4
 
 LIST_OP = "getDurPrdlstInfoList03"
+# 병용금기 (약 상세 화면에서 품목기준코드로 실시간 조회)
+COMBO_TABOO_OP = "getUsjntTabooInfoList03"
+# 병용금기 조회 최대 페이지 수 (한 페이지 100건)
+COMBO_TABOO_MAX_PAGES = 10
 # 유형별 상세 오퍼레이션 (주의사항 문장을 만든다)
 DETAIL_OPS = [
     "getPwnmTabooInfoList03",  # 임부금기
@@ -126,10 +130,14 @@ class DurApiClient:
         self.api_key = api_key
         self.timeout = timeout
 
-    def fetch(self, op: str, page_no: int, num_of_rows: int = 100, item_name: str | None = None) -> DurPage:
+    def fetch(
+        self, op: str, page_no: int, num_of_rows: int = 100, item_name: str | None = None, item_seq: str | None = None
+    ) -> DurPage:
         params = {"serviceKey": self.api_key, "type": "json", "pageNo": page_no, "numOfRows": num_of_rows}
         if item_name:
             params["itemName"] = item_name  # 부분 일치
+        if item_seq:
+            params["itemSeq"] = item_seq  # 품목기준코드 (정확히 일치)
         # 공공 API가 가끔 일시적인 오류(5xx)를 내서 잠깐 쉬고 몇 번 다시 시도한다
         for attempt in range(_RETRIES):
             try:
@@ -167,6 +175,20 @@ class DurApiClient:
                 details.setdefault(_get(row, "ITEM_SEQ"), []).append(detail_sentence(row))
         return details
 
+    def fetch_combo_taboos(self, item_seq: str) -> tuple[list[dict], int]:
+        """품목기준코드 하나의 병용금기 행(상대 약 제품별 한 줄)과 전체 건수.
+
+        건수가 많으면 COMBO_TABOO_MAX_PAGES 페이지까지만 받는다 (나머지 페이지는 동시에).
+        """
+        first = self.fetch(COMBO_TABOO_OP, 1, 100, item_seq=item_seq)
+        pages = min(-(-first.total_count // 100), COMBO_TABOO_MAX_PAGES)
+        rows = list(first.items)
+        if pages > 1:
+            with ThreadPoolExecutor(max_workers=min(pages - 1, 5)) as pool:
+                for page in pool.map(lambda n: self.fetch(COMBO_TABOO_OP, n, 100, item_seq=item_seq), range(2, pages + 1)):
+                    rows += page.items
+        return rows, first.total_count
+
     def search_list(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
         """제품명으로 품목 목록만 받는다 (유형별 상세 없이, 빠름). 주의사항은 'DUR 주의 유형'만 들어간다."""
         return [build_drug(i, []) for i in self.fetch(LIST_OP, 1, limit, item_name).items]
@@ -193,3 +215,25 @@ class DurQuickSearch:
 
     def search_by_name(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
         return self.client.search_list(item_name, limit)
+
+
+def group_combo_taboos(rows: list[dict]) -> list[dict]:
+    """병용금기 행을 상대 성분·금기 사유별로 묶는다.
+
+    API는 상대 '제품'마다 한 줄이라 같은 성분이 수십 줄 반복된다.
+    → [{"ingredient", "ingredient_en", "reason", "products": [제품명…]}], 성분 이름순.
+    """
+    groups: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        ingr = _get(row, "MIXTURE_INGR_KOR_NAME")
+        if not ingr:
+            continue
+        reason = _get(row, "PROHBT_CONTENT")
+        g = groups.setdefault(
+            (ingr, reason),
+            {"ingredient": ingr, "ingredient_en": _get(row, "MIXTURE_INGR_ENG_NAME") or None, "reason": reason, "products": []},
+        )
+        product = _get(row, "MIXTURE_ITEM_NAME")
+        if product and product not in g["products"]:
+            g["products"].append(product)
+    return sorted(groups.values(), key=lambda g: g["ingredient"])

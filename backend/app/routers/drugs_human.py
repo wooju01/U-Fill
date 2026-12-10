@@ -2,9 +2,9 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from app.dependencies import drugs_repo_dep
+from app.dependencies import combo_taboo_dep, drugs_repo_dep
 from app.repositories.drugs import DrugsRepository
-from app.schemas.drugs import DrugDetailResponse, DrugListResponse
+from app.schemas.drugs import ComboTabooResponse, DrugDetailResponse, DrugListResponse
 from app.services import drugs as service
 
 router = APIRouter(prefix="/api/v1/drugs/human", tags=["F02 사람 약"])
@@ -21,3 +21,13 @@ def search(
 @router.get("/{drug_id}", response_model=DrugDetailResponse)
 def detail(drug_id: int, client: DrugsRepository = Depends(drugs_repo_dep)) -> DrugDetailResponse:
     return service.get_drug_detail(client, "human", drug_id)
+
+
+@router.get("/{drug_id}/combo-taboos", response_model=ComboTabooResponse)
+def combo_taboos(
+    drug_id: int,
+    client: DrugsRepository = Depends(drugs_repo_dep),
+    fetch=Depends(combo_taboo_dep),
+) -> ComboTabooResponse:
+    """병용금기: 이 약과 함께 먹으면 안 되는 성분 (식약처 DUR 실시간 조회, 하루 기억)."""
+    return service.get_combo_taboos(client, fetch, drug_id)

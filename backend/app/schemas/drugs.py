@@ -46,3 +46,21 @@ class DrugListResponse(ApiResponse):
 
 class DrugDetailResponse(ApiResponse):
     item: DrugDetail
+
+
+class ComboTaboo(BaseModel):
+    """함께 먹으면 안 되는 상대 성분 하나 (DUR 병용금기)."""
+
+    ingredient: str
+    ingredient_en: str | None = None
+    reason: str  # 금기 사유 (예: QT연장)
+    products: list[str]  # 이 성분이 든 제품 이름
+
+
+class ComboTabooResponse(ApiResponse):
+    drug_id: int
+    item_code: str | None
+    source: str
+    total_rows: int  # API의 전체 건수 (상대 제품 기준)
+    truncated: bool  # 건수가 많아 일부 페이지만 받았는지
+    items: list[ComboTaboo]

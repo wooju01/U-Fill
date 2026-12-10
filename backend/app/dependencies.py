@@ -499,3 +499,27 @@ def current_user_dep(ctx: AuthContext = Depends(auth_context_dep)) -> UserPublic
 def db_status_dep() -> bool:
     """테스트에서 덮어쓸 수 있도록 의존성으로 분리."""
     return check_db_connection()
+
+
+def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):
+    """(약 번호, 품목기준코드) → 병용금기. 저장된 게 있으면 DB에서, 없으면 DUR API를 불러 저장한다.
+
+    상세 화면에서 조회한 약만 `drug_combo_taboos`에 쌓인다 (30일 지나면 다시 조회). 키가 없거나 mock이면 501.
+    """
+    from app.core.exceptions import NotImplementedYetError
+    from app.providers.public_data import dur
+
+    if settings.is_mock("drug_db") or not (settings.dur_api_url and settings.dur_api_key):
+        raise NotImplementedYetError("병용금기 조회는 DUR API 설정(DUR_API_URL, DUR_API_KEY)이 필요합니다.")
+    repo = SqlDrugsRepository(session)
+
+    def fetch(drug_id: int, item_code: str) -> tuple[list[dict], int, bool]:
+        saved = repo.get_combo_taboos(drug_id)
+        if saved is not None:
+            return saved
+        rows, total = factory.make_dur_client(settings).fetch_combo_taboos(item_code)
+        items = dur.group_combo_taboos(rows)
+        repo.save_combo_taboos(drug_id, items, total, len(rows) < total)
+        return items, total, len(rows) < total
+
+    return fetch

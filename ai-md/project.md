@@ -23,7 +23,7 @@
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
 | F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications`, `POST /api/v1/medications/import` (편집 행 JSON 저장, 11컬럼 해시 중복 방지) | 로그인 필수 (사용자별 분리) |
-| F02 | 사람 약 정보 (e약은요) | `GET /api/v1/drugs/human[/{id}]` | 실제 (DB) |
+| F02 | 사람 약 정보 (e약은요). 상세 화면에 병용금기(DUR, 조회한 약만 DB 저장) | `GET /api/v1/drugs/human[/{id}]`, `GET /api/v1/drugs/human/{id}/combo-taboos` | 실제 (DB, 병용금기는 DUR API) |
 | F03 | 동물용 약 정보 (검역본부 허가 현황 CSV) | `GET /api/v1/drugs/animal[/{id}]` | 실제 (DB) |
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) | `POST /api/v1/ocr/envelope` | mock |
@@ -62,7 +62,7 @@
    - 일부만: `--pages 2` (200건), 제품명으로: `--name 타이레놀`, 다시 임베딩: `--force`
 4. DUR 품목정보: `.env`에 `DUR_API_URL`, `DUR_API_KEY` 후 `uv run python -m scripts.ingest_dur` (약 23,500건, 먼저 유형별 상세를 몇 분간 받은 뒤 적재. 이어하기 가능)
    - 같은 품목기준코드면 한 약으로 합친다. e약은요가 기본 정보, DUR은 e약은요가 있는 약에는 '주의사항'(임부금기·노인주의 등)만 보탠다. e약은요가 없는 약은 DUR의 효능(약효 분류·성분)·주의사항·보관법을 쓴다.
-   - 병용금기(약 79만 건)는 아직 받지 않는다 (조합 경고 F08용, 추후 `interaction_rules`).
+   - 병용금기(약 79만 건)는 적재하지 않는다. 사람 약 상세 화면에서 그 약의 품목기준코드로 DUR `getUsjntTabooInfoList03`를 실시간 조회하고 상대 성분별로 묶어 보여 준다(최대 1,000건). 조회한 약만 `drug_combo_taboos`(상대 성분별 한 줄)·`drug_combo_taboo_fetches`(조회 시각·건수, 0건도 기록)에 저장하고 다음부터는 DB에서 읽는다(30일 지나면 다시 조회, 0008). 조합 경고 F08용 `interaction_rules`는 추후.
 5. 동물용 약: 공공데이터포털 '농림축산검역본부 동물용의약품등 품목 등록현황' CSV(cp949)를 받아 `backend/data/animal/`에 두고(저장소에 올리지 않음)
    `uv run python -m scripts.ingest_animal_csv data/animal/<파일>.csv` (약 8,200건 저장은 몇 초, 임베딩은 1시간 안팎. 이어하기 가능, `--no-embed`면 저장만)
    - 동물용의약품·의약외품만 넣고 의료기기는 뺀다. CSV에 적응증이 없어 효능 문장 없이 '허가정보'(구분·성분·업종·허가번호·허가일·업체) 항목 하나만 둔다.

@@ -3,7 +3,20 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ARRAY, CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import (
+    ARRAY,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -70,6 +83,30 @@ class DrugChunk(Base):
     section_id: Mapped[int] = mapped_column(ForeignKey("drug_sections.id", ondelete="CASCADE"), index=True)
     body: Mapped[str] = mapped_column(Text)
     embedding = mapped_column(embedding_type())
+
+
+class DrugComboTaboo(Base):
+    """병용금기: 이 약과 함께 먹으면 안 되는 상대 성분 하나 (DUR, 상세 화면에서 조회한 약만 저장)."""
+
+    __tablename__ = "drug_combo_taboos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    drug_id: Mapped[int] = mapped_column(ForeignKey("drugs.id", ondelete="CASCADE"), index=True)
+    ingredient: Mapped[str] = mapped_column(String(300))  # 상대 성분 (한글)
+    ingredient_en: Mapped[str | None] = mapped_column(String(300))
+    reason: Mapped[str] = mapped_column(Text)  # 금기 사유
+    products: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")  # 이 성분이 든 제품
+
+
+class DrugComboTabooFetch(Base):
+    """약마다 병용금기를 언제 조회했는지 (0건도 저장해 다시 부르지 않게)."""
+
+    __tablename__ = "drug_combo_taboo_fetches"
+
+    drug_id: Mapped[int] = mapped_column(ForeignKey("drugs.id", ondelete="CASCADE"), primary_key=True)
+    total_rows: Mapped[int] = mapped_column(Integer)  # API 전체 건수 (상대 제품 기준)
+    truncated: Mapped[bool] = mapped_column(Boolean)  # 건수가 많아 일부 페이지만 받았는지
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class User(Base):
