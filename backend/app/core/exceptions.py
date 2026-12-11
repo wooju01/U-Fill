@@ -20,7 +20,7 @@ class NotFoundError(AppError):
 
 
 class NotImplementedYetError(AppError):
-    """아직 실제 연동이 없는 기능 (USE_MOCK=false 등)."""
+    """아직 실제 연동이 없는 기능 (설정이 빠짐 등)."""
 
     def __init__(self, message: str) -> None:
         super().__init__("NOT_IMPLEMENTED", message, 501)

@@ -140,7 +140,11 @@ class PhotoDrug(BaseModel):
     name: str | None = None  # 확인된 제품명 (우리 약 정보·식약처)
     ask_name: str | None = None  # 질문에 넣을 이름 (괄호 속 성분명 등을 뺀 것)
     source: str | None = None  # 확인한 자료
-    suggestion: str | None = None  # 확인 못 했을 때 '혹시 이 약?' 후보
+    suggestion: str | None = None  # 확인 못 했을 때 '혹시 이 약?' 후보 (suggestions의 첫째)
+    # '혹시 이 약인가요?' 후보 (최대 3개, 약 봉투 분석 F05와 같은 제안)
+    suggestions: list[str] = []
+    # 이름에 흐린 글자가 있어 읽을 수 없음 (text는 흐린 글자를 '?'로 바꾼 글자)
+    unclear: bool = False
 
 
 class ChatPhotoResponse(ApiResponse):

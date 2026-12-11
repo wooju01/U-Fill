@@ -153,7 +153,7 @@ def test_answerer_finishes_in_background_with_mock_providers():
     jobs = ChatJobs()
     answerer = ChatAnswerer(
         factory.make_embedding(settings), factory.make_llm(settings), prompts_for(settings.chat_model),
-        factory.make_web_search(settings), factory.make_drug_label(settings), factory.make_public_data(settings),
+        factory.make_web_search(settings), factory.make_drug_label(settings),
         lambda: open_chat_answer_db(settings), jobs, settings,
     )
     job = answerer.start(1, None, "해열진통정 부작용 알려줘", [])

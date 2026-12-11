@@ -28,4 +28,6 @@ class DuplicateWarning(BaseModel):
 class InteractionResponse(ApiResponse):
     contraindications: list[ContraindicationWarning]  # F08
     duplicates: list[DuplicateWarning]  # F09
+    # 식약처 DUR로 확인하지 못한 약 (품목기준코드 없음·동물용 약·조회 실패 등). 경고가 없어도 이 약들은 확인 전
+    unchecked: list[str] = []
     explanation: str

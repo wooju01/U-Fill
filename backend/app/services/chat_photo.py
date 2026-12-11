@@ -3,10 +3,12 @@
 사진은 약 이름을 찾는 데만 쓴다. 답변은 사용자가 화면에서 이름을 확인한 뒤 글자 질문으로 한다
 (OCR이 잘못 읽은 이름으로 비슷한 다른 약 정보를 답하지 않도록).
 사진과 OCR 원문은 저장하지도, 로그에 남기지도 않는다 (처방전에는 이름·병원 같은 개인정보가 있다).
-OCR 모델과는 무관하다 — OCRProvider.extract_lines만 쓴다.
+OCR 모델과는 무관하다 — OCRProvider.extract_lines만 쓴다 (실제로는 약 봉투 분석과 같은 Surya 2.5 서버).
 """
 
 import re
+import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from app.providers.drug_label.base import DrugLabelProvider
@@ -14,6 +16,8 @@ from app.providers.ocr.base import OCRProvider
 from app.providers.web_search.base import WebSearchProvider
 from app.repositories.drugs import DrugsRepository
 from app.schemas.chat import PhotoDrug
+from app.schemas.ocr import EnvelopeDrug, OcrEnvelopeResponse
+from app.services.ocr import extract_envelope_drugs
 
 # 사진 한 장에서 확인할 약 이름 후보 수 (후보마다 식약처를 조회하므로 너무 많으면 느리다)
 MAX_CANDIDATES = 6
@@ -36,20 +40,39 @@ _FORM_END = re.compile(
 # 약 이름이 아닌 줄 (약국·병원 이름, 안내 문구, 개인정보 칸)
 _NOT_DRUG_LINE = re.compile(r"약국|병원|의원|약사|복약|안내|처방|조제|환자|성명|주소|전화|일수|합계|금액|보험|영수")
 _NO_SPACE = re.compile(r"\s+")
+# Surya가 그림을 보고 지어낸 영어 설명 줄 ('An illustration showing a white tablet') — 약 봉투 분석과 같은 기준
+_PICTURE_TEXT = re.compile(r"^[A-Za-z][A-Za-z ,.'()-]{25,}$")
+# Surya는 표의 칸을 ' | '로 잇는다
+_CELL = re.compile(r"\s*\|\s*")
+
+
+def _head(text: str) -> str | None:
+    """글자 한 칸에서 약 이름 부분 (용량·횟수 앞까지, 제형으로 끝날 때만)."""
+    head = _PAREN.sub(" ", text)
+    if m := _DOSE_START.search(head):
+        head = head[: m.start()]
+    head = _NO_SPACE.sub(" ", head).strip(" ,.-·:")
+    return head if len(head) >= 2 and _FORM_END.search(head) else None
 
 
 def drug_name_candidates(lines: list[str]) -> list[str]:
-    """OCR 줄에서 약 이름 후보를 뽑는다 (줄 앞부분에서 용량·횟수 앞까지, 제형으로 끝나는 것만)."""
+    """OCR 줄에서 약 이름 후보를 뽑는다.
+
+    ① 약 봉투 분석과 같은 규칙(표·영수증·개인정보 줄을 아는 규칙)으로 찾은 이름 먼저
+    ② 봉투가 아닌 사진(약 상자·처방전)도 찾게 칸마다 줄 앞부분에서 용량·횟수 앞까지, 제형으로 끝나는 것.
+    """
     found: list[str] = []
+    texts = [d.name for d in extract_envelope_drugs(lines) if d.name]
     for line in lines:
-        if _NOT_DRUG_LINE.search(line):
-            continue
-        head = _PAREN.sub(" ", line)
-        if m := _DOSE_START.search(head):
-            head = head[: m.start()]
-        head = _NO_SPACE.sub(" ", head).strip(" ,.-·:")
-        if len(head) >= 2 and _FORM_END.search(head) and head not in found:
+        if not _NOT_DRUG_LINE.search(line) and not _PICTURE_TEXT.match(line.strip()):
+            texts += _CELL.split(line)
+    for text in texts:
+        head = _head(text)
+        if head and _plain(head) not in {_plain(f) for f in found}:
             found.append(head)
+    # 사진에 나온 순서대로 (①·②로 찾은 이름이 섞여도 위에서 아래로)
+    plain_lines = [_plain(line) for line in lines]
+    found.sort(key=lambda f: next((i for i, line in enumerate(plain_lines) if _plain(f) in line), len(lines)))
     return found[:MAX_CANDIDATES]
 
 
@@ -82,7 +105,20 @@ def verify_name(
     if found:
         return PhotoDrug(text=candidate, confirmed=True, name=found.product_name, ask_name=ask_name(found.product_name), source=found.source)
     suggestion = next(iter(web.suggest(candidate, 1)), None)
-    return PhotoDrug(text=candidate, confirmed=False, suggestion=suggestion.name if suggestion else None)
+    name = suggestion.name if suggestion else None
+    return PhotoDrug(text=candidate, confirmed=False, suggestion=name, suggestions=[name] if name else [])
+
+
+def from_envelope(drug: EnvelopeDrug) -> PhotoDrug:
+    """약 봉투 분석(F05) 결과 하나 → 채팅 확인 카드 한 줄. 우리 약 데이터와 똑같은 이름만 확인됨."""
+    suggestions = drug.suggestions[:3]
+    first = suggestions[0] if suggestions else None
+    if drug.unclear or not drug.name:
+        return PhotoDrug(text=drug.read_text or "읽을 수 없는 글자", confirmed=False, suggestion=first, suggestions=suggestions, unclear=True)
+    if drug.verified and not drug.truncated:
+        return PhotoDrug(text=drug.name, confirmed=True, name=drug.name, ask_name=ask_name(drug.name), source=OUR_DATA_SOURCE)
+    text = f"{drug.name}…" if drug.truncated else drug.name
+    return PhotoDrug(text=text, confirmed=False, suggestion=first, suggestions=suggestions)
 
 
 def find_photo_drugs(
@@ -91,14 +127,40 @@ def find_photo_drugs(
     label: DrugLabelProvider,
     web: WebSearchProvider,
     image: bytes,
+    analyze: Callable[[bytes], OcrEnvelopeResponse] | None = None,
 ) -> list[PhotoDrug]:
-    """사진에서 약 이름 후보를 찾아 하나씩 확인한다 (식약처 조회가 느려서 여러 후보를 동시에 확인)."""
-    candidates = drug_name_candidates(ocr.extract_lines(image))
+    """사진에서 약 이름을 찾아 확인한다.
+
+    analyze가 있으면 약 봉투 분석(F05, 소휘님)을 그대로 쓴다: 흐린 글자 가리기·우리 약 데이터 확인·공공 API 조회·
+    '혹시 이 약인가요?' 제안까지 같다. 거기서 약 이름을 하나도 못 찾으면(약 상자·처방전 등 봉투가 아닌 사진) 읽은 글자에서
+    아래 후보 규칙으로 다시 찾는다. 사진을 두 번 읽지 않는다.
+    """
+    if analyze is not None:
+        result = analyze(image)
+        if result.drugs:
+            return _unique([from_envelope(d) for d in result.drugs])
+        # 개인정보 줄을 뺀 글자만 쓴다
+        lines = result.lines
+    else:
+        lines = ocr.extract_lines(image)
+    candidates = drug_name_candidates(lines)
     if not candidates:
         return []
+    # 우리 약 데이터(DB 세션 하나)는 여러 스레드가 함께 쓰면 안 되므로 하나씩 (식약처·백과사전 조회는 동시에)
+    lock = threading.Lock()
+
+    class _Locked:
+        def search_drugs(self, kind, query):  # noqa: ANN001
+            with lock:
+                return client.search_drugs(kind, query)
+
     with ThreadPoolExecutor(max_workers=min(_WORKERS, len(candidates))) as pool:
-        drugs = list(pool.map(lambda c: verify_name(c, client, label, web), candidates))
-    # 서로 다른 글자가 같은 제품으로 확인되면 하나만 남긴다
+        drugs = list(pool.map(lambda c: verify_name(c, _Locked(), label, web), candidates))
+    return _unique(drugs)
+
+
+def _unique(drugs: list[PhotoDrug]) -> list[PhotoDrug]:
+    """서로 다른 글자가 같은 제품으로 확인되면 하나만 남긴다."""
     seen: set[str] = set()
     unique: list[PhotoDrug] = []
     for drug in drugs:

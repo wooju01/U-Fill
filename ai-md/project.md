@@ -3,12 +3,12 @@
 **U-Fill** — 복약 정보 서비스. 사람 약·동물용 약·건강기능식품 정보를 찾아 보여주고, 복용 중인 약의 조합 경고와 하루 일정을 정리한다.
 모든 화면과 응답에 "의학적 조언이 아닌 정보 제공" 안내를 넣는다.
 
-## 현재 단계: 뼈대 (mock) + 실DB 저장
+## 현재 단계: 실제 동작 (부분별 mock 전환)
 
-- 외부 연동(AI·OCR·공공데이터)은 mock 데이터를 돌려준다 (`USE_MOCK=true`).
+- 외부 연동은 기본으로 실제로 동작하고, 서버가 없는 부분만 `.env`에 `MOCK_<이름>=true`(LLM·EMBEDDING·DRUG_DB·WEB·OCR)로 mock을 쓴다. 전체 전환 `USE_MOCK`은 없앰(2026-12-11). 아직 실제 연동이 없는 것은 건강기능식품(F04, 예시 데이터)·음식 주의(F10)·하루 일정(F11)·통합 검색의 'AI 설명' 문장.
 - 저장소(사용자·복약·세션폐기·OCR기록)는 PostgreSQL을 쓴다 (`USE_MOCK_DB=false`, `alembic upgrade head`).
-- **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. `.env`에서 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false`로 켠다 (부분별 mock 전환, 비우면 `USE_MOCK`을 따름).
-- AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓰고, 채팅이 식약처에서 찾은 약은 응답 뒤에 이 DB에 저장·임베딩한다(다음 질문부터 우리 DB에서 찾음). 채팅 화면은 WebSocket으로 묻고, 대화는 계정별로 DB(`chat_conversations`·`chat_messages`)에 저장돼 다른 기기에서도 보이며, 답은 서버가 연결과 상관없이 끝까지 만든다(새로고침·다른 대화로 옮김 뒤 이어받기). 약 봉투 사진 분석(F05)은 Surya 2.5 llama.cpp 서버(`scripts/ocr_bench/start_surya_server.sh`(macOS·Linux)·`.bat`(Windows), 포트 8112)로 실제 동작한다(`MOCK_OCR=false`, `OCR_BASE_URL`). 채팅 사진 첨부의 OCR(PaddleOCR 자리), 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
+- **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. (`MOCK_EMBEDDING`·`MOCK_DRUG_DB`를 적지 않거나 false).
+- AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓰고, 채팅이 식약처에서 찾은 약은 응답 뒤에 이 DB에 저장·임베딩한다(다음 질문부터 우리 DB에서 찾음). 채팅 화면은 WebSocket으로 묻고, 대화는 계정별로 DB(`chat_conversations`·`chat_messages`)에 저장돼 다른 기기에서도 보이며, 답은 서버가 연결과 상관없이 끝까지 만든다(새로고침·다른 대화로 옮김 뒤 이어받기). 약 봉투 사진 분석(F05)은 Surya 2.5 llama.cpp 서버(`scripts/ocr_bench/start_surya_server.sh`(macOS·Linux)·`.bat`(Windows), 포트 8112)로 실제 동작한다(`MOCK_OCR=false`, `OCR_BASE_URL`). 채팅 사진 첨부도 같은 Surya 서버로 약 이름을 찾는다(`MOCK_OCR`). 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
 - 약 카탈로그는 약 검색 데이터(`drugs`)를 쓴다. 내 약 등록(F01)도 `MOCK_DRUG_DB=false`면 DB 약 번호로 등록한다(지훈님 mock 시드 0006은 비우고 0007에서 지움).
 
 ## 기술 스택
@@ -16,7 +16,7 @@
 - Backend: Python 3.12 (`.python-version` + uv가 버전·패키지 관리, `uv sync` 한 번이면 준비 끝), FastAPI, Pydantic v2, pydantic-settings
 - DB: PostgreSQL 18 + pgvector 0.8.7 (네이티브 우선, 없으면 `docker compose up -d`로 pgvector 이미지 사용. 팀 전체 18로 통일), SQLAlchemy 2.x, psycopg 3, Alembic
 - Frontend: React (Vite, **JavaScript — TypeScript 안 씀**), Tailwind CSS v4 (`@tailwindcss/vite`, `tailwind.config.js` 없음)
-- AI: llama.cpp `llama-server` 라우터 모드 (OpenAI 호환, 포트 하나, 모델 교체). 채팅 MedGemma 4B(`medgemma`), 임베딩 bge-m3(`bge-m3`) — `scripts/start_llm.sh`, `scripts/llm-models.ini`. 약 봉투 OCR Surya 2.5(llama.cpp 서버 따로, 포트 8112), 채팅 사진 OCR은 PaddleOCR 자리(mock). 사진 크기 조절은 Pillow
+- AI: llama.cpp `llama-server` 라우터 모드 (OpenAI 호환, 포트 하나, 모델 교체). 채팅 MedGemma 4B(`medgemma`), 임베딩 bge-m3(`bge-m3`) — `scripts/start_llm.sh`, `scripts/llm-models.ini`. 약 봉투 OCR Surya 2.5(llama.cpp 서버 따로, 포트 8112), 채팅 사진 첨부도 같은 Surya. 사진 크기 조절은 Pillow
 
 ## 기능 목록
 
@@ -28,12 +28,12 @@
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
 | F05 | 약 봉투 사진 분석 (OCR) — 약 이름과 복용방법(1회 양·하루 횟수·일수·식후 30분 같은 복용 시간)만 뽑음 — '1정씩3회7일분', 칸이 나뉜 '1정 | 3회 | 5일', 문장 '1회 1정, 1일 3회 식후 30분', '...'으로 잘려 인쇄된 이름(그 글자로 시작하는 약 3개까지 제안), 약제비 영수증의 숫자만 있는 '투약량 | 횟수 | 일수' 표(제목이 여러 줄로 나뉘어도)를 읽고 표를 먼저 씀, 읽은 이름이 약 데이터(`drugs`)에 똑같이 있으면 '확인됨', 없으면 공공 API(e약은요·DUR·의약품 제품 허가정보)에서 잘 읽은 부분으로 찾아 넣은 뒤(못 찾으면 앞·뒤 한 글자 뺀 검색어로 한 번 더) 비슷한 이름을 '혹시 이 약인가요?'로 제안(사용자가 고름), 그래도 없으면 '약 데이터에서 찾지 못했어요', 이름에 흐린 글자(OCR 확신 점수 0.6 미만)가 있으면 약마다 '읽을 수 없어요'로 가림, 복용방법 숫자도 흐리면 그 값만 '읽지 못했어요', 단위는 정·캡슐은 이름, 물약·가루약은 또렷한 봉투 글자 먼저(포·mL·매), 단위를 모르면 고른 제안 이름으로 채움, 읽은 글자 전체(개인정보 줄 뺌, 흐린 글자는 노란 배경)는 접어서 보여 줌 | `POST /api/v1/ocr/envelope`, `POST /api/v1/ocr/envelope/stream`(화면이 씀: 단계·읽은 줄 수 NDJSON, 글자 내용은 마지막 결과에만) | 실제 Surya 2.5 (`MOCK_OCR=false`, `OCR_BASE_URL`) |
 | F06 | 통합 검색 (공공 API 실시간 조회, 사람/동물 선택. 화면은 스트리밍) | `GET /api/v1/search/stream?kind=human\|animal` (NDJSON), `GET /api/v1/search` | 실제 (pgvector, AI 설명은 mock) |
-| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인(실제 DUR 병용금기, 상세 화면과 같은 저장)·증상으로 약 찾기. 음식 데이터는 넣지 않기로 해서 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 답하고 설명서에 없는 음식은 없다고 알림, 동물용 약 답은 수의사 상담 안내, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 약·건강과 관련 없는 질문(정치·날씨·코딩 등)은 찾지 않고 정해진 안내, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 증상으로 약 찾기 도구('술 마시고 잠 깨는 약 뭐 있어?', '머리 아파'): AI가 증상 낱말을 검색어로 적고 식약처 e약은요 효능 검색 → 규칙이 그 증상에 맞춘 약 5개를 고르고 AI 답 아래에 효능 원문 근거를 붙임(목록 밖 약 이름 문장은 뺌, 흐릿하면 되묻기, 어지러움은 상담 안내). 약 이름 없이 증상을 물었는데 자료가 없으면 MedGemma가 일반 건강 정보로 답함('AI 일반 정보' 표시, 숫자·약 이름 문장은 뺌). 사진 첨부: OCR로 약 이름을 찾아 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음. 대화 기록은 DB에 저장, 답은 서버 백그라운드에서 한 번에 하나씩 만들고 끊겨도 이어받음) | `WS /api/v1/chat/ws`(화면이 씀: 질문·이어받기, 첫 메시지로 토큰), `GET /api/v1/chat/models`(고를 수 있는 채팅 모델: 프롬프트가 등록된 모델, 질문마다 `ask.model`로 고름, 비우면 `CHAT_MODEL`), `GET /api/v1/chat/conversations[/{id}]`·`PATCH`·`DELETE /api/v1/chat/conversations/{id}`(내 대화 목록·내용·제목 바꾸기·지우기, 제목은 처음에 첫 질문), `POST /api/v1/chat`·`POST /api/v1/chat/stream`(대화를 저장하지 않는 HTTP 방식, NDJSON, `model`로 모델 고르기 — 질문 세트 `--model`이 씀), `POST /api/v1/chat/photo`(사진 → 약 이름, OCR은 mock) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
-| F08 | 병용금기 경고 (DUR) | `POST /api/v1/interactions` | mock |
-| F09 | 효능군 중복 경고 (DUR) | `POST /api/v1/interactions` (같은 응답) | mock |
+| F07 | AI 채팅 — 생각하고 도구를 부르는 에이전트 (ReAct, 최대 4단계, 키워드는 힌트로만. 도구: 우리 약 검색·식약처 약 설명서·백과사전·내 약·병용 확인(실제 DUR 병용금기, 상세 화면과 같은 저장)·증상으로 약 찾기. 음식 데이터는 넣지 않기로 해서 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 답하고 설명서에 없는 음식은 없다고 알림, 동물용 약 답은 수의사 상담 안내, 우리 데이터에 없으면 식약처 약 설명서(e약은요 → 의약품 제품 허가정보, 부작용·상호작용 포함), 그래도 없으면 백과사전 MCP 서버(네이버 지식백과·위키백과)로 보충, 응급 표현·근거 없는 숫자 차단, 약·건강과 관련 없는 질문(정치·날씨·코딩 등)은 찾지 않고 정해진 안내, 의사용 문장은 환자용으로, 약 이름만 물으면 효능·용법·부작용 등 항목별로 정리(AI는 칸만, 규칙이 근거 확인), "요약해 줘·간략하게"는 앞 답변을 규칙으로 줄임. 증상으로 약 찾기 도구('술 마시고 잠 깨는 약 뭐 있어?', '머리 아파'): AI가 증상 낱말을 검색어로 적고 식약처 e약은요 효능 검색 → 규칙이 그 증상에 맞춘 약 5개를 고르고 AI 답 아래에 효능 원문 근거를 붙임(목록 밖 약 이름 문장은 뺌, 흐릿하면 되묻기, 어지러움은 상담 안내). 약 이름 없이 증상을 물었는데 자료가 없으면 MedGemma가 일반 건강 정보로 답함('AI 일반 정보' 표시, 숫자·약 이름 문장은 뺌). 사진 첨부: 약 봉투 분석(F05)을 그대로 불러 약 이름을 찾아(흐린 글자 가리기·제안 3개 포함, 못 찾으면 약 상자·처방전용 칸 규칙) 실제 약인지 확인 → 사용자가 고른 이름으로 질문, 여러 약이면 약마다 따로 찾고 자료 없는 약은 설명하지 않음. 대화 기록은 DB에 저장, 답은 서버 백그라운드에서 한 번에 하나씩 만들고 끊겨도 이어받음) | `WS /api/v1/chat/ws`(화면이 씀: 질문·이어받기, 첫 메시지로 토큰), `GET /api/v1/chat/models`(고를 수 있는 채팅 모델: 프롬프트가 등록된 모델, 질문마다 `ask.model`로 고름, 비우면 `CHAT_MODEL`), `GET /api/v1/chat/conversations[/{id}]`·`PATCH`·`DELETE /api/v1/chat/conversations/{id}`(내 대화 목록·내용·제목 바꾸기·지우기, 제목은 처음에 첫 질문), `POST /api/v1/chat`·`POST /api/v1/chat/stream`(대화를 저장하지 않는 HTTP 방식, NDJSON, `model`로 모델 고르기 — 질문 세트 `--model`이 씀), `POST /api/v1/chat/photo`(사진 → 약 이름, Surya OCR) | mock / 실제 llama.cpp (`MOCK_LLM=false`) / 실제 식약처·백과사전 (`MOCK_WEB=false`, 식약처는 `DATA_GO_KR_API_KEY`, `WEB_SEARCH_PROVIDER=naver` + 네이버 키 또는 `wikipedia` + `WIKI_USER_AGENT`) |
+| F08 | 병용금기 경고 (DUR). 약은 우리 약 데이터(`drugs`), 판정은 상세 화면·채팅과 같은 DUR 병용금기 조회(저장한 약은 DB) | `POST /api/v1/interactions` | 실제 (DB + DUR, `DUR_API_KEY`). 확인 못 한 약은 `unchecked` |
+| F09 | 효능군 중복 경고 (DUR `getEfcyDplctInfoList03`의 효능군, 서버 메모리에 하루 기억. 약효 분류는 쓰지 않음) | `POST /api/v1/interactions` (같은 응답) | 실제 (DB + DUR) |
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock (음식 데이터는 넣지 않기로 함, 채팅 도구에서도 뺌) |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
-| F12 | 복용 상태 2~3줄 요약 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
+| F12 | 복용 상태 2~3줄 요약. 조합 경고는 F08·F09와 같은 판정, **오늘 먹는 약**(조제일부터 복용일수 동안, 조제일자 없는 직접 등록은 늘)끼리만 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
 | 인증 | 회원가입·로그인·내 정보·로그아웃 | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout` | 메모리 저장 (JWT, 세션별 폐기) |
 
@@ -63,7 +63,7 @@
    - 일부만: `--pages 2` (200건), 제품명으로: `--name 타이레놀`, 다시 임베딩: `--force`
 4. DUR 품목정보: `.env`에 `DUR_API_URL`, `DUR_API_KEY` 후 `uv run python -m scripts.ingest_dur` (약 23,500건, 먼저 유형별 상세를 몇 분간 받은 뒤 적재. 이어하기 가능)
    - 같은 품목기준코드면 한 약으로 합친다. e약은요가 기본 정보, DUR은 e약은요가 있는 약에는 '주의사항'(임부금기·노인주의 등)만 보탠다. e약은요가 없는 약은 DUR의 효능(약효 분류·성분)·주의사항·보관법을 쓴다.
-   - 병용금기(약 79만 건)는 적재하지 않는다. 사람 약 상세 화면에서 그 약의 품목기준코드로 DUR `getUsjntTabooInfoList03`를 실시간 조회하고 상대 성분별로 묶어 보여 준다(최대 1,000건). 조회한 약만 `drug_combo_taboos`(상대 성분별 한 줄)·`drug_combo_taboo_fetches`(조회 시각·건수, 0건도 기록)에 저장하고 다음부터는 DB에서 읽는다(30일 지나면 다시 조회, 0008). 조합 경고 F08용 `interaction_rules`는 추후.
+   - 병용금기(약 79만 건)는 적재하지 않는다. 사람 약 상세 화면에서 그 약의 품목기준코드로 DUR `getUsjntTabooInfoList03`를 실시간 조회하고 상대 성분별로 묶어 보여 준다(최대 1,000건). 조회한 약만 `drug_combo_taboos`(상대 성분별 한 줄)·`drug_combo_taboo_fetches`(조회 시각·건수, 0건도 기록)에 저장하고 다음부터는 DB에서 읽는다(30일 지나면 다시 조회, 0008). 조합 경고(F08)·복용 요약(F12)·채팅 병용 확인도 같은 조회를 쓴다.
 5. 동물용 약: 공공데이터포털 '농림축산검역본부 동물용의약품등 품목 등록현황' CSV(cp949)를 받아 `backend/data/animal/`에 두고(저장소에 올리지 않음)
    `uv run python -m scripts.ingest_animal_csv data/animal/<파일>.csv` (약 8,200건 저장은 몇 초, 임베딩은 1시간 안팎. 이어하기 가능, `--no-embed`면 저장만)
    - 동물용의약품·의약외품만 넣고 의료기기는 뺀다. CSV에 적응증이 없어 효능 문장 없이 '허가정보'(구분·성분·업종·허가번호·허가일·업체) 항목 하나만 둔다.

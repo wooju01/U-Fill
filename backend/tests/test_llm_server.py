@@ -9,7 +9,7 @@ from app.core.config import Settings
 
 
 def _settings(**kw):
-    base = dict(database_url="sqlite://", use_mock=True, llm_base_url="http://localhost:18080/v1",
+    base = dict(database_url="sqlite://", mock_llm=True, llm_base_url="http://localhost:18080/v1",
                 chat_model="medgemma", embed_model="bge-m3", embedding_dim=1024, llm_preload_extra="")
     return Settings(**{**base, **kw})
 
@@ -55,7 +55,7 @@ def test_start_skips_when_already_healthy(state, monkeypatch):
 def test_autostart_only_when_ai_is_real(state, monkeypatch):
     preloads = []
     monkeypatch.setattr(llm_server, "_preload_in_background", preloads.append)
-    llm_server.autostart(_settings())  # USE_MOCK=true → AI를 쓰지 않음
+    llm_server.autostart(_settings())  # MOCK_LLM=true(임베딩도 따름) → AI를 쓰지 않음
     assert llm_server.running_pid() is None and preloads == []
     llm_server.autostart(_settings(mock_llm=False))
     # 띄운 뒤 기본 모델 미리 올리기를 뒤에서 시작한다

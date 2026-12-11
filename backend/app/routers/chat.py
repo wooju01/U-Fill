@@ -32,11 +32,12 @@ from app.dependencies import (
     drug_label_dep,
     drugs_repo_dep,
     embedding_dep,
+    envelope_lookup_dep,
     llm_dep,
     medications_repo_dep,
     ocr_dep,
+    ocr_jobs_repo_dep,
     prompts_dep,
-    public_data_dep,
     retriever_dep,
     save_chat_labels_in_background,
     sessions_repo_dep,
@@ -50,7 +51,7 @@ from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
-from app.providers.public_data.base import PublicDataClient
+from app.providers.public_data.mock import MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.drugs import DrugsRepository
@@ -81,6 +82,8 @@ from app.schemas.chat_history import (
 from app.schemas.common import ErrorResponse
 from app.services import chat as service
 from app.services import chat_photo
+from app.services import ocr as envelope_service
+from app.repositories.ocr_jobs import OcrJobsRepository
 from app.services.chat_jobs import ChatJob, ChatJobs, history_messages, run_answer, start_answer, start_in_background
 from app.services.chat_tools import ToolContext
 
@@ -96,7 +99,6 @@ def ctx_factory_dep(
     retriever: Retriever = Depends(retriever_dep),
     web: WebSearchProvider = Depends(web_search_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
-    client: PublicDataClient = Depends(public_data_dep),
     drugs: DrugsRepository = Depends(drugs_repo_dep),
     my_meds: MedicationsRepository = Depends(medications_repo_dep),
     user: UserPublic = Depends(current_user_dep),
@@ -109,14 +111,13 @@ def ctx_factory_dep(
     """
     found: list[DrugLabel] = []
     background.add_task(save_chat_labels_in_background, found, settings)
-    return tool_context_factory(retriever, web, label, client, drugs, my_meds, user.id, settings, found)
+    return tool_context_factory(retriever, web, label, drugs, my_meds, user.id, settings, found)
 
 
 def tool_context_factory(
     retriever: Retriever,
     web: WebSearchProvider,
     label: DrugLabelProvider,
-    client: PublicDataClient,
     drugs: DrugsRepository,
     my_meds: MedicationsRepository,
     user_id: int,
@@ -131,7 +132,8 @@ def tool_context_factory(
             retriever=retriever,
             web=web,
             label=label,
-            client=client,
+            # mock 예시 DUR 규칙은 약 데이터가 mock일 때만 (실제 DB에서는 DUR 병용금기 combo_taboos만)
+            client=drugs if isinstance(drugs, MockPublicDataClient) else None,
             drugs=drugs,
             my_meds=my_meds,
             # 로그인한 사용자의 내 약 목록 (지훈님 F01: 사용자별 복약 목록)
@@ -156,7 +158,6 @@ class ChatAnswerer:
     prompts: ChatPrompts
     web: WebSearchProvider
     label: DrugLabelProvider
-    client: PublicDataClient
     open_db: ChatAnswerDbOpener
     jobs: ChatJobs
     settings: Settings
@@ -186,7 +187,7 @@ class ChatAnswerer:
         found: list[DrugLabel] = []
         with self.jobs.turn(job), self.open_db() as db:
             ctx_factory = tool_context_factory(
-                db.retriever, self.web, self.label, self.client, db.drugs, db.my_meds, job.user_id, self.settings, found
+                db.retriever, self.web, self.label, db.drugs, db.my_meds, job.user_id, self.settings, found
             )
             messages = history_messages(db.history, job.conversation_id)
             events = service.chat_events(self.embedder, llm, prompts, ctx_factory, messages, drug_names)
@@ -201,12 +202,11 @@ def chat_answerer_dep(
     prompts: ChatPrompts = Depends(prompts_dep),
     web: WebSearchProvider = Depends(web_search_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
-    client: PublicDataClient = Depends(public_data_dep),
     open_db: ChatAnswerDbOpener = Depends(chat_answer_db_dep),
     jobs: ChatJobs = Depends(chat_jobs_dep),
     settings: Settings = Depends(get_settings),
 ) -> ChatAnswerer:
-    return ChatAnswerer(embedder, llm, prompts, web, label, client, open_db, jobs, settings)
+    return ChatAnswerer(embedder, llm, prompts, web, label, open_db, jobs, settings)
 
 
 def _error_line(error: ErrorResponse) -> str:
@@ -289,10 +289,17 @@ def chat_photo_drugs(
     drugs: DrugsRepository = Depends(drugs_repo_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
     web: WebSearchProvider = Depends(web_search_dep),
+    jobs: OcrJobsRepository = Depends(ocr_jobs_repo_dep),
+    lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
 ) -> ChatPhotoResponse:
-    # 식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
+    # OCR·식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
-    return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, drugs, label, web, data))
+
+    # 약 봉투 분석(F05, 소휘님 코드)을 그대로 부른다 — 흐린 글자 가리기·우리 약 데이터 확인·공공 API 조회·제안이 같다
+    def analyze(image_bytes: bytes):
+        return envelope_service.analyze_envelope(ocr, jobs, drugs, image_bytes, lookup)
+
+    return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze))
 
 
 # ---------- 대화 기록 (다른 기기에서 로그인해도 같은 대화) ----------

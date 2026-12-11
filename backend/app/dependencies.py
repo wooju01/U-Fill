@@ -1,4 +1,4 @@
-"""FastAPI 의존성: 설정(USE_MOCK)에 맞는 프로바이더와 저장소를 골라 라우터에 넘긴다."""
+"""FastAPI 의존성: 부분별 mock 설정(MOCK_*)에 맞는 프로바이더와 저장소를 골라 라우터에 넘긴다."""
 
 import logging
 import time
@@ -54,6 +54,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.search import SearchHit
 from app.services.chat_jobs import ChatJobs
 from app.services import drug_loader
+from app.services.interactions import DurLookups
 
 # mock 저장소 (서버 재시작 시 초기화)
 _care_visits_memory = InMemoryCareVisitsRepository()
@@ -645,6 +646,41 @@ def make_combo_taboo_fetcher(settings: Settings, repo: object) -> ComboTabooFetc
             raise
 
     return fetch
+
+
+# 품목기준코드 → (조회 시각, DUR 효능군 이름들). 효능군은 거의 바뀌지 않아 하루 동안 다시 부르지 않는다 (서버 메모리)
+_efficacy_cache: dict[str, tuple[float, list[str]]] = {}
+EFFICACY_TTL_SECONDS = 86400
+
+
+def make_efficacy_lookup(settings: Settings) -> Callable[[str], list[str]] | None:
+    """품목기준코드 → DUR 효능군 이름들 (조합 경고 F09). mock DB이거나 DUR 키가 없으면 None. 실패는 예외 그대로(저장 안 함)."""
+    if settings.is_mock("drug_db") or not (settings.dur_api_url and settings.dur_api_key):
+        return None
+
+    def lookup(item_code: str) -> list[str]:
+        cached = _efficacy_cache.get(item_code)
+        if cached and time.monotonic() - cached[0] < EFFICACY_TTL_SECONDS:
+            return cached[1]
+        groups = factory.make_dur_client(settings).fetch_efficacy_groups(item_code)
+        _efficacy_cache[item_code] = (time.monotonic(), groups)
+        return groups
+
+    return lookup
+
+
+def dur_lookups_dep(
+    settings: Settings = Depends(get_settings), drugs: DrugsRepository = Depends(drugs_repo_dep)
+) -> DurLookups:
+    """조합 경고(F08·F09)·복용 요약(F12)의 식약처 DUR 조회. 약 데이터가 mock이면 mock 예시 규칙으로 판정한다.
+
+    병용금기는 상세 화면·채팅과 같은 함수(조회한 약만 DB에 저장), 효능군은 서버 메모리에 하루 기억.
+    """
+    if settings.is_mock("drug_db"):
+        return DurLookups(mock=True)
+    fetch = make_combo_taboo_fetcher(settings, drugs)
+    taboos = (lambda drug_id, item_code: fetch(drug_id, item_code)[0]) if fetch else None
+    return DurLookups(taboos=taboos, efficacy=make_efficacy_lookup(settings))
 
 
 def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):

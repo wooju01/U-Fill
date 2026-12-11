@@ -1,4 +1,7 @@
-"""DUR 규칙 엔진 자리 (F08 병용금기, F09 효능군 중복).
+"""DUR 판정 (F08 병용금기, F09 효능군 중복).
+
+실제 판정은 식약처 DUR 결과(find_taboo_hits·find_group_duplicates), 규칙 목록(find_contraindications·
+find_efficacy_duplicates)은 mock 예시 데이터용(테스트)이다.
 
 판정은 이 파일의 순수 함수가 맡는다. AI는 판정 결과를 설명하는 문장만 만든다.
 FastAPI·DB·Pydantic에 의존하지 않는다 (나중에 Rust로 옮기기 쉽게).
@@ -82,3 +85,71 @@ def find_efficacy_duplicates(items: list[MedItem], rules: list[InteractionRule])
         source = rule.source if rule else "rules"
         hits.append(DuplicateHit(group, tuple(names), description, source))
     return hits
+
+
+# ---------- 실제 DUR (식약처) 결과로 판정 ----------
+
+DUR_TABOO_SOURCE = "식약처 DUR 병용금기"
+DUR_DUPLICATE_SOURCE = "식약처 DUR 효능군중복"
+DUR_DUPLICATE_NOTE = "같은 효능군의 약이에요. 함께 먹으면 같은 작용이 겹쳐 지나치게 많이 먹게 될 수 있어요."
+
+
+def _squash(text: str) -> str:
+    return "".join((text or "").split())
+
+
+def taboo_matches(taboo: dict, name: str, ingredients: tuple[str, ...] | list[str]) -> bool:
+    """DUR 병용금기 한 줄(상대 성분·제품)이 이 약(이름·성분)과 같은지.
+
+    염 이름 차이는 포함 관계로 본다 ('와파린' ⊂ '와파린나트륨'). 성분이 비어 있으면 제품명으로만 본다.
+    """
+    ingredient = _squash(taboo.get("ingredient", ""))
+    names = [_squash(x) for x in (name, *ingredients)]
+    if ingredient and any(len(n) >= 2 and (n in ingredient or ingredient in n) for n in names):
+        return True
+    products = {_squash(p) for p in taboo.get("products") or []}
+    return _squash(name) in products
+
+
+def find_taboo_hits(items: list[MedItem], taboos: list[list[dict] | None]) -> list[ContraindicationHit]:
+    """약 두 개씩 짝지어 DUR 병용금기를 찾는다. taboos[i]는 items[i]의 병용금기(상대 성분별, 조회 못 했으면 None).
+
+    한쪽 약의 금기 목록에 다른 약이 있으면 경고 (짝마다 한 번). 성분 이름은 DUR이 적은 그대로 쓴다.
+    """
+    hits: list[ContraindicationHit] = []
+    for i, j in combinations(range(len(items)), 2):
+        a, b = items[i], items[j]
+        hit = None
+        for taboo in taboos[i] or []:
+            if taboo_matches(taboo, b.name, b.ingredients):
+                own = a.ingredients[0] if a.ingredients else a.name
+                hit = ContraindicationHit(a.name, b.name, own, taboo.get("ingredient", ""), _reason(taboo), DUR_TABOO_SOURCE)
+                break
+        if hit is None:
+            for taboo in taboos[j] or []:
+                if taboo_matches(taboo, a.name, a.ingredients):
+                    own = b.ingredients[0] if b.ingredients else b.name
+                    hit = ContraindicationHit(a.name, b.name, taboo.get("ingredient", ""), own, _reason(taboo), DUR_TABOO_SOURCE)
+                    break
+        if hit:
+            hits.append(hit)
+    return hits
+
+
+def _reason(taboo: dict) -> str:
+    reason = (taboo.get("reason") or "").strip()
+    return f"함께 먹으면 안 되는 조합(병용금기)이에요. 사유: {reason}" if reason else "함께 먹으면 안 되는 조합(병용금기)이에요."
+
+
+def find_group_duplicates(items: list[MedItem], groups: list[list[str] | None]) -> list[DuplicateHit]:
+    """DUR 효능군중복: 같은 효능군(groups[i]는 items[i]의 효능군 이름들)에 든 약이 2개 이상이면 중복."""
+    members: dict[str, list[str]] = {}
+    for item, names in zip(items, groups):
+        for group in dict.fromkeys(names or []):
+            if item.name not in members.setdefault(group, []):
+                members[group].append(item.name)
+    return [
+        DuplicateHit(group, tuple(names), DUR_DUPLICATE_NOTE, DUR_DUPLICATE_SOURCE)
+        for group, names in members.items()
+        if len(names) >= 2
+    ]

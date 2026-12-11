@@ -20,7 +20,7 @@ from app.rag.retriever import Retriever
 from app.repositories.drugs import DrugsRepository
 from app.repositories.medications import MedicationsRepository
 from app.rules.chat_guard import ANIMAL_WORDS, FOOD_WORDS, interaction_warning
-from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates
+from app.rules.interaction_rules import MedItem, find_contraindications, find_efficacy_duplicates, taboo_matches
 from app.rules.symptoms import (
     ALCOHOL_TALK,
     CONSULT_ONLY,
@@ -46,8 +46,8 @@ class ToolContext:
     retriever: Retriever
     web: WebSearchProvider
     label: DrugLabelProvider
-    # DUR 규칙 (아직 mock)
-    client: PublicDataClient
+    # mock 예시 DUR 규칙. 약 데이터가 mock일 때만 있고, 실제 DB면 None (실제 병용금기는 combo_taboos)
+    client: PublicDataClient | None
     my_meds: MedicationsRepository
     # 로그인한 사용자 id. 비어 있으면 로그인하지 않음 → 내 약 목록 없음
     profile_id: str
@@ -436,13 +436,8 @@ def _squash(text: str) -> str:
 
 
 def _taboo_matches(taboo: dict, item: MedItem) -> bool:
-    """병용금기 상대 성분·제품이 이 약(이름·성분)과 같은지. 염 이름 차이는 포함 관계로 본다 ('와파린' ⊂ '와파린나트륨')."""
-    ingredient = _squash(taboo.get("ingredient", ""))
-    names = [_squash(x) for x in (item.name, *item.ingredients)]
-    if ingredient and any(len(n) >= 2 and (n in ingredient or ingredient in n) for n in names):
-        return True
-    products = {_squash(p) for p in taboo.get("products") or []}
-    return _squash(item.name) in products
+    """병용금기 상대 성분·제품이 이 약(이름·성분)과 같은지 (조합 경고 F08과 같은 규칙)."""
+    return taboo_matches(taboo, item.name, item.ingredients)
 
 
 def _real_taboos(ctx: ToolContext, drug: DrugDetail) -> list[dict]:
@@ -505,7 +500,8 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
     """
     words = keywords(ctx.asked, limit=5)
     mine = bool(_MY_MEDS_WORDS.search(ctx.asked))
-    rules = ctx.client.get_dur_rules()
+    # mock 예시 규칙(와파린+아스피린 등)은 약 데이터가 mock일 때만 (실제 데이터에 예시 경고가 섞이지 않게)
+    rules = ctx.client.get_dur_rules() if ctx.client is not None else []
     # 질문에 나온 약: 우리 데이터에서 이름·성분이 질문 낱말과 맞는 것만 (벡터 검색은 관련 없는 약도 돌려준다)
     asked = []
     asked_named: list[tuple[str, DrugDetail]] = []

@@ -11,7 +11,7 @@
 | Backend | Python 3.12 (uv가 버전·패키지 관리), FastAPI, Pydantic v2, pydantic-settings |
 | DB | PostgreSQL + pgvector, SQLAlchemy 2.x, psycopg 3, Alembic |
 | Frontend | React (Vite, JavaScript), Tailwind CSS v4 (`@tailwindcss/vite`) |
-| AI | llama.cpp `llama-server` 라우터 모드(포트 하나, 모델 교체) — 채팅 MedGemma 4B, 임베딩 bge-m3 / 약 봉투 OCR Surya 2.5(llama.cpp 서버 따로, 포트 8112), 채팅 사진 OCR PaddleOCR(예정) |
+| AI | llama.cpp `llama-server` 라우터 모드(포트 하나, 모델 교체) — 채팅 MedGemma 4B, 임베딩 bge-m3 / 약 봉투 OCR Surya 2.5(llama.cpp 서버 따로, 포트 8112), 채팅 사진 첨부도 같은 Surya |
 
 ## 실행 방법 (DB → backend → frontend)
 
@@ -175,7 +175,7 @@ npm run dev            # http://localhost:5173, 터미널을 차지하므로 켜
 
 ### 4. LLM 서버 (llama.cpp, 선택)
 
-지금 백엔드는 `USE_MOCK=true`라 LLM 서버 없이도 동작한다. 실제 AI를 붙여 볼 때만 켠다.
+백엔드는 기본으로 실제 AI를 쓴다(macOS·Linux는 켜질 때 llama 서버를 자동으로 띄움). LLM 서버 없이 돌리려면 `.env`에 `MOCK_LLM=true`.
 
 ```bash
 brew install llama.cpp      # 최초 1회 (macOS)
@@ -391,15 +391,14 @@ cd frontend && npm run dev                            # 터미널 2
 |---|---|
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | DB 계정 정보 |
 | `DATABASE_URL` | `postgresql+psycopg://...` 접속 문자열 |
-| `USE_MOCK` | `true`면 LLM·임베딩·OCR·공공데이터 모두 mock |
 | `LLM_BASE_URL` | llama-server 라우터 주소 (포트 하나, `scripts/start_llm.sh`) |
 | `CHAT_MODEL`, `EMBED_MODEL` | 라우터에 보낼 모델 이름 (`scripts/llm-models.ini`의 섹션 이름) |
 | `EMBEDDING_DIM` | 임베딩 차원 (`drug_chunks.embedding`) |
-| `MOCK_LLM`, `MOCK_EMBEDDING`, `MOCK_DRUG_DB` | 부분별 mock 전환 (비우면 `USE_MOCK`을 따름). 약 검색은 `MOCK_EMBEDDING=false`, `MOCK_DRUG_DB=false` |
+| `MOCK_LLM`, `MOCK_EMBEDDING`, `MOCK_DRUG_DB`, `MOCK_WEB` | 부분별 mock 전환. **적지 않으면 실제**, 서버가 없는 부분만 `true` (임베딩은 비우면 `MOCK_LLM`을 따름). 예전 `USE_MOCK`은 없앰(남아 있어도 무시) |
 | `DATA_GO_KR_API_KEY`, `E_DRUG_API_URL` | 식약처 e약은요 키·주소 |
 | `DUR_API_URL`, `DUR_API_KEY` | 식약처 DUR 품목정보 주소·키 |
 | `ANIMAL_API_URL`, `ANIMAL_API_KEY`, `ANIMAL_API_PATH` | 검역본부 동물의약품 허가 현황 (odcloud) |
-| `MOCK_OCR` | `false`면 약 봉투 사진 분석이 실제 Surya 서버를 씀 (비우면 `USE_MOCK`) |
+| `MOCK_OCR` | `true`면 사진 OCR(약 봉투 분석·채팅 사진 첨부)이 mock. 적지 않으면 Surya 서버 |
 | `OCR_BASE_URL`, `OCR_MODEL`, `OCR_TIMEOUT_SECONDS` | Surya 서버 주소(`http://127.0.0.1:8112/v1`)·모델 이름·타임아웃 (7절) |
 | `REQUEST_TIMEOUT_SECONDS` | 외부 호출 타임아웃 |
 | `LOG_LEVEL` | 로그 수준 |
@@ -415,7 +414,7 @@ cd frontend && npm run dev                            # 터미널 2
 backend/
   app/
     main.py              앱 생성, 라우터 등록, request_id 미들웨어
-    dependencies.py      USE_MOCK에 따라 provider·repository 구현을 골라 주입
+    dependencies.py      부분별 mock 설정(MOCK_*)에 따라 provider·repository 구현을 골라 주입
     routers/             API 하나당 파일 하나 + health.py
     services/            기능 로직 (순수 함수, FastAPI·DB 의존 없음)
     repositories/        DB 읽기·쓰기 (Protocol + 메모리 구현 + SQL 구현 자리)
@@ -452,7 +451,7 @@ docs/                    사람이 읽는 문서 (기획 등)
 2. 오류는 `{code, message, status, request_id, details}` 형식입니다. 응답 헤더 `X-Request-ID`와 같은 값입니다.
 3. 판정(약 조합 경고, 섭취량 합산)은 `rules/`가 맡고, AI는 설명 문장만 만듭니다.
 4. `services/`와 `rules/`는 FastAPI와 DB를 import하지 않습니다. 저장소·외부 연동은 함수 인자로 받습니다. DB 코드는 `repositories/`에만 둡니다.
-5. 외부 연동은 `base.py`(인터페이스) + `mock.py`로 만들고 `USE_MOCK`으로 전환합니다. 실제 구현은 지금 `NOT_IMPLEMENTED`(501)를 돌려줍니다.
+5. 외부 연동은 `base.py`(인터페이스) + `mock.py`로 만들고 부분별 `MOCK_<이름>`으로 전환합니다(적지 않으면 실제). 설정이 빠진 실제 구현은 `NOT_IMPLEMENTED`(501)를 돌려줍니다.
 
 ## 기능별 담당
 
