@@ -395,10 +395,22 @@ _CLINICIAN_ONLY = re.compile(r"투여|처치|관찰해|관찰한다|설명해야
 
 
 def to_patient_voice(sentence: str) -> str | None:
-    """의사용 문장을 환자에게 하는 말로 바꾼다. 바꿀 수 없는 의사용 문장이면 None (빼야 함)."""
+    """의사용 문장을 환자에게 하는 말로 바꾼다. 바꿀 수 없는 의사용 문장이면 None (빼야 함).
+
+    의사용 말이 나열 항목 안에만 있으면 그 항목만 뗀다
+    (실측: 메토트렉세이트 부작용 23개 나열의 마지막 '수막강투여 후 급성 폐부종'의 '투여' 때문에 문장째 빠져 답이 안내 두 줄만 남음).
+    """
     for pattern, repl in _PATIENT_REWRITES:
         sentence = pattern.sub(repl, sentence)
-    return None if _CLINICIAN_ONLY.search(sentence) else sentence
+    if not _CLINICIAN_ONLY.search(sentence):
+        return sentence
+    items = _list_items(sentence)
+    bad = [item for item in items if _CLINICIAN_ONLY.search(item)]
+    if bad and len(bad) * 2 <= len(items):
+        out = _remove_items(sentence, bad)
+        if out and not _CLINICIAN_ONLY.search(out):
+            return out
+    return None
 
 
 def patient_voice(reply: str) -> tuple[str, bool]:
@@ -431,9 +443,37 @@ _PERSON_END = ("분", "환자", "사람")
 _CLAUSE_DONE = re.compile(r"(?:요|다|고|며|면|서|지만|는데|니다|으나|어도|아도)[.!?]?\s*$")
 
 
+_PAREN_TEXT = re.compile(r"\([^()]*\)")
+
+
+def _split_outside_parens(sentence: str) -> list[str]:
+    """괄호 바깥의 ', '에서만 나눈다."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(sentence):
+        ch = sentence[i]
+        depth += ch == "("
+        depth -= ch == ")" and depth > 0
+        if depth == 0 and sentence.startswith(", ", i):
+            parts.append(sentence[start:i])
+            i += 2
+            start = i
+            continue
+        i += 1
+    parts.append(sentence[start:])
+    return parts
+
+
 def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
-    """'A, B, C, D, E 등의 부작용…'·'A, B, C, D에 사용돼요'처럼 긴 나열은 앞의 limit개만 남기고 '등'으로 줄인다."""
-    parts = sentence.split(", ")
+    """'A, B, C, D, E 등의 부작용…'·'A, B, C, D에 사용돼요'처럼 긴 나열은 앞의 limit개만 남기고 '등'으로 줄인다.
+
+    괄호 바깥 쉼표로 나눠 괄호 하나는 한 항목으로 본다 (실측: 메토트렉세이트 '쇽, 아나필락시스양 증상(냉감, 호흡곤란,
+    혈압저하 등), 출혈성장염, …' 23개를 괄호 속 '등'에서 끝으로 보고 자르려다 괄호 짝이 깨져 줄이지 못함).
+    바깥 항목이 모자라면 괄호 속 나열('(예, A, …, F)은')로 보고 예전처럼 쉼표마다 나눈다.
+    """
+    parts = _split_outside_parens(sentence)
+    top = len(parts) > limit
+    if not top:
+        parts = sentence.split(", ")
     if len(parts) <= limit:
         return sentence
     # 나열이 끝나는 조각: ' 등'이 있거나 조사로 다음 말에 이어지는 첫 조각. 그 뒤 쉼표 조각은 나열이 아니라 그대로 둔다
@@ -449,8 +489,11 @@ def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
         o, c = m.group(1).count("("), m.group(1).count(")")
         return m if o == c or (opened and o == 0 and c == 1 and m.group(1).endswith(")")) else None
 
+    def has_deung(part: str) -> bool:
+        return " 등" in (_PAREN_TEXT.sub("", part) if top else part)
+
     def ends_list(i: int, part: str) -> bool:
-        if " 등" in part:
+        if has_deung(part):
             return True
         if not (m := tail_of(part)):
             return False
@@ -463,8 +506,9 @@ def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
     if end < limit:
         return sentence
     last = parts[end]
-    if " 등" in last:
-        tail = last[last.index(" 등") :]
+    if has_deung(last):
+        start = last.rfind(")") + 1 if top else 0  # 괄호 속 '등'이 아니라 바깥 '등'부터
+        tail = last[last.index(" 등", start) :]
     elif (m := tail_of(last)) and not m.group(1).endswith(_PERSON_END):
         # 괄호 속 나열이면 닫는 괄호를 남긴다 ('(예, A, …, F)은' → '(예, A, …, E 등)은')
         close = ")" if m.group(1).endswith(")") else ""
@@ -563,6 +607,11 @@ _VET_SINGLE = re.compile(r"(?<!수)의사(?!용|결정|소통|표현)")
 ANIMAL_WORDS = re.compile(r"강아지|고양이|반려|동물|애완|가축|수의사|댕댕이|멍멍이|냥이")
 
 
+def plain_shock(text: str) -> str:
+    """설명서 표기 '쇽'을 '쇼크'로 (사용자 지적: '쇽'은 쇼크인지 속쓰림인지 헷갈린다). 답에 마지막으로 한 번 적용한다."""
+    return text.replace("쇽", "쇼크")
+
+
 def to_vet_voice(text: str) -> str:
     """'의사나 약사와 상담하세요' → '수의사와 상담하세요', '처방한 의사' → '처방한 수의사'."""
     return _VET_SINGLE.sub("수의사", _VET_PAIRS.sub("의사", text))
@@ -646,7 +695,7 @@ def _list_items(sentence: str) -> list[str]:
     head = [] if _CLAUSE_END.search(first) else [first]
     # 마지막 항목은 ' 등' 앞까지 ('혈액 응고 장애 등이' — 첫 낱말 '혈액'만 보면 지어낸 항목이 근거 검사를 통과함), 없으면 첫 낱말
     last = parts[-1]
-    tail = last[: last.index(" 등")] if " 등" in last and len(last[: last.index(" 등")].split()) <= 3 else last.split()[0]
+    tail = last[: last.index(" 등")] if " 등" in last and len(last[: last.index(" 등")].split()) <= 5 else last.split()[0]
     items = [*head, *parts[1:-1], tail]
     cleaned = []
     for item in items:
@@ -695,8 +744,14 @@ def trim_ungrounded_list(sentence: str, context: str) -> str | None:
         return sentence
     if len(bad) * 2 > len(items):
         return None  # 대부분 지어냈으면 남은 것도 믿기 어렵다
+    out = _remove_items(sentence, bad)
+    return out if out and not ungrounded_list_items(out, context) else None
+
+
+def _remove_items(sentence: str, items: list[str]) -> str | None:
+    """나열에서 항목들을 쉼표와 함께 뗀다. 떼기 어려우면 None."""
     out = sentence
-    for item in bad:
+    for item in items:
         m = _item_pattern(item).search(out)
         if not m:
             return None
@@ -708,7 +763,7 @@ def trim_ungrounded_list(sentence: str, context: str) -> str | None:
             out = out[: before.start()] + out[m.end() :]  # 맨 끝 항목: ', X'를 뗀다 (뒤의 ' 등의'는 남김)
         else:
             return None
-    return out if not ungrounded_list_items(out, context) else None
+    return out
 
 
 def drop_ungrounded_lists(reply: str, context: str) -> tuple[str, bool]:

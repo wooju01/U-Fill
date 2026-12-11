@@ -836,3 +836,39 @@ def test_serious_side_effect_added_when_missing():
     assert serious_side_effect_quote("- 부작용: 쇽 증상(호흡곤란, 혈압저하 등), 빈혈\n") == "쇽 증상(호흡곤란, 혈압저하 등)"
     assert serious_side_effect_quote("- 부작용: 중대한 이상반응은 보고되지 않았다.\n") is None
     assert serious_side_effect_quote("- 주의사항: 중증 간장애 환자, 쇼크 병력 환자\n") is None
+
+
+# ---------- 메토트렉세이트 실측: 괄호가 든 긴 나열, 항목 안의 의사용 말 ----------
+def test_shorten_list_counts_only_outside_paren_commas():
+    from app.rules.chat_guard import shorten_answer_list
+
+    s = ("메토트렉세이트를 복용하면 쇽, 아나필락시스양 증상(냉감, 호흡곤란, 혈압저하 등), 출혈성장염, 괴사성장염, 구역, 구토, "
+         "구내염, 식욕부진, 폐포출혈, 수막강투여 후 급성 폐부종 등이 나타날 수 있어요.")
+    assert shorten_answer_list(s) == (
+        "메토트렉세이트를 복용하면 쇽, 아나필락시스양 증상(냉감, 호흡곤란, 혈압저하 등), 출혈성장염, 괴사성장염, 구역 등이 "
+        "나타날 수 있어요."
+    )
+    # 괄호 속 나열은 예전처럼 줄인다
+    s = "아졸계 항진균제(예, 케토코나졸, 이트라코나졸, 보리코나졸, 포사코나졸, 플루코나졸, 미코나졸)는 함께 먹으면 안 돼요."
+    assert shorten_answer_list(s) == "아졸계 항진균제(예, 케토코나졸, 이트라코나졸, 보리코나졸, 포사코나졸 등)은 함께 먹으면 안 돼요."
+
+
+def test_patient_voice_drops_only_clinician_item():
+    from app.rules.chat_guard import patient_voice, to_patient_voice
+
+    # '투여'가 부작용 이름 안에만 있으면 그 항목만 뗀다 (예전: 문장째 빠져 답이 안내 두 줄만 남음)
+    s = "구역, 구토, 수막강투여 후 급성 폐부종, 구내염 등이 나타날 수 있어요."
+    assert to_patient_voice(s) == "구역, 구토, 구내염 등이 나타날 수 있어요."
+    s = "구역, 구토, 구내염, 수막강투여 후 급성 폐부종 등이 나타날 수 있어요."
+    assert to_patient_voice(s) == "구역, 구토, 구내염 등이 나타날 수 있어요."
+    # 나열 밖(서술어)에 의사용 말이 있으면 예전처럼 문장째 뺀다
+    assert to_patient_voice("구역, 구토, 설사가 나타나면 감량해야 해요.") is None
+    reply, dropped = patient_voice("구역, 구토, 수막강투여 후 급성 폐부종, 구내염 등이 나타날 수 있어요. 상담하세요.")
+    assert "구내염" in reply and "투여" not in reply
+
+
+def test_shock_shown_as_shock():
+    from app.rules.chat_guard import plain_shock
+
+    # '쇽'은 쇼크인지 속쓰림인지 헷갈린다 (사용자 지적)
+    assert plain_shock("드물게 쇽, 아나필락시스양 증상이 나타날 수 있어요.") == "드물게 쇼크, 아나필락시스양 증상이 나타날 수 있어요."

@@ -67,6 +67,7 @@ from app.rules.chat_guard import (
     UNVERIFIED_NOTE,
     drop_ungrounded_lists,
     ensure_serious_side_effect,
+    plain_shock,
     trim_ungrounded_list,
     topics_not_found_reply,
 )
@@ -653,7 +654,7 @@ def chat_events(
     동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
     """
     by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
-    for event in _chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names):
+    for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
         if event.type == "delta" and by_question and event.text:
             event = event.model_copy(update={"text": to_vet_voice(event.text)})
         elif event.type == "done" and event.response is not None and not event.response.emergency:
@@ -661,6 +662,17 @@ def chat_events(
             if by_question or any(src.kind == "animal" for src in event.response.sources):
                 response = event.response.model_copy(update={"reply": to_vet_voice(event.response.reply)})
                 event = event.model_copy(update={"response": response})
+        yield event
+
+
+def _shock_as_shock(events: Iterator[ChatEvent]) -> Iterator[ChatEvent]:
+    """답에 나오는 '쇽'(설명서 표기)을 '쇼크'로 바꾼다. 근거 검사가 끝난 뒤라 설명서 원문과 비교하는 규칙에 영향이 없다."""
+    for event in events:
+        if event.type == "delta" and event.text:
+            event = event.model_copy(update={"text": plain_shock(event.text)})
+        elif event.type == "done" and event.response is not None:
+            response = event.response.model_copy(update={"reply": plain_shock(event.response.reply)})
+            event = event.model_copy(update={"response": response})
         yield event
 
 
