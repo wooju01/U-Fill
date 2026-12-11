@@ -1,217 +1,923 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useApi } from '../hooks/useApi.js'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
-import TodayTimeline, { parseDay, todayMidnight } from '../components/drug/TodayTimeline.jsx'
-import { addMedication, listMedications } from '../api'
-import { TIME_SLOTS } from '../constants/drugs.js'
-import { buttonClass, inputClass } from '../styles/classes.js'
+import { addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, listCareVisits, listDateMemos, listMedications, updateCareVisit, updateMedication, upsertDateMemo } from '../api'
+import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
+import { inputClass } from '../styles/classes.js'
+import HiraImport from './HiraImport.jsx'
+
+const DAY_MS = 86400000
+const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토']
+
+// YYYYMMDD → Date. 대시·점·슬래시가 섞인 값도 받는다 (숫자以外 제거)
+function parseDay(yyyymmdd) {
+  const digits = String(yyyymmdd ?? '').replace(/\D/g, '')
+  if (!/^\d{8}$/.test(digits)) return null
+  const y = +digits.slice(0, 4)
+  const m = +digits.slice(4, 6)
+  const d = +digits.slice(6, 8)
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null
+  const dt = new Date(y, m - 1, d)
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null
+  return dt
+}
+
+function todayMidnight() {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+
+// 복용 칸별 은은한 색·그림
+const SLOT_STYLE = {
+  '아침': { pill: 'bg-amber-100 text-amber-800 border-amber-200', emoji: '🌅' },
+  '점심': { pill: 'bg-sky-100 text-sky-800 border-sky-200', emoji: '🍱' },
+  '저녁': { pill: 'bg-violet-100 text-violet-800 border-violet-200', emoji: '🌇' },
+  '자기전': { pill: 'bg-indigo-100 text-indigo-800 border-indigo-200', emoji: '🌙' },
+}
+
+// 지금 시각 → 복용 칸. 식사 시간 ±30분 안이면 지금, 아니면 다음으로 오는 칸이다
+function slotNow(date) {
+  const mins = date.getHours() * 60 + date.getMinutes()
+  const centerOf = (slot) => SLOT_HOURS[slot][0] * 60
+  const gapOf = (slot) => {
+    const diff = Math.abs(mins - centerOf(slot))
+    return Math.min(diff, 1440 - diff)
+  }
+  for (const slot of TIME_SLOTS) {
+    if (gapOf(slot) <= 30) return { slot, isNow: true }
+  }
+  // 오늘 남은 칸 중 가장 가까운 것, 없으면 내일 아침
+  const later = TIME_SLOTS.filter((slot) => centerOf(slot) > mins)
+  return { slot: later.length ? later[0] : '아침', isNow: false }
+}
+
+// doses_daily 기반: 하루 N회 → 복용 칸(아침·점심·저녁·자기전) 추정
+function dosesToSlots(dosesDailyStr) {
+  const n = parseInt(dosesDailyStr, 10)
+  if (!n || n < 1) return ['아침']
+  if (n === 1) return ['아침']
+  if (n === 2) return ['아침', '저녁']
+  if (n === 3) return ['아침', '점심', '저녁']
+  return [...TIME_SLOTS]
+}
+
+function slotsOf(m) {
+  if (m.time_slots && m.time_slots.length > 0) {
+    const slots = TIME_SLOTS.filter((s) => m.time_slots.includes(s))
+    if (slots.length) return slots
+  }
+  return dosesToSlots(m.doses_daily)
+}
+
+// 오늘 먹는 약인지 (조제일자+복용일수로 판단, 날짜 없으면 먹는 중으로 본다)
+function activeToday(m, today) {
+  const start = parseDay(m.dispense_date)
+  const total = parseInt(m.days_total, 10)
+  if (!start || !(total >= 1 && total <= 3650)) return !start
+  const end = new Date(start.getTime() + (total - 1) * DAY_MS)
+  return start <= today && today <= end
+}
+
+// 지금 시간대 안내 말풍선
+function TimeTip({ meds }) {
+  const now = new Date()
+  const { slot, isNow } = slotNow(now)
+  const today = todayMidnight()
+  const names = meds
+    .filter((m) => activeToday(m, today) && slotsOf(m).includes(slot))
+    .map((m) => m.product_name || m.drug_name)
+    .filter(Boolean)
+  const style = SLOT_STYLE[slot]
+  return (
+    <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-4xl" aria-hidden>{style.emoji}</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-lg font-bold text-slate-800">{isNow ? `지금은 ${slot} 시간!` : `다음은 ${slot} 시간!`}</p>
+          {names.length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {names.map((n, i) => (
+                <span key={`${n}-${i}`} title={n}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-bold text-slate-700">
+                  {n}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-1 text-sm font-semibold text-slate-400">
+              이 시간대 약은 없어요 🎉 푹 쉬어요!
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// 날짜별 묶기. 같은 날 것은 붙어 나오고 최신 날짜가 먼저 나온다.
+// 날짜 없으면 '직접 등록' 묶음으로 맨 앞에 둔다
+function groupItems(list, getDate) {
+  const pad2 = (n) => String(n).padStart(2, '0')
+  const keyOf = (d) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`
+  const byDate = new Map()
+  const undated = []
+  list.forEach((item) => {
+    const d = parseDay(getDate(item))
+    if (!d) { undated.push(item); return }
+    const key = keyOf(d)
+    if (!byDate.has(key)) byDate.set(key, [])
+    byDate.get(key).push(item)
+  })
+  // YYYYMMDD 문자열이라 사전식 정렬이 날짜 순서와 같다
+  const dates = [...byDate.keys()].sort((a, b) => (a < b ? 1 : -1))
+  const groups = dates.map((key) => ({ key, items: byDate.get(key) }))
+  if (undated.length) groups.unshift({ key: 'direct', items: undated })
+  return groups
+}
+
+// 날짜 쪽지 라벨. 여러 해가 섞이면 연도까지 적는다
+function dateLabel(key, multiYear) {
+  if (key === 'direct') return null
+  const week = WEEKDAY[new Date(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8)).getDay()]
+  const md = `${+key.slice(4, 6)}/${+key.slice(6, 8)}`
+  return multiYear ? `${key.slice(2, 4)}년 ${md} ${week}` : `${md} ${week}`
+}
 
 export default function Medications() {
   const meds = useApi(listMedications)
-  // 처방일자는 기본 오늘, 복용일수는 기본 30일 (빈값도 허용이라 타임라인 강제 없음)
+  const visits = useApi(listCareVisits)
+  // 처방일자는 기본 오늘, 복용일수는 기본 30일
   const todayStr = () => {
     const t = new Date()
     const p = (n) => String(n).padStart(2, '0')
     return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`
   }
-  const [form, setForm] = useState({ direct_name: '', time_slots: ['아침'], memo: '', dispense_date: todayStr(), days_total: '30' })
-  const [error, setError] = useState(null)
   const [addOpen, setAddOpen] = useState(false)
-  // 목록에서 약을 누르면 타임라인 블록으로 점프한다
-  const [jump, setJump] = useState(null)
-  const jumpTo = (t) => setJump({ t, n: Date.now() })
-  // 행 높이를 화면 남은 만큼으로 고정한다 (양쪽 카드 아래가 맞아떨어지고 페이지 스크롤이 안 생기게)
-  const rowRef = useRef(null)
-  const [rowH, setRowH] = useState(null)
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)')
-    const measure = () => {
-      const el = rowRef.current
-      if (!el || !mq.matches) { setRowH(null); return }
-      setRowH(Math.max(320, Math.round(window.innerHeight - el.getBoundingClientRect().top - 24)))
+  const [sharedDate, setSharedDate] = useState(todayStr())
+  const [importOpen, setImportOpen] = useState(false)
+  const [deleteMode, setDeleteMode] = useState(false)
+  const items = meds.data?.items ?? []
+  const visitItems = visits.data?.items ?? []
+  const memos = useApi(listDateMemos)
+  const memoByDate = Object.fromEntries((memos.data?.items ?? []).map((m) => [m.memo_date, m.text]))
+  const medGroups = groupItems(items, (m) => m.dispense_date)
+  const visitGroups = groupItems(visitItems, (v) => v.visit_date)
+  // 여러 해가 섞이면 연도까지 적는다 (약·진찰 합쳐서 판단)
+  const multiYear = new Set(
+    [...medGroups, ...visitGroups].flatMap((g) => (g.key === 'direct' ? [] : [g.key.slice(0, 4)])),
+  ).size > 1
+  // 날짜 하나로 묶기: 약 묶음과 진찰 묶음을 같은 날짜끼리 합친다 (직접 등록 먼저, 최신 먼저)
+  const dateCards = (() => {
+    const byKey = new Map()
+    medGroups.forEach((g) => byKey.set(g.key, { meds: g.items, visits: [] }))
+    visitGroups.forEach((g) => {
+      if (!byKey.has(g.key)) byKey.set(g.key, { meds: [], visits: [] })
+      byKey.get(g.key).visits = g.items
+    })
+    const keys = [...byKey.keys()].sort((a, b) =>
+      a === 'direct' ? -1 : b === 'direct' ? 1 : a < b ? 1 : -1,
+    )
+    return keys.map((key) => ({ key, ...byKey.get(key) }))
+  })()
+
+  return (
+    <div className="space-y-5">
+      {/*<h1 className="rounded-2xl bg-white px-4 py-2 text-xl font-bold text-slate-800 shadow-sm ring-1 ring-slate-200">*/}
+      {/*  내 정보*/}
+      {/*</h1>*/}
+
+      {meds.loading || visits.loading ? <Loading /> : <TimeTip meds={items} />}
+
+      <div className={`flex flex-wrap items-center justify-center gap-2 transition-[margin-bottom] duration-300 ease-out ${addOpen || importOpen ? '' : '-mb-3'}`}>
+        <button
+          type="button"
+          onClick={() => setAddOpen((o) => !o)}
+          aria-expanded={addOpen}
+          className="rounded-2xl bg-white px-4 py-2 text-sm font-bold text-slate-700 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50"
+        >
+          {addOpen ? '✖ 닫기' : '＋ 기록 추가'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setImportOpen((o) => !o)}
+          aria-expanded={importOpen}
+          className="rounded-2xl bg-white px-4 py-2 text-sm font-bold text-slate-700 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50"
+        >
+          {importOpen ? '✖ 닫기' : '📥 가져오기'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeleteMode((o) => !o)}
+          aria-pressed={deleteMode}
+          className={`rounded-2xl px-4 py-2 text-sm font-bold shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 ${deleteMode ? 'bg-red-500 text-white hover:bg-red-400' : 'bg-white text-slate-700'}`}
+        >
+          🗑 삭제
+        </button>
+      </div>
+
+      {/* 기록 추가 (약·진찰). 버튼을 누르면 펼쳐진다 */}
+      <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${addOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+        <div className="overflow-hidden">
+          <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+            <label className="block text-xs font-semibold text-slate-500">날짜 (약·진찰 공통)
+              <input type="date" className={`${inputClass} mt-0.5 w-full`} value={sharedDate}
+                onChange={(e) => setSharedDate(e.target.value)} />
+            </label>
+            <div className="grid items-start gap-3 md:grid-cols-2">
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-slate-400">💊 약 등록</p>
+                <MedAddForm date={sharedDate} onDone={() => setAddOpen(false)} onChanged={meds.reload} />
+              </div>
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-slate-400">🩺 진찰기록</p>
+                <VisitAddForm date={sharedDate} onDone={() => setAddOpen(false)} onChanged={() => { meds.reload(); visits.reload(); memos.reload() }} />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      {/* 가져오기 (심평원 PDF). 펼치면 같은 페이지 안에서 바로 불러온다 */}
+      <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${importOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+        <div className="overflow-hidden">
+          <HiraImport onImported={() => { meds.reload(); visits.reload(); memos.reload() }} />
+        </div>
+      </div>
+      <ErrorMessage error={meds.error || visits.error || memos.error} />
+
+      {/* 날짜 카드 덱: 가로스크롤 스트립. 날짜 하나로 묶고, 안에 왼쪽 약·오른쪽 진찰기록으로 나눈다 */}
+      {!meds.loading && !visits.loading && !meds.error && !visits.error && dateCards.length > 0 && (
+        <div className="hstrip relative left-1/2 flex w-screen max-w-none -translate-x-1/2 snap-x gap-3 overflow-x-auto px-4 pb-2">
+          {dateCards.map((card) => {
+            // 약·진찰 둘 다 있으면 2배 너비 (예전 col-span-2 규칙 복구)
+            const both = card.meds.length > 0 && card.visits.length > 0
+            return (
+            <div key={card.key} className={`shrink-0 snap-start ${both ? 'w-[92%] sm:w-[40rem]' : 'w-[85%] sm:w-80'}`}>
+              <DateCard
+                label={card.key === 'direct' ? null : dateLabel(card.key, multiYear)}
+                meds={card.meds}
+                visits={card.visits}
+                memo={card.key === 'direct' ? null : (memoByDate[card.key] ?? null)}
+                dateKey={card.key === 'direct' ? null : card.key}
+                onMedsChanged={meds.reload}
+                onMemoChanged={memos.reload}
+                onDateChanged={() => { meds.reload(); visits.reload(); memos.reload() }}
+                deleteMode={deleteMode}
+              />
+            </div>
+            )
+          })}
+        </div>
+      )}
+
+      {dateCards.length === 0 && !meds.loading && !visits.loading && !meds.error && !visits.error && (
+        <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-sm">
+          <p className="mt-2 text-base font-bold text-slate-700">아직 등록된 약이 없어요!</p>
+          <p className="mt-1 text-sm font-semibold text-slate-400">위 버튼으로 직접 등록하거나 가져오기에서 불러오세요.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// 날짜 카드 한 장. 왼쪽에 복용약 박스, 오른쪽에 진찰기록 박스를 묶는다.
+// 한쪽만 있으면 있는 쪽만 넓게 쓴다
+// 날짜 메모 한 칸 (카드 맨 위). 없으면 연한 추가 버튼만 보인다
+function DateMemoBox({ memo, dateKey, onChanged }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (!dateKey) return null
+
+  function open() {
+    setText(memo || '')
+    setError(null)
+    setEditing(true)
+  }
+
+  async function save() {
+    setBusy(true)
+    setError(null)
+    try {
+      await upsertDateMemo(dateKey, text)
+      setEditing(false)
+      onChanged()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
     }
-    measure()
-    window.addEventListener('resize', measure)
-    mq.addEventListener('change', measure)
-    return () => {
-      window.removeEventListener('resize', measure)
-      mq.removeEventListener('change', measure)
+  }
+
+  if (!editing) {
+    if (!memo) {
+      return (
+        <button
+          type="button" onClick={open}
+          className="w-full rounded-xl border border-dashed border-slate-300 px-2 py-1.5 text-xs font-bold text-slate-400 hover:bg-slate-50"
+        >
+          ＋ 메모
+        </button>
+      )
     }
-  }, [])
+    return (
+      <div className="rounded-xl border border-yellow-200 bg-yellow-50 px-2.5 py-2">
+        <div className="flex items-start gap-1">
+          <p className="min-w-0 flex-1 whitespace-pre-wrap text-xs font-semibold text-slate-700">📝 {memo}</p>
+          <button
+            type="button" title="메모 고치기" aria-label="메모 고치기" onClick={open}
+            className="rounded px-0.5 text-xs text-slate-400 hover:bg-yellow-200"
+          >
+            ✏️
+          </button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-1.5 rounded-xl border border-yellow-200 bg-yellow-50 p-2">
+      <textarea
+        rows={2} maxLength={500} placeholder="이 날짜 메모" value={text}
+        onChange={(e) => setText(e.target.value)}
+        className={`${inputClass} w-full text-xs`} autoFocus
+      />
+      {error && <p className="text-xs font-bold text-red-500">{error.message}</p>}
+      <div className="flex gap-1.5">
+        <button type="button" disabled={busy} onClick={save}
+          className="flex-1 rounded-lg bg-amber-400 px-2 py-1 text-xs font-bold text-white hover:bg-amber-300 disabled:opacity-50">
+          저장!
+        </button>
+        <button type="button" onClick={() => setEditing(false)}
+          className="rounded-lg bg-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-300">
+          취소
+        </button>
+      </div>
+      {memo && <p className="text-[11px] font-semibold text-slate-400">다 지우고 저장하면 메모가 사라져요.</p>}
+    </div>
+  )
+}
+
+function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode }) {
+  const both = meds.length > 0 && visits.length > 0
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  async function removeDate() {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteMedicationDate(dateKey)
+      setConfirming(false)
+      onDateChanged()
+    } catch (err) {
+      setError(err)
+      setConfirming(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const parts = [`약 ${meds.length}개`, `진찰 ${visits.length}개`]
+  if (memo) parts.push('메모')
+  return (
+    <article className="space-y-2 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm">
+      {deleteMode && dateKey && (
+        <div className="flex justify-center">
+          <button
+            type="button" title="이날 기록 지우기" aria-label="이날 기록 지우기"
+            onClick={() => { setConfirming((c) => !c); setError(null) }}
+            className="rounded-lg p-1 hover:bg-red-50"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="#ffffff" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M3 6h18" />
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+            </svg>
+          </button>
+        </div>
+      )}
+      {confirming && (
+        <div className="flex items-center gap-2 rounded-xl bg-red-50 p-1.5 text-xs font-bold">
+          <span className="flex-1 text-slate-600">{parts.join('·')} 지울까요?</span>
+          <button type="button" disabled={busy} onClick={removeDate}
+            className="rounded-lg bg-red-500 px-2 py-1 text-white hover:bg-red-400 disabled:opacity-50">
+            지우기
+          </button>
+          <button type="button" onClick={() => setConfirming(false)}
+            className="rounded-lg bg-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-300">
+            취소
+          </button>
+        </div>
+      )}
+      {error && <p className="text-xs font-bold text-red-500">삭제 실패: {error.message}</p>}
+      <p className="text-center text-base font-bold text-slate-800">
+          {label ?? '📥 직접 등록'}
+      </p>
+      <DateMemoBox memo={memo} dateKey={dateKey} onChanged={onMemoChanged} />
+      <div className={both ? 'grid grid-cols-1 items-start gap-2 sm:grid-cols-2' : ''}>
+        {meds.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-slate-400">💊 복용약</p>
+            {meds.map((m) => (
+              <MedBox key={m.id} med={m} onChanged={onMedsChanged} />
+            ))}
+          </div>
+        )}
+        {visits.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-slate-400">🩺 진찰기록</p>
+            {visits.map((v) => (
+              <VisitBox key={v.id} visit={v} onChanged={onDateChanged} />
+            ))}
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+// 약 박스 한 장 (연필·지우개 버튼 포함)
+function MedBox({ med, onChanged }) {
+  const [editing, setEditing] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (editing) {
+    return <MedEditForm med={med} onDone={() => setEditing(false)} onChanged={onChanged} />
+  }
+  const name = med.product_name || med.drug_name
+  const sub = [med.prescriber, med.dispenser].filter(Boolean).join('→')
+  const total = parseInt(med.days_total, 10)
+  const days = total >= 1 && total <= 3650 ? `${total}일분` : null
+
+  async function remove() {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteMedication(med.id)
+      setConfirming(false)
+      onChanged()
+    } catch (err) {
+      setError(err)
+      setConfirming(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex overflow-hidden rounded-2xl border border-amber-200 bg-amber-50">
+      <div className="min-w-0 flex-1 p-2.5">
+      <p className="truncate text-sm font-bold text-slate-800" title={name}>{name}</p>
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {slotsOf(med).map((slot) => (
+          <span key={slot} className={`rounded-full border px-1.5 py-px text-[11px] font-bold ${SLOT_STYLE[slot].pill}`}>
+            {SLOT_STYLE[slot].emoji} {slot}
+          </span>
+        ))}
+        {days && (
+          <span className="rounded-full border border-slate-200 bg-white px-1.5 py-px text-[11px] font-bold text-slate-500">
+            📅 {days}
+          </span>
+        )}
+      </div>
+      {sub && <p className="mt-1 truncate text-xs font-semibold text-slate-500" title={sub}>{sub}</p>}
+      {confirming && (
+        <div className="mt-2 flex items-center gap-2 rounded-xl bg-white/70 p-1.5 text-xs font-bold">
+          <span className="flex-1 text-slate-600">정말 지울까요?</span>
+          <button type="button" disabled={busy} onClick={remove}
+            className="rounded-lg bg-red-500 px-2 py-1 text-white hover:bg-red-400 disabled:opacity-50">
+            지우기
+          </button>
+          <button type="button" onClick={() => setConfirming(false)}
+            className="rounded-lg bg-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-300">
+            취소
+          </button>
+        </div>
+      )}
+      {error && <p className="mt-1 text-xs font-bold text-red-500">저장 실패: {error.message}</p>}
+      </div>
+      <div className="mr-1 flex flex-col" role="group" aria-label={`${name} 편집`}>
+        <button
+          type="button" title="고치기" aria-label={`${name} 고치기`}
+          onClick={() => { setEditing(true); setConfirming(false); setError(null) }}
+          className="flex flex-1 items-center rounded-tr-xl px-1.5 hover:bg-amber-100"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="#ffffff" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+          </svg>
+        </button>
+        <div className="h-[2px] rounded-full bg-white outline outline-1 outline-slate-200" aria-hidden />
+        <button
+          type="button" title="지우기" aria-label={`${name} 지우기`}
+          onClick={() => { setConfirming((c) => !c); setError(null) }}
+          className="flex flex-1 items-center rounded-br-xl px-1.5 hover:bg-amber-100"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="#ffffff" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M3 6h18" />
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// 약 고치기 폼 (박스 자리에서 펼쳐진다)
+function MedEditForm({ med, onDone, onChanged }) {
+  const toInputDate = (yyyymmdd) => {
+    const d = parseDay(yyyymmdd)
+    if (!d) return ''
+    const p = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  }
+  const [name, setName] = useState(med.product_name || med.drug_name || '')
+  const [slots, setSlots] = useState(slotsOf(med))
+  const [date, setDate] = useState(toInputDate(med.dispense_date))
+  const [days, setDays] = useState(med.days_total || '')
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  // 카탈로그에서 온 약은 이름이 DB를 따라가니 이름만 잠근다
+  const nameLocked = med.drug_id != null
 
   function toggleSlot(slot) {
-    setForm((f) => ({
-      ...f,
-      time_slots: f.time_slots.includes(slot) ? f.time_slots.filter((s) => s !== slot) : [...f.time_slots, slot],
-    }))
+    setSlots((s) => (s.includes(slot) ? s.filter((x) => x !== slot) : [...s, slot]))
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    setError(null)
+    if (!slots.length) {
+      setError(new Error('복용 시간대를 하나 이상 고르세요.'))
+      return
+    }
+    if (!name.trim()) {
+      setError(new Error('약 이름을 입력하세요.'))
+      return
+    }
+    setBusy(true)
+    try {
+      await updateMedication(med.id, {
+        drug_id: med.drug_id,
+        product_name: name.trim(),
+        time_slots: slots,
+        // 약별 메모는 화면에서 받지 않아 기존 값을 그대로 둔다
+        memo: med.memo,
+        dispense_date: (date || '').replaceAll('-', ''),
+        days_total: (days || '').trim(),
+      })
+      onChanged()
+      onDone()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 p-2.5">
+      <input className={`${inputClass} w-full text-sm`} placeholder="약 이름" value={name}
+        disabled={nameLocked} title={nameLocked ? '카탈로그 약은 이름이 DB를 따라갑니다' : undefined}
+        onChange={(e) => setName(e.target.value)} />
+      <div className="flex flex-wrap gap-1 text-[11px] font-bold">
+        {TIME_SLOTS.map((slot) => (
+          <label key={slot} className={`flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-px ${SLOT_STYLE[slot].pill}`}>
+            <input type="checkbox" checked={slots.includes(slot)} onChange={() => toggleSlot(slot)} />
+            {slot}
+          </label>
+        ))}
+      </div>
+      <div className="flex gap-1.5">
+        <input type="date" aria-label="처방일자" className={`${inputClass} min-w-0 flex-1 text-xs`} value={date}
+          onChange={(e) => setDate(e.target.value)} />
+        <input type="number" min="1" max="3650" aria-label="복용일수" placeholder="일수"
+          className={`${inputClass} w-20 text-xs`} value={days}
+          onChange={(e) => setDays(e.target.value)} />
+      </div>
+      {error && <p className="text-xs font-bold text-red-500">{error.message}</p>}
+      <div className="flex gap-1.5">
+        <button disabled={busy}
+          className="flex-1 rounded-xl bg-emerald-500 px-2 py-1.5 text-xs font-bold text-white hover:bg-emerald-400 disabled:opacity-50">
+          저장!
+        </button>
+        <button type="button" onClick={onDone}
+          className="rounded-xl bg-slate-200 px-2 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-300">
+          취소
+        </button>
+      </div>
+    </form>
+  )
+}
+
+// 진찰 박스 한 장 (연필·지우개 버튼 포함)
+function VisitBox({ visit, onChanged }) {
+  const [editing, setEditing] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (editing) {
+    return <VisitEditForm visit={visit} onDone={() => setEditing(false)} onChanged={onChanged} />
+  }
+  const title = visit.disease_name || '진찰 기록'
+  const where = [visit.institution, visit.department, visit.visit_type].filter(Boolean).join(' · ')
+  const cost = [visit.total_cost && `총 ${visit.total_cost}`, visit.self_cost && `본인 ${visit.self_cost}`]
+    .filter(Boolean).join(' · ')
+
+  async function remove() {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteCareVisit(visit.id)
+      setConfirming(false)
+      onChanged()
+    } catch (err) {
+      setError(err)
+      setConfirming(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex overflow-hidden rounded-2xl border border-sky-200 bg-sky-50">
+      <div className="min-w-0 flex-1 p-2.5">
+        <p className="truncate text-sm font-bold text-slate-800" title={title}>{title}</p>
+        {visit.disease_code && (
+          <span className="mt-1 inline-block rounded-full border border-slate-200 bg-white px-1.5 py-px text-[11px] font-bold text-slate-500">
+            {visit.disease_code}
+          </span>
+        )}
+        {where && <p className="mt-1 truncate text-xs font-semibold text-slate-500" title={where}>🏥 {where}</p>}
+        {cost && <p className="mt-0.5 text-xs font-semibold text-slate-500">💰 {cost}</p>}
+        {confirming && (
+          <div className="mt-2 flex items-center gap-2 rounded-xl bg-white/70 p-1.5 text-xs font-bold">
+            <span className="flex-1 text-slate-600">정말 지울까요?</span>
+            <button type="button" disabled={busy} onClick={remove}
+              className="rounded-lg bg-red-500 px-2 py-1 text-white hover:bg-red-400 disabled:opacity-50">
+              지우기
+            </button>
+            <button type="button" onClick={() => setConfirming(false)}
+              className="rounded-lg bg-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-300">
+              취소
+            </button>
+          </div>
+        )}
+        {error && <p className="mt-1 text-xs font-bold text-red-500">삭제 실패: {error.message}</p>}
+      </div>
+      <div className="mr-1 flex flex-col" role="group" aria-label={`${title} 편집`}>
+        <button
+          type="button" title="고치기" aria-label={`${title} 고치기`}
+          onClick={() => { setEditing(true); setConfirming(false); setError(null) }}
+          className="flex flex-1 items-center rounded-tr-xl px-1.5 hover:bg-sky-100"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="#ffffff" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+          </svg>
+        </button>
+        <div className="h-[2px] rounded-full bg-white outline outline-1 outline-slate-200" aria-hidden />
+        <button
+          type="button" title="지우기" aria-label={`${title} 지우기`}
+          onClick={() => { setConfirming((c) => !c); setError(null) }}
+          className="flex flex-1 items-center rounded-br-xl px-1.5 hover:bg-sky-100"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="#ffffff" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M3 6h18" />
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// 진찰 고치기 폼 (박스 자리에서 펼쳐진다)
+function VisitEditForm({ visit, onDone, onChanged }) {
+  const toInputDate = (yyyymmdd) => {
+    const d = parseDay(yyyymmdd)
+    if (!d) return ''
+    const p = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  }
+  const [date, setDate] = useState(toInputDate(visit.visit_date))
+  const [institution, setInstitution] = useState(visit.institution || '')
+  const [department, setDepartment] = useState(visit.department || '')
+  const [visitType, setVisitType] = useState(visit.visit_type || '외래')
+  const [diseaseCode, setDiseaseCode] = useState(visit.disease_code || '')
+  const [diseaseName, setDiseaseName] = useState(visit.disease_name || '')
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e) {
+    e.preventDefault()
+    setError(null)
+    if (!institution.trim() || !diseaseName.trim()) {
+      setError(new Error('병원·상병명을 모두 입력하세요.'))
+      return
+    }
+    setBusy(true)
+    try {
+      await updateCareVisit(visit.id, {
+        visit_date: (date || '').replaceAll('-', ''),
+        institution: institution.trim(),
+        department: department.trim(),
+        visit_type: visitType,
+        disease_code: diseaseCode.trim(),
+        disease_name: diseaseName.trim(),
+        visit_days: visit.visit_days || '',
+      })
+      onChanged()
+      onDone()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-2 rounded-2xl border border-sky-200 bg-white p-2.5">
+      <input type="date" aria-label="진찰일자" className={`${inputClass} w-full text-xs`} value={date}
+        onChange={(e) => setDate(e.target.value)} />
+      <input className={`${inputClass} w-full text-xs`} placeholder="병원" value={institution}
+        onChange={(e) => setInstitution(e.target.value)} />
+      <input className={`${inputClass} w-full text-xs`} placeholder="상병명" value={diseaseName}
+        onChange={(e) => setDiseaseName(e.target.value)} />
+      <div className="flex gap-1.5">
+        <input className={`${inputClass} min-w-0 flex-1 text-xs`} placeholder="진료과" value={department}
+          onChange={(e) => setDepartment(e.target.value)} />
+        <select aria-label="구분" className={`${inputClass} w-20 text-xs`} value={visitType}
+          onChange={(e) => setVisitType(e.target.value)}>
+          {['외래', '입원', '응급', '건강검진', '기타'].map((t) => (
+            <option key={t} value={t}>{t}</option>
+          ))}
+        </select>
+        <input className={`${inputClass} w-20 text-xs`} placeholder="상병코드" value={diseaseCode}
+          onChange={(e) => setDiseaseCode(e.target.value)} />
+      </div>
+      {error && <p className="text-xs font-bold text-red-500">{error.message}</p>}
+      <div className="flex gap-1.5">
+        <button disabled={busy}
+          className="flex-1 rounded-xl bg-sky-500 px-2 py-1.5 text-xs font-bold text-white hover:bg-sky-400 disabled:opacity-50">
+          저장!
+        </button>
+        <button type="button" onClick={onDone}
+          className="rounded-xl bg-slate-200 px-2 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-300">
+          취소
+        </button>
+      </div>
+    </form>
+  )
+}
+
+// 약 직접 등록 폼 (위 약 추가·날짜 카드에서 함께 쓴다)
+function MedAddForm({ date, onDone, onChanged }) {
+  const [name, setName] = useState('')
+  const [slots, setSlots] = useState(['아침'])
+  const [days, setDays] = useState('3')
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  function toggle(slot) {
+    setSlots((s) => (s.includes(slot) ? s.filter((x) => x !== slot) : [...s, slot]))
   }
 
   async function submit(e) {
     e.preventDefault()
     setError(null)
     // 체크박스를 다 풀면 서버가 422를 뱉으니 먼저 막는다
-    if (!form.time_slots.length) {
+    if (!slots.length) {
       setError(new Error('복용 시간대를 하나 이상 고르세요.'))
       return
     }
-    const direct = (form.direct_name || '').trim()
-    if (!direct) {
+    if (!name.trim()) {
       setError(new Error('약 이름을 입력하세요.'))
       return
     }
+    setBusy(true)
     try {
       await addMedication({
         drug_id: null,
-        product_name: direct,
-        time_slots: form.time_slots,
-        memo: form.memo || null,
-        dispense_date: (form.dispense_date || '').replaceAll('-', ''),
-        days_total: (form.days_total || '').trim(),
+        product_name: name.trim(),
+        time_slots: slots,
+        dispense_date: (date || '').replaceAll('-', ''),
+        days_total: (days || '').trim(),
       })
-      meds.reload()
-      // 들어가면 폼을 닫고 이름·메모를 비운다 (날짜·일수·시간대는 유지)
-      setForm((f) => ({ ...f, direct_name: '', memo: '' }))
-      setAddOpen(false)
+      onChanged()
+      // 등록 뒤 패널을 닫지 않는다. 다음 입력을 위해 이름만 비운다
+      setName('')
+      setError(null)
     } catch (err) {
       setError(err)
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
-    <div className="space-y-6">
-      {meds.loading && <Loading />}
-      {/* 사용자 화면 가득 쓴다 (폭 제한 없음) */}
-      <div className="relative left-1/2 w-screen max-w-none -translate-x-1/2">
-      <div className="w-full px-4">
-      <div ref={rowRef} className="lg:flex lg:items-stretch lg:gap-4" style={rowH != null ? { height: `${rowH}px` } : undefined}>
-        <div className="min-w-0 flex-1 lg:flex lg:min-h-0 lg:flex-col">
-          <div className="lg:min-h-0 lg:flex-1">
-            {meds.data && <TodayTimeline items={meds.data.items} jump={jump} />}
-          </div>
-          <ErrorMessage error={meds.error} />
-        </div>
-        {/* 처방 목록 + 약 추가: 타임라인 안쪽 오른쪽에 상시 고정. 행 높이에 맞춰 늘어나고 안에서는 따로 돈다 */}
-        <aside className="mt-6 w-full shrink-0 lg:mt-0 lg:w-[280px] lg:overflow-y-auto">
-          <div>
-            {/* 폼은 버튼 바로 밑에서 목록 위로 덧씌우며 펼친다 (밑에 있으면 가려져서) */}
-            <div className="relative">
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-600">처방 목록</h2>
-                <button type="button" onClick={() => setAddOpen((o) => !o)}
-                  aria-expanded={addOpen} aria-label={addOpen ? '약 추가 닫기' : '약 추가 열기'}
-                  className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-600 hover:bg-slate-100">
-                  <span className="relative block h-4 w-4 text-base leading-none">
-                    <span className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${addOpen ? 'scale-50 opacity-0' : 'scale-100 opacity-100'}`}>+</span>
-                    <span className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${addOpen ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`}>−</span>
-                  </span>
-                </button>
-              </div>
-              {/* +/− 버튼으로 부드럽게 펼쳤다 접는다 (grid-rows 트릭) */}
-              <div className={`absolute left-0 right-0 top-full z-10 grid transition-[grid-template-rows] duration-300 ease-out ${addOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
-              <div className="overflow-hidden">
-              <form onSubmit={submit} className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
-              <h2 className="text-sm font-semibold">약 추가</h2>
-              <input className={`${inputClass} w-full`} placeholder="약 이름 입력" value={form.direct_name}
-                onChange={(e) => setForm({ ...form, direct_name: e.target.value })} />
-              <div className="flex flex-wrap gap-2 text-xs">
-                {TIME_SLOTS.map((slot) => (
-                  <label key={slot} className="flex items-center gap-1">
-                    <input type="checkbox" checked={form.time_slots.includes(slot)} onChange={() => toggleSlot(slot)} />
-                    {slot}
-                  </label>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <label className="flex-1 text-xs text-slate-500">처방일자
-                  <input type="date" className={`${inputClass} mt-0.5 w-full`} value={form.dispense_date}
-                    onChange={(e) => setForm({ ...form, dispense_date: e.target.value })} />
-                </label>
-                <label className="w-20 text-xs text-slate-500">복용일수
-                  <input type="number" min="1" max="3650" className={`${inputClass} mt-0.5 w-full`} value={form.days_total}
-                    onChange={(e) => setForm({ ...form, days_total: e.target.value })} />
-                </label>
-              </div>
-              <input className={`${inputClass} w-full`} placeholder="메모 (선택)" value={form.memo}
-                onChange={(e) => setForm({ ...form, memo: e.target.value })} />
-              <ErrorMessage error={error} />
-              <button className={buttonClass}>추가</button>
-            </form>
-              </div>
-              </div>
-            </div>
-            <MedGroups
-              items={meds.data?.items ?? []}
-              onJump={jumpTo}
-            />
-          </div>
-        </aside>
+    <form onSubmit={submit} className="space-y-2 rounded-2xl border border-amber-200 bg-white p-2.5">
+      <input className={`${inputClass} w-full`} placeholder="약 이름 입력" value={name}
+        onChange={(e) => setName(e.target.value)} />
+      <div className="flex flex-wrap gap-2 text-xs font-bold">
+        {TIME_SLOTS.map((slot) => (
+          <label key={slot} className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-1 ${SLOT_STYLE[slot].pill}`}>
+            <input type="checkbox" checked={slots.includes(slot)} onChange={() => toggle(slot)} />
+            {slot}
+          </label>
+        ))}
       </div>
+      <label className="block text-xs font-semibold text-slate-500">복용일수
+        <input type="number" min="1" max="3650" className={`${inputClass} mt-0.5 w-full`} value={days}
+          onChange={(e) => setDays(e.target.value)} />
+      </label>
+      {error && <p className="text-xs font-bold text-red-500">저장 실패: {error.message}</p>}
+      <div className="flex gap-2">
+        <button disabled={busy}
+          className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-400 disabled:opacity-50">
+          등록
+        </button>
+        <button type="button" onClick={onDone}
+          className="rounded-xl bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-300">
+          취소
+        </button>
       </div>
-      </div>
-    </div>
+    </form>
   )
 }
 
-// 조제일자별 칸 목록 (서랍 사이드바 안, 세로 쌓기).
-// 최신 조제일이 먼저 나오고, 조제일자 없는 직접 등록분은 맨 앞에 둔다.
-function MedGroups({ items, onJump }) {
-  // 키는 YYYYMMDD로 통일한다 (대시·점 섞인 값도 같은 칸에 모인다)
-  const pad2 = (n) => String(n).padStart(2, '0')
-  const byDate = new Map()
-  const undated = []
-  items.forEach((m) => {
-    const d = parseDay(m.dispense_date)
-    if (!d) { undated.push(m); return }
-    const key = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`
-    if (!byDate.has(key)) byDate.set(key, [])
-    byDate.get(key).push(m)
-  })
-  // YYYYMMDD 문자열이라 사전식 정렬이 날짜 순서와 같다
-  const dates = [...byDate.keys()].sort((a, b) => (a < b ? 1 : -1))
-  // 여러 해가 섞이면 연도까지 적는다 (같은 월일이 똑같이 보이지 않게)
-  const multiYear = new Set(dates.map((d) => d.slice(0, 4))).size > 1
-  const dateLabel = (d) => multiYear
-    ? `${+d.slice(2, 4)}/${+d.slice(4, 6)}/${+d.slice(6, 8)} 조제`
-    : `${+d.slice(4, 6)}/${+d.slice(6, 8)} 조제`
-  const groups = [
-    ...(undated.length ? [{ key: 'direct', label: '직접 등록', meds: undated }] : []),
-    ...dates.map((d) => ({
-      key: d,
-      label: dateLabel(d),
-      meds: byDate.get(d),
-    })),
-  ]
-  if (!groups.length) return null
+// 진찰 직접 등록 폼 (날짜 카드에서 펼쳐진다)
+function VisitAddForm({ date, onDone, onChanged }) {
+  const [institution, setInstitution] = useState('')
+  const [department, setDepartment] = useState('')
+  const [visitType, setVisitType] = useState('외래')
+  const [diseaseCode, setDiseaseCode] = useState('')
+  const [diseaseName, setDiseaseName] = useState('')
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e) {
+    e.preventDefault()
+    setError(null)
+    if (!institution.trim() || !diseaseName.trim()) {
+      setError(new Error('병원·상병명을 모두 입력하세요.'))
+      return
+    }
+    setBusy(true)
+    try {
+      await addCareVisit({
+        visit_date: (date || '').replaceAll('-', ''),
+        institution: institution.trim(),
+        department: department.trim(),
+        visit_type: visitType,
+        disease_code: diseaseCode.trim(),
+        disease_name: diseaseName.trim(),
+        visit_days: '',
+      })
+      onChanged()
+      // 등록 뒤 패널을 닫지 않는다. 다음 입력을 위해 입력값을 비운다
+      setInstitution('')
+      setDepartment('')
+      setDiseaseCode('')
+      setDiseaseName('')
+      setError(null)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <div className="flex flex-col gap-2">
-      {groups.map((g) => (
-        <section key={g.key} className="w-full rounded-lg border border-slate-200 bg-white">
-          <h3 className="border-b border-slate-100 px-2 py-1.5 text-center text-xs font-semibold text-slate-600">
-            {g.label} · {g.meds.length}건
-          </h3>
-          <ul className="space-y-1 p-1.5">
-            {g.meds.map((m) => {
-              const name = m.product_name || m.drug_name
-              const start = parseDay(m.dispense_date)
-              const sub = (m.time_slots || []).join(' · ')
-              return (
-                <li key={m.id}>
-                  <button
-                    onClick={() => onJump(start ? start.getTime() : todayMidnight().getTime())}
-                    title={name}
-                    className="flex w-full flex-col items-center justify-center rounded-md border border-slate-300 bg-slate-100 px-2 py-1.5 hover:bg-slate-200"
-                  >
-                    <span className="block w-max max-w-[220px] truncate px-1 text-xs font-semibold text-slate-700">{name}</span>
-                    {(sub || m.memo) && (
-                      <span className="block max-w-full truncate text-[10px] text-slate-500">{sub}{m.memo && ` · ${m.memo}`}</span>
-                    )}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      ))}
-    </div>
+    <form onSubmit={submit} className="space-y-2 rounded-2xl border border-sky-200 bg-white p-2.5">
+      <input className={`${inputClass} w-full`} placeholder="병원 (예: 서울의원)" value={institution}
+        onChange={(e) => setInstitution(e.target.value)} />
+      <input className={`${inputClass} w-full`} placeholder="상병명 (예: 허리통증)" value={diseaseName}
+        onChange={(e) => setDiseaseName(e.target.value)} />
+      <div className="flex items-center gap-2" aria-hidden>
+        <span className="flex-1 border-t border-dashed border-slate-300" />
+        <span className="text-[11px] font-bold text-slate-400">선택사항</span>
+        <span className="flex-1 border-t border-dashed border-slate-300" />
+      </div>
+      <input className={`${inputClass} w-full`} placeholder="진료과" value={department}
+        onChange={(e) => setDepartment(e.target.value)} />
+      <select aria-label="구분" className={`${inputClass} w-full`} value={visitType}
+        onChange={(e) => setVisitType(e.target.value)}>
+        {['외래', '입원', '응급', '건강검진', '기타'].map((t) => (
+          <option key={t} value={t}>{t}</option>
+        ))}
+      </select>
+      <input className={`${inputClass} w-full`} placeholder="상병코드" value={diseaseCode}
+        onChange={(e) => setDiseaseCode(e.target.value)} />
+      {error && <p className="text-xs font-bold text-red-500">저장 실패: {error.message}</p>}
+      <div className="flex gap-2">
+        <button disabled={busy}
+          className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-400 disabled:opacity-50">
+          등록
+        </button>
+        <button type="button" onClick={onDone}
+          className="rounded-xl bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-300">
+          취소
+        </button>
+      </div>
+    </form>
   )
 }

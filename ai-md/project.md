@@ -22,7 +22,7 @@
 
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
-| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications`, `POST /api/v1/medications/import` (편집 행 JSON 저장, 11컬럼 해시 중복 방지) | 로그인 필수 (사용자별 분리) |
+| F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications`, `POST /api/v1/medications/import` (엑셀 11컬럼·편집 행 JSON 저장, 해시 중복 방지), `POST /api/v1/medications/import-pdf` (심평원 내 진료정보 열람 PDF: 투약은 `medications`+처방/조제 구분, 진료는 `care_visits` 5컬럼 해시, 화면은 마법사) | 로그인 필수 (사용자별 분리) |
 | F02 | 사람 약 정보 (e약은요). 상세 화면에 병용금기(DUR, 조회한 약만 DB 저장) | `GET /api/v1/drugs/human[/{id}]`, `GET /api/v1/drugs/human/{id}/combo-taboos` | 실제 (DB, 병용금기는 DUR API) |
 | F03 | 동물용 약 정보 (검역본부 허가 현황 CSV) | `GET /api/v1/drugs/animal[/{id}]` | 실제 (DB) |
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |

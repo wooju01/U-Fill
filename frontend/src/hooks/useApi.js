@@ -7,7 +7,9 @@ export function useApi(fn, deps = []) {
   const load = useCallback(fn, deps)
 
   const reload = useCallback(() => {
-    setState((s) => ({ ...s, loading: true }))
+    // 데이터가 이미 있으면 로딩 화면 없이 뒤에서 갱신 (조용한 업데이트).
+    // 첫 진입·에러 뒤(데이터 없음)에는 그대로 로딩을 보여준다
+    setState((s) => ({ ...s, loading: s.data == null }))
     load()
       .then((data) => setState({ data, error: null, loading: false }))
       .catch((error) => setState({ data: null, error, loading: false }))

@@ -1,153 +1,370 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
-import { FIELDS, hiraFileToRows, importHiraRows } from '../api'
+import { CONSENT_FULL_TEXT, CONSENT_TITLE, CONSENT_VERSION, DOSE_PDF_FIELDS, VISIT_PDF_FIELDS, hiraPdfToData, importHiraPdfData } from '../api'
 import { ROUTES } from '../constants/routes.js'
 import { buttonClass, inputClass } from '../styles/classes.js'
 
-export default function HiraImport() {
-  const [file, setFile] = useState(null)
-  const [birthdate, setBirthdate] = useState('')
-  const [rows, setRows] = useState(null)
-  const [result, setResult] = useState(null)
-  const [state, setState] = useState({ error: null, loading: false, step: '' })
+// 심평원 내 진료정보 열람(PDF) 가져오기: 안내 → 파일 올리기 → 미리보기·고치기 → 결과
+const STEPS = ['파일 올리기', '미리보기', '결과 확인']
 
+function groupBy(rows, key) {
+  const map = new Map()
+  for (const r of rows) {
+    const k = r[key] || '날짜 없음'
+    if (!map.has(k)) map.set(k, [])
+    map.get(k).push(r)
+  }
+  // 날짜 내림차순 (YYYYMMDD 문자열이라 사전식 정렬이 날짜 순서와 같다)
+  return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1))
+}
+
+// 날짜를 YYYY.MM.DD로 보여준다
+function prettyDate(s) {
+  return /^\d{8}$/.test(s || '') ? `${s.slice(0, 4)}.${s.slice(4, 6)}.${s.slice(6, 8)}` : (s || '날짜 없음')
+}
+
+// 펼침 행 편집기. fields 정의대로 라벨+입력을 깐다
+function RowEditor({ fields, row, onChange, onRemove }) {
+  const [open, setOpen] = useState(false)
+  const set = (key, value) => onChange({ ...row, [key]: value })
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50"
+      >
+        <span className="text-slate-400">{open ? '▾' : '▸'}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">{row._title}</span>
+        {row._badge && (
+          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">{row._badge}</span>
+        )}
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="행 삭제"
+          onClick={(e) => { e.stopPropagation(); onRemove() }}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); onRemove() } }}
+          className="shrink-0 rounded px-2 py-0.5 text-slate-400 hover:bg-slate-100"
+        >
+          ✕
+        </span>
+      </button>
+      {open && (
+        <div className="grid grid-cols-1 gap-2 border-t border-slate-100 p-3 sm:grid-cols-2">
+          {fields.map((f) => (
+            <label key={f.key} className="block text-xs text-slate-500">
+              {f.label}
+              <input
+                className={`${inputClass} mt-0.5 w-full`}
+                value={row[f.key] ?? ''}
+                onChange={(e) => set(f.key, e.target.value)}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function HiraImport({ onImported } = {}) {
+  const [step, setStep] = useState(0)
+  const [tab, setTab] = useState('doses')
+  const [fileA, setFileA] = useState(null)
+  const [fileB, setFileB] = useState(null)
+  const [birthdate, setBirthdate] = useState('')
+  const [doses, setDoses] = useState(null)
+  const [visits, setVisits] = useState(null)
+  const [perFile, setPerFile] = useState([])
+  const [parseSkipped, setParseSkipped] = useState(0)
+  const [result, setResult] = useState(null)
+  const [consentOpen, setConsentOpen] = useState(false)
+  const [consentedVersion, setConsentedVersion] = useState(null)
+  const [state, setState] = useState({ error: null, loading: false })
+
+  // 불러오기를 누르면 동의서 전문 모달이 먼저 뜬다. 동의해야 파싱으로 넘어간다
   async function parse(e) {
     e.preventDefault()
-    setState({ error: null, loading: true, step: 'parsing' })
+    if (!consentedVersion) {
+      setConsentOpen(true)
+      return
+    }
+    await doParse()
+  }
+
+  async function agreeAndParse() {
+    setConsentedVersion(CONSENT_VERSION)
+    setConsentOpen(false)
+    await doParse()
+  }
+
+  async function doParse() {
+    setState({ error: null, loading: true })
     setResult(null)
     try {
-      setRows(await hiraFileToRows(file, birthdate))
-      setState({ error: null, loading: false, step: '' })
+      const data = await hiraPdfToData([fileA, fileB], birthdate)
+      setPerFile(data.perFile)
+      setDoses(data.doses)
+      setVisits(data.visits)
+      setParseSkipped(data.skipped || 0)
+      setTab(data.doses.length ? 'doses' : 'visits')
+      setStep(1)
+      setState({ error: null, loading: false })
     } catch (error) {
-      setState({ error, loading: false, step: '' })
+      setState({ error, loading: false })
     }
   }
 
-  function editCell(i, key, value) {
-    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: value } : r)))
+  function editRow(list, setList, i, next) {
+    setList(list.map((r, j) => (j === i ? next : r)))
   }
 
-  function removeRow(i) {
-    setRows((rs) => rs.filter((_, j) => j !== i))
+  function removeRow(list, setList, i) {
+    setList(list.filter((_, j) => j !== i))
   }
 
   async function save() {
-    const empty = rows.map((r, i) => (r.product_name.trim() ? -1 : i + 1)).filter((i) => i > 0)
-    if (empty.length) {
-      setState({ error: new Error(`${empty.join(', ')}행의 제품명을 입력하세요.`), loading: false, step: '' })
+    const emptyDoses = doses.map((r, i) => (!r.product_name.trim() ? i + 1 : -1)).filter((i) => i > 0)
+    if (emptyDoses.length) {
+      setState({ error: new Error(`투약 ${emptyDoses.join(', ')}행의 약품명을 입력하세요.`), loading: false })
       return
     }
-    setState({ error: null, loading: true, step: 'saving' })
+    // 상병은 진료의 핵심이라 빈 주상병명은 저장 전에 막는다 (파싱 단계에서 상병 없는 표는 이미 걸렀음)
+    const emptyVisits = visits.map((r, i) => (!r.disease_name.trim() ? i + 1 : -1)).filter((i) => i > 0)
+    if (emptyVisits.length) {
+      setState({ error: new Error(`진료 ${emptyVisits.join(', ')}행의 주상병명을 입력하세요.`), loading: false })
+      return
+    }
+    if (!consentedVersion) {
+      setState({ error: new Error('민감정보 수집·이용에 동의해야 저장할 수 있습니다.'), loading: false })
+      return
+    }
+    setState({ error: null, loading: true })
     try {
-      const data = await importHiraRows(rows)
+      const data = await importHiraPdfData(doses, visits, consentedVersion)
       setResult(data)
-      setRows(null)
-      setState({ error: null, loading: false, step: '' })
+      setStep(2)
+      setState({ error: null, loading: false })
+      onImported?.()
     } catch (error) {
-      setState({ error, loading: false, step: '' })
+      setState({ error, loading: false })
     }
   }
 
+  function reset() {
+    setStep(0)
+    setTab('doses')
+    setDoses(null)
+    setVisits(null)
+    setPerFile([])
+    setResult(null)
+    setFileA(null)
+    setFileB(null)
+    setBirthdate('')
+    setConsentOpen(false)
+    setConsentedVersion(null)
+    setState({ error: null, loading: false })
+  }
+
+  const totalRows = (doses?.length || 0) + (visits?.length || 0)
+
   return (
-    <div className="space-y-6">
-      <PageTitle feature="F01">심평원 약 가져오기</PageTitle>
+    <div className="mx-auto max-w-3xl space-y-6">
+      <PageTitle feature="F01">심평원 진료정보 가져오기</PageTitle>
 
-      <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
-        <p className="font-semibold">엑셀 받는 법</p>
-        <ol className="list-inside list-decimal space-y-1 text-slate-600">
-          <li>
-            <a href="https://www.hira.or.kr" target="_blank" rel="noreferrer" className="text-emerald-700 underline">
-              건강보험심사평가원
-            </a>
-            홈페이지 또는 건강e음 앱에서 ‘내가 먹는 약 한눈에’를 엽니다.
+      <ol className="flex items-center gap-2 text-sm">
+        {STEPS.map((label, i) => (
+          <li key={label} className="flex items-center gap-2">
+            <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${i <= step ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-500'}`}>
+              {i + 1}
+            </span>
+            <span className={i <= step ? 'font-semibold' : 'text-slate-400'}>{label}</span>
+            {i < STEPS.length - 1 && <span className="mx-1 text-slate-300">→</span>}
           </li>
-          <li>본인인증 뒤 최근 1년 투약내역 엑셀(.xls)을 내려받습니다.</li>
-          <li>내려받은 파일을 아래에 올리고 파일 비밀번호(생년월일 8자리)를 입력합니다.</li>
-        </ol>
-        <p className="text-slate-500">
-          파일과 생년월일은 이 브라우저에서만 쓰고 서버로 보내지 않습니다. 서버에는 표의 11개 항목만 저장됩니다.
-        </p>
-        <p className="text-red-600">
-          비정상적인 용도로 사용 시 접속 IP가 차단될 수 있으며 법적 제재를 받을 수 있습니다.
-          비정상적인 용도 시도에 대해 U-Fill은 책임지지 않습니다.
-        </p>
-      </div>
+        ))}
+      </ol>
 
-      {!rows && (
-        <form onSubmit={parse} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-          <input
-            type="file"
-            accept=".xls,.xlsx"
-            required
-            onChange={(e) => setFile(e.target.files[0])}
-            className="block text-sm"
-          />
-          <input
-            className={`${inputClass} w-full`}
-            placeholder="파일 비밀번호 (생년월일 8자리)"
-            inputMode="numeric"
-            maxLength={8}
-            required
-            value={birthdate}
-            onChange={(e) => setBirthdate(e.target.value)}
-          />
-          <ErrorMessage error={state.error} />
-          <button className={buttonClass} disabled={!file || state.loading}>불러오기</button>
-        </form>
+      {step === 0 && (
+        <>
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
+            <p className="font-semibold">PDF 받는 법</p>
+            <ol className="list-inside list-decimal space-y-1 text-slate-600">
+              <li>
+                <a href="https://www.hira.or.kr/dummy.do?pgmid=HIRAA030009200000&WT.gnb=%EB%82%B4+%EC%A7%84%EB%A3%8C%EC%A0%95%EB%B3%B4+%EC%97%B4%EB%9E%8C" target="_blank" rel="noreferrer" className="text-emerald-700 underline">
+                  건강보험심사평가원 - 내 진료정보 열람
+                </a>
+                {' '}홈페이지에서 ‘내 진료정보 열람’을 엽니다.
+              </li>
+              <li>본인인증 뒤 진료정보를 상병표시 체크박스 후 기본진료내역, 처방조제정보 각각의 다운로드 버튼을 눌러 파일 2개를 다운 받습니다.</li>
+              <li>내려받은 파일들을 아래에 올리고, 생년월일을 입력합니다.</li>
+            </ol>
+            <p className="text-slate-500">
+              파일과 생년월일은 이 브라우저에서만 쓰고 서버로 보내지 않습니다. 서버에는 표의 투약·진료 행만 저장됩니다.
+            </p>
+          </div>
+
+          <form onSubmit={parse} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block rounded-lg border border-dashed border-slate-300 p-3">
+                <span className="text-sm font-semibold">기본진료내역 <span className="font-normal text-slate-500">상병·진료비 표</span></span>
+                <input
+                  type="file"
+                  accept=".pdf"
+                  onChange={(e) => setFileA(e.target.files[0] || null)}
+                  className="mt-1 block text-sm"
+                />
+                <span className="mt-1 block truncate text-xs text-slate-500">{fileA ? fileA.name : '선택된 파일 없음'}</span>
+              </label>
+              <label className="block rounded-lg border border-dashed border-slate-300 p-3">
+                <span className="text-sm font-semibold">처방조제정보 <span className="font-normal text-slate-500">투약 표</span></span>
+                <input
+                  type="file"
+                  accept=".pdf"
+                  onChange={(e) => setFileB(e.target.files[0] || null)}
+                  className="mt-1 block text-sm"
+                />
+                <span className="mt-1 block truncate text-xs text-slate-500">{fileB ? fileB.name : '선택된 파일 없음'}</span>
+              </label>
+            </div>
+            <p className="text-xs text-slate-500">
+              두 칸을 바꿔 올려도 됩니다. 표 제목으로 내용을 직접 구분하니 순서는 상관없고, 한쪽만 올려도 됩니다.
+            </p>
+            <input
+              className={`${inputClass} w-full`}
+              placeholder="파일 비밀번호 (생년월일 8자리)"
+              inputMode="numeric"
+              maxLength={8}
+              required
+              value={birthdate}
+              onChange={(e) => setBirthdate(e.target.value)}
+            />
+            <ErrorMessage error={state.error} />
+            <button className={buttonClass} disabled={(!fileA && !fileB) || state.loading}>불러오기</button>
+
+            <p className="text-red-600 text-sm">
+              기본진료내역, 처방조제정보 등은 개인 민감정보에 해당하므로, 불러오기를 누르면 동의서 전문이 뜹니다. 동의해야 파일을 읽습니다.
+            </p>
+          </form>
+
+          {consentOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={CONSENT_TITLE}>
+              <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5">
+                <h2 className="text-base font-bold">{CONSENT_TITLE}</h2>
+                <p className="mt-3 whitespace-pre-line text-sm text-slate-700">{CONSENT_FULL_TEXT}</p>
+                <div className="mt-4 flex gap-2">
+                  <button className={buttonClass} onClick={agreeAndParse}>동의하고 불러오기</button>
+                  <button
+                    className="rounded px-3 py-2 text-sm text-slate-500 hover:bg-slate-100"
+                    onClick={() => setConsentOpen(false)}
+                  >
+                    닫기
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {state.loading && <Loading />}
 
-      {rows && (
+      {step === 1 && doses && visits && (
         <div className="space-y-3">
+          <ul className="space-y-1">
+            {perFile.map((f) => (
+              <li key={f.name} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1 truncate font-medium">{f.name}</span>
+                {f.doses.length > 0 && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                    처방조제정보 {f.doses.length}행
+                  </span>
+                )}
+                {f.visits.length > 0 && (
+                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-700">
+                    기본진료내역 {f.visits.length}행
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
           <p className="text-sm text-slate-600">
-            {rows.length}행을 찾았습니다. 틀린 칸을 고치고 저장하세요. 제품명이 빈 행은 저장되지 않습니다.
+            투약 {doses.length}행 · 진료 {visits.length}행을 찾았습니다.
+            {parseSkipped > 0 && ` 표가 아닌 ${parseSkipped}줄은 건너뛰었습니다.`}
+            {' '}틀린 칸을 고치고 저장하세요.
           </p>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-            <table className="min-w-max border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-50">
-                  {FIELDS.map((f) => (
-                    <th key={f.key} className="border-b border-slate-200 px-2 py-1 text-left font-semibold">
-                      {f.label}
-                    </th>
-                  ))}
-                  <th className="border-b border-slate-200 px-2 py-1" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, i) => (
-                  <tr key={i} className="border-b border-slate-100">
-                    {FIELDS.map((f) => (
-                      <td key={f.key} className="px-1 py-1">
-                        <input
-                          className={`${inputClass} w-32 ${f.key === 'product_name' && !row.product_name.trim() ? 'border-red-400' : ''}`}
-                          value={row[f.key]}
-                          onChange={(e) => editCell(i, f.key, e.target.value)}
-                        />
-                      </td>
-                    ))}
-                    <td className="px-1 py-1">
-                      <button
-                        onClick={() => removeRow(i)}
-                        className="rounded px-2 py-1 text-slate-400 hover:bg-slate-100"
-                        aria-label={`${i + 1}행 삭제`}
-                      >
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+          <div className="flex gap-2" role="tablist">
+            <button
+              role="tab"
+              aria-selected={tab === 'doses'}
+              onClick={() => setTab('doses')}
+              className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === 'doses' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+            >
+              투약 {doses.length}건
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'visits'}
+              onClick={() => setTab('visits')}
+              className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === 'visits' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+            >
+              진료 {visits.length}건
+            </button>
           </div>
+
+          {tab === 'doses' && (
+            <div className="space-y-4">
+              {doses.length === 0 && <p className="text-sm text-slate-500">투약 표가 이 파일에 없습니다.</p>}
+              {groupBy(doses.map((r, i) => ({ ...r, _i: i })), 'dispense_date').map(([date, rows]) => (
+                <section key={date} className="space-y-2">
+                  <h3 className="text-sm font-semibold text-slate-600">{prettyDate(date)} · {rows.length}건</h3>
+                  {rows.map((r) => (
+                    <RowEditor
+                      key={r._i}
+                      fields={DOSE_PDF_FIELDS}
+                      row={{ ...r, _title: r.product_name || '(약품명 없음)', _badge: r.origin || null }}
+                      onChange={(next) => editRow(doses, setDoses, r._i, next)}
+                      onRemove={() => removeRow(doses, setDoses, r._i)}
+                    />
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
+
+          {tab === 'visits' && (
+            <div className="space-y-4">
+              {visits.length === 0 && <p className="text-sm text-slate-500">진료 표가 이 파일에 없습니다.</p>}
+              {groupBy(visits.map((r, i) => ({ ...r, _i: i })), 'visit_date').map(([date, rows]) => (
+                <section key={date} className="space-y-2">
+                  <h3 className="text-sm font-semibold text-slate-600">{prettyDate(date)} · {rows.length}건</h3>
+                  {rows.map((r) => (
+                    <RowEditor
+                      key={r._i}
+                      fields={VISIT_PDF_FIELDS}
+                      row={{ ...r, _title: `${r.disease_name || '(상병명 없음)'} · ${r.institution || ''}`, _badge: r.visit_type || null }}
+                      onChange={(next) => editRow(visits, setVisits, r._i, next)}
+                      onRemove={() => removeRow(visits, setVisits, r._i)}
+                    />
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
+
           <ErrorMessage error={state.error} />
+          <p className="text-xs text-slate-500">
+            민감정보 수집·이용 동의 완료 (v{consentedVersion || CONSENT_VERSION})
+          </p>
           <div className="flex gap-2">
-            <button className={buttonClass} onClick={save} disabled={state.loading}>저장</button>
+            <button className={buttonClass} onClick={save} disabled={state.loading || totalRows === 0}>
+              저장 ({totalRows}행)
+            </button>
             <button
               className="rounded px-3 py-2 text-sm text-slate-500 hover:bg-slate-100"
-              onClick={() => setRows(null)}
+              onClick={reset}
             >
               다시 불러오기
             </button>
@@ -155,23 +372,30 @@ export default function HiraImport() {
         </div>
       )}
 
-      {result && (
+      {step === 2 && result && (
         <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
-          <p className="font-semibold">등록 {result.items.length}건</p>
-          {result.duplicates.length > 0 && (
+          <p className="font-semibold">
+            투약 {result.dose_items.length}건 · 진료 {result.visit_items.length}건 등록
+          </p>
+          {[...result.dose_duplicates, ...result.visit_duplicates].length > 0 && (
             <>
-              <p className="font-semibold">이미 있어 건너뜀 {result.duplicates.length}건</p>
+              <p className="font-semibold">
+                이미 있어 건너뜀 {result.dose_duplicates.length + result.visit_duplicates.length}건
+              </p>
               <ul className="list-inside list-disc text-slate-600">
-                {result.duplicates.map((n) => (
+                {[...result.dose_duplicates, ...result.visit_duplicates].map((n) => (
                   <li key={n}>{n}</li>
                 ))}
               </ul>
             </>
           )}
-          {result.skipped.length > 0 && (
-            <p className="text-slate-500">제품명이 빈 {result.skipped.length}행은 저장하지 않았습니다.</p>
+          {result.dose_skipped.length + result.visit_skipped.length > 0 && (
+            <p className="text-slate-500">이름이 빈 {result.dose_skipped.length + result.visit_skipped.length}행은 저장하지 않았습니다.</p>
           )}
-          <Link to={ROUTES.medications} className="text-emerald-700 underline">내 약 목록에서 확인하기</Link>
+          <div className="flex gap-3 pt-1">
+            <Link to={ROUTES.medications} className="text-emerald-700 underline">내 정보에서 확인하기</Link>
+            <button onClick={reset} className="text-slate-500 underline">다른 파일 가져오기</button>
+          </div>
         </div>
       )}
     </div>
