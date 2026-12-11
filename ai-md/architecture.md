@@ -7,11 +7,11 @@
 | 폴더 | 역할 | 의존해도 되는 것 |
 |---|---|---|
 | `routers/` | HTTP 경로. API 하나당 파일 하나. 요청 검증 후 서비스 호출만. 사진 업로드 검사는 `_image.py` 공통 | FastAPI, services, schemas, dependencies |
-| `dependencies.py` | `Settings.is_mock(part)`(`MOCK_LLM`·`MOCK_EMBEDDING`·`MOCK_DRUG_DB`·`MOCK_WEB`, 비우면 `USE_MOCK`)에 따라 provider·repository 구현을 골라 라우터에 주입 | 전부 |
+| `dependencies.py` | `Settings.is_mock(part)`(`MOCK_LLM`·`MOCK_EMBEDDING`·`MOCK_DRUG_DB`·`MOCK_WEB`, 비우면 `USE_MOCK`)에 따라 provider·repository 구현을 골라 라우터에 주입. 약 봉투 분석의 공공 API 조회(`envelope_lookup_dep`, e약은요·DUR·허가정보, 한 사진에 합쳐서 최대 10초)도 여기 | 전부 |
 | `services/` | 기능 로직. **순수 함수**, 필요한 것은 인자로 받음 | schemas, rules, prompts, repositories·providers의 *인터페이스* |
-| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + e약은요 적재 저장, `chat_history.py`는 AI 채팅 대화방·메시지(질문, 답 pending/done/error) | db, schemas |
+| `repositories/` | DB 읽기·쓰기. Protocol + 메모리 구현 + SQL 구현. `drugs.py`는 약 목록·상세 + 비슷한 제품명 찾기(약 봉투 이름 제안, pg_trgm) + e약은요 적재 저장, `chat_history.py`는 AI 채팅 대화방·메시지(질문, 답 pending/done/error) | db, schemas |
 | `rules/` | 판정 (DUR 조합 경고, 섭취량 합산, 채팅 안전 규칙 `chat_guard.py`, 증상 → 효능 낱말·약 고르기 `symptoms.py`). dataclass 기반 순수 함수 | 표준 라이브러리만 (rules끼리는 서로 써도 됨) |
-| `providers/` | 외부 연동 (llm, embedding, ocr, public_data, drug_label — 채팅용 식약처 약 설명서 조회 `mfds.py`(e약은요 → 의약품 제품 허가정보), web_search — MCP 클라이언트 `mcp_client.py`, 네이버 지식백과 `naver.py`, 위키백과 `wikipedia.py`, 공통 글자 처리 `text.py`). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
+| `providers/` | 외부 연동 (llm, embedding, ocr — 약 봉투용 Surya 2.5 `ocr/surya.py`(사진 크기 맞춤·HTML → 글자 줄·글자 조각별 확신 점수 `OcrReading`, 진행 상황 `OcrProgress`가 있으면 stream으로 받으며 읽은 줄 수를 알림), public_data, drug_label — 채팅용 식약처 약 설명서 조회 `mfds.py`(e약은요 → 의약품 제품 허가정보), web_search — MCP 클라이언트 `mcp_client.py`, 네이버 지식백과 `naver.py`, 위키백과 `wikipedia.py`, 공통 글자 처리 `text.py`). `base.py` 인터페이스 + `mock.py` + 실제 구현 자리 | schemas, core/exceptions |
 | `prompts/` | 채팅 모델별 프롬프트 묶음(`ChatPrompts`) = 공통 프롬프트 `common.py`(모든 모델이 같이 씀: 안전 지시·해요체·계획 규칙·칸 정의) + 모델별 세부 프롬프트 `<모델>.py`(`build_prompts`로 공통과 다른 것만 덮어씀, 화면 이름 `label`). 지금은 `medgemma.py`(MedGemma 4B: 계획 결과 400자, 끝 지시). `CHAT_MODEL`로 고르고(`dependencies.prompts_dep`), 등록 안 된 모델이면 채팅이 오류(PROMPTS_NOT_FOUND)를 냄 — 다른 모델용 프롬프트를 그대로 쓰지 않도록 | 표준 라이브러리만 |
 | `mcp_servers/` | 우리가 만든 MCP 서버. 지금은 `encyclopedia.py`(도구 `search_encyclopedia`·`suggest_drug_names`(오타 이름 제안), `WEB_SEARCH_PROVIDER`로 네이버·위키백과 선택). 백엔드가 요청마다 stdio로 띄움 | providers, core |
 | `rag/` | 청크 분할, 인덱싱, 검색기 (mock / pgvector 자리) | providers, schemas |
