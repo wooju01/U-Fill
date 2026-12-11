@@ -211,6 +211,7 @@ def run_answer(job: ChatJob, events: Iterator[ChatEvent], history: ChatHistoryRe
                 extra = response.model_dump(mode="json", exclude={"reply", "disclaimer"}) | (_model_extra(job.model) or {})
                 history.finish_message(job.message_id, response.reply, "done", extra)
     except AppError as exc:
+        logger.warning("채팅 답변 실패 (message_id=%s) %s: %s", job.message_id, exc.code, exc.message)
         _fail(job, history, exc.message, exc.code, exc.status)
     except Exception:
         logger.exception("채팅 답변 작업 실패 (message_id=%s)", job.message_id)

@@ -10,6 +10,10 @@ from pydantic import BaseModel, Field, field_validator
 from app.schemas.common import ApiResponse, ErrorResponse
 from app.schemas.drugs import DrugKind, SectionType
 
+# 한 질문에 함께 물을 수 있는 약 이름 수 (사진에서 고른 약). 약 봉투·처방전 여러 장이면 10개를 넘기도 한다.
+# 화면 frontend/src/constants/chat.js의 MAX_DRUG_NAMES와 같이 바꾼다
+MAX_DRUG_NAMES = 20
+
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
@@ -20,7 +24,7 @@ class ChatRequest(BaseModel):
     # 지난 대화 + 이번 질문 (마지막은 반드시 user)
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     # 이번 질문의 약 이름들 (사진에서 사용자가 확인한 이름). 2개 이상이면 약마다 따로 찾는다
-    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=MAX_DRUG_NAMES)
     # 답할 채팅 모델 (GET /chat/models의 id). 비우면 서버 기본값(CHAT_MODEL). 질문 세트(scripts/chat_eval.py --model)가 씀
     model: str | None = Field(default=None, min_length=1, max_length=60)
 
@@ -40,7 +44,7 @@ class ChatAsk(BaseModel):
 
     conversation_id: int | None = None
     content: str = Field(min_length=1, max_length=2000)
-    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+    drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=MAX_DRUG_NAMES)
     # 답할 채팅 모델 (GET /chat/models의 id). 비우면 서버 기본값(CHAT_MODEL)
     model: str | None = Field(default=None, min_length=1, max_length=60)
 

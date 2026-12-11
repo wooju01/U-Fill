@@ -3,6 +3,7 @@
 import re
 from datetime import date, datetime, timedelta
 
+from app.core.exceptions import error_stage
 from app.providers.llm.base import LLMProvider
 from app.repositories.drugs import DrugsRepository
 from app.repositories.medications import MedicationsRepository
@@ -62,5 +63,6 @@ def summarize(
             line += f" 약 {unchecked}개는 확인하지 못했습니다."
     lines.append(line)
 
-    lines.append(llm.generate(_SYSTEM, lines[0]))
+    with error_stage("복용 요약 문장"):
+        lines.append(llm.generate(_SYSTEM, lines[0]))
     return SummaryResponse(profile_id=profile_id, med_count=len(meds), lines=lines)

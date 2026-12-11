@@ -154,6 +154,7 @@ def test_animal_answer_says_vet(monkeypatch):
     # 동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 (스트리밍 문장·최종 답 모두)
     from app.schemas.chat import ChatEvent, ChatMessage, ChatResponse, ChatSource
     from app.services import chat as service
+    from app.services.chat import flow  # chat_events가 부르는 _chat_events는 flow 모듈에 있다
 
     def fake(kind):
         def events(*args, **kwargs):
@@ -164,7 +165,7 @@ def test_animal_answer_says_vet(monkeypatch):
         return events
 
     def run(question, kind):
-        monkeypatch.setattr(service, "_chat_events", fake(kind))
+        monkeypatch.setattr(flow, "_chat_events", fake(kind))
         return list(service.chat_events(None, None, None, None, [ChatMessage(role="user", content=question)]))
 
     delta, done = run("강아지 하트가드 뭐야?", "animal")
