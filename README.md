@@ -154,7 +154,7 @@ uv run alembic upgrade head           # 최초 1회 + 마이그레이션 추가�
 uv run uvicorn app.main:app --reload  # http://localhost:8000, 터미널을 차지하므로 켜 둔다
 uv run python -m pytest -q            # 테스트 (DB 없이 실행됨, 다른 터미널에서)
 # AI 채팅 답변 품질 질문 세트 (백엔드·llama 서버를 켠 뒤, 저장소 루트에서) → eval-results/chat-<날짜>.md
-# python3 scripts/chat_eval.py [--only overview-rx typo] [--list]
+# python3 scripts/chat_eval.py [--only overview-rx typo] [--list] [--model medgemma2]
 # 채팅은 로그인이 필요해서 실행할 때 아이디·비밀번호를 묻는다 (CHAT_EVAL_LOGIN_ID·CHAT_EVAL_PASSWORD 환경 변수로도 가능)
 ```
 
@@ -200,10 +200,52 @@ winget install llama.cpp    # 최초 1회, 설치 후 터미널을 다시 연다
 
 - 임베딩(bge-m3) 서버를 **따로 띄우지 않는다** (예: 8081 단독 서버 X). 약 검색 적재·검색도 같은 8080에 `"model": "bge-m3"`로 요청한다.
 
-- 라우터 모드로 **포트 하나(8080)** 만 쓴다. 요청의 `"model"` 값(`medgemma` = 채팅, `bge-m3` = 임베딩)에 따라 필요한 모델을 올린다.
+- 라우터 모드로 **포트 하나(8080)** 만 쓴다. 요청의 `"model"` 값(`medgemma`·`medgemma2` = 채팅, `bge-m3` = 임베딩)에 따라 필요한 모델을 올린다.
 - 기본은 한 번에 모델 하나만 올리고 교체한다. 교체마다 수 초가 걸리며, 메모리가 넉넉하면 `LLM_MODELS_MAX=2 ./scripts/start_llm.sh`로 둘 다 올려 둔다.
-- 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 약 2.5GB + 이미지용 약 0.8GB, bge-m3 약 0.6GB).
+- 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 4B 약 2.5GB + 이미지용 약 0.8GB, MedGemma 2 E4B 약 5.65GB, bge-m3 약 0.6GB).
 - 확인: `curl localhost:8080/models` (모델 목록과 `loaded`/`unloaded` 상태)
+- 채팅 모델은 기본값이 `CHAT_MODEL`이고, 채팅 화면 머리말에서 질문마다 바꿀 수 있다(고른 값은 브라우저에 기억). 다른 모델을 고르면 그 답 앞에 모델을 갈아 끼우는 시간(몇 초)이 든다.
+
+#### 4-1. 새 채팅 모델 추가하기 (팀원용)
+
+채팅 프롬프트는 **공통 프롬프트**(`backend/app/prompts/common.py`, 모든 모델이 같이 씀) + **모델별 세부 프롬프트**(`backend/app/prompts/<모델>.py`, 공통과 다른 것만)로 나뉜다. 안전 규칙(근거 없는 숫자·단정·복용량 권유 차단, 응급 안내 등)은 `backend/app/rules/`에 있어 모델과 상관없이 그대로 적용된다.
+
+1. **llama 서버에 모델 등록** — `scripts/llm-models.ini`에 섹션을 넣는다. 섹션 이름이 모델 이름(`CHAT_MODEL`, 채팅 화면의 모델 id)이 된다.
+   ```ini
+   [mymodel]
+   hf-repo = <Hugging Face 저장소>:<양자화, 예: Q4_K_M>
+   c = 4096
+   jinja = true
+   mmproj-auto = false   ; 이미지 입력용 파일이 필요 없으면 받지 않음
+   reasoning = off       ; 생각(thinking) 기능이 있는 모델이면 꼭 끈다
+   ```
+   - 생각 기능이 켜진 모델(예: Gemma 4 기반 MedGemma 2)은 영어 생각 글이 출력 한도를 다 써서 **답이 비거나 잘린다** → `reasoning = off`.
+   - 메모리 16GB면 Q4 기준 약 8GB 이하 모델을 권한다(임베딩·브라우저·DB와 같이 돌아감).
+   - 저장 후 llama 서버를 다시 켠다: `cd backend && uv run python -m app.core.llm_server stop` → 백엔드 재시작(자동으로 다시 띄움). `curl localhost:8080/models`에 이름이 보이면 된다.
+2. **세부 프롬프트 파일** — `backend/app/prompts/mymodel.py`. 처음엔 공통 그대로 시작하고, 시험해 보며 다른 부분만 덮어쓴다.
+   ```python
+   from app.prompts.base import build_prompts
+
+   MYMODEL = build_prompts(
+       model="mymodel",          # llm-models.ini 섹션 이름과 같게
+       label="My Model 7B",      # 채팅 화면 모델 고르기에 보일 이름
+       plan_observation_limit=400,  # 계획 단계에 넣을 도구 결과 길이(문맥이 크면 늘림, 4096이면 400)
+       # 필요하면 공통 칸을 덮어씀: answer_head=..., overview=..., answer_tail=...
+   )
+   ```
+   - 덮어쓸 수 있는 칸 이름과 역할은 `backend/app/prompts/base.py`의 `ChatPrompts`에 주석으로 있다(계획 `plan`, 답변 `answer_head`·`answer_tail`, 항목별 정리 `overview`, 증상 답 `symptom_rule`, 요약 `summary` 등). 없는 칸 이름을 쓰면 바로 오류가 난다.
+   - `answer_tail`(도구 결과 뒤에 핵심 지시를 한 번 더)은 작은 모델용이라 공통에 없다. 지시를 잊는 모델이면 `medgemma.py`의 것을 가져다 쓴다.
+   - **공통 문장(`common.py`)은 고치지 않는다.** 고치면 등록된 모든 모델의 답이 바뀐다. 모델 하나 때문이면 세부에서 덮어쓴다.
+3. **등록** — `backend/app/prompts/__init__.py`의 `PROMPTS`에 넣는다. 등록하면 채팅 화면 모델 고르기에 바로 나온다(llama 서버 설정에 없으면 '설치 안 됨'으로 흐리게). 등록하지 않은 모델은 시험하지 않은 프롬프트로 답하지 않도록 채팅이 오류를 낸다.
+4. **시험** — 채팅 화면에서 새 모델을 골라 물어보고, 질문 세트로 기존 모델과 비교한다.
+   ```bash
+   python3 scripts/chat_eval.py               # 전체 (질문 34개, 수십 분)
+   python3 scripts/chat_eval.py --only <id>   # 몇 개만
+   python3 scripts/chat_eval.py --model mymodel                 # 새 모델로 전체 (.env는 그대로)
+   python3 scripts/chat_eval.py --model mymodel --only <id>     # 새 모델로 몇 개만
+   ```
+   `--model`을 빼면 기본 모델(`CHAT_MODEL`)로 묻는다. 같은 질문을 두 모델로 돌려 보고서를 나란히 비교한다(파일 이름 끝에 모델 이름이 붙음). 보고서는 `eval-results/`. 답이 비면 1번의 `reasoning = off`, 항목별 정리('약 이름 뭐야?')가 글 답으로 넘어가면 `overview`, 지시문이 답에 섞이면 `answer_head`를 먼저 본다.
+5. **기본 모델로 쓰려면** — `backend/.env`의 `CHAT_MODEL=mymodel` 후 백엔드 재시작(처음이면 시작할 때 모델을 받는다). 팀 기본값을 바꾸는 건 팀과 정하고 `ai-md/decisions.md`에 적는다.
 
 ### 5. 약 검색 데이터 (실제 연동)
 
@@ -370,7 +412,7 @@ frontend/
     pages/               Home, Search, DrugDetail, Medications, EnvelopeUpload, Interactions, Schedule
     styles/              index.css(Tailwind), classes.js
 scripts/start_llm.sh     llama-server 라우터 실행 (포트 하나, 모델 교체)
-scripts/llm-models.ini   라우터 모델 프리셋 (medgemma, bge-m3)
+scripts/llm-models.ini   라우터 모델 프리셋 (medgemma, medgemma2, bge-m3)
 ai-md/                   AI용 프로젝트 문서 (CLAUDE.md가 불러옴)
 docs/                    사람이 읽는 문서 (기획 등)
 ```

@@ -70,7 +70,15 @@ from app.rules.chat_guard import (
     topics_not_found_reply,
 )
 from app.providers.web_search.text import clean_query, keywords
-from app.rules.symptoms import CLARIFY_REPLY, drop_unlisted_drugs, general_health_question, symptom_request, to_introduction
+from app.rules.symptoms import (
+    CLARIFY_REPLY,
+    OFF_TOPIC_REPLY,
+    drop_unlisted_drugs,
+    general_health_question,
+    off_topic_question,
+    symptom_request,
+    to_introduction,
+)
 from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
@@ -81,9 +89,13 @@ from app.services.chat_tools import (
     ToolContext,
     ToolResult,
     asked_topics,
+    has_our_drug,
     missing_topics,
     run_tool,
 )
+
+# 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
+OFF_TOPIC = "off_topic"
 
 # 한 질문에 부를 수 있는 도구 수
 MAX_STEPS = 4
@@ -210,6 +222,16 @@ def _search_key(query: str) -> frozenset[str] | str:
     return frozenset(keywords(query, limit=5)) or query
 
 
+def _invented_query(query: str, turns: list[ChatTurn]) -> bool:
+    """AI가 적은 검색어의 낱말이 대화 어디에도 없는지 (앞 3글자로 본다: '타이레놀정' ↔ '타이레놀', '타이레놀 정 500mg').
+
+    실측: '파이썬으로 정렬 코드 짜줘'에 MedGemma 4B가 계획 프롬프트의 예시 '타이레놀'을 검색어로 적어 타이레놀 설명을 답함.
+    """
+    words = keywords(query, limit=5)
+    said = re.sub(r"\s+", "", " ".join(t.content for t in turns))
+    return bool(words) and not any(re.sub(r"\s+", "", w)[:3] in said for w in words)
+
+
 def _has_result(done: list[_Step]) -> bool:
     return any(s.result.observation for s in done)
 
@@ -328,8 +350,11 @@ def decide(
     done: list[_Step],
     hints: list[str],
     default_query: str,
+    off_topic: Callable[[], bool] | None = None,
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
+
+    off_topic: AI가 잡담(none)을 골랐을 때 약·건강과 관련 없는 질문인지 규칙으로 확인 (맞으면 OFF_TOPIC).
 
     계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
     """
@@ -371,6 +396,11 @@ def decide(
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
     query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
+    if action in _NAME_TOOLS and _invented_query(query, turns):
+        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
+        if not done and off_topic is not None and off_topic():
+            return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
+        query = default_query
     # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
 
@@ -379,6 +409,9 @@ def decide(
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
     elif action == NO_TOOL and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
+    elif action == NO_TOOL and NO_TOOL not in hints and off_topic is not None and off_topic():
+        # AI도 관련 없다고 보고, 규칙도 약·건강 낱말이 없고 우리 약 DB에 그 이름이 없다고 봄 → 찾지 않고 안내
+        return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
     elif action == NO_TOOL and NO_TOOL not in hints:
         # 인사·감사 표현이 없는데 잡담으로 보면 근거 없이 답하게 된다 (실측: '타이레놀 하루에 몇 개?'를 잡담으로 봄)
         reason = "인사·감사 표현이 없어 잡담 대신 약 정보를 찾음"
@@ -696,11 +729,19 @@ def _chat_events(
 
     # 3) 생각 → 도구 → 결과 보기를 반복한다
     done: list[_Step] = []
+    # 관련 없는 질문인지: 규칙 낱말 확인을 먼저 하고, 맞을 때만 우리 약 DB를 본다 (AI가 잡담을 골랐을 때만 부름)
+    def off_topic() -> bool:
+        return off_topic_question(question, first=not earlier) and not has_our_drug(base_ctx)
+
     for _ in range(MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
-        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text)
+        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic)
         if action == ANSWER:
             break
+        if action == OFF_TOPIC:
+            step = AgentStep(thought=thought, tool="관련 없는 질문", query="", found=False, by_rule=True)
+            yield _done(ChatResponse(reply=OFF_TOPIC_REPLY, sources=[], emergency=False, steps=[step]))
+            return
         if action == NO_TOOL:
             yield ChatEvent(type="answering", message="답변을 쓰는 중")
             raw, blocked = yield from _stream_reply(llm, prompts.small_talk, turns, "")

@@ -374,6 +374,60 @@ def test_agent_cannot_treat_drug_question_as_small_talk(client):
     assert body["steps"][0]["by_rule"] and body["tools_used"][0] == "우리 약 정보 검색"
 
 
+def test_agent_answers_off_topic_question_without_search(client):
+    # AI가 관련 없다고 보고, 약·건강 낱말도 없고 우리 약 DB에도 없으면 찾지 않고 정해진 안내로 답한다
+    from app.rules.symptoms import OFF_TOPIC_REPLY
+
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    body = _ask(client, "이번 대통령 선거 누구 뽑아야 돼?")
+    assert body["reply"] == OFF_TOPIC_REPLY and body["tools_used"] == []
+    assert body["steps"][0]["by_rule"] and llm.systems == []  # 답변 AI를 부르지 않음
+
+
+def test_agent_off_topic_needs_ai_and_rule_to_agree(client):
+    # 약·건강 낱말이 없어도 AI가 도구를 고르면 그대로 찾는다
+    llm = _PlanningLLM("search_our_drugs")
+    _use_llm(llm)
+    assert _ask(client, "이번 대통령 선거 누구 뽑아야 돼?")["tools_used"][0] == "우리 약 정보 검색"
+    # 낱말이 우리 약 DB의 제품명이면 AI가 잡담으로 봐도 찾는다
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    assert _ask(client, "항응고정 알아?")["tools_used"][0] == "우리 약 정보 검색"
+
+
+def test_agent_does_not_search_invented_drug_name(client):
+    # 질문에 없는 약 이름(프롬프트 예시 '타이레놀')을 AI가 검색어로 적으면: 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
+    from app.rules.symptoms import OFF_TOPIC_REPLY
+
+    llm = _PlanningLLM(("search_our_drugs", "타이레놀"))
+    _use_llm(llm)
+    body = _ask(client, "파이썬으로 정렬 코드 짜줘")
+    assert body["reply"] == OFF_TOPIC_REPLY and body["tools_used"] == []
+    llm = _PlanningLLM(("search_our_drugs", "타이레놀"))
+    _use_llm(llm)
+    body = _ask(client, "항응고정 먹을 때 조심할 거 있어?")
+    assert body["steps"][0]["query"] != "타이레놀" and "항응고정" in body["steps"][0]["query"]
+    # 질문의 약 이름을 조금 바꿔 적은 것은 그대로 ('항응고정' → '항응고정 (예시)')
+    llm = _PlanningLLM(("search_our_drugs", "항응고정 예시"))
+    _use_llm(llm)
+    assert _ask(client, "항응고정 먹을 때 조심할 거 있어?")["steps"][0]["query"] == "항응고정 예시"
+
+
+def test_off_topic_question_rule():
+    from app.rules.symptoms import off_topic_question
+
+    assert off_topic_question("이번 대통령 선거 누구 뽑아야 돼?", first=True)
+    assert off_topic_question("내일 서울 날씨 어때?", first=True)
+    assert off_topic_question("파이썬 코드 짜줘", first=False)
+    # 약·건강·증상·동물 낱말이 있으면 아니다
+    for text in ("타이레놀은 하루에 몇개씩먹어야해?", "머리가 지끈거려", "강아지 사료 추천", "요즘 잠이 안 와"):
+        assert not off_topic_question(text, first=True), text
+    # 이어지는 질문의 '그럼·왜'는 앞 답변(약 이야기)을 잇는 말일 수 있다
+    assert not off_topic_question("그럼 어떻게 해야 돼?", first=False)
+    assert not off_topic_question("내일 날씨 어때?", first=False)
+
+
 def _stream(client, text):
     import json
 
@@ -821,6 +875,26 @@ def test_chat_refuses_model_without_prompts(client):
     finally:
         app.dependency_overrides.pop(get_settings, None)
     assert_error(res, 500, "PROMPTS_NOT_FOUND")
+
+
+def test_http_chat_with_chosen_model(client, monkeypatch):
+    # 질문 세트(--model)처럼 HTTP 채팅도 모델을 고를 수 있고, 등록 안 된 모델은 422
+    from app.routers import chat as chat_router
+
+    chosen = []
+    real = chat_router.chat_model_parts
+
+    def spy(settings, model=None):
+        chosen.append(model)
+        return real(settings, model)
+
+    monkeypatch.setattr(chat_router, "chat_model_parts", spy)
+    question = [{"role": "user", "content": "타이레놀 부작용 알려줘"}]
+    assert_ok(client.post("/api/v1/chat", json={"messages": question, "model": "medgemma2"}))
+    assert chosen == ["medgemma2"]
+    assert_ok(client.post("/api/v1/chat", json={"messages": question}))
+    assert chosen == ["medgemma2"]  # 비우면 기본 모델(고르기 없음)
+    assert_error(client.post("/api/v1/chat", json={"messages": question, "model": "없는모델"}), 422, "MODEL_NOT_FOUND")
 
 
 

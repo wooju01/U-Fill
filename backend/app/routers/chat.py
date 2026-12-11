@@ -220,14 +220,21 @@ def chat_models(settings: Settings = Depends(get_settings)) -> ChatModels:
     return ChatModels(models=options, default=settings.chat_model)
 
 
+def _model_parts(body: ChatRequest, settings: Settings, llm: LLMProvider, prompts: ChatPrompts) -> tuple[LLMProvider, ChatPrompts]:
+    """요청에 모델을 고르면 그 모델의 AI 연결·프롬프트, 아니면 기본 모델(CHAT_MODEL)."""
+    return chat_model_parts(settings, body.model) if body.model else (llm, prompts)
+
+
 @router.post("", response_model=ChatResponse)
 def chat(
     body: ChatRequest,
+    settings: Settings = Depends(get_settings),
     embedder: EmbeddingProvider = Depends(embedding_dep),
     llm: LLMProvider = Depends(llm_dep),
     prompts: ChatPrompts = Depends(prompts_dep),
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> ChatResponse:
+    llm, prompts = _model_parts(body, settings, llm, prompts)
     return service.chat(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names)
 
 
@@ -239,12 +246,14 @@ def chat(
 def chat_stream(
     request: Request,
     body: ChatRequest,
+    settings: Settings = Depends(get_settings),
     embedder: EmbeddingProvider = Depends(embedding_dep),
     llm: LLMProvider = Depends(llm_dep),
     prompts: ChatPrompts = Depends(prompts_dep),
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> StreamingResponse:
     request_id = get_request_id(request)
+    llm, prompts = _model_parts(body, settings, llm, prompts)
     events = service.chat_events(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names)
 
     def lines() -> Iterator[str]:
