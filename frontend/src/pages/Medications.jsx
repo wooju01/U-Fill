@@ -144,6 +144,25 @@ function dateLabel(key, multiYear) {
   return multiYear ? `${key.slice(2, 4)}년 ${md} ${week}` : `${md} ${week}`
 }
 
+// 쪽 이동 버튼 (앞·뒤 + 지금/전체). 쪽이 하나면 안 보인다
+function PageNav({ page, totalPages, onPage }) {
+  if (totalPages <= 1) return null
+  const btn = 'rounded-xl px-2.5 py-1 text-sm font-bold disabled:opacity-30'
+  return (
+    <div className="flex items-center gap-1 rounded-2xl bg-white px-2 py-1 shadow-sm ring-1 ring-slate-200" role="group" aria-label="쪽 이동">
+      <button type="button" aria-label="이전 쪽" disabled={page <= 1} onClick={() => onPage(page - 1)}
+        className={`${btn} text-slate-600 hover:bg-slate-100`}>
+        ‹
+      </button>
+      <span className="min-w-12 text-center text-sm font-bold text-slate-700">{page} / {totalPages}</span>
+      <button type="button" aria-label="다음 쪽" disabled={page >= totalPages} onClick={() => onPage(page + 1)}
+        className={`${btn} text-slate-600 hover:bg-slate-100`}>
+        ›
+      </button>
+    </div>
+  )
+}
+
 export default function Medications() {
   const meds = useApi(listMedications)
   const visits = useApi(listCareVisits)
@@ -157,6 +176,9 @@ export default function Medications() {
   const [sharedDate, setSharedDate] = useState(todayStr())
   const [importOpen, setImportOpen] = useState(false)
   const [deleteMode, setDeleteMode] = useState(false)
+  // 세로 목록 쪽 나누기. 한 쪽 날짜 카드 수 1·3·5·10개 중 고름
+  const [page, setPage] = useState(1)
+  const [perPage, setPerPage] = useState(3)
   const items = meds.data?.items ?? []
   const visitItems = visits.data?.items ?? []
   const memos = useApi(listDateMemos)
@@ -180,6 +202,19 @@ export default function Medications() {
     )
     return keys.map((key) => ({ key, ...byKey.get(key) }))
   })()
+  // 쪽 나누기. 데이터가 줄면 쪽 번호는 마지막 쪽으로 당긴다
+  const totalPages = Math.max(1, Math.ceil(dateCards.length / perPage))
+  const safePage = Math.min(Math.max(page, 1), totalPages)
+  const pageCards = dateCards.slice((safePage - 1) * perPage, safePage * perPage)
+
+  function choosePerPage(n) {
+    setPerPage(n)
+    setPage(1)
+  }
+
+  function goPage(p) {
+    setPage(Math.min(Math.max(p, 1), totalPages))
+  }
 
   return (
     <div className="space-y-5">
@@ -245,28 +280,39 @@ export default function Medications() {
       </div>
       <ErrorMessage error={meds.error || visits.error || memos.error} />
 
-      {/* 날짜 카드 덱: 가로스크롤 스트립. 날짜 하나로 묶고, 안에 왼쪽 약·오른쪽 진찰기록으로 나눈다 */}
+      {/* 날짜 카드 목록: 세로 쌓기 + 쪽 나누기. 날짜 하나로 묶고, 안에 왼쪽 약·오른쪽 진찰기록으로 나눈다 */}
       {!meds.loading && !visits.loading && !meds.error && !visits.error && dateCards.length > 0 && (
-        <div className="hstrip relative left-1/2 flex w-screen max-w-none -translate-x-1/2 snap-x gap-3 overflow-x-auto px-4 pb-2">
-          {dateCards.map((card) => {
-            // 약·진찰 둘 다 있으면 2배 너비 (예전 col-span-2 규칙 복구)
-            const both = card.meds.length > 0 && card.visits.length > 0
-            return (
-            <div key={card.key} className={`shrink-0 snap-start ${both ? 'w-[92%] sm:w-[40rem]' : 'w-[85%] sm:w-80'}`}>
-              <DateCard
-                label={card.key === 'direct' ? null : dateLabel(card.key, multiYear)}
-                meds={card.meds}
-                visits={card.visits}
-                memo={card.key === 'direct' ? null : (memoByDate[card.key] ?? null)}
-                dateKey={card.key === 'direct' ? null : card.key}
-                onMedsChanged={meds.reload}
-                onMemoChanged={memos.reload}
-                onDateChanged={() => { meds.reload(); visits.reload(); memos.reload() }}
-                deleteMode={deleteMode}
-              />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex items-center gap-1 rounded-2xl bg-white px-2 py-1 shadow-sm ring-1 ring-slate-200" role="group" aria-label="한 쪽에 보여줄 날짜 수">
+              {[1, 3, 5, 10].map((n) => (
+                <button
+                  key={n} type="button" onClick={() => choosePerPage(n)} aria-pressed={perPage === n}
+                  className={`rounded-xl px-2.5 py-1 text-sm font-bold ${perPage === n ? 'bg-emerald-500 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  {n}
+                </button>
+              ))}
             </div>
-            )
-          })}
+            <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
+          </div>
+          {pageCards.map((card) => (
+            <DateCard
+              key={card.key}
+              label={card.key === 'direct' ? null : dateLabel(card.key, multiYear)}
+              meds={card.meds}
+              visits={card.visits}
+              memo={card.key === 'direct' ? null : (memoByDate[card.key] ?? null)}
+              dateKey={card.key === 'direct' ? null : card.key}
+              onMedsChanged={meds.reload}
+              onMemoChanged={memos.reload}
+              onDateChanged={() => { meds.reload(); visits.reload(); memos.reload() }}
+              deleteMode={deleteMode}
+            />
+          ))}
+          <div className="flex justify-center">
+            <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
+          </div>
         </div>
       )}
 

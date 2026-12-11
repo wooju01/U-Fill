@@ -4,10 +4,6 @@
 .timeline-vscroll {
   overscroll-behavior-y: contain;
 }
-/* 가로 덱 끝에서 뒤로가기 스와이프로 새지 않게 가둔다 */
-.hstrip {
-  overscroll-behavior-x: contain;
-}
 html, body {
   overscroll-behavior-x: none;
 }
