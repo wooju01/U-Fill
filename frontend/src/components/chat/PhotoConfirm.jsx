@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MAX_DRUG_NAMES } from '../../constants/drugs'
 
 // 사진에서 찾은 약 이름을 사용자가 확인하는 카드.
 // 실제 약 이름으로 확인된 것은 미리 체크하고, 확인 못 한 것(OCR이 잘못 읽었을 수 있음)은 체크하지 않는다.
@@ -82,6 +83,7 @@ export default function PhotoConfirm({ photo, onAsk }) {
   const [items, setItems] = useState(() => photo.drugs.map(toItem))
   const disabled = photo.used || !onAsk
   const picked = items.filter((it) => it.checked && it.name.trim()).map((it) => it.name.trim())
+  const tooMany = picked.length > MAX_DRUG_NAMES
 
   if (!photo.drugs.length) {
     return (
@@ -104,11 +106,15 @@ export default function PhotoConfirm({ photo, onAsk }) {
       ) : (
         <button
           type="button"
-          disabled={disabled || !picked.length}
+          disabled={disabled || !picked.length || tooMany}
           onClick={() => onAsk(picked)}
           className="w-full rounded-xl bg-emerald-600 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400"
         >
-          {picked.length ? `${picked.length}개 약으로 질문하기` : '질문할 약을 골라 주세요'}
+          {tooMany
+            ? `한 번에 ${MAX_DRUG_NAMES}개까지 물을 수 있어요 (지금 ${picked.length}개 — 체크를 몇 개 풀어 주세요)`
+            : picked.length
+              ? `${picked.length}개 약으로 질문하기`
+              : '질문할 약을 골라 주세요'}
         </button>
       )}
     </div>

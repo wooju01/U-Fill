@@ -1,0 +1,87 @@
+"""도구가 받는 것(ToolContext)과 돌려주는 것(ToolResult), 도구 이름 상수."""
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
+from app.providers.public_data.base import PublicDataClient
+from app.providers.web_search.base import WebSearchProvider
+from app.rag.retriever import Retriever
+from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.date_memos import DateMemosRepository
+from app.repositories.drugs import DrugsRepository
+from app.repositories.medications import MedicationsRepository
+from app.rules.chat_guard import ANIMAL_WORDS
+from app.schemas.chat import ChatSource, LabelSource, WebSource
+
+@dataclass(frozen=True)
+class ToolContext:
+    """도구 실행에 필요한 것. 질문 벡터는 미리 한 번만 만든다 (모델 교체 줄이기)."""
+
+    retriever: Retriever
+    web: WebSearchProvider
+    label: DrugLabelProvider
+    # mock 예시 DUR 규칙. 약 데이터가 mock일 때만 있고, 실제 DB면 None (실제 병용금기는 combo_taboos)
+    client: PublicDataClient | None
+    my_meds: MedicationsRepository
+    # 로그인한 사용자 id. 비어 있으면 로그인하지 않음 → 내 약 목록 없음
+    profile_id: str
+    # 이번 도구 호출의 검색어 (AI가 고른 약 이름, 없으면 최근 질문들)
+    search_text: str
+    query_vector: list[float]
+    # 최근 사용자 질문들 그대로 — 무엇을 물었는지(부작용·내 약 등) 판단할 때 쓴다
+    question: str = ""
+    # 마지막 질문 하나 — 약 설명서에서 어느 항목(효능·부작용 등)을 넘길지 정할 때 쓴다
+    # (최근 질문을 합치면 앞 질문 '탁센 뭐야?'의 '뭐야' 때문에 다음 약도 효능만 넘어간다 — 실측)
+    last_question: str = ""
+    top_k: int = 3
+    web_max_results: int = 3
+    # 우리 약 데이터의 약 상세 (retriever와 같은 곳: MOCK_DRUG_DB=false면 DB). 비우면 client를 쓴다 (mock은 둘이 같음)
+    drugs: DrugsRepository | None = None
+    # 식약처에서 찾은 설명서를 모아 둔다 (자르기 전 원문). 라우터가 응답 뒤에 우리 약 데이터에 저장한다.
+    # 여러 약을 동시에 찾을 때도 같은 목록을 함께 쓴다 (append만 하므로 스레드끼리 섞여도 된다)
+    found_labels: list[DrugLabel] = field(default_factory=list)
+    # 실제 DUR 병용금기 조회 (약 번호, 품목기준코드) → (상대 성분별 묶음, 전체 건수, 일부만인지).
+    # 상세 화면과 같은 함수: DB에 저장된 게 있으면 DB, 없으면 DUR API를 불러 저장한다. 비우면 mock 규칙만 쓴다
+    combo_taboos: Callable[[int, str], tuple[list[dict], int, bool]] | None = None
+    # 내 정보의 진찰기록·일자메모 (날짜별 내 기록 조회용). 없으면 약 목록만 쓴다
+    care_visits: CareVisitsRepository | None = None
+    date_memos: DateMemosRepository | None = None
+    # 우리 DB를 쓰는 도구는 이 잠금 안에서 하나씩 돈다 (run_tool). 저장소·검색기가 요청 하나의 DB 세션을 같이 쓰는데,
+    # 여러 약을 동시에 찾을 때 세션을 여러 스레드가 함께 쓰면 안 된다. replace()로 만든 약별 ctx도 같은 잠금을 쓴다
+    db_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def drug_repo(self) -> DrugsRepository:
+        return self.drugs or self.client
+
+    @property
+    def asked(self) -> str:
+        return self.question or self.search_text
+
+
+@dataclass
+class ToolResult:
+    # AI에게 넘길 도구 결과 글. 비어 있으면 근거 없음
+    observation: str
+    sources: list[ChatSource] = field(default_factory=list)
+    label_sources: list[LabelSource] = field(default_factory=list)
+    web_sources: list[WebSource] = field(default_factory=list)
+    # 찾은 약이 전문의약품인지 (식약처 허가정보) — 답변에서 '복용을 중단하세요'를 바꾸는 데 쓴다
+    prescription: bool = False
+    # 병용 규칙이 찾은 경고: ((약마다 이름 후보들), 사용자에게 보여 줄 경고 문장). AI가 빠뜨려도 답에 넣는다
+    warnings: list[tuple[tuple[tuple[str, ...], ...], str]] = field(default_factory=list)
+    # 증상으로 약 찾기: 답 아래에 규칙이 붙일 근거(효능 원문 목록)와 찾은 약 이름 (AI 답에서 목록 밖의 약을 거른다)
+    appendix: str = ""
+    drug_names: tuple[str, ...] | None = None
+
+    @property
+    def from_web(self) -> bool:
+        return bool(self.web_sources)
+
+
+# 동물을 말했을 때만 동물용 약을 찾는다 (DB에 동물용 약이 8천여 건이라 사람 약 질문에 섞이지 않게)
+_ANIMAL_WORDS = ANIMAL_WORDS  # rules/chat_guard와 같은 목록 (수의사 문구 바꾸기에도 씀)
+# 이름 후보마다 받아 올 수 (질문에 나오지 않은 약을 거르고도 남게 넉넉히)
+_NAME_POOL = 10
