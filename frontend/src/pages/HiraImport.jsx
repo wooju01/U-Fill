@@ -380,7 +380,7 @@ export default function HiraImport({ onImported } = {}) {
           {[...result.dose_duplicates, ...result.visit_duplicates].length > 0 && (
             <>
               <p className="font-semibold">
-                이미 있어 건너뜀 {result.dose_duplicates.length + result.visit_duplicates.length}건
+                건너뜀 {result.dose_duplicates.length + result.visit_duplicates.length}건 (이미 있거나 합쳐진 행)
               </p>
               <ul className="list-inside list-disc text-slate-600">
                 {[...result.dose_duplicates, ...result.visit_duplicates].map((n) => (

@@ -163,13 +163,32 @@ _HASH_FIELDS = (
 )
 
 
+def _norm_cell(value: object) -> str:
+    """칸 하나를 공백 정리 + NFC 정규화한다 (해시·정체성 비교의 공통 기준)."""
+    # NFC 정규화: 자모 분리형(NFD)으로 보내도 같은 행으로 본다
+    return unicodedata.normalize("NFC", " ".join(str(value or "").split()))
+
+
 def row_hash(values: dict) -> str:
     """한 행 11컬럼을 하나의 문자열로 합쳐 해시한다 (중복 감지용)."""
-    # NFC 정규화: 자모 분리형(NFD)으로 보내도 같은 행으로 본다
-    joined = "|".join(
-        unicodedata.normalize("NFC", " ".join(str(values.get(f, "")).split())) for f in _HASH_FIELDS
-    )
+    joined = "|".join(_norm_cell(values.get(f, "")) for f in _HASH_FIELDS)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+
+
+# 기관·출처를 뺀 약 식별값. 처방 행과 조제 행은 기관만 다르고 약이 같으면 같은 복약으로 본다.
+_DOSE_IDENTITY_FIELDS = (
+    "dispense_date",
+    "product_name",
+    "ingredient_text",
+    "dose_once",
+    "doses_daily",
+    "days_total",
+)
+
+
+def _dose_identity(values: dict) -> tuple[str, ...]:
+    """같은 복약인지 가리는 값 (날짜·약품·성분·용량·일수)."""
+    return tuple(_norm_cell(values.get(f, "")) for f in _DOSE_IDENTITY_FIELDS)
 
 
 def _neutralize_formula(value: str) -> str:
@@ -234,22 +253,28 @@ def _import_value_rows(
     values_list: list[dict],
     origins: list[str],
 ) -> tuple[list[Medication], list[int], list[str]]:
-    """11컬럼 값 목록을 저장한다. 같은 해시는 한 번만, 빈 제품명은 건너뛴다."""
+    """11컬럼 값 목록을 저장한다. 같은 약(날짜·약품·용량·일수)은 한 번만, 빈 제품명은 건너뛴다."""
     items: list[Medication] = []
     skipped: list[int] = []
     duplicates: list[str] = []
     seen: set[str] = set()
+    seen_identities: set[tuple[str, ...]] = set()
     with _add_lock:
-        existing = {m.row_hash for m in repo.list(profile_id) if m.row_hash}
+        existing_rows = repo.list(profile_id)
+        existing = {m.row_hash for m in existing_rows if m.row_hash}
+        # 기관·출처가 달라도 같은 약이면 중복으로 본다 (엑셀→PDF 다시 올리기, 직접 등록 뒤 가져오기)
+        existing_identities = {_dose_identity(m.model_dump()) for m in existing_rows}
         for index, (values, origin) in enumerate(zip(values_list, origins), start=1):
             if not values["product_name"].strip():
                 skipped.append(index)
                 continue
             digest = row_hash(values)
-            if digest in existing or digest in seen:
+            identity = _dose_identity(values)
+            if digest in existing or digest in seen or identity in existing_identities or identity in seen_identities:
                 duplicates.append(_neutralize_formula(values["product_name"].strip())[:200])
                 continue
             seen.add(digest)
+            seen_identities.add(identity)
             drug = _resolve_drug(client, values["product_name"].strip(), values["ingredient_text"].strip())
             # 원본 컬럼은 그대로 두고, 표시용 이름의 수식만 무력화한다
             stored_name = values["product_name"].strip()[:300]
@@ -312,4 +337,32 @@ def import_pdf_doses(
         origins.append(row.origin.strip())
     if not values_list:
         raise AppError("INVALID_REQUEST", "저장할 행이 없습니다.", 422)
-    return _import_value_rows(repo, client, profile_id, values_list, origins)
+    # 같은 약의 처방 행·조제 행은 하나로 합친다 (기관만 다르고 약·용량·일수가 같으면 같은 복약)
+    order: list[tuple[str, ...]] = []
+    groups: dict[tuple[str, ...], dict] = {}
+    for values, origin in zip(values_list, origins):
+        key = _dose_identity(values)
+        group = groups.get(key)
+        if group is None:
+            groups[key] = {"values": values, "origins": [origin] if origin else [], "count": 1}
+            order.append(key)
+            continue
+        target = group["values"]
+        if not target["prescriber"] and values["prescriber"]:
+            target["prescriber"] = values["prescriber"]
+        if not target["dispenser"] and values["dispenser"]:
+            target["dispenser"] = values["dispenser"]
+        if origin and origin not in group["origins"]:
+            group["origins"].append(origin)
+        group["count"] += 1
+    merged_values = [groups[key]["values"] for key in order]
+    # 출처는 합쳐서 남긴다 (예: 외래·처방조제). DB 칸(String(20))을 넘지 않게 자른다
+    merged_origins = ["·".join(groups[key]["origins"])[:20] for key in order]
+    items, skipped, duplicates = _import_value_rows(repo, client, profile_id, merged_values, merged_origins)
+    # 합쳐져서 저장된 행은 결과에 밝혀 미리보기 행 수와 맞춘다 (이미 있던 약은 기존 중복 안내만 둔다)
+    saved = {m.row_hash for m in items if m.row_hash}
+    for key in order:
+        if groups[key]["count"] > 1 and row_hash(groups[key]["values"]) in saved:
+            name = _neutralize_formula(groups[key]["values"]["product_name"].strip())[:180]
+            duplicates.append(f"{name} (처방·조제 합침)")
+    return items, skipped, duplicates

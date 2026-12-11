@@ -135,6 +135,77 @@ def test_import_pdf_rejects_bad_payload(isolated_pdf):
     assert_error(_import(isolated_pdf, {"doses": [_dose("약", dispense_date="2026-13-40")], "visits": []}, headers), 422, "VALIDATION_ERROR")
 
 
+def _hospital_dose(name="무코스타정_(0.1g/1정)"):
+    """병원 처방 행: 처방기관에 병원이 들어간다."""
+    return _dose(name, institution="하늘병원", origin="외래", ingredient_text="레바미피드")
+
+
+def _pharmacy_dose(name="무코스타정_(0.1g/1정)"):
+    """같은 약의 약국 조제 행: 조제기관에 약국이 들어간다."""
+    return _dose(name, institution="하늘후문약국", origin="처방조제", ingredient_text="레바미피드")
+
+
+def test_import_pdf_merges_prescription_and_dispense(isolated_pdf):
+    """같은 약의 처방 행·조제 행은 하나로 합쳐 저장한다 (중복 카드 방지)."""
+    headers = _auth_headers(isolated_pdf, "pdfmerge1")
+    body = assert_ok(
+        _import(isolated_pdf, {"doses": [_hospital_dose(), _pharmacy_dose()], "visits": []}, headers),
+        201,
+    )
+    assert len(body["dose_items"]) == 1
+    item = body["dose_items"][0]
+    assert item["prescriber"] == "하늘병원" and item["dispenser"] == "하늘후문약국"
+    assert "외래" in item["origin"] and "처방조제" in item["origin"]
+    assert any("합침" in d for d in body["dose_duplicates"])
+
+
+def test_import_pdf_merged_reimport_is_duplicate(isolated_pdf):
+    """합쳐 저장한 약을 같은 파일로 다시 가져오면 새로 만들지 않는다."""
+    headers = _auth_headers(isolated_pdf, "pdfmerge2")
+    first = assert_ok(
+        _import(isolated_pdf, {"doses": [_hospital_dose(), _pharmacy_dose()], "visits": []}, headers),
+        201,
+    )
+    assert len(first["dose_items"]) == 1
+    second = assert_ok(
+        _import(isolated_pdf, {"doses": [_hospital_dose(), _pharmacy_dose()], "visits": []}, headers),
+        201,
+    )
+    assert second["dose_items"] == []
+    assert second["dose_duplicates"] == ["무코스타정_(0.1g/1정)"]
+
+
+def _hospital_visit():
+    return _visit()
+
+
+def _pharmacy_visit():
+    """같은 날짜·상병의 약국 청구 행: 진찰이 아니라 같은 진료의 비용 정보다."""
+    return _visit(
+        institution="하늘후문약국",
+        department="일반의",
+        total_cost="16,530",
+        benefit_amount="11,630",
+        self_cost="4,900",
+    )
+
+
+def test_import_pdf_merges_pharmacy_visit_row(isolated_pdf):
+    """같은 날짜·상병의 병원 행·약국 행은 진료 하나로 합친다."""
+    headers = _auth_headers(isolated_pdf, "pdfmerge3")
+    body = assert_ok(
+        _import(
+            isolated_pdf,
+            {"doses": [], "visits": [_hospital_visit(), _pharmacy_visit()]},
+            headers,
+        ),
+        201,
+    )
+    assert len(body["visit_items"]) == 1
+    assert body["visit_items"][0]["institution"] == "하늘병원"
+    assert any("합침" in d for d in body["visit_duplicates"])
+
+
 def test_import_pdf_requires_login(isolated_pdf):
     assert_error(
         _import(isolated_pdf, {"doses": [DOSE_MATCHED], "visits": []}, {}),

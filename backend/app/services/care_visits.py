@@ -99,13 +99,29 @@ _HASH_FIELDS = (
 )
 
 
+def _norm_cell(value: object) -> str:
+    """칸 하나를 공백 정리 + NFC 정규화한다 (해시·정체성 비교의 공통 기준)."""
+    # NFC 정규화: 자모 분리형(NFD)으로 보내도 같은 행으로 본다
+    return unicodedata.normalize("NFC", " ".join(str(value or "").split()))
+
+
 def visit_row_hash(values: dict) -> str:
     """한 행 5컬럼을 하나의 문자열로 합쳐 해시한다 (중복 감지용)."""
-    # NFC 정규화: 자모 분리형(NFD)으로 보내도 같은 행으로 본다
-    joined = "|".join(
-        unicodedata.normalize("NFC", " ".join(str(values.get(f, "")).split())) for f in _HASH_FIELDS
-    )
+    joined = "|".join(_norm_cell(values.get(f, "")) for f in _HASH_FIELDS)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+
+
+# 기관·금액을 뺀 진료 식별값. 병원 청구 행과 약국 청구 행은 같은 진료로 본다.
+_VISIT_IDENTITY_FIELDS = (
+    "visit_date",
+    "disease_code",
+    "disease_name",
+)
+
+
+def _visit_identity(values: dict) -> tuple[str, ...]:
+    """같은 진료인지 가리는 값 (날짜·상병코드·상병명)."""
+    return tuple(_norm_cell(values.get(f, "")) for f in _VISIT_IDENTITY_FIELDS)
 
 
 def import_visits(
@@ -113,26 +129,46 @@ def import_visits(
     profile_id: str,
     rows: list[CareVisitImportRow],
 ) -> CareVisitImportResponse:
-    """편집된 진료 행을 저장한다. 같은 해시는 한 번만, 빈 상병명·기관 행은 건너뛴다."""
+    """편집된 진료 행을 저장한다. 같은 진료(날짜·상병)는 한 번만, 빈 상병명·기관 행은 건너뛴다."""
     if not rows:
         raise AppError("INVALID_REQUEST", "저장할 행이 없습니다.", 422)
+    # 같은 날짜·상병은 같은 진료로 묶는다. 병원 청구 행을 남기고 약국 청구 행은 합친다
+    order: list[tuple[str, ...]] = []
+    groups: dict[tuple[str, ...], list[int]] = {}
+    for i, row in enumerate(rows):
+        key = _visit_identity(row.model_dump())
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(i)
+    kept: list[int] = []
+    for key in order:
+        first = sorted(groups[key], key=lambda i: ("약국" in (rows[i].institution or ""), i))[0]
+        kept.append(first)
     items: list[CareVisit] = []
     skipped: list[int] = []
     duplicates: list[str] = []
     seen: set[str] = set()
+    seen_identities: set[tuple[str, ...]] = set()
     with _add_lock:
-        existing = {v.row_hash for v in repo.list(profile_id) if v.row_hash}
-        for index, row in enumerate(rows, start=1):
-            values = row.model_dump()
+        existing_rows = repo.list(profile_id)
+        existing = {v.row_hash for v in existing_rows if v.row_hash}
+        # 기관·금액이 달라도 같은 진료면 중복으로 본다 (직접 등록 뒤 가져오기)
+        existing_identities = {_visit_identity(v.model_dump()) for v in existing_rows}
+        for i in sorted(kept):
+            index = i + 1
+            values = rows[i].model_dump()
             if not values["disease_name"].strip() and not values["institution"].strip():
                 skipped.append(index)
                 continue
             digest = visit_row_hash(values)
-            if digest in existing or digest in seen:
+            identity = _visit_identity(values)
+            if digest in existing or digest in seen or identity in existing_identities or identity in seen_identities:
                 label = values["disease_name"].strip() or values["institution"].strip()
                 duplicates.append(label[:200])
                 continue
             seen.add(digest)
+            seen_identities.add(identity)
             items.append(
                 repo.add(
                     CareVisit(
@@ -153,4 +189,11 @@ def import_visits(
                     )
                 )
             )
+    # 묶여서 저장된 진료는 결과에 밝혀 미리보기 행 수와 맞춘다 (이미 있던 진료는 기존 중복 안내만 둔다)
+    saved_identities = {_visit_identity(v.model_dump()) for v in items}
+    for key in order:
+        if len(groups[key]) > 1 and key in saved_identities:
+            values = rows[sorted(groups[key])[0]].model_dump()
+            label = values["disease_name"].strip() or values["institution"].strip()
+            duplicates.append(f"{label[:180]} (같은 진료 합침)")
     return CareVisitImportResponse(items=items, skipped=skipped, duplicates=duplicates)
