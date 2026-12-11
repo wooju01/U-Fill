@@ -70,7 +70,14 @@ from app.schemas.chat import (
     ChatResponse,
     ChatResume,
 )
-from app.schemas.chat_history import ConversationDeleted, ConversationDetail, ConversationList, StoredMessage
+from app.schemas.chat_history import (
+    ConversationDeleted,
+    ConversationDetail,
+    ConversationList,
+    ConversationRename,
+    ConversationRenamed,
+    StoredMessage,
+)
 from app.schemas.common import ErrorResponse
 from app.services import chat as service
 from app.services import chat_photo
@@ -329,6 +336,20 @@ def delete_conversation(
     if not history.delete_conversation(user.id, conversation_id):
         raise NotFoundError("대화를 찾을 수 없어요.")
     return ConversationDeleted(id=conversation_id)
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationRenamed)
+def rename_conversation(
+    conversation_id: int,
+    body: ConversationRename,
+    user: UserPublic = Depends(current_user_dep),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+) -> ConversationRenamed:
+    """대화 제목을 바꾼다 (처음에는 첫 질문이 제목). 목록 순서는 그대로."""
+    conversation = history.rename_conversation(user.id, conversation_id, body.title)
+    if conversation is None:
+        raise NotFoundError("대화를 찾을 수 없어요.")
+    return ConversationRenamed(conversation=conversation)
 
 
 # ---------- WebSocket 채팅 ----------

@@ -155,6 +155,14 @@ def test_conversation_api_needs_login_and_deletes(client, auth_headers, token):
 
     # 로그인 필수
     assert_error(client.get("/api/v1/chat/conversations"), 401, "UNAUTHORIZED")
+    # 제목 바꾸기: 앞뒤 공백·줄바꿈 정리, 빈 제목·너무 긴 제목은 422, 없는 대화방은 404
+    url = f"/api/v1/chat/conversations/{conv_id}"
+    renamed = assert_ok(client.patch(url, json={"title": "  해열제\n 정리 "}, headers=auth_headers))
+    assert renamed["conversation"]["title"] == "해열제 정리"
+    assert assert_ok(client.get(url, headers=auth_headers))["conversation"]["title"] == "해열제 정리"
+    assert client.patch(url, json={"title": "   "}, headers=auth_headers).status_code == 422
+    assert client.patch(url, json={"title": "가" * 101}, headers=auth_headers).status_code == 422
+    assert_error(client.patch("/api/v1/chat/conversations/99999", json={"title": "x"}, headers=auth_headers), 404, "NOT_FOUND")
     # 남의 대화방은 저장소가 막는다 (test_chat_history). 지우면 내용도 사라진다
     assert assert_ok(client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers))["id"] == conv_id
     assert_error(client.get(f"/api/v1/chat/conversations/{conv_id}", headers=auth_headers), 404, "NOT_FOUND")

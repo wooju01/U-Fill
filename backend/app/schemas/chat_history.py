@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import ApiResponse
 
@@ -47,3 +47,23 @@ class ConversationDetail(ApiResponse):
 
 class ConversationDeleted(ApiResponse):
     id: int
+
+
+class ConversationRename(BaseModel):
+    """대화 제목 바꾸기 (사용자가 직접 짓는 제목). 앞뒤 공백·줄바꿈은 정리하고, 비면 안 된다."""
+
+    title: str = Field(max_length=TITLE_MAX * 2)
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, v: str) -> str:
+        title = " ".join(v.split())
+        if not title:
+            raise ValueError("제목을 입력해 주세요.")
+        if len(title) > TITLE_MAX:
+            raise ValueError(f"제목은 {TITLE_MAX}자까지 쓸 수 있어요.")
+        return title
+
+
+class ConversationRenamed(ApiResponse):
+    conversation: Conversation

@@ -18,6 +18,23 @@ def test_conversation_belongs_to_user_and_lists_recent_first():
     assert repo.get_conversation(1, first.id) is not None
 
 
+def test_rename_keeps_order_and_owner():
+    repo = InMemoryChatHistoryRepository()
+    first = repo.create_conversation(1, "타이레놀 뭐야?")
+    second = repo.create_conversation(1, "와파린 부작용")
+    repo.add_message(second.id, "user", "부작용은?")
+    before = [c.id for c in repo.list_conversations(1)]
+
+    renamed = repo.rename_conversation(1, first.id, "두통약 정리")
+    assert renamed is not None and renamed.title == "두통약 정리"
+    assert repo.get_conversation(1, first.id).title == "두통약 정리"
+    # 이름만 바꾼 것은 목록 순서를 바꾸지 않는다
+    assert [c.id for c in repo.list_conversations(1)] == before
+    # 다른 사람의 대화방은 바꿀 수 없다
+    assert repo.rename_conversation(2, first.id, "남의 것") is None
+    assert repo.get_conversation(1, first.id).title == "두통약 정리"
+
+
 def test_pending_answer_is_finished_later():
     repo = InMemoryChatHistoryRepository()
     conv = repo.create_conversation(1, "타이레놀 뭐야?")

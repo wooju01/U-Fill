@@ -4,6 +4,7 @@ import {
   SOCKET_CLOSED,
   askChat,
   deleteConversation,
+  renameConversation,
   findPhotoDrugs,
   getConversation,
   listChatModels,
@@ -329,6 +330,17 @@ export default function Chat() {
     applyModel()
   }
 
+  // 제목 바꾸기: 목록에 먼저 보이고, 실패하면 서버 목록으로 되돌린다
+  async function changeTitle(id, title) {
+    setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)))
+    try {
+      await renameConversation(id, title)
+    } catch (err) {
+      setError(err)
+      refreshList()
+    }
+  }
+
   async function removeConversation(id) {
     if (!window.confirm('이 대화를 지울까요? 지운 대화는 되돌릴 수 없어요.')) return
     try {
@@ -387,6 +399,7 @@ export default function Chat() {
         onSelect={(id) => id !== currentId && openConversation(id)}
         onNew={newChat}
         onDelete={removeConversation}
+        onRename={changeTitle}
       />
       <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
