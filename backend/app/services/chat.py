@@ -203,6 +203,7 @@ _KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
     # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 찾는다
     (r"술|음주|자몽|우유|커피|콜라|주스|녹차|음식", FOOD_HINT),
     (r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중|등록한", "get_my_meds"),
+    (r"날짜|기록|내역|메모|진찰|진료|며칠|언제|기간", "list_my_record_dates"),
     (r"^\s*(안녕|고마워|고맙|감사|반가|ㅎㅇ|하이|수고|잘\s*가|ㅋㅋ|ㅎㅎ)|누구(야|세요|니)\s*\??\s*$", NO_TOOL),
 )
 
@@ -535,7 +536,7 @@ _BARE_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])?\s*$")
 
 
 # 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다
-_ONCE_TOOLS = frozenset({"check_interactions", "get_my_meds", "find_drugs_by_symptom"})
+_ONCE_TOOLS = frozenset({"check_interactions", "get_my_meds", "find_drugs_by_symptom", "list_my_record_dates"})
 SYMPTOM_ACTION = "find_drugs_by_symptom"
 # 약 이름으로 찾는 도구
 _NAME_TOOLS = frozenset({"search_our_drugs", "lookup_drug_label", "search_encyclopedia"})
@@ -919,8 +920,8 @@ _EXTRACT_SCHEMA = {
     "properties": {"drugs": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 6}},
     "required": ["drugs"],
 }
-# 병용·음식·내 약 질문은 여러 약이 나와도 그 도구가 맡는다 ('타이레놀이랑 와파린 같이 먹어도 돼?' → 병용 확인)
-_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_meds", "find_drugs_by_symptom"}
+# 병용·음식·내 약·날짜별 기록 질문은 여러 약이 나와도 그 도구가 맡는다 ('타이레놀이랑 와파린 같이 먹어도 돼?' → 병용 확인)
+_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_meds", "find_drugs_by_symptom", "list_my_record_dates"}
 _JOINER_END = re.compile(r"(이랑|랑|하고|이나)$")
 
 

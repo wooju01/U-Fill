@@ -450,6 +450,8 @@ class ChatAnswerDb:
     drugs: DrugsRepository
     retriever: Retriever
     my_meds: MedicationsRepository
+    care_visits: CareVisitsRepository
+    date_memos: DateMemosRepository
 
 
 @contextmanager
@@ -468,9 +470,14 @@ def open_chat_answer_db(settings: Settings) -> Iterator[ChatAnswerDb]:
             drugs, retriever = SqlDrugsRepository(session), PgVectorRetriever(session)
         if settings.use_mock_db:
             history, my_meds = _chat_history_memory, _medications_memory
+            care_visits, date_memos = _care_visits_memory, _date_memos_memory
         else:
             history, my_meds = SqlChatHistoryRepository(session), SqlMedicationsRepository(session)
-        yield ChatAnswerDb(history=history, drugs=drugs, retriever=retriever, my_meds=my_meds)
+            care_visits, date_memos = SqlCareVisitsRepository(session), SqlDateMemosRepository(session)
+        yield ChatAnswerDb(
+            history=history, drugs=drugs, retriever=retriever, my_meds=my_meds,
+            care_visits=care_visits, date_memos=date_memos,
+        )
     finally:
         if session is not None:
             session.close()

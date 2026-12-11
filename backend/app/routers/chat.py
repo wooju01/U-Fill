@@ -25,10 +25,12 @@ from app.dependencies import (
     chat_model_parts,
     ChatAnswerDbOpener,
     chat_answer_db_dep,
+    care_visits_repo_dep,
     chat_history_repo_dep,
     chat_jobs_dep,
     make_combo_taboo_fetcher,
     current_user_dep,
+    date_memos_repo_dep,
     drug_label_dep,
     drugs_repo_dep,
     embedding_dep,
@@ -54,6 +56,8 @@ from app.providers.ocr.base import OCRProvider
 from app.providers.public_data.mock import MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
+from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.date_memos import DateMemosRepository
 from app.repositories.drugs import DrugsRepository
 from app.repositories.chat_history import ChatHistoryRepository
 from app.repositories.medications import MedicationsRepository
@@ -101,6 +105,8 @@ def ctx_factory_dep(
     label: DrugLabelProvider = Depends(drug_label_dep),
     drugs: DrugsRepository = Depends(drugs_repo_dep),
     my_meds: MedicationsRepository = Depends(medications_repo_dep),
+    care_visits: CareVisitsRepository = Depends(care_visits_repo_dep),
+    date_memos: DateMemosRepository = Depends(date_memos_repo_dep),
     user: UserPublic = Depends(current_user_dep),
     settings: Settings = Depends(get_settings),
 ) -> CtxFactory:
@@ -111,7 +117,9 @@ def ctx_factory_dep(
     """
     found: list[DrugLabel] = []
     background.add_task(save_chat_labels_in_background, found, settings)
-    return tool_context_factory(retriever, web, label, drugs, my_meds, user.id, settings, found)
+    return tool_context_factory(
+        retriever, web, label, drugs, my_meds, care_visits, date_memos, user.id, settings, found
+    )
 
 
 def tool_context_factory(
@@ -120,6 +128,8 @@ def tool_context_factory(
     label: DrugLabelProvider,
     drugs: DrugsRepository,
     my_meds: MedicationsRepository,
+    care_visits: CareVisitsRepository,
+    date_memos: DateMemosRepository,
     user_id: int,
     settings: Settings,
     found: list[DrugLabel],
@@ -136,7 +146,9 @@ def tool_context_factory(
             client=drugs if isinstance(drugs, MockPublicDataClient) else None,
             drugs=drugs,
             my_meds=my_meds,
-            # 로그인한 사용자의 내 약 목록 (지훈님 F01: 사용자별 복약 목록)
+            # 로그인한 사용자의 내 정보 (F01: 사용자별 복약·진찰·메모)
+            care_visits=care_visits,
+            date_memos=date_memos,
             profile_id=str(user_id),
             search_text=search_text,
             query_vector=query_vector,
@@ -187,7 +199,8 @@ class ChatAnswerer:
         found: list[DrugLabel] = []
         with self.jobs.turn(job), self.open_db() as db:
             ctx_factory = tool_context_factory(
-                db.retriever, self.web, self.label, db.drugs, db.my_meds, job.user_id, self.settings, found
+                db.retriever, self.web, self.label, db.drugs, db.my_meds,
+                db.care_visits, db.date_memos, job.user_id, self.settings, found
             )
             messages = history_messages(db.history, job.conversation_id)
             events = service.chat_events(self.embedder, llm, prompts, ctx_factory, messages, drug_names)

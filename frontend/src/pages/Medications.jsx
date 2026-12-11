@@ -136,6 +136,27 @@ function groupItems(list, getDate) {
   return groups
 }
 
+// 카드 안 약들의 전체 복용기간 (가장 빠름~가장 늦음). 날짜·일수가 없는 약은 뺀다
+function maxPeriodLabel(meds) {
+  let start = null
+  let end = null
+  for (const m of meds) {
+    const s = parseDay(m.dispense_date)
+    const total = parseInt(m.days_total, 10)
+    if (!s || !(total >= 1 && total <= 3650)) continue
+    const e = new Date(s.getTime() + (total - 1) * DAY_MS)
+    if (!start || s < start) start = s
+    if (!end || e > end) end = e
+  }
+  if (!start || !end) return null
+  // 해를 넘기면 연도까지 적는다 (예: 25.12/30~26.1/5)
+  if (start.getFullYear() !== end.getFullYear()) {
+    const y = (d) => `${String(d.getFullYear()).slice(2)}.${d.getMonth() + 1}/${d.getDate()}`
+    return `${y(start)}~${y(end)}`
+  }
+  return `${start.getMonth() + 1}/${start.getDate()}~${end.getMonth() + 1}/${end.getDate()}`
+}
+
 // 날짜 쪽지 라벨. 여러 해가 섞이면 연도까지 적는다
 function dateLabel(key, multiYear) {
   if (key === 'direct') return null
@@ -144,21 +165,59 @@ function dateLabel(key, multiYear) {
   return multiYear ? `${key.slice(2, 4)}년 ${md} ${week}` : `${md} ${week}`
 }
 
-// 쪽 이동 버튼 (앞·뒤 + 지금/전체). 쪽이 하나면 안 보인다
+// 쪽 번호 창 (1 2 … 5 6 7 … 11 12). 일곱 쪽까지는 다 보여준다
+function pageWindow(page, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+  const nums = [...new Set([1, 2, page - 1, page, page + 1, total - 1, total])]
+    .filter((n) => n >= 1 && n <= total)
+    .sort((a, b) => a - b)
+  const out = []
+  nums.forEach((n, i) => {
+    if (i > 0 && n - nums[i - 1] > 1) out.push('…')
+    out.push(n)
+  })
+  return out
+}
+
+// 한 쪽에 몇 장씩 볼지 (1·3·5·10). 번호 버튼보다 위에 둔다
+function CountSelect({ perPage, onPerPage }) {
+  return (
+    <div className="flex items-center justify-center gap-2">
+      <span className="text-xs font-bold text-slate-500">한 쪽에</span>
+      <div className="flex items-center gap-1 rounded-2xl bg-white px-2 py-1 shadow-sm ring-1 ring-slate-200" role="group" aria-label="한 쪽에 보여줄 날짜 수">
+        {[1, 3, 5, 10].map((n) => (
+          <button
+            key={n} type="button" onClick={() => onPerPage(n)} aria-pressed={perPage === n}
+            className={`rounded-xl px-3 py-1.5 text-sm font-bold ${perPage === n ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+          >
+            {n}개
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// 쪽 이동 (첫·이전·번호·다음·마지막). 쪽이 하나면 안 보인다
 function PageNav({ page, totalPages, onPage }) {
   if (totalPages <= 1) return null
-  const btn = 'rounded-xl px-2.5 py-1 text-sm font-bold disabled:opacity-30'
+  const edge = 'rounded-xl bg-white px-2.5 py-1 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-30'
+  const num = (n) => `min-w-8 rounded-xl px-2 py-1 text-sm font-bold ${n === page ? 'bg-emerald-500 text-white shadow-sm' : 'bg-white text-slate-600 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100'}`
   return (
-    <div className="flex items-center gap-1 rounded-2xl bg-white px-2 py-1 shadow-sm ring-1 ring-slate-200" role="group" aria-label="쪽 이동">
-      <button type="button" aria-label="이전 쪽" disabled={page <= 1} onClick={() => onPage(page - 1)}
-        className={`${btn} text-slate-600 hover:bg-slate-100`}>
-        ‹
-      </button>
-      <span className="min-w-12 text-center text-sm font-bold text-slate-700">{page} / {totalPages}</span>
-      <button type="button" aria-label="다음 쪽" disabled={page >= totalPages} onClick={() => onPage(page + 1)}
-        className={`${btn} text-slate-600 hover:bg-slate-100`}>
-        ›
-      </button>
+    <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="쪽 이동">
+      <button type="button" aria-label="첫 쪽" disabled={page <= 1} onClick={() => onPage(1)} className={edge}>«</button>
+      <button type="button" aria-label="이전 쪽" disabled={page <= 1} onClick={() => onPage(page - 1)} className={edge}>‹</button>
+      {pageWindow(page, totalPages).map((n, i) =>
+        n === '…' ? (
+          <span key={`gap${i}`} className="px-1 text-sm font-bold text-slate-400">…</span>
+        ) : (
+          <button key={n} type="button" aria-label={`${n}쪽`} aria-current={n === page ? 'page' : undefined} onClick={() => onPage(n)} className={num(n)}>
+            {n}
+          </button>
+        ),
+      )}
+      <button type="button" aria-label="다음 쪽" disabled={page >= totalPages} onClick={() => onPage(page + 1)} className={edge}>›</button>
+      <button type="button" aria-label="마지막 쪽" disabled={page >= totalPages} onClick={() => onPage(totalPages)} className={edge}>»</button>
     </div>
   )
 }
@@ -283,17 +342,8 @@ export default function Medications() {
       {/* 날짜 카드 목록: 세로 쌓기 + 쪽 나누기. 날짜 하나로 묶고, 안에 왼쪽 약·오른쪽 진찰기록으로 나눈다 */}
       {!meds.loading && !visits.loading && !meds.error && !visits.error && dateCards.length > 0 && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <div className="flex items-center gap-1 rounded-2xl bg-white px-2 py-1 shadow-sm ring-1 ring-slate-200" role="group" aria-label="한 쪽에 보여줄 날짜 수">
-              {[1, 3, 5, 10].map((n) => (
-                <button
-                  key={n} type="button" onClick={() => choosePerPage(n)} aria-pressed={perPage === n}
-                  className={`rounded-xl px-2.5 py-1 text-sm font-bold ${perPage === n ? 'bg-emerald-500 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
+          <div className="space-y-2">
+            <CountSelect perPage={perPage} onPerPage={choosePerPage} />
             <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
           </div>
           {pageCards.map((card) => (
@@ -405,7 +455,7 @@ function DateMemoBox({ memo, dateKey, onChanged }) {
 }
 
 function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode }) {
-  const both = meds.length > 0 && visits.length > 0
+  const period = maxPeriodLabel(meds)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -459,23 +509,36 @@ function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoCha
           {label ?? '📥 직접 등록'}
       </p>
       <DateMemoBox memo={memo} dateKey={dateKey} onChanged={onMemoChanged} />
-      <div className={both ? 'grid grid-cols-1 items-start gap-2 sm:grid-cols-2' : ''}>
-        {meds.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-slate-400">💊 복용약</p>
-            {meds.map((m) => (
+      <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-slate-400">
+            💊 복용약
+            {period && (
+              <span className="ml-1 font-semibold text-slate-500">{period}</span>
+            )}
+          </p>
+          {meds.length > 0 ? (
+            meds.map((m) => (
               <MedBox key={m.id} med={m} onChanged={onMedsChanged} />
-            ))}
-          </div>
-        )}
-        {visits.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-slate-400">🩺 진찰기록</p>
-            {visits.map((v) => (
+            ))
+          ) : (
+            <p className="rounded-2xl border border-dashed border-slate-300 px-2.5 py-4 text-center text-xs font-bold text-slate-400">
+              복용약이 없어요
+            </p>
+          )}
+        </div>
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-slate-400">🩺 진찰기록</p>
+          {visits.length > 0 ? (
+            visits.map((v) => (
               <VisitBox key={v.id} visit={v} onChanged={onDateChanged} />
-            ))}
-          </div>
-        )}
+            ))
+          ) : (
+            <p className="rounded-2xl border border-dashed border-slate-300 px-2.5 py-4 text-center text-xs font-bold text-slate-400">
+              진찰기록이 없어요
+            </p>
+          )}
+        </div>
       </div>
     </article>
   )
