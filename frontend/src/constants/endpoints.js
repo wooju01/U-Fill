@@ -1,4 +1,5 @@
 // 백엔드 API 경로. 경로를 바꿀 때는 여기만 고친다.
+const MEDICATIONS_BASE = '/api/v1/medications' // F01
 export const ENDPOINTS = {
   health: '/health',
   auth: {
@@ -7,10 +8,17 @@ export const ENDPOINTS = {
     me: '/api/v1/auth/me',
     logout: '/api/v1/auth/logout',
   },
-  medications: '/api/v1/medications', // F01
+  medications: MEDICATIONS_BASE, // F01
+  medicationOne: (id) => `${MEDICATIONS_BASE}/${id}`, // F01 한 건 수정·삭제
+  medicationByDate: (date) => `${MEDICATIONS_BASE}/by-date/${date}`, // F01 일자 단위 삭제
+  medicationsVisits: '/api/v1/medications/visits', // F01 진찰 기록
+  medicationVisitOne: (id) => `/api/v1/medications/visits/${id}`, // F01 진찰 한 건 수정·삭제
+  medicationsDateMemos: '/api/v1/medications/date-memos', // F01 일자별 메모
+  dateMemoOne: (date) => `${MEDICATIONS_BASE}/date-memos/${date}`, // F01 일자별 메모 쓰기
   medicationsImport: '/api/v1/medications/import', // F01 심평원 엑셀 가져오기
   // 사람 약 상세 뒤에 붙는 병용금기 경로 (/api/v1/drugs/human/{id}/combo-taboos)
   comboTaboos: '/combo-taboos',
+  medicationsImportPdf: '/api/v1/medications/import-pdf', // F01 심평원 내 진료정보 열람(PDF) 가져오기
   drugs: {
     human: '/api/v1/drugs/human', // F02
     animal: '/api/v1/drugs/animal', // F03

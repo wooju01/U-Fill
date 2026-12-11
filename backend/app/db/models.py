@@ -147,8 +147,65 @@ class Medication(Base):
     dose_once: Mapped[str] = mapped_column(String(50), default="")
     doses_daily: Mapped[str] = mapped_column(String(20), default="")
     days_total: Mapped[str] = mapped_column(String(20), default="")
+    # 심평원 PDF(내 진료정보 열람) 투약 행의 처방/조제 구분 (예: 외래·처방조제). 직접 등록·엑셀은 빈값
+    origin: Mapped[str] = mapped_column(String(20), default="")
     # 직접 등록은 NULL (PostgreSQL UNIQUE는 NULL끼리 겹치지 않는다)
     row_hash: Mapped[str | None] = mapped_column(String(64), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PrivacyConsent(Base):
+    """민감정보(건강정보) 수집·이용 동의 기록. 약관 버전이 바뀌면 다시 받는다."""
+
+    __tablename__ = "privacy_consents"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "consent_key", "version", name="uq_consents_profile_key_version"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(50), index=True)
+    consent_key: Mapped[str] = mapped_column(String(50), default="")  # 예: hira_pdf_import
+    version: Mapped[str] = mapped_column(String(20), default="")  # 동의서 시행일 (예: 2026-12-10)
+    agreed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CareVisit(Base):
+    """심평원 내 진료정보 열람(PDF 기본진료정보) 1건. 사용자별 row_hash로 중복을 막는다."""
+
+    __tablename__ = "care_visits"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "row_hash", name="uq_care_visits_profile_hash"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(50), index=True)
+    visit_date: Mapped[str] = mapped_column(String(20), default="")
+    institution: Mapped[str] = mapped_column(String(200), default="")
+    department: Mapped[str] = mapped_column(String(100), default="")
+    visit_type: Mapped[str] = mapped_column(String(20), default="")  # 입원·외래
+    disease_code: Mapped[str] = mapped_column(String(50), default="")  # 주상병코드
+    disease_name: Mapped[str] = mapped_column(String(300), default="")  # 주상병명
+    visit_days: Mapped[str] = mapped_column(String(20), default="")  # 내원일수
+    total_cost: Mapped[str] = mapped_column(String(50), default="")  # 총 진료비
+    benefit_amount: Mapped[str] = mapped_column(String(50), default="")  # 건강보험 등 혜택받은 금액
+    self_cost: Mapped[str] = mapped_column(String(50), default="")  # 내가 낸 의료비
+    row_hash: Mapped[str | None] = mapped_column(String(64), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DateMemo(Base):
+    """날짜별 메모 1건. 내 약 목록 날짜 카드 맨 위에 붙는다. 날짜당 하나."""
+
+    __tablename__ = "date_memos"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "memo_date", name="uq_date_memos_profile_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(50), index=True)
+    memo_date: Mapped[str] = mapped_column(String(8), default="")
+    text: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

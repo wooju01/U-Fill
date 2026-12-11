@@ -6,35 +6,19 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schemas.common import ApiResponse
+from app.schemas.care_visits import CareVisit, CareVisitImportRow
+from app.schemas.common import ApiResponse, clean_days_total, clean_dispense_date
 
 TimeSlot = Literal["아침", "점심", "저녁", "자기전"]
 
 
+# 예전 이름 호환 (검사 본문은 common에 있다)
 def _clean_dispense_date(v: str) -> str:
-    """조제일자는 비우거나 YYYYMMDD 8자리 실제 날짜만 (타임라인 계산이 깨지지 않게)."""
-    # 전각 숫자는 반각으로 돌린다 (그대로 두면 저장은 되고 타임라인 파싱은 실패한다)
-    s = unicodedata.normalize("NFKC", v).strip()
-    if not s:
-        return s
-    if len(s) != 8 or not s.isdigit():
-        raise ValueError("조제일자는 YYYYMMDD 8자리 숫자로 입력하세요.")
-    y, m, d = int(s[:4]), int(s[4:6]), int(s[6:8])
-    try:
-        datetime(y, m, d)
-    except ValueError:
-        raise ValueError("존재하지 않는 날짜입니다.")
-    return s
+    return clean_dispense_date(v)
 
 
 def _clean_days_total(v: str) -> str:
-    """총 투약일수는 비우거나 1~3650 사이 숫자만 (종료일 계산이 깨지지 않게)."""
-    s = unicodedata.normalize("NFKC", v).strip()
-    if not s:
-        return s
-    if not s.isdigit() or not 1 <= int(s) <= 3650:
-        raise ValueError("총 투약일수는 1~3650 사이 숫자로 입력하세요.")
-    return s
+    return clean_days_total(v)
 
 
 class MedicationCreate(BaseModel):
@@ -70,6 +54,8 @@ class Medication(BaseModel):
     profile_id: str
     # 가져온 약은 카탈로그에 없을 수 있어 비워 둔다 (조합경고·요약은 있는 것만 쓴다)
     drug_id: int | None = None
+    # 심평원 PDF 투약 행의 처방/조제 구분 (예: 외래·처방조제). 직접 등록·엑셀은 빈값
+    origin: str = ""
     drug_name: str = Field(max_length=300)
     # 가져온 약은 조제일자가 기준이라 시간대가 없을 수 있다
     time_slots: list[TimeSlot] = Field(default_factory=list)
@@ -98,6 +84,18 @@ class MedicationListResponse(ApiResponse):
 
 class MedicationResponse(ApiResponse):
     item: Medication
+
+
+class MedicationDeleteResponse(ApiResponse):
+    deleted_id: int
+
+
+class MedicationDateDeleteResponse(ApiResponse):
+    """일자 단위 삭제 결과. 메모는 있으면 지우고 없으면 False."""
+
+    deleted_meds: int
+    deleted_visits: int
+    deleted_memo: bool
 
 
 class MedicationImportRow(BaseModel):
@@ -132,3 +130,55 @@ class MedicationImportResponse(ApiResponse):
     items: list[Medication]
     skipped: list[int] = []
     duplicates: list[str] = []
+
+
+class MedicationImportPdfRow(BaseModel):
+    """심평원 내 진료정보 열람(PDF 처방조제정보) 1행. 엑셀 11컬럼과 달리 약효분류·약품코드·단위가 없다."""
+
+    dispense_date: str = Field(default="", max_length=20)
+    institution: str = Field(default="", max_length=200)
+    origin: str = Field(default="", max_length=20)  # 처방/조제 구분 (예: 외래·처방조제)
+    product_name: str = Field(default="", max_length=300)
+    ingredient_text: str = Field(default="", max_length=500)
+    dose_once: str = Field(default="", max_length=50)
+    doses_daily: str = Field(default="", max_length=20)
+    days_total: str = Field(default="", max_length=20)
+
+    @field_validator("dispense_date")
+    @classmethod
+    def _dispense_date_policy(cls, v: str) -> str:
+        # PDF는 대시형(YYYY-MM-DD)으로 오므로 숫자만 남기고 기존 검사를 탄다
+        return _clean_dispense_date("".join(ch for ch in v if ch.isdigit()))
+
+    @field_validator("days_total")
+    @classmethod
+    def _days_total_policy(cls, v: str) -> str:
+        return _clean_days_total(v)
+
+
+class MedicationImportPdfRequest(BaseModel):
+    """PDF 가져오기. 투약 행과 진료 행을 함께 받는다."""
+
+    doses: list[MedicationImportPdfRow] = Field(default_factory=list, max_length=500)
+    visits: list[CareVisitImportRow] = Field(default_factory=list, max_length=500)
+    # 민감정보 수집·이용 동의서 버전 (frontend 동의 체크박스). services.consents와 같은 값이어야 한다
+    consent_version: str = Field(default="", max_length=20)
+
+    @model_validator(mode="after")
+    def _require_any_row(self):
+        if not self.doses and not self.visits:
+            raise ValueError("저장할 행이 없습니다.")
+        if not self.consent_version.strip():
+            raise ValueError("민감정보 수집·이용에 동의해야 저장할 수 있습니다.")
+        return self
+
+
+class MedicationImportPdfResponse(ApiResponse):
+    """PDF 가져오기 결과. 투약·진료를 따로 보고한다."""
+
+    dose_items: list[Medication] = []
+    dose_skipped: list[int] = []
+    dose_duplicates: list[str] = []
+    visit_items: list[CareVisit] = []
+    visit_skipped: list[int] = []
+    visit_duplicates: list[str] = []
