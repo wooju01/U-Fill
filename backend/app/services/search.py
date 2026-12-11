@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, error_stage
 from app.rag.retriever import Retriever
 from app.services.drug_loader import looks_like_product_name
 from app.schemas.drugs import DrugKind
@@ -26,7 +26,8 @@ def unified_search(
 
     load_by_name: 검색어를 공공 API에서 실시간으로 찾아 새 약을 저장하는 함수 (새로 저장한 건수를 돌려줌).
     """
-    vector = embedder.embed([query])[0]
+    with error_stage("검색어 이해(임베딩)"):
+        vector = embedder.embed([query])[0]
     hits = retriever.search(query, vector, kind, top_k)
     # 공공 API에서 같은 이름의 약을 더 받아 온다 (DB에 일부만 있어도 나머지를 채움).
     # 언제 실제로 API를 부를지(제품명처럼 보이는지, 이미 찾아본 이름인지)는 load_by_name이 정한다.
@@ -49,7 +50,8 @@ def _answer(llm: LLMProvider, query: str, hits: list[SearchHit]) -> str:
     if not hits:
         return "관련 정보를 찾지 못했습니다."
     context = " / ".join(h.snippet for h in hits)
-    return llm.generate(_SYSTEM, f"질문: {query}\n근거: {context}")
+    with error_stage("검색 AI 설명"):
+        return llm.generate(_SYSTEM, f"질문: {query}\n근거: {context}")
 
 
 # API 하나의 결과: (출처 이름, 검색 결과). 결과가 None이면 그 API는 실패·지연으로 건너뜀
@@ -102,7 +104,8 @@ def unified_search_stream(
             if looks_like_product_name(query):
                 hits = retriever.search_by_name(query, kind, top_k)
             else:
-                vector = embedder.embed([query])[0]
+                with error_stage("검색어 이해(임베딩)"):
+                    vector = embedder.embed([query])[0]
                 hits = retriever.search(query, vector, kind, top_k)
             yield {"type": "hits", "stage": "semantic", "hits": hits}
         yield {"type": "answer", "answer": _answer(llm, query, hits[:top_k])}

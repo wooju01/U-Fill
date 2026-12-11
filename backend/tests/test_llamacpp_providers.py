@@ -152,3 +152,98 @@ def test_llm_chat_json_stream_sends_schema_and_yields_pieces():
     out = list(llm.chat_json_stream("sys", [ChatTurn("user", "약")], schema))
     assert out == pieces and json.loads("".join(out)) == {"thought": "약을 찾아볼게요"}
     assert seen["stream"] is True and seen["response_format"]["json_schema"]["schema"] == schema
+
+
+# ── 오류 세분화: 시간 초과를 이유별로 나누고 단계·모델·상황을 메시지에 붙인다 ──
+
+
+def _router(models_status: str | None = None, health: bool = True, chat=None):
+    """가짜 llama 라우터: /health, /models(모델 상태), /v1/chat/completions(chat 함수)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/health":
+            if not health:
+                raise httpx.ConnectError("down", request=request)
+            return httpx.Response(200, json={"status": "ok"})
+        if path == "/models":
+            data = [] if models_status is None else [{"id": "medgemma", "status": {"value": models_status}}]
+            return httpx.Response(200, json={"data": data})
+        return chat(request)
+
+    return _transport(handler)
+
+
+def _read_timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("slow", request=request)
+
+
+def test_timeout_while_model_loading_is_llm_loading():
+    llm = LlamaCppLLM("http://llm.test/v1", "medgemma", 5, transport=_router("loading", chat=_read_timeout))
+    with pytest.raises(AppError) as err:
+        list(llm.chat_stream("시스템", [ChatTurn("user", "질문")]))
+    assert err.value.code == "LLM_LOADING"
+    assert "medgemma" in err.value.message and err.value.details["note"] == "모델 준비 중"
+
+
+def test_stream_timeout_before_first_token_is_slow_start():
+    llm = LlamaCppLLM("http://llm.test/v1", "medgemma", 5, transport=_router("loaded", chat=_read_timeout))
+    with pytest.raises(AppError) as err:
+        list(llm.chat_stream("시스템", [ChatTurn("user", "질문")]))
+    assert err.value.code == "LLM_SLOW_START"
+    assert err.value.details["received_chars"] == 0
+    assert err.value.message.endswith("(medgemma · 5초 동안 첫 글자 없음)")
+
+
+class _StallingStream(httpx.SyncByteStream):
+    """조각 하나를 보낸 뒤 멈추는(읽기 시간 초과) 스트림."""
+
+    def __init__(self, request: httpx.Request, error: Exception) -> None:
+        self.request, self.error = request, error
+
+    def __iter__(self):
+        yield ('data: {"choices":[{"delta":{"content":"안녕하세요"}}]}\n\n').encode()
+        raise self.error
+
+
+def test_stream_timeout_after_tokens_is_stalled():
+    def chat(request):
+        return httpx.Response(200, stream=_StallingStream(request, httpx.ReadTimeout("stall", request=request)))
+
+    llm = LlamaCppLLM("http://llm.test/v1", "medgemma", 5, transport=_router("loaded", chat=chat))
+    pieces = []
+    with pytest.raises(AppError) as err:
+        for p in llm.chat_stream("시스템", [ChatTurn("user", "질문")]):
+            pieces.append(p)
+    assert pieces == ["안녕하세요"]
+    assert err.value.code == "LLM_STALLED" and err.value.details["received_chars"] == 5
+
+
+def test_connection_dropped_mid_stream_with_server_down_is_crashed():
+    def chat(request):
+        return httpx.Response(200, stream=_StallingStream(request, httpx.RemoteProtocolError("closed", request=request)))
+
+    llm = LlamaCppLLM("http://llm.test/v1", "medgemma", 5, transport=_router("loaded", health=False, chat=chat))
+    with pytest.raises(AppError) as err:
+        list(llm.chat_stream("시스템", [ChatTurn("user", "질문")]))
+    assert err.value.code == "LLM_CRASHED" and "꺼졌어요" in err.value.message
+
+
+def test_context_overflow_400_is_context_full():
+    chat = lambda r: httpx.Response(400, json={"error": {"message": "the request exceeds the available context size"}})
+    llm = LlamaCppLLM("http://llm.test/v1", "medgemma", 5, transport=_router("loaded", chat=chat))
+    with pytest.raises(AppError) as err:
+        llm.generate("시스템", "질문")
+    assert err.value.code == "LLM_CONTEXT_FULL"
+
+
+def test_error_stage_adds_stage_once_and_keeps_inner():
+    from app.core.exceptions import add_context, error_stage
+
+    exc = add_context(AppError("LLM_SLOW_START", "느려요.", 504, {"url": "u"}), model="medgemma", note="30초 동안 첫 글자 없음")
+    with pytest.raises(AppError) as err:
+        with error_stage("답변 쓰기"):
+            with error_stage("2단계 계획"):
+                raise exc
+    assert err.value.details["stage"] == "2단계 계획"
+    assert err.value.message == "느려요. (2단계 계획 · medgemma · 30초 동안 첫 글자 없음)"

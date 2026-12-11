@@ -724,7 +724,9 @@ def test_chat_multiple_drugs_searches_each_and_answers_each(client):
 
 
 def test_chat_request_rejects_too_many_drug_names(client):
-    names = [f"약{i}정" for i in range(7)]
+    from app.schemas.chat import MAX_DRUG_NAMES
+
+    names = [f"약{i}정" for i in range(MAX_DRUG_NAMES + 1)]
     res = client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "이 약들 뭐야?"}], "drug_names": names})
     assert res.status_code == 422
 

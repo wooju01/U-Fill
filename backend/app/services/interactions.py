@@ -9,6 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from app.core.exceptions import error_stage
 from app.core.exceptions import NotFoundError
 from app.providers.llm.base import LLMProvider
 from app.repositories.drugs import DrugsRepository
@@ -133,7 +134,8 @@ def check_interactions(drugs: DrugsRepository, dur: DurLookups, llm: LLMProvider
         for h in j.duplicates
     ]
     if contra or dups:
-        explanation = llm.generate(_SYSTEM, _hit_lines(j))
+        with error_stage("조합 경고 설명"):
+            explanation = llm.generate(_SYSTEM, _hit_lines(j))
     else:
         explanation = NO_WARNING
     if j.unchecked:

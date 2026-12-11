@@ -1,0 +1,351 @@
+"""채팅 전체 흐름: 응급·요약·증상 되묻기 → 반복(계획·도구) → 답. chat_events가 입구."""
+
+import re
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
+
+from app.core.exceptions import error_stage
+from app.providers.embedding.base import EmbeddingProvider
+from app.providers.llm.base import ChatTurn, LLMProvider
+from app.prompts.base import ChatPrompts
+from app.rules.chat_guard import (
+    ANIMAL_WORDS,
+    drop_missing_food_claims,
+    label_mentions_alcohol,
+    missing_foods,
+    to_vet_voice,
+    emergency_reply,
+    NO_SOURCE_REPLY,
+    SAFETY_NOTE,
+    UNGROUNDED_REPLY,
+    WEB_NUMBER_REPLY,
+    check_message,
+    flatten_markdown,
+    soften_endings,
+    SUGGEST_REPLY,
+    paragraphize,
+    compose_summary,
+    ensure_warnings,
+    is_overview_reply,
+    summarize,
+    summarize_overview,
+    ungrounded_numbers,
+    ensure_serious_side_effect,
+    plain_shock,
+    topics_not_found_reply,
+)
+from app.providers.web_search.text import keywords
+from app.rules.drug_classes import ensure_interaction_caution
+from app.rules.symptoms import (
+    CLARIFY_REPLY,
+    OFF_TOPIC_REPLY,
+    drop_unlisted_drugs,
+    general_health_question,
+    off_topic_question,
+    symptom_request,
+    to_introduction,
+)
+from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
+from app.services.chat_tools import (
+    ANSWER,
+    NO_TOOL,
+    TOOLS,
+    ToolContext,
+    asked_topics,
+    has_our_drug,
+    missing_topics,
+    run_tool,
+)
+from app.services.chat.plan import (
+    FOOD_HINT,
+    MAX_STEPS,
+    OFF_TOPIC,
+    REWRITE_TOOL,
+    SYMPTOM_ACTION,
+    _NOT_DRUG_WORDS,
+    _REWRITE_REQUEST,
+    _SEARCH_TURNS,
+    _SUMMARY_SCHEMA,
+    _Step,
+    _answer_length,
+    _has_result,
+    _search_key,
+    decide,
+    is_overview,
+    keyword_hints,
+    rewrite_target,
+)
+from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply
+from app.services.chat.overview import _general_health_reply, _overview_reply, _overview_title
+from app.services.chat.multi import _may_ask_several, _multi_drug_events, extract_drug_names
+
+def chat_events(
+    embedder: EmbeddingProvider,
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    ctx_factory: Callable[[str, list[float]], ToolContext],
+    messages: list[ChatMessage],
+    drug_names: Sequence[str] = (),
+) -> Iterator[ChatEvent]:
+    """에이전트를 실행하며 진행 상황을 하나씩 내보낸다. 마지막은 항상 done(최종 답변).
+
+    ctx_factory(search_text, query_vector) -> ToolContext (라우터가 저장소·프로바이더를 묶어 넘긴다).
+    prompts: 지금 채팅 모델(CHAT_MODEL)에 맞춘 프롬프트 묶음 (app/prompts/).
+    동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
+    """
+    by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
+    for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
+        if event.type == "delta" and by_question and event.text:
+            event = event.model_copy(update={"text": to_vet_voice(event.text)})
+        elif event.type == "done" and event.response is not None and not event.response.emergency:
+            # 질문에 동물이 없어도('하트가드 뭐야?') 동물용 약 자료로 답했으면 바꾼다 (화면은 최종 답으로 바꿔 보여 준다)
+            if by_question or any(src.kind == "animal" for src in event.response.sources):
+                response = event.response.model_copy(update={"reply": to_vet_voice(event.response.reply)})
+                event = event.model_copy(update={"response": response})
+        yield event
+
+
+def _shock_as_shock(events: Iterator[ChatEvent]) -> Iterator[ChatEvent]:
+    """답에 나오는 '쇽'(설명서 표기)을 '쇼크'로 바꾼다. 근거 검사가 끝난 뒤라 설명서 원문과 비교하는 규칙에 영향이 없다."""
+    for event in events:
+        if event.type == "delta" and event.text:
+            event = event.model_copy(update={"text": plain_shock(event.text)})
+        elif event.type == "done" and event.response is not None:
+            response = event.response.model_copy(update={"reply": plain_shock(event.response.reply)})
+            event = event.model_copy(update={"response": response})
+        yield event
+
+
+def _chat_events(
+    embedder: EmbeddingProvider,
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    ctx_factory: Callable[[str, list[float]], ToolContext],
+    messages: list[ChatMessage],
+    drug_names: Sequence[str] = (),
+) -> Iterator[ChatEvent]:
+    question = messages[-1].content
+
+    # 1) 응급 표현은 규칙이 판정한다
+    if check_message(question).emergency:
+        yield _done(ChatResponse(reply=emergency_reply(question), sources=[], emergency=True))
+        return
+
+    # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
+    previous = rewrite_target(messages)
+    if previous is not None:
+        step = AgentStep(thought="앞 답변에서 중요한 것만 골라요", tool=REWRITE_TOOL, query="", found=True, by_rule=True)
+        yield ChatEvent(type="answering", message="앞 답변에서 중요한 것을 고르는 중")
+        # 항목별 정리 답변이면 규칙이 줄마다 한 문장으로 줄인다 (AI를 부르지 않음)
+        reply = summarize_overview(previous) if is_overview_reply(previous) else None
+        if reply is None:
+            with error_stage("앞 답변 요약"):
+                fields = llm.chat_json(prompts.summary, [ChatTurn("user", f"[앞 답변]\n{previous}")], _SUMMARY_SCHEMA)
+            reply = compose_summary(fields, previous) or summarize(previous)
+        yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=[REWRITE_TOOL], steps=[step]))
+        return
+
+    # 증상으로 약 찾기 ('술 마시고 잠 깨는 약 뭐 있어?')는 AI가 도구(find_drugs_by_symptom)로 찾는다. 규칙은 힌트만 준다.
+    # 증상이 흐릿하면('아픈데 무슨 약 먹어?') 찾을 낱말이 없어 되묻기만 규칙이 한다
+    clarified = len(messages) >= 2 and messages[-2].role == "assistant" and messages[-2].content.startswith(CLARIFY_REPLY[:20])
+    symptom = symptom_request(question, clarified)
+    if symptom == []:
+        yield _done(ChatResponse(reply=CLARIFY_REPLY, sources=[], emergency=False))
+        return
+
+    # 2) 검색어 = 최근 사용자 질문들. 임베딩을 먼저 해 둔다
+    yield ChatEvent(type="status", message="질문을 살펴보는 중")
+    # 마지막 질문에 약 이름 같은 낱말이 있으면 그 질문만으로 찾는다 (앞 질문을 섞으면 다른 약 이름이 끼어든다 —
+    # 실측: '탁센 뭐야?' 다음 '프라네어캡슐은?'을 '탁센 뭐야? 요약해서 알려줘 프라네어캡슐은?'으로 찾아 헤맴).
+    # '그럼 술은?'처럼 낱말이 없으면 앞 질문(요약 요청은 빼고)을 이어 붙인다
+    earlier = [m.content for m in messages[:-1] if m.role == "user" and not _REWRITE_REQUEST.search(m.content)]
+    own_words = [w for w in keywords(question, limit=5) if w not in _NOT_DRUG_WORDS and not _REWRITE_REQUEST.search(w)]
+    recent = [question] if own_words else [*earlier[-(_SEARCH_TURNS - 1) :], question]
+    search_text = " ".join(recent)
+    with error_stage("질문 이해(임베딩)"):
+        vector = embedder.embed([search_text])[0]
+    base_ctx = replace(ctx_factory(search_text, vector), question=search_text, last_question=question)
+    turns = [ChatTurn(m.role, m.content) for m in messages]
+    hints = keyword_hints(question)
+    if symptom:
+        # 증상 질문의 술 이야기는 상황이지 술과 같이 먹어도 되는지 묻는 게 아니다 — 음주 주의는 증상 도구가 설명서 원문으로 붙인다
+        hints = [SYMPTOM_ACTION, *[h for h in hints if h not in (SYMPTOM_ACTION, FOOD_HINT)]]
+
+    # 여러 약을 물으면 약마다 따로 찾는다 (한 문장으로 찾으면 첫 약만 찾고 나머지는 AI가 지어냄 — 실측).
+    # 사진에서 고른 약은 이름이 오고, 글자로 친 질문은 약 이름 같은 낱말이 2개 이상일 때만 AI에게 약 이름을 뽑게 한다
+    names = list(dict.fromkeys(n.strip() for n in drug_names if n.strip()))
+    # '각각 부작용은 뭐야?'처럼 약 이름이 없는 이어지는 질문은 바로 앞 질문의 약들을 이어받는다
+    # (실측: 이어받지 않으면 한 번만 찾아 첫 약만 찾고, 나머지 약의 부작용은 AI가 지어냄)
+    name_text = question if own_words or not earlier else earlier[-1]
+    name_words = own_words or [w for w in keywords(name_text, limit=5) if w not in _NOT_DRUG_WORDS and not _REWRITE_REQUEST.search(w)]
+    if len(names) < 2 and _may_ask_several(name_words, hints):
+        yield ChatEvent(type="status", message="질문에서 약 이름을 찾는 중")
+        names = extract_drug_names(llm, prompts, name_text)
+    if len(names) >= 2:
+        yield from _multi_drug_events(embedder, llm, prompts, base_ctx, turns, question, names)
+        return
+
+    # 3) 생각 → 도구 → 결과 보기를 반복한다
+    done: list[_Step] = []
+    # 관련 없는 질문인지: 규칙 낱말 확인을 먼저 하고, 맞을 때만 우리 약 DB를 본다 (AI가 잡담을 골랐을 때만 부름)
+    def off_topic() -> bool:
+        return off_topic_question(question, first=not earlier) and not has_our_drug(base_ctx)
+
+    for _ in range(MAX_STEPS):
+        yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
+        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic)
+        if action == ANSWER:
+            break
+        if action == OFF_TOPIC:
+            step = AgentStep(thought=thought, tool="관련 없는 질문", query="", found=False, by_rule=True)
+            yield _done(ChatResponse(reply=OFF_TOPIC_REPLY, sources=[], emergency=False, steps=[step]))
+            return
+        if action == NO_TOOL:
+            yield ChatEvent(type="answering", message="답변을 쓰는 중")
+            raw, blocked = yield from _stream_reply(llm, prompts.small_talk, turns, "")
+            reply = soften_endings(flatten_markdown(raw))
+            # 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
+            if blocked or ungrounded_numbers(reply, ""):
+                reply = UNGROUNDED_REPLY
+            reply = paragraphize(reply)
+            yield _done(ChatResponse(reply=reply, sources=[], emergency=False))
+            return
+
+        label = TOOLS[action].label
+        step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule)
+        yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
+        ai_query = query
+        result = run_tool(action, replace(base_ctx, search_text=query))
+        # AI가 검색어를 바꿔 적어(예: '항응고제 음식') 못 찾으면 원래 질문 문장으로 한 번 더 찾는다
+        # (뽑히는 약 이름이 같으면 결과도 같으므로 다시 부르지 않는다 — 느린 외부 API를 두 번 부르지 않도록)
+        if not result.observation and _search_key(query) != _search_key(search_text):
+            yield ChatEvent(type="status", message=f"{label}: 원래 질문으로 다시 찾는 중")
+            query = search_text
+            result = run_tool(action, replace(base_ctx, search_text=query))
+        done.append(_Step(action, query, ai_query, thought, by_rule, result))
+        found = bool(result.observation)
+        yield ChatEvent(
+            type="tool_done",
+            message=f"{label}: {'찾음' if found else '결과 없음'}",
+            step=step.model_copy(update={"query": query, "found": found}),
+        )
+
+    steps = [
+        AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule)
+        for s in done
+    ]
+    tools_used = [TOOLS[s.action].label for s in done]
+
+    # 약 이름 없이 몸 상태·증상을 물었는데 자료가 없으면 MedGemma가 자기 의학 지식으로 일반 건강 정보를 답한다
+    # (표시를 붙여 근거 기반 답과 구분. 약 이름·숫자·단정 문장은 규칙이 뺀다)
+    if not _has_result(done) and general_health_question(question):
+        reply = _general_health_reply(llm, prompts, turns)
+        if reply:
+            yield ChatEvent(type="answering", message="일반 건강 정보로 답변을 쓰는 중")
+            yield from _deltas(reply)
+            yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps))
+            return
+
+    # 도구 결과가 하나도 없으면 AI를 부르지 않는다. 약 이름이 오타일 수 있으니 비슷한 이름을 찾아 제안한다
+    if not _has_result(done):
+        yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
+        suggestions = [NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)]
+        reply = SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY
+        yield _done(
+            ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps, suggestions=suggestions)
+        )
+        return
+
+    # 4) 모은 도구 결과로 답변
+    context = _answer_context(done)
+    used = [s for s in done if s.result.observation]
+    # 물은 항목(부작용 등)이 찾은 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
+    lacking = missing_topics(question, context)
+    if lacking:
+        yield _done(
+            ChatResponse(
+                reply=topics_not_found_reply(lacking),
+                sources=[src for s in used for src in s.result.sources],
+                label_sources=[src for s in used for src in s.result.label_sources],
+                web_sources=[src for s in used for src in s.result.web_sources],
+                emergency=False,
+                tools_used=tools_used,
+                steps=steps,
+            )
+        )
+        return
+    yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
+    from_web = any(s.result.from_web for s in done)
+    # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
+    # 전문의약품이면 '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다
+    prescription = any(s.result.prescription for s in done)
+    reply = None
+    # 약을 통째로 물으면 '효능: …'처럼 항목별로 정리한다 (백과사전 자료만 있으면 확인된 정보가 아니라서 글로 답한다)
+    symptom_steps = [s for s in done if s.result.drug_names is not None and s.result.observation]
+    if is_overview(question) and not from_web and not symptom_steps:
+        yield ChatEvent(type="answering", message="설명서 내용을 항목별로 정리하는 중")
+        reply = yield from _overview_reply(llm, prompts, context, prescription, _overview_title(context))
+        if reply:
+            yield from _deltas(reply)
+    if reply is None:
+        # 질문한 음식(우유 등)이 자료에 없으면 AI에게 먼저 알려 '없어요 → 대신 설명서의 술 주의' 순서로 쓰게 한다
+        foods = missing_foods(question, context)
+        system = prompts.answer(
+            context,
+            _answer_length(prompts, question),
+            from_web,
+            symptom=bool(symptom_steps),
+            missing_foods=foods,
+            label_alcohol=label_mentions_alcohol(context),
+        )
+        raw, blocked = yield from _stream_reply(llm, system, turns, context, prescription)
+        reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
+        # 안전망: AI가 지시를 어기고 음식(콜라 등)을 술 주의로 바꿔 말했거나 '없다'는 말을 빠뜨렸으면 규칙이 고친다
+        reply = drop_missing_food_claims(reply, question, context)
+        # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
+        if "부작용" in asked_topics(question):
+            reply = ensure_serious_side_effect(reply, context)
+    # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
+    reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
+    # 안전망: 병용 질문인데 AI 답에 상대 약 이야기가 없으면 설명서에서 그 약(분류)이 적힌 대목을 원문으로 붙인다
+    # (설명서는 '와파린' 대신 '항응고제'처럼 분류로 적는다. 분류는 규칙 사전 rules/drug_classes가 정함)
+    if not symptom_steps:
+        reply, cautioned = ensure_interaction_caution(reply, question, context)
+        if cautioned:
+            # 설명서에 실제로 주의가 있으니 '경고가 확인되지 않았다고…' 안내는 모순이라 뺀다
+            reply = re.sub(r"\n*" + re.escape(SAFETY_NOTE), "", reply).strip()
+    # 증상으로 약 찾기: 찾은 약 밖의 제품명을 말한 문장은 빼고, 근거(효능 원문 목록)는 규칙이 답 아래에 붙인다
+    # (병용 경고처럼 AI가 빠뜨리거나 바꿔 말해도 원문 근거는 그대로 보인다)
+    if symptom_steps:
+        reply = to_introduction(drop_unlisted_drugs(reply, [n for s in symptom_steps for n in s.result.drug_names or ()]))
+        reply = "\n\n".join(x for x in [reply, *dict.fromkeys(s.result.appendix for s in symptom_steps)] if x)
+    elif symptom:
+        # 증상 질문을 다른 자료(백과사전 등)로 답했으면 그 자료에 없는 제품명을 말한 문장은 뺀다 (지어낸 약 권유 방지)
+        reply = drop_unlisted_drugs(reply, [context])
+
+    used = [s for s in done if s.result.observation]
+    yield _done(
+        ChatResponse(
+            reply=reply,
+            sources=[src for s in used for src in s.result.sources],
+            label_sources=[src for s in used for src in s.result.label_sources],
+            web_sources=[src for s in used for src in s.result.web_sources],
+            emergency=False,
+            tools_used=tools_used,
+            steps=steps,
+        )
+    )
+
+
+def chat(
+    embedder: EmbeddingProvider,
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    ctx_factory: Callable[[str, list[float]], ToolContext],
+    messages: list[ChatMessage],
+    drug_names: Sequence[str] = (),
+) -> ChatResponse:
+    """진행 상황 없이 최종 답변만 돌려준다 (POST /api/v1/chat)."""
+    *_, last = chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)
+    assert last.response is not None  # chat_events는 항상 done으로 끝난다
+    return last.response

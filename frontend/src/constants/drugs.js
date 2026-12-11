@@ -16,3 +16,6 @@ export const SLOT_HOURS = {
   '저녁': [18],   // 18:00
   '자기전': [22], // 22:00
 }
+
+// 한 질문에 함께 물을 수 있는 약 이름 수 (AI 채팅 사진에서 고른 약). 서버 backend/app/schemas/chat.py의 MAX_DRUG_NAMES와 같게
+export const MAX_DRUG_NAMES = 20

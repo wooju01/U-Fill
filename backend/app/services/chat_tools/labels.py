@@ -1,0 +1,145 @@
+"""식약처 약 설명서·백과사전: 물은 항목 고르기, 항목 줄이기."""
+
+import re
+from collections.abc import Callable
+
+from app.providers.drug_label.base import DrugLabel
+from app.rules.chat_guard import FOOD_WORDS
+from app.schemas.chat import LabelSource, WebSource
+from app.services.chat_tools.base import ToolContext, ToolResult
+
+# 질문에 나온 말 → 보여 줄 약 설명서 항목 (맞는 것이 없으면 _DEFAULT_TOPICS)
+_TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"부작용|이상\s*반응"), "부작용"),
+    (re.compile(r"같이|함께|상호|병용"), "상호작용"),
+    # 술·음식 주의는 e약은요·허가정보에서 주의사항·상호작용에 들어 있다
+    (re.compile(r"음식|술|음주|자몽|우유|커피"), "주의사항"),
+    (re.compile(r"음식|술|음주|자몽|우유|커피"), "상호작용"),
+    (re.compile(r"주의|조심|금기|피해|임신|수유|어린이|노인"), "주의사항"),
+    # '탁센 뭐야?'처럼 약을 통째로 물으면 효능만이 아니라 기본 항목(효능·부작용·주의사항)을 넘긴다 (효능만 넘기면 답이 한 줄로 끝남)
+    (re.compile(r"효능|효과|어디에"), "효능"),
+    (re.compile(r"먹는\s*법|복용|용법|용량|몇|언제|하루"), "사용법"),
+    (re.compile(r"보관"), "보관법"),
+)
+_DEFAULT_TOPICS = ("효능", "사용법", "부작용", "주의사항", "상호작용")
+# 항목 하나에서 AI에게 넘길 최대 글자 수 (허가정보 주의사항은 수천 자라 4B 모델 문맥에 맞게 자른다)
+_SECTION_LIMIT = 600
+# 약을 통째로 물을 때 항목마다 넘길 글자 수. 부작용·주의사항은 번호 항목마다 앞부분만 남겨서(compact_items)
+# 뒤쪽 항목까지 들어가게 한다 (실측: 앞 450자만 넘기면 심한 부작용 4개만 들어가고 흔한 발진·두통·구역은 잘림)
+_OVERVIEW_LIMITS = {"효능": 200, "사용법": 200, "부작용": 750, "주의사항": 750, "상호작용": 400}
+# 번호 항목마다 앞부분만 남길 항목 (상호작용은 짧고, 뒤쪽 괄호에 약 이름이 있어 자르면 약 이름이 빠진다 — 실측)
+_COMPACT_TOPICS = {"부작용", "주의사항"}
+_OVERVIEW_ITEM = 80
+
+
+def asked_topics(text: str) -> list[str]:
+    """질문이 콕 집어 물은 항목 (부작용·상호작용 등). 없으면 빈 목록."""
+    return list(dict.fromkeys(section_type for pattern, section_type in _TOPICS if pattern.search(text)))
+
+
+def _topics(text: str) -> list[str]:
+    return asked_topics(text) or list(_DEFAULT_TOPICS)
+
+
+# 도구 결과에 그 항목 내용이 있는지 보는 말 ('이 자료에는 부작용 항목이 없습니다' 줄은 빼고 본다).
+# 지금은 부작용만 본다: 실제로 지어낸 사례가 부작용이었고, 상호작용·음식·먹는 법은 병용·음식 도구 결과가 다른 말을 써서
+# 낱말로 판단하면 있는 자료도 없다고 보게 된다
+_TOPIC_EVIDENCE: dict[str, re.Pattern[str]] = {
+    "부작용": re.compile(r"부작용|이상\s*반응"),
+}
+_NO_SECTION_LINE = re.compile(r"^.*항목이 없습니다\.?$", re.MULTILINE)
+
+
+def missing_topics(question: str, observation: str) -> list[str]:
+    """질문이 콕 집어 물은 항목 중 도구 결과에 내용이 전혀 없는 것.
+
+    실측: 식약처 조회가 실패하고 네이버 요약(부작용 없음)만 있을 때 AI에게 부작용을 물으면 증상을 지어냈다.
+    """
+    text = _NO_SECTION_LINE.sub("", observation)
+    return [t for t in asked_topics(question) if t in _TOPIC_EVIDENCE and not _TOPIC_EVIDENCE[t].search(text)]
+
+
+# 번호 항목의 시작 ('1) ', '12) ', '4. 일반적 주의') — 앞에 공백이나 줄바꿈이 있을 때만
+_ITEM_START = re.compile(r"(?:(?<=\s)|^)(?=\d{1,2}[).]\s)")
+# 괄호 속 영어 ('(galactose intolerance)') — 같은 말을 한국어로 이미 적었으므로 뺀다
+_ENGLISH_NOTE = re.compile(r"\s*\([A-Za-z][^)가-힣]*\)")
+_ITEM_BREAK = re.compile(r"[,ㆍ]|\.(?!\d)")
+
+
+def compact_items(text: str, per_item: int = _OVERVIEW_ITEM) -> str:
+    """번호 항목마다 앞부분(per_item자)만 남긴다. 쉼표·마침표에서 끊어 숫자가 잘리지 않게 한다."""
+    pieces = [p.strip() for p in _ITEM_START.split(_ENGLISH_NOTE.sub("", text)) if p.strip()]
+    out = []
+    for piece in pieces:
+        piece = re.sub(r"\s+", " ", piece)
+        if len(piece) > per_item:
+            cut = piece[:per_item]
+            # 쉼표·가운뎃점·마침표에서 끊는다 (숫자 속 마침표 '0.02'는 빼고)
+            ends = [m.start() for m in _ITEM_BREAK.finditer(cut)]
+            end = ends[-1] if ends else -1
+            piece = cut[:end] if end > per_item // 3 else cut.rsplit(" ", 1)[0]
+            # 괄호 안에서 끊기면 괄호 앞에서 끊는다 ('호산구성 폐렴(0' 처럼 숫자가 잘려 남지 않게)
+            if piece.rfind("(") > piece.rfind(")"):
+                piece = piece[: piece.rfind("(")]
+            piece = piece.rstrip(" ,.") + " …"
+        out.append(piece)
+    return "\n".join(out)
+
+
+def shorten(text: str, limit: int = _SECTION_LIMIT) -> str:
+    """문장 끝에서 자른다 (숫자가 잘려 다른 숫자처럼 보이지 않도록)."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("다."), cut.rfind("\n"))
+    return (cut[: end + 1] if end > limit // 3 else cut.rsplit(" ", 1)[0]).rstrip() + " …(이하 생략)"
+
+
+def _section_lines(section_of: Callable[[str], str], question: str) -> tuple[list[str], list[str]]:
+    """질문에 맞는 항목 줄과 실제로 넣은 항목. 물은 항목이 없으면 없다고 적는다 (식약처 설명서·우리 약 정보 공통)."""
+    lines: list[str] = []
+    shown: list[str] = []
+    overview = not asked_topics(question)
+    for section_type in _topics(question):
+        body = section_of(section_type)
+        if body:
+            if overview:
+                body = compact_items(body) if section_type in _COMPACT_TOPICS else body
+                text = shorten(body, _OVERVIEW_LIMITS[section_type])
+            else:
+                text = shorten(body)
+            lines.append(f"- {section_type}: {text}")
+            shown.append(section_type)
+        else:
+            lines.append(f"- {section_type}: 이 자료에는 {section_type} 항목이 없습니다.")
+    return lines, shown
+
+
+def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
+    """찾은 약 설명서 중 첫 제품의, 질문에 맞는 항목만 AI에게 넘긴다. 물은 항목이 없으면 없다고 적는다."""
+    label = labels[0]
+    body_lines, shown = _section_lines(label.section, question)
+    lines = [f"[{label.source}] {label.product_name} ({label.company_name})", *body_lines]
+    if len(labels) > 1:
+        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name for lb in labels[1:])}")
+    sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
+    return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription)
+
+
+# 약 이름이 아닌 음식 낱말(rules/chat_guard). 식약처 약 이름 검색에 넣지 않는다
+# (실측: '타이레놀 콜라'에서 타이레놀 조회가 비자 '콜라'로 콜라잘캡슐을 찾아 그 설명서로 답함)
+
+
+def lookup_drug_label(ctx: ToolContext) -> ToolResult:
+    """식약처 약 설명서 (e약은요 → 의약품 제품 허가정보). 부작용·상호작용까지 있는 공식 자료."""
+    query = " ".join(w for w in ctx.search_text.split() if re.sub(r"(이랑|랑|하고|와|과|은|는|이|가|을|를|도)$", "", w) not in FOOD_WORDS)
+    labels = ctx.label.lookup(query) if query else []
+    ctx.found_labels.extend(labels)
+    return _label_result(labels, ctx.last_question or ctx.asked) if labels else ToolResult("")
+
+
+def search_encyclopedia(ctx: ToolContext) -> ToolResult:
+    """백과사전(네이버 지식백과·위키백과) 검색 — MCP 서버. 확인되지 않은 정보로 취급한다."""
+    results = ctx.web.search(ctx.search_text, ctx.web_max_results)
+    text = "\n".join(f"- {r.title}: {r.snippet}" for r in results)
+    return ToolResult(text, web_sources=[WebSource(title=r.title, url=r.url) for r in results])
