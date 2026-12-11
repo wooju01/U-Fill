@@ -770,3 +770,69 @@ def test_instruction_echo_is_dropped():
         "우유와 같이 먹어도 되는지는 약사에게 확인해 주세요.",
     ):
         assert not is_instruction_echo(ok), ok
+
+
+# ---------- 나열 검사: 근거에 없는 항목만 떼기 (실측: 와파린) ----------
+_WARFARIN = (
+    "[식약처 의약품 제품 허가정보] 제일와파린정(와파린나트륨) (제일약품(주))\n"
+    "- 부작용: 3. 이상반응 1) 혈액계\n(1) 조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈 : 과량투여에 의한 출혈, "
+    "위장관 및 요도관 출혈이 나타날 수 있다.\n(3) 백혈구감소증이 나타날 수 있다.\n"
+    "2) 전신 : 드물게 과민/알레르기 반응, 통증, 부종, 무력증, 발열, 두통, 피로, 졸음, 권태감이 나타날 수 있다.\n"
+    "5) 간 및 담도계 : 드물게 간효소의 상승, 간염, 황달, 담즙정체성 간손상이 나타날 수 있다.\n"
+)
+
+
+def test_trim_list_keeps_grounded_items():
+    from app.rules.chat_guard import drop_ungrounded_lists, trim_ungrounded_list
+
+    # 지어낸 '혈액 응고 장애'만 떼고 출혈은 남긴다 (예전: 문장째 빠져 출혈까지 사라짐)
+    s = "와파린은 출혈, 혈액 응고 장애, 백혈구감소증 등의 부작용이 나타날 수 있어요."
+    assert trim_ungrounded_list(s, _WARFARIN) == "와파린은 출혈, 백혈구감소증 등의 부작용이 나타날 수 있어요."
+    # 맨 끝 항목
+    s = "와파린은 출혈, 백혈구감소증, 혈액 응고 장애 등이 생길 수 있어요."
+    assert trim_ungrounded_list(s, _WARFARIN) == "와파린은 출혈, 백혈구감소증 등이 생길 수 있어요."
+    # 절반 넘게 지어냈으면 문장째 뺀다
+    assert trim_ungrounded_list("복통, 구역, 구토, 설사 등이 생겨요.", "출혈") is None
+    reply, changed = drop_ungrounded_lists("복통, 구역, 구토, 설사 등이 생겨요. 상담하세요.", "출혈")
+    assert changed and reply == "상담하세요."
+
+
+def test_list_check_allows_small_wording_changes():
+    from app.rules.chat_guard import ungrounded_list_items
+
+    # '무력감'(설명서: 무력증), '간효소 상승'(설명서: 간효소의 상승), '피로감'(설명서: 피로)은 같은 말
+    s = "드물게 통증, 부종, 무력감, 피로감, 간효소 상승 등이 나타날 수 있어요."
+    assert ungrounded_list_items(s, _WARFARIN) == []
+    assert ungrounded_list_items("출혈, 혈액 응고 장애, 백혈구감소증 등이 있어요.", _WARFARIN) == ["혈액 응고 장애"]
+
+
+def test_shorten_list_does_not_stop_at_particle_inside_item():
+    from app.rules.chat_guard import shorten_answer_list
+
+    # '추위와 오한을 포함하는 한랭못견딤증'의 '와'는 나열 끝이 아니다 (실측: '무력증 등과 오한을 …' + 뒤 20개가 남음)
+    s = ("찾은 자료에는 출혈, 통증, 부종, 무력증, 발열, 두통, 어지러움, 추위와 오한을 포함하는 한랭못견딤증, 마비, 구역, 설사, "
+         "황달, 담즙정체성 간손상이 나타날 수 있다고 적혀 있어요.")
+    assert shorten_answer_list(s) == "찾은 자료에는 출혈, 통증, 부종, 무력증, 발열 등이 나타날 수 있다고 적혀 있어요."
+    # 조사 뒤가 끝맺는 말이면 그 조각이 나열 끝 (기존 동작)
+    s = "아세트아미노펜, 이부프로펜, 나프록센, 아스피린, 케토프로펜, 덱시부프로펜과 같이 먹으면 위험하고, 그래도 상담하세요."
+    assert "덱시부프로펜" not in shorten_answer_list(s) and "그래도 상담하세요" in shorten_answer_list(s)
+
+
+def test_serious_side_effect_added_when_missing():
+    from app.rules.chat_guard import ensure_serious_side_effect, serious_side_effect_quote
+
+    assert serious_side_effect_quote(_WARFARIN) == "조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈"
+    # E4B 실측: '혈액계에 문제가 생길 수 있어요'로 뭉뚱그려 출혈을 말하지 않음 → 설명서 원문을 앞에 붙인다
+    out = ensure_serious_side_effect("부작용으로는 혈액계에 문제가 생길 수 있어요.", _WARFARIN)
+    assert out.startswith("설명서에는 '조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈'이 적혀 있어요.")
+    # 출혈을 이미 말했으면 그대로
+    assert ensure_serious_side_effect("출혈이 생길 수 있어요.", _WARFARIN) == "출혈이 생길 수 있어요."
+    # 쇼크: '쇽 증상(…)' → 답에 쇼크·쇽이 있으면 그대로, 없으면 붙임
+    tylenol = "- 부작용: 쇽 증상(호흡곤란, 온몸이 붉어짐), 천식발작이 나타날 수 있다.\n"
+    assert ensure_serious_side_effect("쇼크가 올 수 있어요.", tylenol) == "쇼크가 올 수 있어요."
+    assert "'쇽 증상(호흡곤란, 온몸이 붉어짐 등)'이 적혀 있어요" in ensure_serious_side_effect("발진이 생길 수 있어요.", tylenol)
+    # 심한 부작용이 없다는 구절, 부작용이 아닌 항목(주의사항의 '중증')은 쓰지 않는다
+    # 괄호 속 두 번째 항목이 '등'으로 끝나도 '등 등'이 되지 않게 (실측: 부루펜 '쇽 증상(호흡곤란, 혈압저하 등)')
+    assert serious_side_effect_quote("- 부작용: 쇽 증상(호흡곤란, 혈압저하 등), 빈혈\n") == "쇽 증상(호흡곤란, 혈압저하 등)"
+    assert serious_side_effect_quote("- 부작용: 중대한 이상반응은 보고되지 않았다.\n") is None
+    assert serious_side_effect_quote("- 주의사항: 중증 간장애 환자, 쇼크 병력 환자\n") is None

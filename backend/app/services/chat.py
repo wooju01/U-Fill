@@ -66,7 +66,8 @@ from app.rules.chat_guard import (
     missing_drug_note,
     UNVERIFIED_NOTE,
     drop_ungrounded_lists,
-    ungrounded_list_items,
+    ensure_serious_side_effect,
+    trim_ungrounded_list,
     topics_not_found_reply,
 )
 from app.providers.web_search.text import clean_query, keywords
@@ -624,9 +625,11 @@ def _stream_reply(
                     continue
                 if ungrounded_numbers(text, context):
                     return raw, True
-                # 근거에 없는 항목을 나열한 문장은 보내지 않는다 (최종 답변에서도 빠지고 안내 문장이 붙는다)
-                if context and ungrounded_list_items(text, context):
-                    continue
+                # 근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 보내지 않는다 (최종 답변에도 같은 규칙, 안내 문장이 붙는다)
+                if context:
+                    text = trim_ungrounded_list(text, context)
+                    if not text:
+                        continue
                 yield ChatEvent(type="delta", text=breaker.gap_before(text) + text)
     finally:
         close = getattr(stream, "close", None)
@@ -844,6 +847,9 @@ def _chat_events(
         reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
         # 안전망: AI가 지시를 어기고 음식(콜라 등)을 술 주의로 바꿔 말했거나 '없다'는 말을 빠뜨렸으면 규칙이 고친다
         reply = drop_missing_food_claims(reply, question, context)
+        # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
+        if "부작용" in asked_topics(question):
+            reply = ensure_serious_side_effect(reply, context)
     # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
     reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
     # 증상으로 약 찾기: 찾은 약 밖의 제품명을 말한 문장은 빼고, 근거(효능 원문 목록)는 규칙이 답 아래에 붙인다

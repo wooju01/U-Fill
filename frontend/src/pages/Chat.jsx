@@ -90,7 +90,7 @@ function responseFields(res) {
 function fromStored(m) {
   if (m.role === 'user') return { id: m.id, role: 'user', content: m.content }
   if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], status: '이어서 받는 중', pending: true }
-  return { id: m.id, role: 'assistant', content: m.content, failed: m.status === 'error', ...responseFields(m.extra) }
+  return { id: m.id, role: 'assistant', content: m.content, failed: m.status === 'error', model: m.extra?.model, ...responseFields(m.extra) }
 }
 
 // 진행 상황 이벤트를 답변 자리(마지막 메시지)에 반영한다
@@ -120,6 +120,10 @@ export default function Chat() {
   const [error, setError] = useState(null)
   const [models, setModels] = useState([])
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY))
+  // 고를 수 있는 모델 목록·기본값 (모델을 다시 고를 때 쓴다)
+  const modelsRef = useRef({ list: [], def: null })
+  // 지금 대화에서 마지막으로 답한 모델. 새 대화면 null(브라우저에 기억한 값), 기록이 없는 예전 대화면 ''(기본 모델)
+  const usedModelRef = useRef(null)
   const bottomRef = useRef(null)
   // 만드는 중인 답의 번호와 받은 진행 상황 개수 (끊기면 여기부터 이어받는다)
   const pendingRef = useRef({ messageId: null, seq: 0 })
@@ -158,11 +162,21 @@ export default function Chat() {
   async function loadModels() {
     try {
       const data = await listChatModels()
+      modelsRef.current = { list: data.models, def: data.default }
       setModels(data.models)
-      setModel((saved) => (data.models.some((m) => m.id === saved && m.available) ? saved : data.default))
+      applyModel()
     } catch {
       setModels([])
     }
+  }
+
+  // 대화마다 그 대화에서 쓴 모델을 고른다 (실측: 1번 대화에서 바꾼 모델이 2번 대화에도 그대로 남음).
+  // 새 대화는 마지막으로 고른 모델, 쓸 수 없는 모델이면 서버 기본 모델
+  function applyModel() {
+    const { list, def } = modelsRef.current
+    if (!list.length) return
+    const want = usedModelRef.current ?? localStorage.getItem(MODEL_KEY)
+    setModel(list.some((m) => m.id === want && m.available) ? want : def)
   }
 
   function chooseModel(id) {
@@ -247,6 +261,8 @@ export default function Chat() {
       rememberCurrent(id)
       const loaded = res.messages.map(fromStored)
       setMessages(loaded)
+      usedModelRef.current = [...loaded].reverse().find((m) => m.model)?.model ?? ''
+      applyModel()
       const last = loaded[loaded.length - 1]
       if (last?.pending) {
         // 처음(0)부터 다시 받아 생각 과정·문장을 다시 그린다
@@ -278,6 +294,7 @@ export default function Chat() {
     try {
       const result = await askChat({ conversationId: currentId, content: question, drugNames, model }, (started) => {
         pendingRef.current.messageId = started.message_id
+        usedModelRef.current = model // 이 대화는 이제 이 모델로 답함
         updateLast((msg) => ({ ...msg, id: started.message_id }))
         if (started.conversation_id !== currentId) rememberCurrent(started.conversation_id)
         refreshList() // 새 대화방이 생기거나, 이 대화가 '답변 중·대기 중'으로 바뀐다
@@ -308,6 +325,8 @@ export default function Chat() {
     rememberCurrent(null)
     setMessages([])
     setError(null)
+    usedModelRef.current = null
+    applyModel()
   }
 
   async function removeConversation(id) {

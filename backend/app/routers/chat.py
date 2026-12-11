@@ -168,8 +168,10 @@ class ChatAnswerer:
         """
         llm, prompts = (self.llm, self.prompts) if not model else chat_model_parts(self.settings, model)
         with self.open_db() as db:
-            started = start_answer(db.history, self.jobs, user_id, conversation_id, question)
-        job = ChatJob(message_id=started.answer.id, user_id=user_id, conversation_id=started.conversation.id)
+            started = start_answer(db.history, self.jobs, user_id, conversation_id, question, prompts.model)
+        job = ChatJob(
+            message_id=started.answer.id, user_id=user_id, conversation_id=started.conversation.id, model=prompts.model
+        )
         start_in_background(self.jobs, job, lambda j: self._work(j, drug_names, llm, prompts))
         return job
 
