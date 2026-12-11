@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # 요청의 "model" 값 = scripts/llm-models.ini의 섹션 이름. 이 값에 따라 라우터가 모델을 교체한다
     chat_model: str
     embed_model: str
+    # 백엔드가 켜질 때 기본 2개(EMBED_MODEL·CHAT_MODEL) 말고도 미리 받아 둘 채팅 모델 (쉼표로 여럿, 비우면 안 받음).
+    # 화면에서 처음 고른 모델은 받는 동안(몇 분) 질문이 시간 초과로 실패해서, 팀이 같이 쓰는 모델은 미리 받는다
+    llm_preload_extra: str = "medgemma2"
 
     # 사용자·복약·세션폐기·OCR기록 저장소: true면 메모리, false면 PostgreSQL (약 데이터는 위 MOCK_DRUG_DB)
     use_mock_db: bool = True

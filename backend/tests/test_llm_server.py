@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 def _settings(**kw):
     base = dict(database_url="sqlite://", use_mock=True, llm_base_url="http://localhost:18080/v1",
-                chat_model="medgemma", embed_model="bge-m3", embedding_dim=1024)
+                chat_model="medgemma", embed_model="bge-m3", embedding_dim=1024, llm_preload_extra="")
     return Settings(**{**base, **kw})
 
 
@@ -140,3 +140,15 @@ def test_preload_skips_mock_parts(router):
     assert llm_server.preload(_settings(mock_llm=False, mock_embedding=True)) == "준비됨: medgemma"
     assert fake.loads == ["medgemma"]
     assert llm_server.preload(_settings()) == "mock이라 건너뜀"
+
+
+def test_preload_extra_models_before_default_chat(router):
+    """LLM_PRELOAD_EXTRA(예: medgemma2)도 받아 두고, 기본 채팅 모델을 마지막에 올려 메모리에 남긴다. 기본 모델과 같은 이름은 한 번만."""
+    fake = router({"bge-m3": "unloaded", "medgemma": "unloaded", "medgemma2": "unloaded"})
+    settings = _settings(mock_llm=False, mock_embedding=False, llm_preload_extra="medgemma2, medgemma")
+    assert llm_server.preload(settings) == "준비됨: bge-m3, medgemma2, medgemma"
+    assert fake.loads == ["bge-m3", "medgemma2", "medgemma"]
+    # 채팅이 mock이면 추가 채팅 모델도 받지 않는다
+    fake2 = router({"bge-m3": "unloaded", "medgemma2": "unloaded"})
+    assert llm_server.preload(_settings(mock_llm=True, mock_embedding=False, llm_preload_extra="medgemma2")) == "준비됨: bge-m3"
+    assert fake2.loads == ["bge-m3"]
