@@ -24,6 +24,11 @@ from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
     ANIMAL_WORDS,
     drop_missing_food_claims,
+    cut_fabricated_turns,
+    drop_contradicting_no_info,
+    drop_leading_join,
+    is_fabricated_turn,
+    strip_tool_echo,
     is_instruction_echo,
     label_mentions_alcohol,
     missing_foods,
@@ -72,6 +77,7 @@ from app.rules.chat_guard import (
     topics_not_found_reply,
 )
 from app.providers.web_search.text import clean_query, keywords
+from app.rules.drug_classes import ensure_interaction_caution
 from app.rules.symptoms import (
     CLARIFY_REPLY,
     OFF_TOPIC_REPLY,
@@ -556,13 +562,14 @@ def _unfinished(part: str) -> bool:
 
 
 def tidy_reply(raw: str) -> str:
-    """AI 답 원문에서 되풀이된 문장과 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
-    parts = [x.strip() for x in _SENTENCE_END.split(raw) if x and x.strip()]
+    """AI 답 원문에서 지어낸 사용자 말 이후, 되풀이된 문장, 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
+    parts = [x.strip() for x in _SENTENCE_END.split(cut_fabricated_turns(raw)) if x and x.strip()]
     out: list[str] = []
     seen: set[str] = set()
     for i, part in enumerate(parts):
+        part = strip_tool_echo(part)
         key = re.sub(r"\s+", "", part)
-        if key in seen or _filler(part):
+        if not part or key in seen or _filler(part):
             continue
         if i == len(parts) - 1 and out and _unfinished(part):
             continue  # 끝맺지 못한 마지막 조각 ('…와 같은 전신')
@@ -587,6 +594,7 @@ def _stream_reply(
     raw = buffer = ""
     seen: set[str] = set()
     repeats = 0
+    skipped = False  # 바로 앞 문장을 보내지 않았는지 (그러면 이번 문장 앞의 '다만·하지만'을 뗀다)
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
 
@@ -607,6 +615,10 @@ def _stream_reply(
                 raw += piece
                 buffer += piece
             for sentence in sentences(final=piece is None):
+                if is_fabricated_turn(sentence):
+                    # AI가 사용자 말을 지어내거나 설명서 원문을 붙여 넣기 시작함 — 그 뒤는 받지 않는다
+                    # (같은 문장 안에서 붙여 넣기 앞에 쓴 말은 최종 답(tidy_reply)에 남는다)
+                    return tidy_reply(raw), False
                 key = re.sub(r"\s+", "", sentence)
                 if key in seen:
                     # 되풀이된 문장은 보내지 않고, 계속 되풀이하면 그만 받는다
@@ -615,7 +627,9 @@ def _stream_reply(
                         return tidy_reply(raw), False
                     continue
                 seen.add(key)
-                if _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
+                sentence = strip_tool_echo(sentence)  # 도구 이름표는 떼고, 도구 결과를 옮긴 문장은 보내지 않는다
+                if not sentence or _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
+                    skipped = True
                     continue  # 출력 한도에서 잘린 마지막 조각
                 text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
                 if prescription:
@@ -623,6 +637,7 @@ def _stream_reply(
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답변에서도 빠지고 안내 문장이 붙는다)
                 if not text or _BARE_MARK.match(text) or has_overconfident_claim(text) or is_dose_advice(text):
+                    skipped = True
                     continue
                 if ungrounded_numbers(text, context):
                     return raw, True
@@ -630,7 +645,10 @@ def _stream_reply(
                 if context:
                     text = trim_ungrounded_list(text, context)
                     if not text:
+                        skipped = True
                         continue
+                if skipped:
+                    text, skipped = drop_leading_join(text), False
                 yield ChatEvent(type="delta", text=breaker.gap_before(text) + text)
     finally:
         close = getattr(stream, "close", None)
@@ -864,6 +882,13 @@ def _chat_events(
             reply = ensure_serious_side_effect(reply, context)
     # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
     reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
+    # 안전망: 병용 질문인데 AI 답에 상대 약 이야기가 없으면 설명서에서 그 약(분류)이 적힌 대목을 원문으로 붙인다
+    # (설명서는 '와파린' 대신 '항응고제'처럼 분류로 적는다. 분류는 규칙 사전 rules/drug_classes가 정함)
+    if not symptom_steps:
+        reply, cautioned = ensure_interaction_caution(reply, question, context)
+        if cautioned:
+            # 설명서에 실제로 주의가 있으니 '경고가 확인되지 않았다고…' 안내는 모순이라 뺀다
+            reply = re.sub(r"\n*" + re.escape(SAFETY_NOTE), "", reply).strip()
     # 증상으로 약 찾기: 찾은 약 밖의 제품명을 말한 문장은 빼고, 근거(효능 원문 목록)는 규칙이 답 아래에 붙인다
     # (병용 경고처럼 AI가 빠뜨리거나 바꿔 말해도 원문 근거는 그대로 보인다)
     if symptom_steps:
@@ -1080,6 +1105,8 @@ def _guard_reply(
         notes.append(UNVERIFIED_NOTE)
     if dropped_dose:
         notes.append(DOSE_NOTE)
+    # 자료에 그 항목이 있는데 '자료에 ○○ 내용이 없어요'라고 덧붙인 문장은 뺀다 (앞에서 말한 내용과 모순)
+    reply = drop_contradicting_no_info(reply, context)
     # "부작용이 없습니다"처럼 자료에 없는 것을 '없다'고 말하면 바로잡는 문장을 붙인다
     if claims_no_side_effects(reply):
         notes.append(no_info_note(reply))

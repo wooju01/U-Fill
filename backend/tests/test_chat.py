@@ -1126,3 +1126,23 @@ def test_rank_prefers_asked_form_then_tablet():
     assert asked_form("정말 괜찮아?") is None
     assert sorted([powder, tab], key=lambda d: _rank(d, words, "정"))[0] is tab
     assert sorted([tab, powder], key=lambda d: _rank(d, words, "산"))[0] is powder
+
+
+def test_tidy_reply_cuts_fabricated_user_turns():
+    """AI가 지어낸 '사용자:' 줄부터는 최종 답에 넣지 않는다."""
+    from app.services.chat import tidy_reply
+
+    raw = "출혈이 생길 수 있어요.\n\n사용자: 이 약이 안전하나요?\n\n와파린은 일반적으로 안전하지만 주의해요."
+    assert tidy_reply(raw) == "출혈이 생길 수 있어요."
+
+
+def test_tidy_reply_drops_copied_tool_result():
+    """AI가 옮겨 적은 도구 결과 줄은 최종 답에서 빠진다 (잘린 마지막 줄 포함)."""
+    from app.services.chat import tidy_reply
+
+    raw = (
+        "목이 아프고 열이 날 때 쓰는 약으로 사리돈에이정이 있어요.\n\n"
+        "[증상으로 약 찾기] 식약처 e약은요에서 효능에 '인후통·발열'이 적힌 약 5개. "
+        "사리돈에이정: 이 약은 두통, 치통 등에 사용해요. 이브큐레이디연질캡슐: 이 약은 두통, 생"
+    )
+    assert tidy_reply(raw) == "목이 아프고 열이 날 때 쓰는 약으로 사리돈에이정이 있어요."

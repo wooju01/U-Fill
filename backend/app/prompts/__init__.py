@@ -7,10 +7,11 @@
 """
 
 from app.prompts.base import ChatPrompts
+from app.prompts.lfm3 import LFM3
 from app.prompts.medgemma import MEDGEMMA
 from app.prompts.medgemma2 import MEDGEMMA2
 
-PROMPTS: dict[str, ChatPrompts] = {p.model: p for p in (MEDGEMMA, MEDGEMMA2)}
+PROMPTS: dict[str, ChatPrompts] = {p.model: p for p in (MEDGEMMA, MEDGEMMA2, LFM3)}
 
 
 def prompts_for(model: str) -> ChatPrompts | None:

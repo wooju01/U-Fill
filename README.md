@@ -200,9 +200,9 @@ winget install llama.cpp    # 최초 1회, 설치 후 터미널을 다시 연다
 
 - 임베딩(bge-m3) 서버를 **따로 띄우지 않는다** (예: 8081 단독 서버 X). 약 검색 적재·검색도 같은 8080에 `"model": "bge-m3"`로 요청한다.
 
-- 라우터 모드로 **포트 하나(8080)** 만 쓴다. 요청의 `"model"` 값(`medgemma`·`medgemma2` = 채팅, `bge-m3` = 임베딩)에 따라 필요한 모델을 올린다.
+- 라우터 모드로 **포트 하나(8080)** 만 쓴다. 요청의 `"model"` 값(`medgemma`·`medgemma2`·`lfm3` = 채팅, `bge-m3` = 임베딩)에 따라 필요한 모델을 올린다.
 - 기본은 한 번에 모델 하나만 올리고 교체한다. 교체마다 수 초가 걸리며, 메모리가 넉넉하면 `LLM_MODELS_MAX=2 ./scripts/start_llm.sh`로 둘 다 올려 둔다.
-- 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 4B 약 2.5GB + 이미지용 약 0.8GB, MedGemma 2 E4B 약 5.65GB, bge-m3 약 0.6GB).
+- 모델 목록·옵션은 `scripts/llm-models.ini`. 처음 요청할 때 Hugging Face에서 모델을 받는다(MedGemma 4B 약 2.5GB + 이미지용 약 0.8GB, MedGemma 2 E4B 약 5.65GB, LFM3-VL-2B(Q8_0) 약 2GB대, bge-m3 약 0.6GB).
 - 확인: `curl localhost:8080/models` (모델 목록과 `loaded`/`unloaded` 상태)
 - 채팅 모델은 기본값이 `CHAT_MODEL`이고, 채팅 화면 머리말에서 질문마다 바꿀 수 있다(고른 값은 브라우저에 기억). 다른 모델을 고르면 그 답 앞에 모델을 갈아 끼우는 시간(몇 초)이 든다.
 
@@ -435,7 +435,7 @@ frontend/
     pages/               Home, Search, DrugDetail, Medications, EnvelopeUpload, Interactions, Schedule
     styles/              index.css(Tailwind), classes.js
 scripts/start_llm.sh     llama-server 라우터 실행 (포트 하나, 모델 교체)
-scripts/llm-models.ini   라우터 모델 프리셋 (medgemma, medgemma2, bge-m3)
+scripts/llm-models.ini   라우터 모델 프리셋 (medgemma, medgemma2, lfm3, bge-m3)
 ai-md/                   AI용 프로젝트 문서 (CLAUDE.md가 불러옴)
 docs/                    사람이 읽는 문서 (기획 등)
 ```

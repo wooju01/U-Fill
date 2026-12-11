@@ -350,12 +350,21 @@ _URGE = re.compile(
     r"|(?:상의|상담)\s*(?:후|하고|하신\s*뒤)\s*(?:복용|드|드셔|먹)"
 )
 _SENTENCE_GAP = re.compile(r"((?<=[.!?])[ \t]+|\n+)")
+# 찾은 약 중 하나를 골라 주는 말 (실측: LFM3 '이 중 두통이나 열이 있는 경우 크로낙정이나 아나리바정이 좋을 것 같아요').
+# 제품명과 함께 있을 때만 본다. '어떤 약이 적합한지 약사와 상담해 보세요'처럼 약사·의사에게 넘기는 문장은 그대로
+_PICK = re.compile(r"좋을\s*것\s*같|(?<![는게])\s좋아요|좋습니다|추천|적합|괜찮을\s*것\s*같|나을\s*것\s*같|낫습니다|나아요")
+_ASK_EXPERT = re.compile(r"약사|의사|상의|상담")
+
+
+def _picks_drug(sentence: str) -> bool:
+    return bool(_PICK.search(sentence) and _PRODUCT_WORD.search(sentence) and not _ASK_EXPERT.search(sentence))
 
 
 def to_introduction(reply: str) -> str:
     """증상으로 찾은 약은 소개만 하고 권하지 않는다.
 
-    'A, B 등을 복용해 보세요' → 'A, B 등이 있어요'. 약 이름 없이 권하기만 하는 문장('상담 후 복용해 보세요')은 뺀다
+    'A, B 등을 복용해 보세요' → 'A, B 등이 있어요'. 약 이름 없이 권하기만 하는 문장('상담 후 복용해 보세요'),
+    찾은 약 중 하나를 골라 주는 문장('크로낙정이나 아나리바정이 좋을 것 같아요')은 뺀다
     (약사·의사 확인 안내는 근거 아래에 규칙이 따로 붙인다).
     """
     reply = _TRY_IT.sub(" 등이 있어요", reply).replace("등 등이", "등이")
@@ -363,7 +372,7 @@ def to_introduction(reply: str) -> str:
     kept = [
         parts[i] + (parts[i + 1] if i + 1 < len(parts) else "")
         for i in range(0, len(parts), 2)
-        if not _URGE.search(parts[i])
+        if not _URGE.search(parts[i]) and not _picks_drug(parts[i])
     ]
     return re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip()
 

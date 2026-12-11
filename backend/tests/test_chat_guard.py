@@ -872,3 +872,77 @@ def test_shock_shown_as_shock():
 
     # '쇽'은 쇼크인지 속쓰림인지 헷갈린다 (사용자 지적)
     assert plain_shock("드물게 쇽, 아나필락시스양 증상이 나타날 수 있어요.") == "드물게 쇼크, 아나필락시스양 증상이 나타날 수 있어요."
+
+
+def test_overconfident_allows_together_claims():
+    """'함께 먹을 수 있어요·일반적으로 안전하지만'도 단정 (실측: LFM3 2B 와파린+아스피린). 묻는 말·부정은 그대로."""
+    from app.rules.chat_guard import has_overconfident_claim
+
+    assert has_overconfident_claim("와파린은 아스피린과 함께 먹을 수 있어요.")
+    assert has_overconfident_claim("같이 복용 가능해요.")
+    assert has_overconfident_claim("와파린은 일반적으로 안전하지만, 주의가 필요해요.")
+    assert has_overconfident_claim("같이 먹어도 되지만 조심하세요.")
+    assert not has_overconfident_claim("같이 먹을 수 있는지 약사에게 확인하세요.")
+    assert not has_overconfident_claim("임부에게는 안전하지 않아요.")
+    assert not has_overconfident_claim("소아에 대한 안전성은 확립되어 있지 않아요.")
+    assert not has_overconfident_claim("이 약은 식사와 관계없이 먹을 수 있어요.")
+    assert not has_overconfident_claim("함께 복용하면 출혈이 늘 수 있어요.")
+
+
+def test_cut_fabricated_turns():
+    """AI가 '사용자: …'로 대화를 지어내면 그곳부터 버림 (실측: LFM3 2B)."""
+    from app.rules.chat_guard import cut_fabricated_turns, is_fabricated_turn
+
+    reply = "부신출혈도 발생할 수 있어요.\n\n사용자: 이 약이 안전하나요? 와파린은 일반적으로 안전하지만요."
+    assert cut_fabricated_turns(reply) == "부신출혈도 발생할 수 있어요."
+    assert cut_fabricated_turns("출혈이 생겨요. Q: 몇 알 먹어요?") == "출혈이 생겨요."
+    assert cut_fabricated_turns("사용자에게 알리세요.") == "사용자에게 알리세요."
+    assert is_fabricated_turn("사용자: 뭐야")
+    assert not is_fabricated_turn("질문하신 약은 진통제예요.")
+
+
+def test_drop_sentences_removes_dangling_join():
+    """문장을 빼면 다음 문장 맨 앞의 '다만·하지만'도 뗀다 (실측: LFM3 '…함께 먹을 수 있어요. 다만, 알칼리제제나…')."""
+    from app.rules.chat_guard import drop_overconfident
+
+    reply = "와파린은 아스피린과 함께 먹을 수 있어요. 다만, 알코올과 먹으면 위장관 손상이 생길 수 있어요."
+    assert drop_overconfident(reply) == ("알코올과 먹으면 위장관 손상이 생길 수 있어요.", True)
+    # 빠진 문장이 없으면 이음말은 그대로
+    assert drop_overconfident("출혈이 생길 수 있어요. 다만, 드물어요.")[0] == "출혈이 생길 수 있어요. 다만, 드물어요."
+
+
+def test_drop_contradicting_no_info():
+    """자료에 부작용 항목이 있는데 '찾은 자료에는 … 부작용 내용이 없어요'라고 한 문장은 뺀다. 자료에 정말 없으면 둔다."""
+    from app.rules.chat_guard import drop_contradicting_no_info
+
+    reply = "간효소 상승이 드물게 일어날 수 있어요. 찾은 자료에는 위와 같은 부작용 내용이 없어요."
+    with_section = "[식약처 e약은요] 제일와파린정 (제일약품)\n- 부작용: 출혈, 간효소 상승"
+    assert drop_contradicting_no_info(reply, with_section) == "간효소 상승이 드물게 일어날 수 있어요."
+    without = "[식약처 e약은요] 제일와파린정 (제일약품)\n- 효능: 혈전 예방"
+    assert drop_contradicting_no_info(reply, without) == reply
+    # 음식 안내는 항목 낱말이 없어 건드리지 않음
+    assert drop_contradicting_no_info("찾은 약 설명서에는 우유에 대한 내용이 없어요.", with_section).startswith("찾은 약 설명서에는 우유")
+
+
+def test_strip_tool_echo():
+    """도구 이름표는 떼고, 도구 결과 줄을 옮긴 문장은 뺀다 (실측: E4B 증상 질문)."""
+    from app.rules.chat_guard import strip_tool_echo
+
+    assert strip_tool_echo("[증상으로 약 찾기] 결과에는 두통과 열이 적힌 약이 있어요.") == "결과에는 두통과 열이 적힌 약이 있어요."
+    assert strip_tool_echo("[증상으로 약 찾기] 식약처 e약은요에서 효능에 '인후통·발열'이 적힌 약 5개.") == ""
+    assert strip_tool_echo("사리돈에이정: 이 약은 두통, 치통, 인후통 등에 사용해요.") == ""
+    assert strip_tool_echo("사리돈에이정은 두통과 발열에 쓰는 약이에요.") == "사리돈에이정은 두통과 발열에 쓰는 약이에요."
+
+
+def test_cut_pasted_label_source():
+    """AI가 '[식약처 …] 제품명 (업체) …' 설명서 원문을 붙여 넣기 시작하면 그곳부터 버림 (실측: E4B 병용·부작용 답)."""
+    from app.rules.chat_guard import cut_fabricated_turns, is_fabricated_turn
+
+    reply = (
+        "알코올과 함께 복용하면 주의해야 해요. [식약처 e약은요] 아스피린프로텍트정100밀리그람 (바이엘코리아(주)) "
+        "상호작용: 비스테로이드성 소염진통제…\n\n항응고제, 혈전용해제를 복용하는 사람은 상의하세요."
+    )
+    assert cut_fabricated_turns(reply) == "알코올과 함께 복용하면 주의해야 해요."
+    assert is_fabricated_turn("[식약처 의약품 제품 허가정보] 제일와파린정 (제일약품(주)) 부작용: 3. (2) 출혈성")
+    # 출처를 말로 밝히는 문장은 그대로
+    assert not is_fabricated_turn("식약처 설명서에는 출혈이 적혀 있어요.")

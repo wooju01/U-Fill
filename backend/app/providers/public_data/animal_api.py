@@ -10,6 +10,7 @@ import time
 
 import httpx
 
+from app.core.exceptions import AppError
 from app.providers.public_data.animal_csv import SOURCE, parse_row
 from app.providers.public_data.e_drug import FetchedDrug
 
@@ -44,9 +45,11 @@ class AnimalApiClient:
                 res.raise_for_status()
                 body = res.json()
                 return body.get("data") or [], int(body.get("matchCount") or 0)
-            except httpx.HTTPError:
+            except httpx.HTTPError as e:
                 if attempt == _RETRIES:
-                    raise
+                    # 요청 주소에 키가 들어가므로 원래 예외(주소 포함)를 잇지 않는다 (부르는 쪽이 traceback을 로그에 남김)
+                    status = f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
+                    raise AppError("PUBLIC_API_ERROR", f"동물용 약 API 호출 실패: {status}", 502) from None
                 time.sleep(2**attempt)
         raise AssertionError("unreachable")
 
