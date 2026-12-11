@@ -36,7 +36,7 @@ export default function Home() {
 
       <p className="text-xs text-slate-400">
         서버 상태: API {health.data?.api ?? '?'} · DB {health.data?.db ?? '?'}
-        {health.data?.use_mock && ' · mock 모드'}
+        {health.data?.mock_parts?.length > 0 && ` · mock: ${health.data.mock_parts.join(', ')}`}
         {health.error && ' · 서버 연결 실패'}
       </p>
     </div>

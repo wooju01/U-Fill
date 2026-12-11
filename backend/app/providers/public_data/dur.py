@@ -27,6 +27,8 @@ LIST_OP = "getDurPrdlstInfoList03"
 COMBO_TABOO_OP = "getUsjntTabooInfoList03"
 # 병용금기 조회 최대 페이지 수 (한 페이지 100건)
 COMBO_TABOO_MAX_PAGES = 10
+# 효능군중복 (조합 경고 F09에서 품목기준코드로 실시간 조회)
+EFFICACY_DUP_OP = "getEfcyDplctInfoList03"
 # 유형별 상세 오퍼레이션 (주의사항 문장을 만든다)
 DETAIL_OPS = [
     "getPwnmTabooInfoList03",  # 임부금기
@@ -196,6 +198,11 @@ class DurApiClient:
                 for page in pool.map(lambda n: self.fetch(COMBO_TABOO_OP, n, 100, item_seq=item_seq), range(2, pages + 1)):
                     rows += page.items
         return rows, first.total_count
+
+    def fetch_efficacy_groups(self, item_seq: str) -> list[str]:
+        """품목기준코드 하나의 DUR 효능군 이름들 ('해열진통소염제' 등). 효능군중복 대상이 아니면 빈 목록."""
+        page = self.fetch(EFFICACY_DUP_OP, 1, 100, item_seq=item_seq)
+        return list(dict.fromkeys(g for row in page.items if (g := _get(row, "EFFECT_NAME"))))
 
     def search_list(self, item_name: str, limit: int = 30) -> list[FetchedDrug]:
         """제품명으로 품목 목록만 받는다 (유형별 상세 없이, 빠름). 주의사항은 'DUR 주의 유형'만 들어간다."""

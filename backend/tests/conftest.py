@@ -6,7 +6,7 @@ import os
 os.environ.update(
     {
         "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
-        "USE_MOCK": "true",
+        # 부분별 mock은 적지 않으면 실제라, 테스트는 모두 true로 고정한다
         # .env에 예전 이름(USE_MOCK_LLM=false 등)이 있어도 테스트는 항상 mock
         "USE_MOCK_LLM": "true",
         "USE_MOCK_WEB": "true",

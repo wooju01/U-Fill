@@ -1,4 +1,4 @@
-"""USE_MOCK 값에 따라 mock 또는 실제 구현을 고른다."""
+"""부분별 mock 설정(MOCK_*)에 따라 mock 또는 실제 구현을 고른다."""
 
 from app.core.config import Settings
 from app.core.exceptions import NotImplementedYetError
@@ -13,7 +13,6 @@ from app.providers.llm.llamacpp import LlamaCppLLM
 from app.providers.llm.mock import MockLLM
 from app.providers.ocr.base import OCRProvider
 from app.providers.ocr.mock import MockEnvelopeOCR, MockOCR
-from app.providers.ocr.paddle import PaddleOCRProvider
 from app.providers.ocr.surya import SuryaOCR
 from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.animal_api import AnimalApiClient
@@ -44,9 +43,10 @@ def make_embedding(settings: Settings) -> EmbeddingProvider:
 
 
 def make_ocr(settings: Settings) -> OCRProvider:
-    if settings.use_mock:
+    """채팅 사진 첨부(약 이름 찾기)용 OCR: 약 봉투 분석과 같은 Surya 2.5 서버 (MOCK_OCR=true면 mock)."""
+    if settings.is_mock("ocr"):
         return MockOCR()
-    return PaddleOCRProvider()
+    return make_envelope_ocr(settings)
 
 
 def make_envelope_ocr(settings: Settings) -> OCRProvider:
@@ -59,10 +59,9 @@ def make_envelope_ocr(settings: Settings) -> OCRProvider:
 
 
 def make_public_data(settings: Settings) -> PublicDataClient:
-    if settings.use_mock:
-        return MockPublicDataClient()
-    # TODO: 공공데이터포털 실제 클라이언트 (DATA_GO_KR_API_KEY 사용)
-    raise NotImplementedYetError("공공데이터 API 연동은 아직 구현되지 않았습니다. USE_MOCK=true로 실행하세요.")
+    """건강기능식품(F04, 화면 탭은 뺌)만 쓰는 예시 데이터. 실제 공공 API는 약마다 따로 연결했다
+    (e약은요·DUR·허가정보·검역본부 — providers/public_data, drug_label). 건강기능식품 실제 연동은 아직 없다."""
+    return MockPublicDataClient()
 
 
 def make_web_search(settings: Settings) -> WebSearchProvider:

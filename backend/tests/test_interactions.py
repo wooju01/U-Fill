@@ -5,6 +5,8 @@ def test_interactions_contra_and_duplicate(client, auth_headers):
     body = assert_ok(client.post("/api/v1/interactions", json={"drug_ids": [1, 2, 3, 4]}, headers=auth_headers))
     assert len(body["contraindications"]) == 1  # F08 와파린+아스피린
     assert body["duplicates"][0]["efficacy_group"] == "해열진통제"  # F09
+    # 약 데이터가 mock이면 예시 규칙으로 판정하고 DUR을 부르지 않는다
+    assert body["unchecked"] == []
 
 
 def test_interactions_validation_error(client, auth_headers):

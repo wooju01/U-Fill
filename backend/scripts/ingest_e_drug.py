@@ -37,7 +37,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # 요청마다 찍히는 로그 끄기
     settings = get_settings()
     if settings.is_mock("embedding"):
-        raise SystemExit("임베딩이 mock입니다. .env에 MOCK_EMBEDDING=false(또는 USE_MOCK=false)를 넣고 임베딩 서버를 켜세요.")
+        raise SystemExit("임베딩이 mock입니다. .env에 MOCK_EMBEDDING=true를 지우고(또는 false로) 임베딩 서버를 켜세요.")
 
     api = factory.make_e_drug_client(settings)
     embedder = factory.make_embedding(settings)

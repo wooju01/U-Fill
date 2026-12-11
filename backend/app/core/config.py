@@ -17,23 +17,20 @@ class Settings(BaseSettings):
     # DB 접속 문자열 (필수)
     database_url: str
 
-    # true면 LLM·임베딩·OCR·공공데이터 API를 모두 mock으로 사용
-    use_mock: bool
     # 채팅 답변 최대 토큰 수
     chat_max_tokens: int = 512
 
-    # 부분별 mock 전환 (is_mock(part)로 읽는다). 비워 두면 USE_MOCK을 따른다.
-    # 예: USE_MOCK=true 상태에서 MOCK_EMBEDDING=false, MOCK_DRUG_DB=false로 약 검색만 실제로 쓴다.
-    # 예: USE_MOCK=true + MOCK_LLM=false → 공공데이터는 mock, AI(채팅·임베딩)는 실제 llama.cpp
+    # 부분별 mock 전환 (is_mock(part)로 읽는다). 기본은 실제로 동작하고, true로 적은 부분만 mock.
+    # 예전의 전체 전환 USE_MOCK은 없앰 — .env에 남아 있어도 무시된다. 테스트는 conftest가 모두 true로 고정한다.
     # 예전 이름 USE_MOCK_LLM·USE_MOCK_WEB도 그대로 읽는다 (브랜치를 합치기 전 .env가 깨지지 않게)
-    mock_llm: bool | None = Field(default=None, validation_alias=AliasChoices("MOCK_LLM", "USE_MOCK_LLM", "mock_llm"))
-    # 임베딩. 비우면 MOCK_LLM → USE_MOCK 순서로 따른다 (채팅과 같은 라우터 서버라서)
+    mock_llm: bool = Field(default=False, validation_alias=AliasChoices("MOCK_LLM", "USE_MOCK_LLM", "mock_llm"))
+    # 임베딩. 비우면 MOCK_LLM을 따른다 (채팅과 같은 llama.cpp 라우터 서버라서)
     mock_embedding: bool | None = None
-    mock_drug_db: bool | None = None  # 사람 약 목록·상세(F02)와 통합 검색(F06)을 DB에서 읽을지
+    mock_drug_db: bool = False  # 약 데이터(F02·F03·F06, 채팅·조합 경고의 약)를 DB에서 읽을지
     # 채팅 외부 보충 조회(식약처 약 설명서 + 백과사전 MCP 서버)
-    mock_web: bool | None = Field(default=None, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
-    # 약 봉투 사진 분석(F05)의 OCR. false면 Surya 2.5 서버(llama.cpp)로 읽는다. 채팅 사진 첨부는 따르지 않음
-    mock_ocr: bool | None = None
+    mock_web: bool = Field(default=False, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
+    # 사진 OCR(약 봉투 분석 F05·채팅 사진 첨부). false면 Surya 2.5 서버(llama.cpp, OCR_BASE_URL)로 읽는다
+    mock_ocr: bool = False
 
     # Surya 2.5 llama.cpp 서버 주소 (scripts/ocr_bench/start_surya_server.sh·.bat, 예: http://127.0.0.1:8112/v1)
     ocr_base_url: str = ""
@@ -102,14 +99,22 @@ class Settings(BaseSettings):
     enable_plant: bool = False
 
     def is_mock(self, part: str) -> bool:
-        """part("llm", "embedding", "drug_db", "web", "ocr")의 mock 여부. 따로 정하지 않았으면 USE_MOCK을 따른다.
+        """part("llm", "embedding", "drug_db", "web", "ocr")의 mock 여부. 적지 않으면 실제(False).
 
-        임베딩은 따로 정하지 않았으면 MOCK_LLM을 먼저 따른다 (채팅과 같은 llama.cpp 라우터).
+        임베딩은 따로 정하지 않았으면 MOCK_LLM을 따른다 (채팅과 같은 llama.cpp 라우터).
         """
         value = getattr(self, f"mock_{part}")
         if value is None and part == "embedding":
             value = self.mock_llm
-        return self.use_mock if value is None else value
+        return bool(value)
+
+    def mock_parts(self) -> list[str]:
+        """지금 mock으로 도는 부분 이름 (health 응답·화면 표시용)."""
+        return [part for part in MOCK_PARTS if self.is_mock(part)]
+
+
+# 부분별 mock 전환이 있는 부분 (MOCK_<이름>)
+MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr")
 
 
 @lru_cache

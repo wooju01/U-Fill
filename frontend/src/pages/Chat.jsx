@@ -364,7 +364,7 @@ export default function Chat() {
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: text.trim(), image: preview, local: true },
-      { role: 'assistant', content: '', steps: [], status: '사진에서 약 이름을 찾는 중', pending: true, local: true },
+      { role: 'assistant', content: '', steps: [], status: '사진에서 약 이름을 찾는 중 (글자를 읽고 약 데이터를 찾는 데 1~2분쯤 걸려요)', pending: true, local: true },
     ])
     setInput('')
     setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다

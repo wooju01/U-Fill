@@ -6,12 +6,15 @@ import { useState } from 'react'
 function toItem(drug, i) {
   return {
     key: i,
-    name: drug.ask_name ?? drug.text,
+    // 흐린 글자('?')로 읽은 이름은 질문에 넣지 않는다 — 고치거나 제안을 골라야 체크된다
+    name: drug.unclear ? '' : (drug.ask_name ?? drug.text),
     checked: drug.confirmed,
     confirmed: drug.confirmed,
     source: drug.source,
     text: drug.text,
-    suggestion: drug.suggestion,
+    unclear: drug.unclear,
+    // '혹시 이 약인가요?' 후보 (약 봉투 분석과 같은 제안, 최대 3개)
+    suggestions: drug.suggestions?.length ? drug.suggestions : drug.suggestion ? [drug.suggestion] : [],
     editing: false,
   }
 }
@@ -39,7 +42,9 @@ function Row({ item, disabled, onChange }) {
             className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-sm outline-none focus:border-emerald-400"
           />
         ) : (
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{item.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
+            {item.name || <span className="text-slate-400">글자가 흐려서 읽을 수 없어요</span>}
+          </span>
         )}
         {item.confirmed ? (
           <span className="shrink-0 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">{item.source ?? '확인됨'}</span>
@@ -54,16 +59,19 @@ function Row({ item, disabled, onChange }) {
       </div>
       {!item.confirmed && (
         <p className="mt-1 pl-6 text-xs text-amber-800">
-          사진에서 &lsquo;{item.text}&rsquo;(으)로 읽었는데 같은 이름의 약을 찾지 못했어요. 이름이 맞는지 확인해 주세요.
-          {item.suggestion && !disabled && (
+          {item.unclear
+            ? <>사진에서 읽힌 글자: &lsquo;{item.text}&rsquo; (?는 흐린 글자). 사진과 비교해 이름을 고치거나 아래에서 골라 주세요.</>
+            : <>사진에서 &lsquo;{item.text}&rsquo;(으)로 읽었는데 같은 이름의 약을 찾지 못했어요. 이름이 맞는지 확인해 주세요.</>}
+          {!disabled && item.suggestions.map((s) => (
             <button
+              key={s}
               type="button"
-              onClick={() => set({ name: item.suggestion, checked: true })}
-              className="ml-1 rounded-full border border-emerald-300 bg-white px-2 py-0.5 font-medium text-emerald-800 hover:bg-emerald-50"
+              onClick={() => set({ name: s, checked: true })}
+              className={`ml-1 mt-1 rounded-full border px-2 py-0.5 font-medium hover:bg-emerald-50 ${item.name === s ? 'border-emerald-500 bg-emerald-100 text-emerald-900' : 'border-emerald-300 bg-white text-emerald-800'}`}
             >
-              혹시 {item.suggestion}?
+              혹시 {s}?
             </button>
-          )}
+          ))}
         </p>
       )}
     </li>
