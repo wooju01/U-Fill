@@ -45,6 +45,7 @@ class ChatJob:
     message_id: int  # 대화 기록의 답(assistant) 번호 — 작업 번호로 쓴다
     user_id: int
     conversation_id: int
+    model: str = ""  # 답한 채팅 모델 (대화 기록에 함께 남겨 그 대화를 열면 화면이 이 모델을 고른다)
     events: list[dict[str, Any]] = field(default_factory=list)
     done: bool = False
     waiting: bool = False  # 다른 답이 끝나기를 기다리는 중 (목록에 '답변 대기 중')
@@ -162,9 +163,16 @@ class StartedAnswer:
 
 
 def start_answer(
-    history: ChatHistoryRepository, jobs: ChatJobs, user_id: int, conversation_id: int | None, question: str
+    history: ChatHistoryRepository,
+    jobs: ChatJobs,
+    user_id: int,
+    conversation_id: int | None,
+    question: str,
+    model: str = "",
 ) -> StartedAnswer:
     """질문과 빈 답(pending)을 대화 기록에 넣는다. 대화방이 없으면 첫 질문으로 만든다.
+
+    model: 답할 채팅 모델 — 답의 extra에 남긴다 (대화마다 마지막으로 쓴 모델을 화면이 다시 고른다).
 
     남의 대화방이거나 없는 대화방이면 404, 이 대화방에서 아직 답을 만드는 중이면 409.
     """
@@ -178,8 +186,12 @@ def start_answer(
             raise AppError("CHAT_BUSY", "이 대화에서 아직 답변을 만드는 중이에요. 끝난 뒤에 다시 물어봐 주세요.", 409)
         conversation = found
     asked = history.add_message(conversation.id, "user", question)
-    answer = history.add_message(conversation.id, "assistant", "", status="pending")
+    answer = history.add_message(conversation.id, "assistant", "", status="pending", extra=_model_extra(model))
     return StartedAnswer(conversation, asked, answer)
+
+
+def _model_extra(model: str) -> dict[str, Any] | None:
+    return {"model": model} if model else None
 
 
 def _event_json(event: ChatEvent) -> dict[str, Any]:
@@ -196,7 +208,7 @@ def run_answer(job: ChatJob, events: Iterator[ChatEvent], history: ChatHistoryRe
             job.push(_event_json(event))
             if event.type == "done" and event.response is not None:
                 response = event.response
-                extra = response.model_dump(mode="json", exclude={"reply", "disclaimer"})
+                extra = response.model_dump(mode="json", exclude={"reply", "disclaimer"}) | (_model_extra(job.model) or {})
                 history.finish_message(job.message_id, response.reply, "done", extra)
     except AppError as exc:
         _fail(job, history, exc.message, exc.code, exc.status)
@@ -210,7 +222,7 @@ def run_answer(job: ChatJob, events: Iterator[ChatEvent], history: ChatHistoryRe
 def _fail(job: ChatJob, history: ChatHistoryRepository, message: str, code: str, status: int) -> None:
     job.push({"type": "error", "message": message, "error": {"code": code, "message": message, "status": status}})
     try:
-        history.finish_message(job.message_id, message, "error", None)
+        history.finish_message(job.message_id, message, "error", _model_extra(job.model))
     except Exception:
         logger.exception("채팅 답변 실패 기록 저장 실패 (message_id=%s)", job.message_id)
 

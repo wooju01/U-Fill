@@ -770,3 +770,179 @@ def test_instruction_echo_is_dropped():
         "우유와 같이 먹어도 되는지는 약사에게 확인해 주세요.",
     ):
         assert not is_instruction_echo(ok), ok
+
+
+# ---------- 나열 검사: 근거에 없는 항목만 떼기 (실측: 와파린) ----------
+_WARFARIN = (
+    "[식약처 의약품 제품 허가정보] 제일와파린정(와파린나트륨) (제일약품(주))\n"
+    "- 부작용: 3. 이상반응 1) 혈액계\n(1) 조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈 : 과량투여에 의한 출혈, "
+    "위장관 및 요도관 출혈이 나타날 수 있다.\n(3) 백혈구감소증이 나타날 수 있다.\n"
+    "2) 전신 : 드물게 과민/알레르기 반응, 통증, 부종, 무력증, 발열, 두통, 피로, 졸음, 권태감이 나타날 수 있다.\n"
+    "5) 간 및 담도계 : 드물게 간효소의 상승, 간염, 황달, 담즙정체성 간손상이 나타날 수 있다.\n"
+)
+
+
+def test_trim_list_keeps_grounded_items():
+    from app.rules.chat_guard import drop_ungrounded_lists, trim_ungrounded_list
+
+    # 지어낸 '혈액 응고 장애'만 떼고 출혈은 남긴다 (예전: 문장째 빠져 출혈까지 사라짐)
+    s = "와파린은 출혈, 혈액 응고 장애, 백혈구감소증 등의 부작용이 나타날 수 있어요."
+    assert trim_ungrounded_list(s, _WARFARIN) == "와파린은 출혈, 백혈구감소증 등의 부작용이 나타날 수 있어요."
+    # 맨 끝 항목
+    s = "와파린은 출혈, 백혈구감소증, 혈액 응고 장애 등이 생길 수 있어요."
+    assert trim_ungrounded_list(s, _WARFARIN) == "와파린은 출혈, 백혈구감소증 등이 생길 수 있어요."
+    # 절반 넘게 지어냈으면 문장째 뺀다
+    assert trim_ungrounded_list("복통, 구역, 구토, 설사 등이 생겨요.", "출혈") is None
+    reply, changed = drop_ungrounded_lists("복통, 구역, 구토, 설사 등이 생겨요. 상담하세요.", "출혈")
+    assert changed and reply == "상담하세요."
+
+
+def test_list_check_allows_small_wording_changes():
+    from app.rules.chat_guard import ungrounded_list_items
+
+    # '무력감'(설명서: 무력증), '간효소 상승'(설명서: 간효소의 상승), '피로감'(설명서: 피로)은 같은 말
+    s = "드물게 통증, 부종, 무력감, 피로감, 간효소 상승 등이 나타날 수 있어요."
+    assert ungrounded_list_items(s, _WARFARIN) == []
+    assert ungrounded_list_items("출혈, 혈액 응고 장애, 백혈구감소증 등이 있어요.", _WARFARIN) == ["혈액 응고 장애"]
+
+
+def test_shorten_list_does_not_stop_at_particle_inside_item():
+    from app.rules.chat_guard import shorten_answer_list
+
+    # '추위와 오한을 포함하는 한랭못견딤증'의 '와'는 나열 끝이 아니다 (실측: '무력증 등과 오한을 …' + 뒤 20개가 남음)
+    s = ("찾은 자료에는 출혈, 통증, 부종, 무력증, 발열, 두통, 어지러움, 추위와 오한을 포함하는 한랭못견딤증, 마비, 구역, 설사, "
+         "황달, 담즙정체성 간손상이 나타날 수 있다고 적혀 있어요.")
+    assert shorten_answer_list(s) == "찾은 자료에는 출혈, 통증, 부종, 무력증, 발열 등이 나타날 수 있다고 적혀 있어요."
+    # 조사 뒤가 끝맺는 말이면 그 조각이 나열 끝 (기존 동작)
+    s = "아세트아미노펜, 이부프로펜, 나프록센, 아스피린, 케토프로펜, 덱시부프로펜과 같이 먹으면 위험하고, 그래도 상담하세요."
+    assert "덱시부프로펜" not in shorten_answer_list(s) and "그래도 상담하세요" in shorten_answer_list(s)
+
+
+def test_serious_side_effect_added_when_missing():
+    from app.rules.chat_guard import ensure_serious_side_effect, serious_side_effect_quote
+
+    assert serious_side_effect_quote(_WARFARIN) == "조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈"
+    # E4B 실측: '혈액계에 문제가 생길 수 있어요'로 뭉뚱그려 출혈을 말하지 않음 → 설명서 원문을 앞에 붙인다
+    out = ensure_serious_side_effect("부작용으로는 혈액계에 문제가 생길 수 있어요.", _WARFARIN)
+    assert out.startswith("설명서에는 '조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈'이 적혀 있어요.")
+    # 출혈을 이미 말했으면 그대로
+    assert ensure_serious_side_effect("출혈이 생길 수 있어요.", _WARFARIN) == "출혈이 생길 수 있어요."
+    # 쇼크: '쇽 증상(…)' → 답에 쇼크·쇽이 있으면 그대로, 없으면 붙임
+    tylenol = "- 부작용: 쇽 증상(호흡곤란, 온몸이 붉어짐), 천식발작이 나타날 수 있다.\n"
+    assert ensure_serious_side_effect("쇼크가 올 수 있어요.", tylenol) == "쇼크가 올 수 있어요."
+    assert "'쇽 증상(호흡곤란, 온몸이 붉어짐 등)'이 적혀 있어요" in ensure_serious_side_effect("발진이 생길 수 있어요.", tylenol)
+    # 심한 부작용이 없다는 구절, 부작용이 아닌 항목(주의사항의 '중증')은 쓰지 않는다
+    # 괄호 속 두 번째 항목이 '등'으로 끝나도 '등 등'이 되지 않게 (실측: 부루펜 '쇽 증상(호흡곤란, 혈압저하 등)')
+    assert serious_side_effect_quote("- 부작용: 쇽 증상(호흡곤란, 혈압저하 등), 빈혈\n") == "쇽 증상(호흡곤란, 혈압저하 등)"
+    assert serious_side_effect_quote("- 부작용: 중대한 이상반응은 보고되지 않았다.\n") is None
+    assert serious_side_effect_quote("- 주의사항: 중증 간장애 환자, 쇼크 병력 환자\n") is None
+
+
+# ---------- 메토트렉세이트 실측: 괄호가 든 긴 나열, 항목 안의 의사용 말 ----------
+def test_shorten_list_counts_only_outside_paren_commas():
+    from app.rules.chat_guard import shorten_answer_list
+
+    s = ("메토트렉세이트를 복용하면 쇽, 아나필락시스양 증상(냉감, 호흡곤란, 혈압저하 등), 출혈성장염, 괴사성장염, 구역, 구토, "
+         "구내염, 식욕부진, 폐포출혈, 수막강투여 후 급성 폐부종 등이 나타날 수 있어요.")
+    assert shorten_answer_list(s) == (
+        "메토트렉세이트를 복용하면 쇽, 아나필락시스양 증상(냉감, 호흡곤란, 혈압저하 등), 출혈성장염, 괴사성장염, 구역 등이 "
+        "나타날 수 있어요."
+    )
+    # 괄호 속 나열은 예전처럼 줄인다
+    s = "아졸계 항진균제(예, 케토코나졸, 이트라코나졸, 보리코나졸, 포사코나졸, 플루코나졸, 미코나졸)는 함께 먹으면 안 돼요."
+    assert shorten_answer_list(s) == "아졸계 항진균제(예, 케토코나졸, 이트라코나졸, 보리코나졸, 포사코나졸 등)은 함께 먹으면 안 돼요."
+
+
+def test_patient_voice_drops_only_clinician_item():
+    from app.rules.chat_guard import patient_voice, to_patient_voice
+
+    # '투여'가 부작용 이름 안에만 있으면 그 항목만 뗀다 (예전: 문장째 빠져 답이 안내 두 줄만 남음)
+    s = "구역, 구토, 수막강투여 후 급성 폐부종, 구내염 등이 나타날 수 있어요."
+    assert to_patient_voice(s) == "구역, 구토, 구내염 등이 나타날 수 있어요."
+    s = "구역, 구토, 구내염, 수막강투여 후 급성 폐부종 등이 나타날 수 있어요."
+    assert to_patient_voice(s) == "구역, 구토, 구내염 등이 나타날 수 있어요."
+    # 나열 밖(서술어)에 의사용 말이 있으면 예전처럼 문장째 뺀다
+    assert to_patient_voice("구역, 구토, 설사가 나타나면 감량해야 해요.") is None
+    reply, dropped = patient_voice("구역, 구토, 수막강투여 후 급성 폐부종, 구내염 등이 나타날 수 있어요. 상담하세요.")
+    assert "구내염" in reply and "투여" not in reply
+
+
+def test_shock_shown_as_shock():
+    from app.rules.chat_guard import plain_shock
+
+    # '쇽'은 쇼크인지 속쓰림인지 헷갈린다 (사용자 지적)
+    assert plain_shock("드물게 쇽, 아나필락시스양 증상이 나타날 수 있어요.") == "드물게 쇼크, 아나필락시스양 증상이 나타날 수 있어요."
+
+
+def test_overconfident_allows_together_claims():
+    """'함께 먹을 수 있어요·일반적으로 안전하지만'도 단정 (실측: LFM3 2B 와파린+아스피린). 묻는 말·부정은 그대로."""
+    from app.rules.chat_guard import has_overconfident_claim
+
+    assert has_overconfident_claim("와파린은 아스피린과 함께 먹을 수 있어요.")
+    assert has_overconfident_claim("같이 복용 가능해요.")
+    assert has_overconfident_claim("와파린은 일반적으로 안전하지만, 주의가 필요해요.")
+    assert has_overconfident_claim("같이 먹어도 되지만 조심하세요.")
+    assert not has_overconfident_claim("같이 먹을 수 있는지 약사에게 확인하세요.")
+    assert not has_overconfident_claim("임부에게는 안전하지 않아요.")
+    assert not has_overconfident_claim("소아에 대한 안전성은 확립되어 있지 않아요.")
+    assert not has_overconfident_claim("이 약은 식사와 관계없이 먹을 수 있어요.")
+    assert not has_overconfident_claim("함께 복용하면 출혈이 늘 수 있어요.")
+
+
+def test_cut_fabricated_turns():
+    """AI가 '사용자: …'로 대화를 지어내면 그곳부터 버림 (실측: LFM3 2B)."""
+    from app.rules.chat_guard import cut_fabricated_turns, is_fabricated_turn
+
+    reply = "부신출혈도 발생할 수 있어요.\n\n사용자: 이 약이 안전하나요? 와파린은 일반적으로 안전하지만요."
+    assert cut_fabricated_turns(reply) == "부신출혈도 발생할 수 있어요."
+    assert cut_fabricated_turns("출혈이 생겨요. Q: 몇 알 먹어요?") == "출혈이 생겨요."
+    assert cut_fabricated_turns("사용자에게 알리세요.") == "사용자에게 알리세요."
+    assert is_fabricated_turn("사용자: 뭐야")
+    assert not is_fabricated_turn("질문하신 약은 진통제예요.")
+
+
+def test_drop_sentences_removes_dangling_join():
+    """문장을 빼면 다음 문장 맨 앞의 '다만·하지만'도 뗀다 (실측: LFM3 '…함께 먹을 수 있어요. 다만, 알칼리제제나…')."""
+    from app.rules.chat_guard import drop_overconfident
+
+    reply = "와파린은 아스피린과 함께 먹을 수 있어요. 다만, 알코올과 먹으면 위장관 손상이 생길 수 있어요."
+    assert drop_overconfident(reply) == ("알코올과 먹으면 위장관 손상이 생길 수 있어요.", True)
+    # 빠진 문장이 없으면 이음말은 그대로
+    assert drop_overconfident("출혈이 생길 수 있어요. 다만, 드물어요.")[0] == "출혈이 생길 수 있어요. 다만, 드물어요."
+
+
+def test_drop_contradicting_no_info():
+    """자료에 부작용 항목이 있는데 '찾은 자료에는 … 부작용 내용이 없어요'라고 한 문장은 뺀다. 자료에 정말 없으면 둔다."""
+    from app.rules.chat_guard import drop_contradicting_no_info
+
+    reply = "간효소 상승이 드물게 일어날 수 있어요. 찾은 자료에는 위와 같은 부작용 내용이 없어요."
+    with_section = "[식약처 e약은요] 제일와파린정 (제일약품)\n- 부작용: 출혈, 간효소 상승"
+    assert drop_contradicting_no_info(reply, with_section) == "간효소 상승이 드물게 일어날 수 있어요."
+    without = "[식약처 e약은요] 제일와파린정 (제일약품)\n- 효능: 혈전 예방"
+    assert drop_contradicting_no_info(reply, without) == reply
+    # 음식 안내는 항목 낱말이 없어 건드리지 않음
+    assert drop_contradicting_no_info("찾은 약 설명서에는 우유에 대한 내용이 없어요.", with_section).startswith("찾은 약 설명서에는 우유")
+
+
+def test_strip_tool_echo():
+    """도구 이름표는 떼고, 도구 결과 줄을 옮긴 문장은 뺀다 (실측: E4B 증상 질문)."""
+    from app.rules.chat_guard import strip_tool_echo
+
+    assert strip_tool_echo("[증상으로 약 찾기] 결과에는 두통과 열이 적힌 약이 있어요.") == "결과에는 두통과 열이 적힌 약이 있어요."
+    assert strip_tool_echo("[증상으로 약 찾기] 식약처 e약은요에서 효능에 '인후통·발열'이 적힌 약 5개.") == ""
+    assert strip_tool_echo("사리돈에이정: 이 약은 두통, 치통, 인후통 등에 사용해요.") == ""
+    assert strip_tool_echo("사리돈에이정은 두통과 발열에 쓰는 약이에요.") == "사리돈에이정은 두통과 발열에 쓰는 약이에요."
+
+
+def test_cut_pasted_label_source():
+    """AI가 '[식약처 …] 제품명 (업체) …' 설명서 원문을 붙여 넣기 시작하면 그곳부터 버림 (실측: E4B 병용·부작용 답)."""
+    from app.rules.chat_guard import cut_fabricated_turns, is_fabricated_turn
+
+    reply = (
+        "알코올과 함께 복용하면 주의해야 해요. [식약처 e약은요] 아스피린프로텍트정100밀리그람 (바이엘코리아(주)) "
+        "상호작용: 비스테로이드성 소염진통제…\n\n항응고제, 혈전용해제를 복용하는 사람은 상의하세요."
+    )
+    assert cut_fabricated_turns(reply) == "알코올과 함께 복용하면 주의해야 해요."
+    assert is_fabricated_turn("[식약처 의약품 제품 허가정보] 제일와파린정 (제일약품(주)) 부작용: 3. (2) 출혈성")
+    # 출처를 말로 밝히는 문장은 그대로
+    assert not is_fabricated_turn("식약처 설명서에는 출혈이 적혀 있어요.")

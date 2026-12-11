@@ -1,4 +1,8 @@
+import { useRef, useState } from 'react'
+
 // 내 대화 목록 (왼쪽). 대화는 내 계정에 저장돼 다른 기기에서 로그인해도 보인다.
+// 제목은 처음에 첫 질문으로 지어지고, 연필 버튼으로 직접 바꿀 수 있다 (서버 제한과 같은 100자)
+const TITLE_MAX = 100
 function when(iso) {
   const d = new Date(iso)
   const today = new Date()
@@ -34,7 +38,26 @@ function Waiting() {
 
 // busyId: 이 화면에서 지금 답을 받고 있는 대화방 (서버 목록의 answering보다 먼저 보인다)
 // 답변 중에도 다른 대화로 옮길 수 있다 — 답은 서버에서 계속 만들어지고, 돌아오면 이어받는다
-export default function ConversationList({ items, currentId, busyId, onSelect, onNew, onDelete }) {
+export default function ConversationList({ items, currentId, busyId, onSelect, onNew, onDelete, onRename }) {
+  const [editingId, setEditingId] = useState(null)
+  const [draft, setDraft] = useState('')
+  // Enter로 저장하면 입력칸이 사라지며 blur도 일어난다 — 두 번 저장하지 않게
+  const doneRef = useRef(false)
+
+  function startEdit(c) {
+    doneRef.current = false
+    setEditingId(c.id)
+    setDraft(c.title)
+  }
+
+  function finishEdit(c, save) {
+    if (doneRef.current) return
+    doneRef.current = true
+    setEditingId(null)
+    const title = draft.split(/\s+/).join(' ').trim()
+    if (save && title && title !== c.title) onRename(c.id, title)
+  }
+
   return (
     <aside className="hidden w-56 shrink-0 flex-col border-r border-slate-200 bg-white sm:flex">
       <div className="p-3">
@@ -50,10 +73,27 @@ export default function ConversationList({ items, currentId, busyId, onSelect, o
         {items.length === 0 && <li className="px-2 py-3 text-xs text-slate-400">아직 대화가 없어요.</li>}
         {items.map((c) => (
           <li key={c.id} className="group relative">
+            {editingId === c.id ? (
+              <input
+                autoFocus
+                value={draft}
+                maxLength={TITLE_MAX}
+                onChange={(e) => setDraft(e.target.value)}
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) finishEdit(c, true)
+                  else if (e.key === 'Escape') finishEdit(c, false)
+                }}
+                onBlur={() => finishEdit(c, true)}
+                aria-label="대화 제목"
+                className="w-full rounded-lg border border-emerald-400 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-2 ring-emerald-100"
+              />
+            ) : (
+            <>
             <button
               type="button"
               onClick={() => onSelect(c.id)}
-              className={`w-full rounded-lg px-3 py-2 pr-8 text-left text-sm ${
+              className={`w-full rounded-lg px-3 py-2 pr-14 text-left text-sm ${
                 c.id === currentId ? 'bg-emerald-100 text-emerald-900' : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
@@ -68,12 +108,23 @@ export default function ConversationList({ items, currentId, busyId, onSelect, o
             </button>
             <button
               type="button"
+              onClick={() => startEdit(c)}
+              title="제목 바꾸기"
+              aria-label="제목 바꾸기"
+              className="absolute right-7 top-2 hidden rounded px-1.5 text-xs text-slate-400 hover:bg-slate-200 hover:text-slate-700 group-hover:block"
+            >
+              ✎
+            </button>
+            <button
+              type="button"
               onClick={() => onDelete(c.id)}
               title="대화 지우기"
               className="absolute right-1.5 top-2 hidden rounded px-1.5 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:block"
             >
               ✕
             </button>
+            </>
+            )}
           </li>
         ))}
       </ul>

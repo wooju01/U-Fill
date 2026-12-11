@@ -178,6 +178,29 @@ def _find_drugs(ctx: ToolContext) -> list[DrugDetail]:
     return sorted(drugs, key=lambda d: (animal and d.kind != "animal", *_rank(d, words, form)))[: ctx.top_k]
 
 
+def has_our_drug(ctx: ToolContext) -> bool:
+    """질문에 우리 약 데이터의 약 이름이 제대로 들어 있는지 (관련 없는 질문으로 보기 전에 확인).
+
+    검색(_find_drugs)보다 엄격하게 본다: 제품명이 3글자 이상 질문 낱말로 시작하거나, 낱말 뒤에 제형·함량만 붙은 이름
+    ('타이레놀' → 타이레놀정500밀리그람), 제품명 전체, 성분 이름이 질문에 있을 때만. 제품명 첫 낱말만 맞는 약은 약으로 보지 않는다
+    (실측: '내일 서울 날씨 어때?'의 '서울'에 서울콕스·서울비타액이 걸림).
+    """
+    text = ctx.search_text.replace(" ", "")
+    words = [w.replace(" ", "") for w in keywords(ctx.search_text, limit=5) if len(w) >= 2]
+    with ctx.db_lock:
+        drugs = _find_drugs(ctx)
+    for drug in drugs:
+        name = re.sub(r"\(.*?\)", "", drug.product_name).replace(" ", "")
+        if name and name in text:
+            return True
+        # 이름 앞부분이 3글자 이상 맞거나('판콜에이' → 판콜에이내복액), 뒤에 제형·함량만 붙은 이름 ('서울' 두 글자는 아님)
+        if any(name.startswith(w) and (len(w) >= 3 or _BASIC_REST.fullmatch(name[len(w) :])) for w in words):
+            return True
+        if any(len(i) >= 2 and i in ctx.search_text for i in drug.ingredients):
+            return True
+    return False
+
+
 def _drug_section(drug: DrugDetail, section_type: str) -> str:
     return "\n".join(s.body for s in drug.sections if s.section_type == section_type)
 

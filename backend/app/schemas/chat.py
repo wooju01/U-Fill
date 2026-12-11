@@ -21,6 +21,8 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     # 이번 질문의 약 이름들 (사진에서 사용자가 확인한 이름). 2개 이상이면 약마다 따로 찾는다
     drug_names: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=6)
+    # 답할 채팅 모델 (GET /chat/models의 id). 비우면 서버 기본값(CHAT_MODEL). 질문 세트(scripts/chat_eval.py --model)가 씀
+    model: str | None = Field(default=None, min_length=1, max_length=60)
 
     @field_validator("messages")
     @classmethod

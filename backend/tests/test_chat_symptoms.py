@@ -257,3 +257,14 @@ def test_to_introduction_drops_urging_without_names():
     # 권하지 않는 안내는 남긴다
     kept = "크로낙정 등이 있어요. 술을 마셨다면 약사에게 꼭 말하세요."
     assert to_introduction("크로낙정 등을 복용해 보세요. 술을 마셨다면 약사에게 꼭 말하세요.") == kept
+
+
+def test_to_introduction_drops_picking_one_drug():
+    """찾은 약 중 하나를 골라 주는 문장은 뺀다. 약사에게 고르라고 넘기는 문장은 그대로 (실측: LFM3)."""
+    from app.rules.symptoms import to_introduction
+
+    reply = "목이 아플 때 쓰는 약으로 크로낙정, 아나리바정이 있어요. 이 중 열이 있으면 크로낙정이나 아나리바정이 좋을 것 같아요."
+    assert to_introduction(reply) == "목이 아플 때 쓰는 약으로 크로낙정, 아나리바정이 있어요."
+    assert to_introduction("두통에는 크로낙정, 아나리바정 등이 적합해 보예요.") == ""
+    keep = "사리돈에이정, 스파맥정 중 어떤 약이 적합한지 약사와 상담해 보세요."
+    assert to_introduction(keep) == keep

@@ -122,6 +122,13 @@ def build_drug(item: dict, details: list[str]) -> FetchedDrug:
     )
 
 
+def _error_text(error: Exception) -> str:
+    """키가 든 요청 주소 없이 오류 종류만 (HTTP 오류면 상태 코드도). 403은 대개 그 서비스에 활용신청이 안 된 키."""
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"HTTP {error.response.status_code}"
+    return type(error).__name__
+
+
 class DurApiClient:
     def __init__(self, base_url: str, api_key: str, timeout: float) -> None:
         if not base_url or not api_key:
@@ -147,7 +154,8 @@ class DurApiClient:
                 break
             except (httpx.HTTPError, ValueError) as e:
                 if attempt == _RETRIES - 1:
-                    raise AppError("PUBLIC_API_ERROR", f"DUR API 호출 실패({op}): {type(e).__name__}", 502) from e
+                    # 요청 주소에 키가 들어가므로 원래 예외(주소 포함)를 잇지 않는다 — 로그 traceback에 키가 남았음
+                    raise AppError("PUBLIC_API_ERROR", f"DUR API 호출 실패({op}): {_error_text(e)}", 502) from None
                 time.sleep(2 * (attempt + 1))
         header = payload.get("header", {})
         if header.get("resultCode") != "00":

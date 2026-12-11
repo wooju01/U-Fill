@@ -112,7 +112,9 @@ class EDrugApiClient:
             payload = res.json()
         except (httpx.HTTPError, ValueError) as e:
             # 키가 틀리면 XML 오류 본문이 오므로 JSON 파싱도 실패로 본다
-            raise AppError("PUBLIC_API_ERROR", f"e약은요 API 호출 실패: {type(e).__name__}", 502) from e
+            # 요청 주소에 키가 들어가므로 원래 예외(주소 포함)를 잇지 않는다
+            status = f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
+            raise AppError("PUBLIC_API_ERROR", f"e약은요 API 호출 실패: {status}", 502) from None
 
         header = payload.get("header", {})
         if header.get("resultCode") != "00":

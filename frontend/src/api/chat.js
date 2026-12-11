@@ -5,6 +5,9 @@ import { ApiError, TOKEN_KEY, handleUnauthorized, request, requestStream } from 
 export const listConversations = () => request(ENDPOINTS.chatConversations)
 export const getConversation = (id) => request(`${ENDPOINTS.chatConversations}/${id}`)
 export const deleteConversation = (id) => request(`${ENDPOINTS.chatConversations}/${id}`, { method: 'DELETE' })
+// 대화 제목 바꾸기 (처음에는 첫 질문이 제목). 목록 순서는 그대로
+export const renameConversation = (id, title) =>
+  request(`${ENDPOINTS.chatConversations}/${id}`, { method: 'PATCH', json: { title } })
 // 고를 수 있는 채팅 모델 { models: [{ id, label, available }], default }
 export const listChatModels = () => request(ENDPOINTS.chatModels)
 

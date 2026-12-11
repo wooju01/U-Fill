@@ -24,6 +24,11 @@ from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
     ANIMAL_WORDS,
     drop_missing_food_claims,
+    cut_fabricated_turns,
+    drop_contradicting_no_info,
+    drop_leading_join,
+    is_fabricated_turn,
+    strip_tool_echo,
     is_instruction_echo,
     label_mentions_alcohol,
     missing_foods,
@@ -66,11 +71,22 @@ from app.rules.chat_guard import (
     missing_drug_note,
     UNVERIFIED_NOTE,
     drop_ungrounded_lists,
-    ungrounded_list_items,
+    ensure_serious_side_effect,
+    plain_shock,
+    trim_ungrounded_list,
     topics_not_found_reply,
 )
 from app.providers.web_search.text import clean_query, keywords
-from app.rules.symptoms import CLARIFY_REPLY, drop_unlisted_drugs, general_health_question, symptom_request, to_introduction
+from app.rules.drug_classes import ensure_interaction_caution
+from app.rules.symptoms import (
+    CLARIFY_REPLY,
+    OFF_TOPIC_REPLY,
+    drop_unlisted_drugs,
+    general_health_question,
+    off_topic_question,
+    symptom_request,
+    to_introduction,
+)
 from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
@@ -81,9 +97,13 @@ from app.services.chat_tools import (
     ToolContext,
     ToolResult,
     asked_topics,
+    has_our_drug,
     missing_topics,
     run_tool,
 )
+
+# 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
+OFF_TOPIC = "off_topic"
 
 # 한 질문에 부를 수 있는 도구 수
 MAX_STEPS = 4
@@ -210,6 +230,16 @@ def _search_key(query: str) -> frozenset[str] | str:
     return frozenset(keywords(query, limit=5)) or query
 
 
+def _invented_query(query: str, turns: list[ChatTurn]) -> bool:
+    """AI가 적은 검색어의 낱말이 대화 어디에도 없는지 (앞 3글자로 본다: '타이레놀정' ↔ '타이레놀', '타이레놀 정 500mg').
+
+    실측: '파이썬으로 정렬 코드 짜줘'에 MedGemma 4B가 계획 프롬프트의 예시 '타이레놀'을 검색어로 적어 타이레놀 설명을 답함.
+    """
+    words = keywords(query, limit=5)
+    said = re.sub(r"\s+", "", " ".join(t.content for t in turns))
+    return bool(words) and not any(re.sub(r"\s+", "", w)[:3] in said for w in words)
+
+
 def _has_result(done: list[_Step]) -> bool:
     return any(s.result.observation for s in done)
 
@@ -328,8 +358,11 @@ def decide(
     done: list[_Step],
     hints: list[str],
     default_query: str,
+    off_topic: Callable[[], bool] | None = None,
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
+
+    off_topic: AI가 잡담(none)을 골랐을 때 약·건강과 관련 없는 질문인지 규칙으로 확인 (맞으면 OFF_TOPIC).
 
     계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
     """
@@ -371,6 +404,11 @@ def decide(
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
     query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
+    if action in _NAME_TOOLS and _invented_query(query, turns):
+        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
+        if not done and off_topic is not None and off_topic():
+            return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
+        query = default_query
     # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
 
@@ -379,6 +417,9 @@ def decide(
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
     elif action == NO_TOOL and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
+    elif action == NO_TOOL and NO_TOOL not in hints and off_topic is not None and off_topic():
+        # AI도 관련 없다고 보고, 규칙도 약·건강 낱말이 없고 우리 약 DB에 그 이름이 없다고 봄 → 찾지 않고 안내
+        return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
     elif action == NO_TOOL and NO_TOOL not in hints:
         # 인사·감사 표현이 없는데 잡담으로 보면 근거 없이 답하게 된다 (실측: '타이레놀 하루에 몇 개?'를 잡담으로 봄)
         reason = "인사·감사 표현이 없어 잡담 대신 약 정보를 찾음"
@@ -521,13 +562,14 @@ def _unfinished(part: str) -> bool:
 
 
 def tidy_reply(raw: str) -> str:
-    """AI 답 원문에서 되풀이된 문장과 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
-    parts = [x.strip() for x in _SENTENCE_END.split(raw) if x and x.strip()]
+    """AI 답 원문에서 지어낸 사용자 말 이후, 되풀이된 문장, 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
+    parts = [x.strip() for x in _SENTENCE_END.split(cut_fabricated_turns(raw)) if x and x.strip()]
     out: list[str] = []
     seen: set[str] = set()
     for i, part in enumerate(parts):
+        part = strip_tool_echo(part)
         key = re.sub(r"\s+", "", part)
-        if key in seen or _filler(part):
+        if not part or key in seen or _filler(part):
             continue
         if i == len(parts) - 1 and out and _unfinished(part):
             continue  # 끝맺지 못한 마지막 조각 ('…와 같은 전신')
@@ -552,6 +594,7 @@ def _stream_reply(
     raw = buffer = ""
     seen: set[str] = set()
     repeats = 0
+    skipped = False  # 바로 앞 문장을 보내지 않았는지 (그러면 이번 문장 앞의 '다만·하지만'을 뗀다)
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
 
@@ -572,6 +615,10 @@ def _stream_reply(
                 raw += piece
                 buffer += piece
             for sentence in sentences(final=piece is None):
+                if is_fabricated_turn(sentence):
+                    # AI가 사용자 말을 지어내거나 설명서 원문을 붙여 넣기 시작함 — 그 뒤는 받지 않는다
+                    # (같은 문장 안에서 붙여 넣기 앞에 쓴 말은 최종 답(tidy_reply)에 남는다)
+                    return tidy_reply(raw), False
                 key = re.sub(r"\s+", "", sentence)
                 if key in seen:
                     # 되풀이된 문장은 보내지 않고, 계속 되풀이하면 그만 받는다
@@ -580,7 +627,9 @@ def _stream_reply(
                         return tidy_reply(raw), False
                     continue
                 seen.add(key)
-                if _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
+                sentence = strip_tool_echo(sentence)  # 도구 이름표는 떼고, 도구 결과를 옮긴 문장은 보내지 않는다
+                if not sentence or _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
+                    skipped = True
                     continue  # 출력 한도에서 잘린 마지막 조각
                 text = to_patient_voice(shorten_answer_list(soften_endings(flatten_markdown(sentence.strip())))) or ""
                 if prescription:
@@ -588,12 +637,18 @@ def _stream_reply(
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답변에서도 빠지고 안내 문장이 붙는다)
                 if not text or _BARE_MARK.match(text) or has_overconfident_claim(text) or is_dose_advice(text):
+                    skipped = True
                     continue
                 if ungrounded_numbers(text, context):
                     return raw, True
-                # 근거에 없는 항목을 나열한 문장은 보내지 않는다 (최종 답변에서도 빠지고 안내 문장이 붙는다)
-                if context and ungrounded_list_items(text, context):
-                    continue
+                # 근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 보내지 않는다 (최종 답변에도 같은 규칙, 안내 문장이 붙는다)
+                if context:
+                    text = trim_ungrounded_list(text, context)
+                    if not text:
+                        skipped = True
+                        continue
+                if skipped:
+                    text, skipped = drop_leading_join(text), False
                 yield ChatEvent(type="delta", text=breaker.gap_before(text) + text)
     finally:
         close = getattr(stream, "close", None)
@@ -617,7 +672,7 @@ def chat_events(
     동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
     """
     by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
-    for event in _chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names):
+    for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
         if event.type == "delta" and by_question and event.text:
             event = event.model_copy(update={"text": to_vet_voice(event.text)})
         elif event.type == "done" and event.response is not None and not event.response.emergency:
@@ -625,6 +680,17 @@ def chat_events(
             if by_question or any(src.kind == "animal" for src in event.response.sources):
                 response = event.response.model_copy(update={"reply": to_vet_voice(event.response.reply)})
                 event = event.model_copy(update={"response": response})
+        yield event
+
+
+def _shock_as_shock(events: Iterator[ChatEvent]) -> Iterator[ChatEvent]:
+    """답에 나오는 '쇽'(설명서 표기)을 '쇼크'로 바꾼다. 근거 검사가 끝난 뒤라 설명서 원문과 비교하는 규칙에 영향이 없다."""
+    for event in events:
+        if event.type == "delta" and event.text:
+            event = event.model_copy(update={"text": plain_shock(event.text)})
+        elif event.type == "done" and event.response is not None:
+            response = event.response.model_copy(update={"reply": plain_shock(event.response.reply)})
+            event = event.model_copy(update={"response": response})
         yield event
 
 
@@ -696,11 +762,19 @@ def _chat_events(
 
     # 3) 생각 → 도구 → 결과 보기를 반복한다
     done: list[_Step] = []
+    # 관련 없는 질문인지: 규칙 낱말 확인을 먼저 하고, 맞을 때만 우리 약 DB를 본다 (AI가 잡담을 골랐을 때만 부름)
+    def off_topic() -> bool:
+        return off_topic_question(question, first=not earlier) and not has_our_drug(base_ctx)
+
     for _ in range(MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
-        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text)
+        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic)
         if action == ANSWER:
             break
+        if action == OFF_TOPIC:
+            step = AgentStep(thought=thought, tool="관련 없는 질문", query="", found=False, by_rule=True)
+            yield _done(ChatResponse(reply=OFF_TOPIC_REPLY, sources=[], emergency=False, steps=[step]))
+            return
         if action == NO_TOOL:
             yield ChatEvent(type="answering", message="답변을 쓰는 중")
             raw, blocked = yield from _stream_reply(llm, prompts.small_talk, turns, "")
@@ -803,8 +877,18 @@ def _chat_events(
         reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
         # 안전망: AI가 지시를 어기고 음식(콜라 등)을 술 주의로 바꿔 말했거나 '없다'는 말을 빠뜨렸으면 규칙이 고친다
         reply = drop_missing_food_claims(reply, question, context)
+        # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
+        if "부작용" in asked_topics(question):
+            reply = ensure_serious_side_effect(reply, context)
     # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
     reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
+    # 안전망: 병용 질문인데 AI 답에 상대 약 이야기가 없으면 설명서에서 그 약(분류)이 적힌 대목을 원문으로 붙인다
+    # (설명서는 '와파린' 대신 '항응고제'처럼 분류로 적는다. 분류는 규칙 사전 rules/drug_classes가 정함)
+    if not symptom_steps:
+        reply, cautioned = ensure_interaction_caution(reply, question, context)
+        if cautioned:
+            # 설명서에 실제로 주의가 있으니 '경고가 확인되지 않았다고…' 안내는 모순이라 뺀다
+            reply = re.sub(r"\n*" + re.escape(SAFETY_NOTE), "", reply).strip()
     # 증상으로 약 찾기: 찾은 약 밖의 제품명을 말한 문장은 빼고, 근거(효능 원문 목록)는 규칙이 답 아래에 붙인다
     # (병용 경고처럼 AI가 빠뜨리거나 바꿔 말해도 원문 근거는 그대로 보인다)
     if symptom_steps:
@@ -1021,6 +1105,8 @@ def _guard_reply(
         notes.append(UNVERIFIED_NOTE)
     if dropped_dose:
         notes.append(DOSE_NOTE)
+    # 자료에 그 항목이 있는데 '자료에 ○○ 내용이 없어요'라고 덧붙인 문장은 뺀다 (앞에서 말한 내용과 모순)
+    reply = drop_contradicting_no_info(reply, context)
     # "부작용이 없습니다"처럼 자료에 없는 것을 '없다'고 말하면 바로잡는 문장을 붙인다
     if claims_no_side_effects(reply):
         notes.append(no_info_note(reply))

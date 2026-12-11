@@ -201,8 +201,16 @@ def _ensure_model(root: str, model: str) -> bool:
 
 
 def preload(settings: Settings) -> str:
-    """기본 모델 2개(임베딩 → 채팅 순서, 마지막에 올린 채팅 모델이 첫 질문을 바로 받음)를 미리 올린다."""
-    models = [m for part, m in (("embedding", settings.embed_model), ("llm", settings.chat_model)) if not settings.is_mock(part)]
+    """기본 모델 2개 + LLM_PRELOAD_EXTRA를 미리 올린다(파일이 없으면 받음).
+
+    순서: 임베딩 → 추가 채팅 모델(받아 두기만) → 기본 채팅 모델. 한 번에 하나만 올리므로(--models-max 1)
+    마지막에 올린 기본 채팅 모델이 메모리에 남아 첫 질문을 바로 받는다.
+    """
+    extra = [m.strip() for m in settings.llm_preload_extra.split(",") if m.strip() and m.strip() != settings.chat_model]
+    models = (
+        ([settings.embed_model] if not settings.is_mock("embedding") else [])
+        + ([*dict.fromkeys(extra), settings.chat_model] if not settings.is_mock("llm") else [])
+    )
     if not models:
         return "mock이라 건너뜀"
     key = _ready_key(settings, models)

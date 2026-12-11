@@ -81,7 +81,13 @@ _NO_SIDE_EFFECTS = re.compile(
 # AI가 "괜찮다·안전하다"고 단정하는 표현 (소형 모델이 지시를 어기고 자주 씀)
 _OVERCONFIDENT = re.compile(
     r"괜찮(습니다|아요|다)|안전(합니다|해요|하다)|문제\s*(없습니다|없어요|없다)|복용하셔도\s*됩니다"
-    r"|(먹어|드셔|복용해|마셔)도\s*(됩니다|돼요|되요)"
+    r"|(먹어|드셔|복용해|마셔)도\s*(됩니다|돼요|되요|되지만)"
+    # '아스피린과 함께 먹을 수 있어요', '같이 복용 가능해요' — 병용을 허락하는 말 (실측: LFM3 2B가 와파린+아스피린에 이렇게 답함)
+    # '같이 먹을 수 있는지 약사에게 확인하세요'처럼 묻는 말은 걸리지 않게 끝맺는 말만 본다
+    r"|(함께|같이|병용)\s*(먹을|드실|복용할|복용하실|사용할|마실)\s*수\s*있(어요|습니다|다|음|지만)(?![가-힣])"
+    r"|(함께|같이)\s*(복용|병용|사용)\s*(이|해도|하셔도)?\s*가능(해요|합니다|하다|함)"
+    # '일반적으로 안전하지만…', '안전한 약이에요' ('안전하지 않아요·안전성은'은 걸리지 않음)
+    r"|안전(하지만|한\s*(약|편|성분))"
     # '함께 먹어도 되는 약은 …' — 설명서의 '농도를 덜 높이는 약'을 거꾸로 읽어 안전하다고 단정함 (실측: 엘리퀴스 병용 질문)
     r"|(먹어|드셔|복용해|복용하셔|마셔)도\s*되는\s*(약|것|음식|성분)"
 )
@@ -146,17 +152,69 @@ def is_dose_advice(sentence: str) -> bool:
 _SENTENCE_GAP = re.compile(r"((?<=[.!?。])[ \t]+|\n+)")
 
 
+# 앞 문장에 기대는 이음말. 앞 문장이 빠지면 뗀다 (실측: LFM3 '함께 먹을 수 있어요'를 빼자 '다만, 알칼리제제나…'가 남음)
+_LEADING_JOIN = re.compile(r"^(?:하지만|그러나|다만|그런데|그래도|대신|또한|게다가)[,\s]+")
+
+
+def drop_leading_join(sentence: str) -> str:
+    """앞 문장이 빠져 붕 뜬 이음말('다만, …')을 뗀다."""
+    return _LEADING_JOIN.sub("", sentence, count=1)
+
+
 def _drop_sentences(reply: str, bad) -> tuple[str, bool]:
+    """bad인 문장을 뺀다. 문장을 뺀 바로 다음 문장의 이음말('다만·하지만·또한')도 뗀다. (남은 답변, 뺀 문장이 있는지)."""
     parts = _SENTENCE_GAP.split(reply)
     kept: list[str] = []
-    dropped = False
+    dropped = after_drop = False
     for i in range(0, len(parts), 2):
         sentence, gap = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
         if bad(sentence):
-            dropped = True
+            dropped = after_drop = True
             continue
+        if after_drop and sentence.strip():
+            sentence = drop_leading_join(sentence)
+            after_drop = False
         kept.append(sentence + gap)
     return "".join(kept).strip(), dropped
+
+
+# 앞에서 그 항목을 말해 놓고 '찾은 자료에는 (위와 같은) 부작용 내용이 없어요'라고 덧붙인 문장 (실측: LFM3 와파린 부작용).
+# 찾은 자료에 그 항목이 실제로 있을 때만 뺀다 (자료에 정말 없으면 맞는 말이라 둔다). 음식 안내('우유에 대한 내용이 없어요')는 항목 낱말이 없어 걸리지 않는다
+_NO_INFO_TOPIC = re.compile(
+    r"(?:자료|설명서|결과)[^.!?\n]{0,20}?(부작용|이상\s*반응|상호\s*작용|주의\s*사항|효능|용법|사용법)[^.!?\n]{0,12}?"
+    r"(?:내용|정보)[이가은는]?\s*(?:없|나와\s*있지|적혀\s*있지)"
+)
+_TOPIC_SECTIONS = {"부작용": ("부작용", "이상반응"), "이상반응": ("부작용", "이상반응"), "상호작용": ("상호작용",),
+                   "주의사항": ("주의사항",), "효능": ("효능",), "용법": ("사용법", "용법"), "사용법": ("사용법", "용법")}
+
+
+def drop_contradicting_no_info(reply: str, context: str) -> str:
+    """찾은 자료에 그 항목(부작용 등)이 있는데 '자료에 ○○ 내용이 없어요'라고 한 문장을 뺀다."""
+    def contradicts(sentence: str) -> bool:
+        m = _NO_INFO_TOPIC.search(sentence)
+        if not m:
+            return False
+        names = _TOPIC_SECTIONS.get(re.sub(r"\s+", "", m.group(1)), ())
+        return any(re.search(rf"^-\s*{n}\s*:", context, re.MULTILINE) for n in names)
+
+    return _drop_sentences(reply, contradicts)[0]
+
+
+# AI가 도구 결과를 그대로 옮겨 적은 것 (실측: E4B '[증상으로 약 찾기] 식약처 e약은요에서 효능에 …이 적힌 약 5개. 사리돈에이정: 이 약은 …').
+# 도구 이름표는 떼고, 결과 줄을 옮긴 문장('제품명: 이 약은 …', '…에서 효능에 …이 적힌 약 N개')은 뺀다 — 약 목록과 원문은 규칙이 답 아래에 붙인다
+_TOOL_TAG = re.compile(
+    r"^\s*\[(?:우리 약 정보 검색|식약처 약 설명서|백과사전 검색|내 복약 목록|같이 먹어도 되는지 확인|증상으로 약 찾기"
+    r"|식약처 DUR 병용금기|확인한 약|도구 결과)\]\s*"
+)
+_COPIED_RESULT = re.compile(
+    r"^\s*-?\s*[가-힣A-Za-z0-9().·]{2,40}\s*:\s*[\"“]?이\s*약은|e약은요에서\s*효능에\s*.{0,30}적힌\s*약\s*\d+\s*개"
+)
+
+
+def strip_tool_echo(sentence: str) -> str:
+    """도구 이름표('[증상으로 약 찾기] …')를 떼고, 도구 결과를 옮긴 문장이면 빈 문자열."""
+    text = _TOOL_TAG.sub("", sentence)
+    return "" if _COPIED_RESULT.search(text) else text
 
 
 # AI가 프롬프트의 지시문(또는 지시문 같은 말)을 답으로 옮겨 적은 문장
@@ -166,6 +224,29 @@ _INSTRUCTION_ECHO = re.compile(
     r"|\[(?:중요|참고|도구 결과|답하기 전에|이번 답)\]|도구\s*결과|목록\s*없이"
     r"|(?:쓴|말한|답한|끝낸|옮긴|고른|줄인)다[.!]?\s*$"
 )
+
+
+# AI가 대화를 지어내 사용자 말을 이어 쓴 곳 ('사용자: 이 약이 안전하나요? …'). 그 뒤는 묻지도 않은 질문과
+# 근거 없는 답이라 통째로 버린다 (실측: LFM3 2B가 '사용자:' 줄을 네 번 지어내고 '와파린은 일반적으로 안전하지만'이라고 답함)
+_FABRICATED_TURN = re.compile(
+    r"(?:^|\n|(?<=[.!?。])[ \t]+)[ \t]*(?:사용자|질문자|환자|user|human|질문|q)[ \t]*[:：]", re.IGNORECASE
+)
+
+
+# AI가 도구 결과의 설명서 머리('[식약처 e약은요] 제품명 (업체) 상호작용: …')부터 원문을 통째로 붙여 넣기 시작한 곳.
+# 그 뒤는 쉬운 말로 바꾸지 않은 설명서 원문이라 버린다 (실측: E4B가 앞 문단을 잘 쓰고 뒤에 상호작용·부작용 전문을 붙이다 출력 한도에서 잘림)
+_PASTED_SOURCE = re.compile(r"\[(?:mock\s*)?(?:식약처|농림축산검역본부)[^\]\n]{0,40}\]")
+
+
+def is_fabricated_turn(sentence: str) -> bool:
+    """AI가 지어낸 사용자 말('사용자: …', 'Q: …')로 시작하거나 설명서 원문을 붙여 넣기 시작한 문장인지 (그 뒤는 받지 않는다)."""
+    return bool(_FABRICATED_TURN.match(sentence.lstrip()) or _PASTED_SOURCE.search(sentence))
+
+
+def cut_fabricated_turns(text: str) -> str:
+    """AI가 지어낸 사용자 말이나 붙여 넣은 설명서 원문이 시작하는 곳부터 끝까지 뺀다."""
+    cuts = [m.start() for m in (_FABRICATED_TURN.search(text), _PASTED_SOURCE.search(text)) if m]
+    return text[: min(cuts)].rstrip() if cuts else text
 
 
 def is_instruction_echo(sentence: str) -> bool:
@@ -395,10 +476,22 @@ _CLINICIAN_ONLY = re.compile(r"투여|처치|관찰해|관찰한다|설명해야
 
 
 def to_patient_voice(sentence: str) -> str | None:
-    """의사용 문장을 환자에게 하는 말로 바꾼다. 바꿀 수 없는 의사용 문장이면 None (빼야 함)."""
+    """의사용 문장을 환자에게 하는 말로 바꾼다. 바꿀 수 없는 의사용 문장이면 None (빼야 함).
+
+    의사용 말이 나열 항목 안에만 있으면 그 항목만 뗀다
+    (실측: 메토트렉세이트 부작용 23개 나열의 마지막 '수막강투여 후 급성 폐부종'의 '투여' 때문에 문장째 빠져 답이 안내 두 줄만 남음).
+    """
     for pattern, repl in _PATIENT_REWRITES:
         sentence = pattern.sub(repl, sentence)
-    return None if _CLINICIAN_ONLY.search(sentence) else sentence
+    if not _CLINICIAN_ONLY.search(sentence):
+        return sentence
+    items = _list_items(sentence)
+    bad = [item for item in items if _CLINICIAN_ONLY.search(item)]
+    if bad and len(bad) * 2 <= len(items):
+        out = _remove_items(sentence, bad)
+        if out and not _CLINICIAN_ONLY.search(out):
+            return out
+    return None
 
 
 def patient_voice(reply: str) -> tuple[str, bool]:
@@ -427,11 +520,41 @@ _LIST_TAIL = re.compile(r"^((?:\S+\s){0,2}?\S+?)(에|을|를|이|가|은|(?<!또
 # '등'은 받침이 있어서 조사를 맞춘다 ('수유부는' → '등은')
 _AFTER_DEUNG = {"는": "은", "가": "이", "를": "을", "와": "과", "로": "으로"}
 _PERSON_END = ("분", "환자", "사람")
+# 쉼표 앞 조각이 끝맺는 말로 끝남 (그 뒤 쉼표 조각은 나열이 아니다)
+_CLAUSE_DONE = re.compile(r"(?:요|다|고|며|면|서|지만|는데|니다|으나|어도|아도)[.!?]?\s*$")
+
+
+_PAREN_TEXT = re.compile(r"\([^()]*\)")
+
+
+def _split_outside_parens(sentence: str) -> list[str]:
+    """괄호 바깥의 ', '에서만 나눈다."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(sentence):
+        ch = sentence[i]
+        depth += ch == "("
+        depth -= ch == ")" and depth > 0
+        if depth == 0 and sentence.startswith(", ", i):
+            parts.append(sentence[start:i])
+            i += 2
+            start = i
+            continue
+        i += 1
+    parts.append(sentence[start:])
+    return parts
 
 
 def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
-    """'A, B, C, D, E 등의 부작용…'·'A, B, C, D에 사용돼요'처럼 긴 나열은 앞의 limit개만 남기고 '등'으로 줄인다."""
-    parts = sentence.split(", ")
+    """'A, B, C, D, E 등의 부작용…'·'A, B, C, D에 사용돼요'처럼 긴 나열은 앞의 limit개만 남기고 '등'으로 줄인다.
+
+    괄호 바깥 쉼표로 나눠 괄호 하나는 한 항목으로 본다 (실측: 메토트렉세이트 '쇽, 아나필락시스양 증상(냉감, 호흡곤란,
+    혈압저하 등), 출혈성장염, …' 23개를 괄호 속 '등'에서 끝으로 보고 자르려다 괄호 짝이 깨져 줄이지 못함).
+    바깥 항목이 모자라면 괄호 속 나열('(예, A, …, F)은')로 보고 예전처럼 쉼표마다 나눈다.
+    """
+    parts = _split_outside_parens(sentence)
+    top = len(parts) > limit
+    if not top:
+        parts = sentence.split(", ")
     if len(parts) <= limit:
         return sentence
     # 나열이 끝나는 조각: ' 등'이 있거나 조사로 다음 말에 이어지는 첫 조각. 그 뒤 쉼표 조각은 나열이 아니라 그대로 둔다
@@ -447,12 +570,26 @@ def _shorten_list(sentence: str, limit: int = SUMMARY_LIST_ITEMS) -> str:
         o, c = m.group(1).count("("), m.group(1).count(")")
         return m if o == c or (opened and o == 0 and c == 1 and m.group(1).endswith(")")) else None
 
-    end = next((i for i, p in enumerate(parts[1:], 1) if " 등" in p or tail_of(p)), len(parts) - 1)
+    def has_deung(part: str) -> bool:
+        return " 등" in (_PAREN_TEXT.sub("", part) if top else part)
+
+    def ends_list(i: int, part: str) -> bool:
+        if has_deung(part):
+            return True
+        if not (m := tail_of(part)):
+            return False
+        # 마지막 조각이 아니면 조사 뒤 말이 끝맺는 말('…사용되고', '…기대되지만')일 때만 나열 끝으로 본다
+        # (실측: '…어지러움, 추위와 오한을 포함하는 한랭못견딤증, 마비, …'의 '추위와'를 나열 끝으로 보고
+        #  '무력증 등과 오한을 포함하는 한랭못견딤증, …'으로 줄여 뒤의 20개가 그대로 남음)
+        return i == len(parts) - 1 or bool(_CLAUSE_DONE.search(m.group(3)))
+
+    end = next((i for i, p in enumerate(parts[1:], 1) if ends_list(i, p)), len(parts) - 1)
     if end < limit:
         return sentence
     last = parts[end]
-    if " 등" in last:
-        tail = last[last.index(" 등") :]
+    if has_deung(last):
+        start = last.rfind(")") + 1 if top else 0  # 괄호 속 '등'이 아니라 바깥 '등'부터
+        tail = last[last.index(" 등", start) :]
     elif (m := tail_of(last)) and not m.group(1).endswith(_PERSON_END):
         # 괄호 속 나열이면 닫는 괄호를 남긴다 ('(예, A, …, F)은' → '(예, A, …, E 등)은')
         close = ")" if m.group(1).endswith(")") else ""
@@ -551,6 +688,11 @@ _VET_SINGLE = re.compile(r"(?<!수)의사(?!용|결정|소통|표현)")
 ANIMAL_WORDS = re.compile(r"강아지|고양이|반려|동물|애완|가축|수의사|댕댕이|멍멍이|냥이")
 
 
+def plain_shock(text: str) -> str:
+    """설명서 표기 '쇽'을 '쇼크'로 (사용자 지적: '쇽'은 쇼크인지 속쓰림인지 헷갈린다). 답에 마지막으로 한 번 적용한다."""
+    return text.replace("쇽", "쇼크")
+
+
 def to_vet_voice(text: str) -> str:
     """'의사나 약사와 상담하세요' → '수의사와 상담하세요', '처방한 의사' → '처방한 수의사'."""
     return _VET_SINGLE.sub("수의사", _VET_PAIRS.sub("의사", text))
@@ -632,7 +774,10 @@ def _list_items(sentence: str) -> list[str]:
     first = parts[0].split()[-1]
     # 실측: '기침이 멈추지 않는다면, 프리비투스현탁액, …'의 '않는다면'을 근거에 없는 항목으로 보고 문장째 뺌
     head = [] if _CLAUSE_END.search(first) else [first]
-    items = [*head, *parts[1:-1], parts[-1].split()[0]]
+    # 마지막 항목은 ' 등' 앞까지 ('혈액 응고 장애 등이' — 첫 낱말 '혈액'만 보면 지어낸 항목이 근거 검사를 통과함), 없으면 첫 낱말
+    last = parts[-1]
+    tail = last[: last.index(" 등")] if " 등" in last and len(last[: last.index(" 등")].split()) <= 5 else last.split()[0]
+    items = [*head, *parts[1:-1], tail]
     cleaned = []
     for item in items:
         for _ in range(2):
@@ -642,15 +787,124 @@ def _list_items(sentence: str) -> list[str]:
     return cleaned if len(cleaned) >= _LIST_MIN_ITEMS else []
 
 
+def _grounded_item(item: str, plain: str) -> bool:
+    """항목이 근거에 있는지. 띄어쓰기와 '의'는 무시하고('간효소 상승' = '간효소의 상승'),
+    3글자 이상이면 끝 글자 하나는 달라도 같은 말로 본다('무력감' = '무력증', '피로감' = '피로').
+    실측(와파린): AI가 설명서 말을 살짝 바꿔 적어 근거에 있는 부작용 문장이 통째로 빠짐.
+    """
+    word = _plain_name(item)
+    if word in plain or word.replace("의", "") in plain.replace("의", ""):
+        return True
+    return len(word) >= 3 and word[:-1] in plain
+
+
 def ungrounded_list_items(sentence: str, context: str) -> list[str]:
-    """나열한 항목 중 근거(context)에 없는 것 (띄어쓰기는 무시)."""
+    """나열한 항목 중 근거(context)에 없는 것."""
     plain = _plain_name(context)
-    return [item for item in _list_items(sentence) if _plain_name(item) not in plain]
+    return [item for item in _list_items(sentence) if not _grounded_item(item, plain)]
+
+
+# 나열 맨 앞 항목 앞의 말이 주어·부사로 끝남 ('와파린은 출혈, …', '드물게 구역, …') — 그때만 맨 앞 항목을 뗄 수 있다
+# ('드물게는 알레르기 반응, …'의 '반응'만 떼면 '알레르기 통증'처럼 말이 섞인다)
+_BEFORE_HEAD = re.compile(r"(?:^|(?:은|는|이|가|도|로는|에는|에서는|게|으로)\s+)$")
+
+
+def _item_pattern(item: str) -> re.Pattern[str]:
+    return re.compile(r"\s*".join(re.escape(ch) for ch in _plain_name(item)))
+
+
+def trim_ungrounded_list(sentence: str, context: str) -> str | None:
+    """나열에서 근거에 없는 항목만 뗀다. 고칠 게 없으면 그대로, 떼기 어렵거나 절반 넘게 근거에 없으면 None(문장째 뺌).
+
+    실측(와파린): '출혈, 혈액 응고 장애, 백혈구감소증 등'에서 지어낸 '혈액 응고 장애' 하나 때문에 문장째 빠져
+    가장 중요한 '출혈'까지 사라짐 → '출혈, 백혈구감소증 등'으로 남긴다.
+    """
+    items = _list_items(sentence)
+    bad = ungrounded_list_items(sentence, context)
+    if not bad:
+        return sentence
+    if len(bad) * 2 > len(items):
+        return None  # 대부분 지어냈으면 남은 것도 믿기 어렵다
+    out = _remove_items(sentence, bad)
+    return out if out and not ungrounded_list_items(out, context) else None
+
+
+def _remove_items(sentence: str, items: list[str]) -> str | None:
+    """나열에서 항목들을 쉼표와 함께 뗀다. 떼기 어려우면 None."""
+    out = sentence
+    for item in items:
+        m = _item_pattern(item).search(out)
+        if not m:
+            return None
+        after = re.match(r"\s*,\s*", out[m.end() :])
+        before = re.search(r",\s*$", out[: m.start()])
+        if after and (before or _BEFORE_HEAD.search(out[: m.start()])):
+            out = out[: m.start()] + out[m.end() + after.end() :]  # 맨 앞·가운데 항목: 'X, ' 를 뗀다
+        elif before:
+            out = out[: before.start()] + out[m.end() :]  # 맨 끝 항목: ', X'를 뗀다 (뒤의 ' 등의'는 남김)
+        else:
+            return None
+    return out
 
 
 def drop_ungrounded_lists(reply: str, context: str) -> tuple[str, bool]:
-    """근거에 없는 항목을 나열한 문장을 뺀다. (남은 답변, 뺀 문장이 있는지)."""
-    return _drop_sentences(reply, lambda s: bool(ungrounded_list_items(s, context)))
+    """근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 뺀다. (남은 답변, 고친 것이 있는지)."""
+    parts = _SENTENCE_GAP.split(reply)
+    kept: list[str] = []
+    changed = False
+    for i in range(0, len(parts), 2):
+        sentence, gap = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
+        fixed = trim_ungrounded_list(sentence, context)
+        if fixed != sentence:
+            changed = True
+        if fixed:
+            kept.append(fixed + gap)
+    return "".join(kept).strip(), changed
+
+
+# 부작용을 물었는데 설명서에 '치명적·쇼크' 같은 말이 붙은 심한 부작용이 있고 AI가 그걸 말하지 않으면 원문을 붙인다
+# (실측: MedGemma 2 E4B가 와파린 부작용을 '혈액계에 문제가 생길 수 있어요'로 뭉뚱그려 '출혈'을 말하지 않음.
+#  설명서마다 순서가 달라 '맨 앞 = 심한 것'이 아니므로 위치가 아니라 설명서에 적힌 심각도 말로 찾는다)
+_SEVERITY = re.compile(r"치명|쇼크|쇽|아나필락시스|중대한|사망")
+_SIDE_EFFECT_LINE = re.compile(r"^- 부작용:(.*?)(?=^- |\Z)", re.M | re.S)
+_CLAUSE_SPLIT = re.compile(r"[,:;\n]|\(\d+\)|\d+\)|(?<=다)\.")
+_SERIOUS_QUOTE_MAX = 45
+_DENIED = re.compile(r"(?:않|없)[가-힣]*다$|보고되지|드물지\s*않")
+
+
+def serious_side_effect_quote(context: str) -> str | None:
+    """설명서 부작용 항목에서 심각도 말이 붙은 첫 구절 ('조직 또는 기관으로부터의 치명적이거나 치명적이지 않은 출혈')."""
+    for body in _SIDE_EFFECT_LINE.findall(context):
+        # 괄호 속 쉼표('쇽 증상(호흡곤란, 온몸이 붉어짐)')에서 나누지 않도록 괄호를 먼저 꺼내 둔다
+        parens: list[str] = []
+        flat = re.sub(r"\((?!\d+\))([^()]*)\)", lambda m: parens.append(m.group(1)) or f"\x00{len(parens) - 1}\x00", body)
+        for clause in _CLAUSE_SPLIT.split(flat):
+            inside = [parens[int(i)] for i in re.findall(r"\x00(\d+)\x00", clause)]
+            clause = re.sub(r"\s+", " ", re.sub(r"\x00\d+\x00|\(.*", "", clause)).strip(" .·-")
+            # '중대한 이상반응은 보고되지 않았다'처럼 심한 부작용이 없다는 구절은 뺀다
+            if _SEVERITY.search(clause) and 2 <= len(clause) <= _SERIOUS_QUOTE_MAX and not _DENIED.search(clause):
+                # '쇽 증상'만으로는 무슨 증상인지 모르니 괄호 속 증상 두 개를 붙인다 ('쇽 증상(호흡곤란, 온몸이 붉어짐 등)')
+                items = [re.sub(r"\s*등$", "", x.strip()) for x in inside[0].split(",") if x.strip()][:2] if inside else []
+                return clause + (f"({', '.join(items)} 등)" if items else "")
+    return None
+
+
+def ensure_serious_side_effect(reply: str, context: str) -> str:
+    """심한 부작용 구절의 핵심 낱말(마지막 낱말, '증상'이면 심각도 말)이 답에 없으면 원문 한 줄을 붙인다."""
+    quote = serious_side_effect_quote(context)
+    if not quote:
+        return reply
+    last = re.sub(r"\(.*", "", quote).split()[-1]
+    key = _SEVERITY.search(quote).group(0) if last in ("증상", "반응") else last
+    if key in ("쇼크", "쇽"):
+        covered = re.search(r"쇼크|쇽|아나필락시스", reply)
+    else:
+        covered = key in reply
+    if covered:
+        return reply
+    particle = "이" if _has_batchim(quote.rstrip(")")[-1]) else "가"
+    note = f"설명서에는 '{quote}'{particle} 적혀 있어요. 이런 증상이 생기면 바로 의사나 약사에게 알리세요."
+    return f"{note}\n\n{reply}" if reply else note
 
 
 # 질문한 항목이 찾은 자료에 아예 없을 때의 답 (AI를 부르지 않는다)
@@ -1309,9 +1563,6 @@ def label_mentions_alcohol(context: str) -> bool:
 _FOOD_NO_INFO = re.compile(r"(?:내용|정보|이야기|언급)[이은가는]?\s*(?:없|나와\s*있지|적혀\s*있지)|(?:나와|적혀)\s*있지\s*않")
 _FOOD_ASK = re.compile(r"(?:약사|의사).*(?:확인|상의|상담|물어)")
 _ALCOHOL_IN_REPLY = re.compile(r"알코올|알콜|음주|(?<![가-힣])술(?=[을이은과와에도\s·,(]|$)")
-
-
-_LEADING_JOIN = re.compile(r"^(?:하지만|그러나|다만|그런데|그래도|대신)[,\s]+")
 
 
 def _josa_wa(word: str) -> str:
