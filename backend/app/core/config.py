@@ -32,6 +32,15 @@ class Settings(BaseSettings):
     mock_drug_db: bool | None = None  # 사람 약 목록·상세(F02)와 통합 검색(F06)을 DB에서 읽을지
     # 채팅 외부 보충 조회(식약처 약 설명서 + 백과사전 MCP 서버)
     mock_web: bool | None = Field(default=None, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
+    # 약 봉투 사진 분석(F05)의 OCR. false면 Surya 2.5 서버(llama.cpp)로 읽는다. 채팅 사진 첨부는 따르지 않음
+    mock_ocr: bool | None = None
+
+    # Surya 2.5 llama.cpp 서버 주소 (scripts/ocr_bench/start_surya_server.bat, 예: http://127.0.0.1:8112/v1)
+    ocr_base_url: str = ""
+    # 서버를 띄울 때 준 --alias 값
+    ocr_model: str = "datalab-to/surya-ocr-2.5"
+    # 사진 한 장 최대 대기 시간(초). CPU에서 한 장에 1분 안팎 걸린다
+    ocr_timeout_seconds: float = 300
 
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
     llm_base_url: str
@@ -90,7 +99,7 @@ class Settings(BaseSettings):
     enable_plant: bool = False
 
     def is_mock(self, part: str) -> bool:
-        """part("llm", "embedding", "drug_db", "web")의 mock 여부. 따로 정하지 않았으면 USE_MOCK을 따른다.
+        """part("llm", "embedding", "drug_db", "web", "ocr")의 mock 여부. 따로 정하지 않았으면 USE_MOCK을 따른다.
 
         임베딩은 따로 정하지 않았으면 MOCK_LLM을 먼저 따른다 (채팅과 같은 llama.cpp 라우터).
         """

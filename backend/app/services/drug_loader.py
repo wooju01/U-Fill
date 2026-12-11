@@ -94,7 +94,9 @@ def save_fetched(
     for d in fetched:
         if not d.item_code:
             continue
-        if not repo.has_source(d.item_code, na.source):
+        # e약은요가 있는 약에는 허가정보를 넣지 않는다 (채팅 저장 save_labels와 같은 규칙, e약은요가 기본 정보)
+        skip = na.source == PERMIT_SOURCE and repo.has_source(d.item_code, LABEL_E_DRUG_SOURCE)
+        if not skip and not repo.has_source(d.item_code, na.source):
             if na.new_drug_status and not repo.has_drug(d.item_code):
                 d = replace(d, permit_status=na.new_drug_status)
             stored = repo.sections_to_store(d, na.source)
@@ -129,6 +131,16 @@ def embed_and_save(items: list[tuple[FetchedDrug, NameApi]], embedder: Embedding
         skip = SKIP_EMBED_BY_SOURCE.get(na.source, frozenset())
         repo.save_drug(na.kind, d, na.source, build_chunk_vectors(d.product_name, d.sections, embedder, skip))
         repo.commit()
+
+
+class LabelNameSearch:
+    """식약처 설명서 검색(허가정보)을 제품명 실시간 조회(NameApi)처럼 쓰게 감싼다 (약 봉투 분석용)."""
+
+    def __init__(self, search: Callable[[str, int], list[DrugLabel]]) -> None:
+        self._search = search
+
+    def search_by_name(self, item_name: str, limit: int = FETCH_LIMIT) -> list[FetchedDrug]:
+        return [label_to_fetched(label) for label in self._search(item_name, limit) if label.item_code and label.sections]
 
 
 # ---------- AI 채팅(F07)에서 식약처 약 설명서를 찾았을 때 ----------

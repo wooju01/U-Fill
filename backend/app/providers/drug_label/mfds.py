@@ -123,9 +123,16 @@ def parse_permit_doc(doc: str | None, default_type: str) -> list[LabelSection]:
     return sections
 
 
-def parse_permit(data: Any) -> list[DrugLabel]:
+# 허가 상태 (CANCEL_NAME). 이 값이 아니면 취소·취하·유효기간만료된 약 (실측: '은엑손연질캡슐' 유효기간만료)
+ACTIVE_PERMIT = "정상"
+
+
+def parse_permit(data: Any, active_only: bool = False) -> list[DrugLabel]:
+    """허가정보 응답 → 설명서. active_only면 허가가 살아 있는 약만 (취소·취하·유효기간만료 뺌)."""
     labels = []
     for item in _items(data):
+        if active_only and clean_text(item.get("CANCEL_NAME")) not in ("", ACTIVE_PERMIT):
+            continue
         name = clean_text(item.get("ITEM_NAME"))
         sections = (
             parse_permit_doc(item.get("EE_DOC_DATA"), "효능")
@@ -222,6 +229,17 @@ class MfdsDrugLabel(DrugLabelProvider):
             return []
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             return parse_e_drug(self._get(client, self._e_drug_url, {"efcyQesitm": term, "numOfRows": max_results}))
+
+    def search_permit(self, name: str, limit: int) -> list[DrugLabel]:
+        """의약품 제품 허가정보에서 제품명에 이 글자가 들어간 약 (허가가 살아 있는 약만). 실패하면 빈 목록.
+
+        약 봉투 분석이 e약은요·DUR에 없는 약을 찾을 때 쓴다 (사용자 결정, 실측: '엑손SR정'은 허가정보에만 있음).
+        """
+        if not self._key or not name.strip():
+            return []
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            data = self._get(client, self._permit_url, {"item_name": name.strip(), "numOfRows": limit})
+        return parse_permit(data, active_only=True)
 
     def _fetch(self, url: str, params: dict, parse, word: str) -> list[DrugLabel]:
         # 스레드마다 클라이언트를 따로 쓴다

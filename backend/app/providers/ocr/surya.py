@@ -1,0 +1,195 @@
+"""Surya 2.5 OCR (llama.cpp llama-server, OpenAI 호환 API) — 약 봉투 사진 분석(F05)용.
+
+surya-ocr 패키지는 쓰지 않고 켜 둔 서버에 직접 요청한다 (패키지가 PaddleOCR과 huggingface-hub 버전이 충돌함).
+요청 형식은 surya 패키지의 '사진 한 장 통째로 읽기'(full page)와 같다: 사진 + 학습 때 쓴 지시문 그대로.
+서버는 scripts/ocr_bench/start_surya_server.bat (--special, --alias datalab-to/surya-ocr-2.5).
+사진과 읽은 글자는 저장하지도, 로그에 남기지도 않는다.
+"""
+
+import base64
+import html
+import io
+import json
+import math
+import re
+
+import httpx
+from PIL import Image, UnidentifiedImageError
+
+from app.core.exceptions import AppError
+from app.providers.ocr.base import OcrProgress, OcrReading, OCRProvider
+
+# surya 패키지의 HIGH_ACCURACY_BBOX_PROMPT. 모델이 학습한 문장이라 바꾸면 안 된다
+PROMPT = (
+    "OCR this image to HTML. Each block is a div with data-label and data-bbox "
+    "(x0 y0 x1 y1, normalized 0-1000)."
+)
+# surya 패키지의 사진 한 장 읽기 최대 토큰 수 (SURYA_MAX_TOKENS_FULL_PAGE)
+MAX_TOKENS = 12288
+
+# 사진 크기: 폭이 이보다 작으면 키운다. 실측(폭 479px 봉투): 그대로는 거의 못 읽고, 1440px로 키우면 약 4개를 모두 읽음
+MIN_WIDTH = 1440
+# surya 패키지의 scale_to_fit과 같은 상한(약 630만 화소)과 28px 칸 맞춤
+_MAX_PIXELS = 3072 * 2048
+_GRID = 28
+
+# 응답에 섞여 오는 특수 토큰 (<|Text|>, <|214|>, <|im_end!>)
+_SPECIAL = re.compile(r"<\|[^|<>]*[|!]>")
+# 그림 태그: alt에 모델이 지어낸 설명이 들어 있어 통째로 버린다 ('약품사진 1: 레보프라이트정 백색의 원형 정제')
+_IMG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_CELL = re.compile(r"<t[dh]\b[^>]*>", re.IGNORECASE)
+_LINE_BREAK = re.compile(r"<br\s*/?>|<tr\b[^>]*>|</(?:tr|p|div|h\d|li|table)>", re.IGNORECASE)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def prepare_image(image: bytes) -> bytes:
+    """사진을 Surya가 잘 읽는 크기로 맞춰 PNG로 돌려준다 (작으면 키우고, 너무 크면 줄임)."""
+    try:
+        img = Image.open(io.BytesIO(image))
+        img.load()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise AppError("INVALID_IMAGE", "사진을 읽을 수 없습니다. JPG나 PNG 사진을 올려 주세요.", 400) from exc
+    img = img.convert("RGB")
+    width, height = img.size
+    scale = 1.0
+    if width < MIN_WIDTH:
+        scale = MIN_WIDTH / width
+    if (width * scale) * (height * scale) > _MAX_PIXELS:
+        scale = (_MAX_PIXELS / (width * height)) ** 0.5
+    size = (max(_GRID, round(width * scale / _GRID) * _GRID), max(_GRID, round(height * scale / _GRID) * _GRID))
+    if size != img.size:
+        img = img.resize(size, Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+
+def html_to_lines(text: str) -> list[str]:
+    """Surya의 HTML 답을 글자 줄로 바꾼다. 표의 한 줄 안에서 칸 사이는 ' | '로 잇는다."""
+    text = _SPECIAL.sub("\n", text)
+    text = _IMG.sub("", text)
+    text = _LINE_BREAK.sub("\n", text)
+    text = _CELL.sub(" | ", text)
+    text = html.unescape(_TAG.sub("", text))
+    lines = []
+    for line in text.splitlines():
+        line = re.sub(r"\s+", " ", line)
+        line = re.sub(r"^(?:\s*\|\s*)+|(?:\s*\|\s*)+$", "", line).strip()  # 빈 칸 때문에 앞뒤에 남은 '|'
+        if line:
+            lines.append(line)
+    return lines
+
+
+class SuryaOCR(OCRProvider):
+    def __init__(
+        self, base_url: str, model: str, timeout: float, transport: httpx.BaseTransport | None = None
+    ) -> None:
+        self.base_url = base_url.rstrip("/")  # OCR_BASE_URL
+        self.model = model  # OCR_MODEL — 서버의 --alias
+        self.timeout = timeout
+        self.transport = transport  # 테스트용 가짜 응답
+
+    def extract_lines(self, image: bytes) -> list[str]:
+        return self.read(image).lines
+
+    def read(self, image: bytes, on_progress: OcrProgress | None = None) -> OcrReading:
+        """사진을 읽는다. on_progress가 있으면 답을 조금씩 받으며(stream) 읽은 줄 수를 알린다 (사용자 결정: 진행 상황 표시).
+
+        읽은 글자 내용은 알리지 않는다 — 다 읽기 전에는 개인정보 줄을 가릴 수 없어서 (사용자 결정).
+        """
+        png = base64.b64encode(prepare_image(image)).decode("ascii")
+        payload = {
+            "model": self.model,
+            "max_tokens": MAX_TOKENS,
+            "temperature": 0,  # surya 기본값. 매번 같은 결과
+            "top_p": 1,
+            # 글자 조각마다 확신 점수를 받는다. 흐린 글자를 지어내 읽은 약 이름을 '읽을 수 없음'으로 가리려고 (사용자 결정)
+            "logprobs": True,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}},
+                        {"type": "text", "text": PROMPT},
+                    ],
+                }
+            ],
+        }
+        url = f"{self.base_url}/chat/completions"
+        try:
+            with httpx.Client(timeout=self.timeout, transport=self.transport) as client:
+                if on_progress is None:
+                    return self._answer(client.post(url, json=payload))
+                on_progress("read", None)
+                with client.stream("POST", url, json={**payload, "stream": True}) as res:
+                    return self._stream_answer(res, on_progress)
+        except httpx.TimeoutException as exc:
+            raise AppError(
+                "OCR_TIMEOUT", "사진 분석이 너무 오래 걸립니다. 잠시 후 다시 시도하세요.", 504,
+                {"timeout_seconds": self.timeout},
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise AppError(
+                "OCR_UNAVAILABLE",
+                "OCR 서버에 연결할 수 없습니다. Surya 서버(start_surya_server.bat)가 켜져 있는지 확인하세요.",
+                503, {"url": url},
+            ) from exc
+
+    @staticmethod
+    def _answer(res: httpx.Response) -> OcrReading:
+        """한 번에 받은 답."""
+        _check_status(res)
+        try:
+            choice = res.json()["choices"][0]
+            content = choice["message"]["content"] or ""
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise AppError("OCR_BAD_RESPONSE", "OCR 서버 응답을 읽을 수 없습니다.", 502) from exc
+        return OcrReading(lines=html_to_lines(content), tokens=_tokens(choice, content))
+
+    @staticmethod
+    def _stream_answer(res: httpx.Response, on_progress: OcrProgress) -> OcrReading:
+        """조금씩 받은 답('data: {...}' 줄). 글자 조각과 확신 점수를 모으고, 읽은 줄 수가 늘 때마다 알린다."""
+        if res.status_code >= 400:
+            res.read()
+        _check_status(res)
+        content = ""
+        items: list[dict] = []
+        count = 0
+        try:
+            for line in res.iter_lines():
+                if not line.startswith("data: "):
+                    continue
+                data = line[len("data: "):].strip()
+                if data == "[DONE]":
+                    break
+                choices = json.loads(data).get("choices") or []
+                if not choices:
+                    continue
+                piece = (choices[0].get("delta") or {}).get("content") or ""
+                items.extend((choices[0].get("logprobs") or {}).get("content") or [])
+                if piece:
+                    content += piece
+                    # 줄이 덜 끝난 동안 잠깐 줄어들 수 있어(실측: 40 → 39 → 40) 늘어날 때만 알린다
+                    lines = len(html_to_lines(content))
+                    if lines > count:
+                        count = lines
+                        on_progress("lines", count)
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise AppError("OCR_BAD_RESPONSE", "OCR 서버 응답을 읽을 수 없습니다.", 502) from exc
+        return OcrReading(lines=html_to_lines(content), tokens=_tokens({"logprobs": {"content": items}}, content))
+
+
+def _check_status(res: httpx.Response) -> None:
+    if res.status_code >= 400:
+        # 응답 본문에 읽은 글자가 있을 수 있어 오류에 넣지 않는다
+        raise AppError("OCR_ERROR", "OCR 서버가 오류를 돌려줬습니다.", 502, {"status": res.status_code})
+
+
+def _tokens(choice: dict, content: str) -> tuple[tuple[str, float], ...]:
+    """응답의 글자 조각별 확신 점수. 없거나 이어 붙인 글자가 답과 다르면 비운다 (점수 검사를 하지 않음)."""
+    try:
+        items = (choice.get("logprobs") or {}).get("content") or []
+        tokens = tuple((t["token"], math.exp(t["logprob"])) for t in items)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return ()
+    return tokens if "".join(t for t, _ in tokens) == content else ()

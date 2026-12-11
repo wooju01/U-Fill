@@ -1,9 +1,26 @@
 import { ENDPOINTS } from '../constants/endpoints.js'
-import { request } from './client.js'
+import { ApiError, request, requestStream } from './client.js'
 
 // F05 약 봉투 사진 분석
 export function analyzeEnvelope(file) {
   const formData = new FormData()
   formData.append('image', file)
   return request(ENDPOINTS.ocrEnvelope, { method: 'POST', formData })
+}
+
+// F05 약 봉투 사진 분석 — 진행 상황을 받으면서. onProgress({type:'step', step} | {type:'lines', count})를 부르고,
+// 마지막에 결과를 돌려준다(오류면 ApiError). 읽은 글자 내용은 결과에만 들어 있다(개인정보 때문에 중간에는 오지 않음)
+export async function analyzeEnvelopeStream(file, onProgress) {
+  const formData = new FormData()
+  formData.append('image', file)
+  let result = null
+  let error = null
+  await requestStream(ENDPOINTS.ocrEnvelopeStream, { formData }, (event) => {
+    if (event.type === 'done') result = event.result
+    else if (event.type === 'error') error = event.error
+    else onProgress(event)
+  })
+  if (error) throw new ApiError(error)
+  if (!result) throw new ApiError({ code: 'STREAM_ENDED', message: '분석 결과를 받지 못했어요. 다시 시도해 주세요.', status: 0 })
+  return result
 }

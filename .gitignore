@@ -22,3 +22,6 @@ eval-results/
 
 # llama 서버 자동 실행 상태(pid·로그, backend/app/core/llm_server.py)
 .llm/
+
+# 약 봉투 사진 샘플 (환자 이름·병원 등 개인정보가 있을 수 있음)
+SAMPLE/

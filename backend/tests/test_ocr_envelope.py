@@ -1,12 +1,655 @@
+import io
+import json
+
+import httpx
+import pytest
+from PIL import Image
+
+from app.core.exceptions import AppError
+from app.providers.ocr.surya import MIN_WIDTH, SuryaOCR, html_to_lines, prepare_image
+from app.schemas.ocr import EnvelopeDrug
+from app.providers.ocr.base import OcrReading
+from app.services.ocr import (
+    _extract,
+    analyze_envelope,
+    check_names,
+    extract_envelope_drugs,
+    hide_unclear_names,
+    line_scores,
+    name_confidence,
+    search_term,
+    unclear_marks,
+    unit_for,
+    public_lines,
+)
 from tests.conftest import assert_error, assert_ok
 
 
-def test_envelope_extracts_names(client, auth_headers):
+def _png(width: int, height: int) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), "white").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_envelope_extracts_names_and_dosage(client, auth_headers):
     files = {"image": ("envelope.jpg", b"fake-image", "image/jpeg")}
     body = assert_ok(client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers))
-    assert body["extracted_names"] == ["해열진통정 500mg (예시)", "항응고정 (예시)"]
+    assert body["extracted_names"] == ["해열진통정500mg (예시)", "소화캡슐 (예시)"]
+    assert body["drugs"] == [
+        # 약 데이터의 '해열진통정 500mg (예시)'와 띄어쓰기만 달라서 확인됨
+        {"name": "해열진통정500mg (예시)", "amount": "1", "unit": "정", "times_per_day": 3, "days": 3, "timing": None,
+         "verified": True, "unclear": False, "read_text": None, "truncated": False, "not_found": False, "unclear_fields": [], "suggestions": [], "suggestion_units": {}},
+        # OCR이 '1알술박'으로 잘못 읽은 단위는 이름의 제형(캡슐)으로 채운다.
+        # 또렷하게 읽었지만 약 데이터에 없고 비슷한 이름도 없음 → '약 데이터에서 찾지 못했어요'
+        {"name": "소화캡슐 (예시)", "amount": "1", "unit": "캡슐", "times_per_day": 2, "days": 3, "timing": None,
+         "verified": False, "unclear": False, "read_text": None, "truncated": False, "not_found": True, "unclear_fields": [], "suggestions": [], "suggestion_units": {}},
+    ]
+    # 읽은 글자는 표 제목 줄부터, 개인정보 줄은 빠진다
+    assert body["lines"][0].startswith("약품사진")
+    assert not any("환자" in line for line in body["lines"])
 
 
 def test_envelope_rejects_non_image(client, auth_headers):
     files = {"image": ("a.txt", b"hello", "text/plain")}
     assert_error(client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers), 400, "INVALID_FILE")
+
+
+# 실제 Surya가 읽은 봉투 글자 (실측, 글자를 틀리게 읽은 부분 그대로)
+SURYA_LINES = [
+    "4,800 원",
+    "· 원자정보:",
+    "약품사진 | 약품명 | 목약안내(부약일/보수/일수) | 주의사항",
+    "레보프라이트정",
+    "백색의 원형 정제 | 【위장문동조율 및 진경제】",
+    "위한관 용성 조절제 | 1정복3회7일분",
+    "기밀용기, 상온보관,",
+    "액체용질",
+    "역사던캡슐150mg",
+    "종진한 상부 환색, 하부 | 【H2 차단제】",
+    "위산화의 회체제, 위적항, 상이지침결정,",
+    "위신도 역동결정 하한 자피제 | 1알술박2회7일분",
+    "에디약디에스장용갑낼 [정장제]",
+    "상·백색·허·백색의... | 분말 운상균제제로장내세균충을 청상화·",
+    "장내세균충이 이상에 의한 정장, 번비, 취한 | 1림승제3회3일분",
+    "세크런캡슐",
+    "각종 감염증 치료 | 1캡슐씩 3회 3일분",
+    # 끝 글자를 틀리게 읽었지만 뒤에 [약 종류]가 붙어 있으면 이름으로 본다 (단위는 모르면 비움)
+    "에디약디에스장용잡별 [정장제]",
+    "장내세균충이 이상에 의한 정장 | 1흡승제3회3일분",
+    "1일 3회 3일분 ○식후 즉시",
+]
+
+
+def test_extract_pairs_name_with_following_dosage():
+    drugs = [(d.name, d.amount, d.unit, d.times_per_day, d.days) for d in extract_envelope_drugs(SURYA_LINES)]
+    assert drugs == [
+        ("레보프라이트정", "1", "정", 3, 7),
+        ("역사던캡슐150mg", "1", "캡슐", 2, 7),
+        ("에디약디에스장용갑낼", "1", "캡슐", 3, 3),
+        ("세크런캡슐", "1", "캡슐", 3, 3),
+        ("에디약디에스장용잡별", "1", None, 3, 3),
+    ]
+
+
+def test_extract_keeps_unknown_values_empty():
+    # 이름 없이 복용방법만, 복용방법 없이 이름만 읽혔으면 빈 값으로 둔다 (지어내지 않음)
+    drugs = extract_envelope_drugs(["약품명", "0.5정씩2회5일분", "타이레놀정(예시)"])
+    assert (drugs[0].name, drugs[0].amount, drugs[0].unit) == (None, "0.5", "정")
+    assert (drugs[1].name, drugs[1].amount, drugs[1].times_per_day) == ("타이레놀정(예시)", None, None)
+
+
+# 실제 Surya가 읽은 다른 모양의 봉투: 표의 칸이 나뉘고, 아래에 문장으로 복용방법이 또 있음
+SPLIT_LINES = [
+    "정정호(예시) 님 (만 72세 / 여)",
+    "약품 | 약품명 | 효능 | 1회 | 횟수 | 일수",
+    "트리메부틴정100mg",
+    "트리메부틴말레산염 100mg | 위장운동 조절 | 1정 | 3회 | 5일",
+    "무코스타정100mg",
+    "레바미피드 100mg | 위점막 보호 | 1정 | 3회 | 5일",
+    "복용 방법",
+    "· 트리메부틴정100mg : 1회 1정, 1일 3회 식후 30분",
+    "· 무코스타정100mg : 1회 1정, 1일 3회 식후 30분",
+]
+
+
+def test_extract_split_cells_and_sentence_merge():
+    drugs = [(d.name, d.amount, d.unit, d.times_per_day, d.days, d.timing) for d in extract_envelope_drugs(SPLIT_LINES)]
+    # '1정' 칸은 이름이 아니고, 같은 약이 문장에 또 나와도 하나로 합친다. 일수는 표, 복용 시간은 문장에서
+    assert drugs == [
+        ("트리메부틴정100mg", "1", "정", 3, 5, "식후 30분"),
+        ("무코스타정100mg", "1", "정", 3, 5, "식후 30분"),
+    ]
+
+
+def test_table_wins_over_sentence():
+    # 표에서 읽은 값을 먼저 쓰고, 문장은 빈 값만 채운다
+    lines = ["약품명", "가나정(예시)", "효능 | 2정 | 3회 | 5일", "· 가나정(예시) : 1회 1정, 1일 2회 식전 30분"]
+    d = extract_envelope_drugs(lines)[0]
+    assert (d.amount, d.times_per_day, d.days, d.timing) == ("2", 3, 5, "식전 30분")
+
+
+def test_sentence_only_has_no_days():
+    d = extract_envelope_drugs(["약품명", "· 가나캡슐(예시) : 1회 1캡슐, 1일 2회 취침 전"])[0]
+    assert (d.name, d.amount, d.unit, d.times_per_day, d.days, d.timing) == ("가나캡슐(예시)", "1", "캡슐", 2, None, "취침 전")
+
+
+# 실제 Surya가 읽은 약제비 영수증 (이름은 예시로 바꿈): 숫자만 있는 복용방법 표 + 오른쪽 복약안내 칸
+RECEIPT_LINES = [
+    "환자성명 | 홍길동(예시)",
+    "약제비충액 | 22,310",
+    "비급여[전백분인] ③ | 0",
+    "총수납금액 | 현금영수증 0",
+    "사업자등록번호 | 000-00-00000",
+    "투약량 | 횟수 | 일수",
+    "씨레메드캡슬 100mg | 1 | 2 | 7",
+    "라베 졸정 10mg | 1 | 2 | 7",
+    "액손SR정 | 1 | 2 | 7",
+    "복약안내 1일 3회 일분 매",
+    "짜레메드캡슬 100mg (소염진통제)",
+    "An illustration showing a white capsule with a blue cap on the left",
+    "액손SR정 (근아완제)",
+]
+
+
+def test_receipt_number_table_and_table_drugs_only():
+    drugs = [(d.name, d.amount, d.unit, d.times_per_day, d.days) for d in extract_envelope_drugs(RECEIPT_LINES)]
+    # 금액 줄은 약이 아니고, 표 밖에 이름만 따로 적힌 약('짜레메드캡슬')은 빠진다
+    assert drugs == [
+        ("씨레메드캡슬 100mg", "1", "캡슐", 2, 7),
+        ("라베 졸정 10mg", "1", "정", 2, 7),
+        ("액손SR정", "1", "정", 2, 7),
+    ]
+
+
+# 실제 Surya가 읽은 다른 약제비 영수증 봉투 (개인정보 줄은 뺌): 표 제목이 여러 줄로 나뉨, 숫자만 있는 복용방법,
+# 오른쪽 영수증 칸을 틀리게 읽은 글자('야간'→'여간', '약제비총액'→'약제내용액')
+SPLIT_HEADER_RECEIPT_LINES = [
+    "이름과 약을 꼭 확인하세요. + 내복약 +",
+    "약품명 및 용량 | 복 용 법 | 1 회",
+    "투약량 | 1 일",
+    "투여량수 | 투 약",
+    "일 수",
+    "삼진디아제판정2일리그람 (항불안제)",
+    "- 진정 및 안정 효과를 나타내으로써 각종 불안장애를 개선하는 약 | | 1.00 | 3 | 1",
+    "라니스정 (위산과다증약)",
+    "- 위산 분비를 억제함으로써 각종 위산과다증상을 개선하는 약 | | 1.00 | 3 | 1",
+    "동광복시스로마이신정 (항생제)",
+    "- 새균의 단백질 항성을 억제하여 항균작용을 나타내는 약 | | 1.00 | 3 | 1",
+    "세브론랩솔 (거담제)",
+    "- 점액용해 작용을 통해 재담배를 근관증상을 완화시키는 약 | | 1.00 | 3 | 1",
+    "○ ○ 약 국",
+    "(제기 11호사식) 약제비 계산서·영수증",
+    "투 약 일 수 | 1",
+    "이간(공휴일)조제 | 여간 [ V ] (공휴일) [ ]",
+    "약제내용액(①+②+③) | 6,880 원",
+    "현 금 | 2,000 원",
+    "현금증액수 | 신생환전액",
+]
+
+
+def test_split_header_number_table_reads_all_drugs():
+    drugs = [(d.name, d.amount, d.unit, d.times_per_day, d.days) for d in extract_envelope_drugs(SPLIT_HEADER_RECEIPT_LINES)]
+    # 여러 줄 제목도 표로 알아보고 '1.00 | 3 | 1'을 1회 1·하루 3회·1일로 읽는다.
+    # 끝 글자를 틀리게 읽은 이름('…2일리그람', '세브론랩솔')도 숫자 칸 앞에 있으면 이름으로 받는다. 영수증 글자는 약이 아니다
+    assert drugs == [
+        ("삼진디아제판정2일리그람 (항불안제)", "1", "정", 3, 1),
+        ("라니스정 (위산과다증약)", "1", "정", 3, 1),
+        ("동광복시스로마이신정 (항생제)", "1", "정", 3, 1),
+        ("세브론랩솔 (거담제)", "1", None, 3, 1),
+    ]
+
+
+def test_receipt_cells_are_not_names_without_table():
+    # 복용방법 표를 못 알아본 봉투에서도 영수증 칸의 글자는 약 이름으로 넣지 않는다
+    lines = ["약품명", "가나정(예시)", *SPLIT_HEADER_RECEIPT_LINES[14:]]
+    assert [d.name for d in extract_envelope_drugs(lines)] == ["가나정(예시)"]
+
+
+def test_split_header_public_lines_start_at_title():
+    assert public_lines(SPLIT_HEADER_RECEIPT_LINES)[0] == "약품명 및 용량 | 복 용 법 | 1 회"
+
+
+class _Catalog:
+    """비슷한 이름 찾기 가짜 약 데이터."""
+
+    def __init__(self, names: dict[str, list[str]], products: list[str] | None = None):
+        self.names = names
+        self.products = products or []  # 제품명 전체 (글자 포함 찾기용)
+        self.queries: list[str] = []
+
+    def similar_names(self, kind, name, limit):
+        self.queries.append(name)
+        return self.names.get(name, [])[:limit]
+
+    def names_containing(self, kind, part, limit):
+        return [p for p in self.products if part in p][:limit]
+
+    def names_starting(self, kind, prefix, limit):
+        return sorted((p for p in self.products if p.startswith(prefix)), key=len)[:limit]
+
+
+def test_check_names_verified_or_suggestions_without_renaming():
+    catalog = _Catalog({
+        "라니스정": ["라니스정", "라니스정150mg"],
+        "동광복시스로마이신정": ["동광록시스로마이신정", "록시스로마이신정", "가나정", "다라정"],
+    })
+    drugs = [EnvelopeDrug(name="라니스정 (위산과다증약)"), EnvelopeDrug(name="동광복시스로마이신정 (항생제)"),
+             EnvelopeDrug(name="세브론랩솔"), EnvelopeDrug(name=None, amount="1")]
+    checked = check_names(drugs, catalog)
+    # 괄호 속 약 종류는 빼고 찾는다
+    assert catalog.queries == ["라니스정", "동광복시스로마이신정", "세브론랩솔"]
+    assert (checked[0].verified, checked[0].suggestions) == (True, [])
+    # 읽은 이름은 그대로 두고 비슷한 이름은 최대 3개
+    assert checked[1].name == "동광복시스로마이신정 (항생제)"
+    assert (checked[1].verified, checked[1].suggestions) == (False, ["동광록시스로마이신정", "록시스로마이신정", "가나정"])
+    assert (checked[2].verified, checked[2].suggestions) == (False, [])
+    assert checked[3].suggestions == []
+
+
+def test_receipt_public_lines_start_at_table():
+    lines = public_lines(RECEIPT_LINES)
+    assert lines[0] == "투약량 | 횟수 | 일수"
+    assert not any("사업자" in line or "illustration" in line for line in lines)
+
+
+def test_public_lines_drop_private_info():
+    lines = [
+        "교부번호 : 1234", "약품명 | 주의사항", "환자정보 : 홍길동(만41세/여)", "el. 031-622-7528", "레보정",
+        "부산광역시 테스트구 가상길 23 (가상주소)", "일명로 119", "서울시 예시구 예시동 12",
+        "예시약국 약사 홍길동", "· 다른 약을 함께 드실 때는 약사와 상담하세요.",
+    ]
+    assert public_lines(lines) == ["약품명 | 주의사항", "레보정", "· 다른 약을 함께 드실 때는 약사와 상담하세요."]
+
+
+def test_html_to_lines_strips_tokens_and_image_alt():
+    text = (
+        "<|Text|><|0|><|100|><p>조제약 복약안내</p><|Table|><table><tr><th>약품사진<th>약품명"
+        '<tr><td><img alt="약품사진 1: 지어낸 설명"/><td>레보정<br/>백색의 원형 정제<td>1정씩3회7일분</table><|im_end!>'
+    )
+    assert html_to_lines(text) == ["조제약 복약안내", "약품사진 | 약품명", "레보정", "백색의 원형 정제 | 1정씩3회7일분"]
+
+
+def test_prepare_image_upscales_small_photo():
+    img = Image.open(io.BytesIO(prepare_image(_png(479, 300))))
+    assert img.width >= MIN_WIDTH - 28 and img.width % 28 == 0 and img.height % 28 == 0
+
+
+def test_prepare_image_rejects_broken_file():
+    with pytest.raises(AppError) as err:
+        prepare_image(b"not-an-image")
+    assert err.value.code == "INVALID_IMAGE"
+
+
+def test_surya_sends_prompt_and_reads_html():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<p>레보정</p><|im_end!>"}}]})
+
+    ocr = SuryaOCR("http://ocr/v1", "datalab-to/surya-ocr-2.5", 5, transport=httpx.MockTransport(handler))
+    assert ocr.extract_lines(_png(100, 100)) == ["레보정"]
+    assert seen["model"] == "datalab-to/surya-ocr-2.5"
+    assert seen["messages"][0]["content"][0]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_surya_server_down_is_standard_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    ocr = SuryaOCR("http://ocr/v1", "m", 5, transport=httpx.MockTransport(handler))
+    with pytest.raises(AppError) as err:
+        ocr.extract_lines(_png(100, 100))
+    assert err.value.code == "OCR_UNAVAILABLE" and err.value.status == 503
+
+
+# 실제 Surya 답의 일부와 글자 조각별 확신 점수 (흐린 봉투 사진 실측 값)
+BLURRY_TOKENS = (
+    ("<td><img alt=\"세토펜이압서방정 사진\"/>", 1.0),
+    ("<td><b>", 1.0),
+    ("알", 0.99), ("비", 0.99), ("스", 1.0), ("정", 1.0),
+    ("</b><td><b>", 1.0),
+    ("세", 1.0), ("토", 0.97), ("펜", 0.39), ("이", 1.0), ("압", 0.15), ("서", 1.0), ("방", 1.0), ("정", 1.0),
+    ("</b> (해열", 0.2), ("진통제)", 0.2),
+)
+BLURRY = OcrReading(lines=["알비스정", "세토펜이압서방정"], tokens=BLURRY_TOKENS)
+
+
+def test_name_confidence_is_lowest_letter_outside_image_alt():
+    assert name_confidence(BLURRY, "알비스정") == 0.99
+    # 그림 설명(alt) 속 같은 이름은 보지 않고, 괄호 속 약 종류도 보지 않는다
+    assert name_confidence(BLURRY, "세토펜이압서방정 (해열진통제)") == 0.15
+    # 점수가 없는 OCR(mock)이나 답에서 못 찾은 이름은 검사하지 않는다
+    assert name_confidence(OcrReading(lines=["알비스정"]), "알비스정") is None
+    assert name_confidence(BLURRY, "가나정") is None
+
+
+def test_unclear_name_is_hidden_but_verified_name_is_kept():
+    drugs = [
+        EnvelopeDrug(name="알비스정", amount="1"),
+        EnvelopeDrug(name="세토펜이압서방정", amount="1", suggestions=["세토펜이알서방정"]),
+    ]
+    hidden = hide_unclear_names(drugs, BLURRY)
+    assert (hidden[0].name, hidden[0].unclear) == ("알비스정", False)
+    # 흐린 글자가 있으면 이름은 지우고 제안·복용방법은 남긴다
+    assert (hidden[1].name, hidden[1].unclear, hidden[1].suggestions, hidden[1].amount) == (
+        None, True, ["세토펜이알서방정"], "1")
+    # 비교할 수 있게 흐린 글자('펜' 0.39, '압' 0.15)만 '?'로 바꾼 읽힌 글자를 같이 준다
+    assert hidden[1].read_text == "세토?이?서방정"
+    assert hidden[0].read_text is None
+    # 약 데이터에 똑같은 이름이 있으면 점수가 낮아도 읽은 것으로 본다
+    verified = hide_unclear_names([drugs[1].model_copy(update={"verified": True})], BLURRY)
+    assert verified[0].name == "세토펜이압서방정"
+
+
+class _BlurryOCR:
+    def read(self, image):
+        return OcrReading(lines=["약품명", "세토펜이압서방정", "1정씩3회3일분"], tokens=BLURRY_TOKENS)
+
+
+def test_all_names_unclear_still_lists_drugs(client, auth_headers):
+    from app.dependencies import envelope_ocr_dep
+    from app.main import app
+
+    app.dependency_overrides[envelope_ocr_dep] = lambda: _BlurryOCR()
+    try:
+        files = {"image": ("envelope.jpg", b"fake-image", "image/jpeg")}
+        res = client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers)
+    finally:
+        app.dependency_overrides.pop(envelope_ocr_dep, None)
+    # 이름을 하나도 못 읽어도 오류 없이 약마다 '읽을 수 없음'으로 보여 준다 (복용방법은 남김)
+    body = assert_ok(res)
+    assert body["extracted_names"] == []
+    assert [(d["name"], d["unclear"], d["times_per_day"]) for d in body["drugs"]] == [(None, True, 3)]
+
+
+# 숫자 칸 표: 'HTML 답' 조각과 점수. 하루 횟수 '3'만 흐림
+TABLE_TOKENS = (
+    ("<tr><td>", 1.0), ("가나정", 0.99), ("</td><td>", 1.0), ("1.00", 0.98), ("</td><td>", 1.0),
+    ("3", 0.31), ("</td><td>", 1.0), ("7", 0.97), ("</td></tr>", 1.0),
+)
+TABLE_LINES = ["투약량 | 횟수 | 일수", "가나정 | 1.00 | 3 | 7"]
+
+
+def test_line_scores_follow_html_answer():
+    scores = line_scores(OcrReading(lines=TABLE_LINES, tokens=TABLE_TOKENS), TABLE_LINES[1])
+    assert scores[0] == 0.99 and scores[TABLE_LINES[1].index("3")] == 0.31
+    assert scores[TABLE_LINES[1].index("|")] is None
+    # 답에 없는 줄은 None (검사하지 않음)
+    assert line_scores(OcrReading(lines=TABLE_LINES, tokens=TABLE_TOKENS), "다라정 | 1 | 2 | 3") is None
+
+
+class _Jobs:
+    def save(self, job):
+        pass
+
+
+class _ReadingOCR:
+    def __init__(self, reading):
+        self.reading = reading
+
+    def read(self, image):
+        return self.reading
+
+
+def test_unclear_dosage_value_only_is_hidden():
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=TABLE_LINES, tokens=TABLE_TOKENS)), _Jobs(), _Catalog({}), b"")
+    d = res.drugs[0]
+    # 흐린 하루 횟수만 지우고 1회 양·일수는 그대로
+    assert (d.name, d.amount, d.unit, d.times_per_day, d.days, d.unclear_fields) == ("가나정", "1", "정", None, 7, ["times_per_day"])
+
+
+def test_sentence_dosage_positions_are_recorded():
+    lines = ["약품명", "· 가나정 : 1회 1정, 1일 3회 식후 30분 5일분"]
+    _, src = _extract(lines)[0]
+    line = lines[1]
+    assert {k: line[a:b] for k, (_, a, b) in src.items()} == {"amount": "1", "read_unit": "정", "times": "3", "days": "5"}
+
+
+def test_unclear_marks_point_at_blurry_letters_and_repeated_lines_keep_own_scores():
+    tokens = (("<p>", 1.0), ("기체", 0.99), ("용기", 0.99), ("</p><p>", 1.0), ("기체", 0.2), ("용기", 0.99), ("</p>", 1.0))
+    reading = OcrReading(lines=["기체용기", "기체용기"], tokens=tokens)
+    # 같은 글자 줄이 두 번 있어도 줄 순서대로 제자리 점수를 쓴다: 두 번째 줄의 '기체'만 흐림
+    assert unclear_marks(reading, [0, 1]) == [[], [0, 1]]
+    # 점수를 못 주는 OCR이면 표시 없음
+    assert unclear_marks(OcrReading(lines=["기체용기"]), [0]) == [[]]
+
+
+def test_response_has_marks_for_shown_lines():
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=TABLE_LINES, tokens=TABLE_TOKENS)), _Jobs(), _Catalog({}), b"")
+    assert res.lines == TABLE_LINES
+    assert res.line_marks == [[], [TABLE_LINES[1].index("3")]]
+
+
+# 흐린 봉투 실측: '에디약디에스장용잡별'(실제 메디락디에스장용캡슐), '알비스정'은 또렷함
+LOOKUP_TOKENS = (
+    ("<p>약품명</p><p>", 1.0), ("알", 0.99), ("비", 0.99), ("스", 1.0), ("정", 1.0), ("</p><p>1정씩3회3일분</p><p>", 1.0),
+    ("에", 0.97), ("디", 0.97), ("약", 0.44), ("디", 1.0), ("에", 0.95), ("스", 1.0), ("장", 1.0), ("용", 0.75),
+    ("잡", 0.43), ("별", 0.07), (" [정장제]</p><p>1캡슐씩3회3일분</p>", 1.0),
+)
+LOOKUP_READING = OcrReading(
+    lines=["약품명", "알비스정", "1정씩3회3일분", "에디약디에스장용잡별 [정장제]", "1캡슐씩3회3일분"], tokens=LOOKUP_TOKENS
+)
+
+
+def test_search_term_is_longest_well_read_part():
+    assert search_term(LOOKUP_READING, "에디약디에스장용잡별") == "디에스장용"
+    assert search_term(LOOKUP_READING, "알비스정") == "알비스정"
+    # 점수가 없으면 앞 3글자
+    assert search_term(OcrReading(lines=[]), "세토펜이압서방정") == "세토펜"
+
+
+def test_lookup_then_part_match_suggestion_and_not_found():
+    catalog = _Catalog({})
+    asked: list[list[str]] = []
+
+    def lookup(terms):
+        # 공공 API에서 '디에스장용'으로 찾은 약을 약 데이터에 넣었다고 본다
+        asked.append(terms)
+        catalog.products.append("메디락디에스장용캡슐")
+
+    res = analyze_envelope(_ReadingOCR(LOOKUP_READING), _Jobs(), catalog, b"", lookup)
+    # 못 찾은 '알비스정'은 앞·뒤 한 글자를 뺀 검색어로 한 번 더 찾는다
+    assert asked == [["알비스정", "디에스장용"], ["비스정", "알비스"]]
+    albis, medilac = res.drugs
+    # 또렷하게 읽었지만 어디에도 없음 → 이름 + '약 데이터에서 찾지 못했어요'
+    assert (albis.name, albis.not_found, albis.unclear) == ("알비스정", True, False)
+    # 흐린 이름은 가리고, 잘 읽은 부분이 그대로 들어간 약(3개 이하)을 제안
+    assert (medilac.name, medilac.unclear, medilac.not_found, medilac.suggestions) == (
+        None, True, False, ["메디락디에스장용캡슐"])
+    assert medilac.read_text == "에디?디에스장용??"
+
+
+def test_part_match_skipped_when_too_many():
+    # 잘 읽은 부분이 흔한 말이라 들어간 약이 4개 이상이면 제안에 넣지 않는다
+    catalog = _Catalog({}, products=[f"가{i}디에스장용정" for i in range(4)])
+    res = analyze_envelope(_ReadingOCR(LOOKUP_READING), _Jobs(), catalog, b"")
+    assert res.drugs[1].suggestions == []
+
+
+def test_unit_from_name_form_and_clear_read_unit():
+    # 정·캡슐은 이름의 제형 먼저 (OCR이 단위 글자를 자주 틀림)
+    assert unit_for("가나캡슐", "정씩") == "캡슐"
+    assert unit_for("가나정", "알술박") == "정"
+    # 가루약·물약·붙이는 약은 이름으로 (사용자 결정)
+    assert unit_for("가나산", "") == "포"
+    assert unit_for("가나세립", "") == "포"
+    assert unit_for("가나시럽", "") == "mL"
+    assert unit_for("가나현탁액", "") == "mL"
+    assert unit_for("가나패치", "") == "매"
+    # 바르는 약은 비움
+    assert unit_for("가나연고", "") is None
+    # 물약·가루약은 봉투에 읽힌 단위 글자 먼저 (스틱 포장 시럽 '1포씩'), 봉은 포
+    assert unit_for("가나시럽", "포씩") == "포"
+    assert unit_for("가나과립", "봉씩") == "포"
+    assert unit_for("가나과립", "mL씩") == "mL"
+    assert unit_for(None, "mL") == "mL"
+
+
+def test_liquid_dosage_reads_ml_unit():
+    lines = ["약품명", "가나시럽 | 1포씩3회5일분", "다라시럽 | 5mL | 3회 | 5일"]
+    drugs = extract_envelope_drugs(lines)
+    assert [(d.name, d.amount, d.unit, d.times_per_day, d.days) for d in drugs] == [
+        ("가나시럽", "1", "포", 3, 5), ("다라시럽", "5", "mL", 3, 5)]
+
+
+def test_blurry_read_unit_falls_back_to_name():
+    lines = ["약품명", "가나시럽 | 1포씩3회5일분"]
+    tokens = (("<td>", 1.0), ("가나시럽", 0.99), ("</td><td>", 1.0), ("1", 0.99), ("포", 0.2),
+              ("씩3회5일분", 0.99), ("</td>", 1.0))
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=lines, tokens=tokens)), _Jobs(),
+                           _Catalog({"가나시럽": ["가나시럽"]}), b"")
+    # 흐린 '포'는 버리고 이름(시럽)으로 mL
+    assert (res.drugs[0].amount, res.drugs[0].unit) == ("1", "mL")
+
+
+def test_suggestion_units_when_unit_unknown():
+    # 표의 '세브론랩솔'은 제형을 몰라 단위가 비고, 제안 이름마다 단위를 준다 (고르면 화면이 채움)
+    lines = ["투약량 | 횟수 | 일수", "세브론랩솔 | 1.00 | 3 | 1"]
+    catalog = _Catalog({"세브론랩솔": ["세브론캡슐", "세브론과립", "세브론연고"]})
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=lines)), _Jobs(), catalog, b"")
+    d = res.drugs[0]
+    assert (d.name, d.amount, d.unit) == ("세브론랩솔", "1", None)
+    assert d.suggestion_units == {"세브론캡슐": "캡슐", "세브론과립": "포"}
+
+
+def test_no_suggestion_units_when_unit_known():
+    lines = ["투약량 | 횟수 | 일수", "가나정 | 1.00 | 3 | 1"]
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=lines)), _Jobs(), _Catalog({"가나정": ["가다정"]}), b"")
+    assert (res.drugs[0].unit, res.drugs[0].suggestion_units) == ("정", {})
+
+
+# 실측 봉투(이름이 칸 폭에 맞춰 '...'으로 잘려 인쇄됨)를 Surya가 읽은 줄의 일부
+TRUNCATED_LINES = [
+    "약물사진 | 약품명 | 복약안내(부록방/척수/필수) | 주의사항",
+    "카두라액스얼셔방정...",
+    "흰색 필름코딩정으로... | 혈입강하제 양성전립선 비대에 의한",
+    "필름코딩정으로 넘세는... | 빈노, 노실금 치료제: 방광 근육 경련",
+    "울트라셋이알세미...",
+    "황색의 염형 필름코딩",
+    "가스트랙스과립",
+]
+
+
+def test_truncated_names_are_kept_but_descriptions_are_not():
+    drugs = extract_envelope_drugs(TRUNCATED_LINES)
+    assert [(d.name, d.truncated) for d in drugs] == [
+        ("카두라액스얼셔방정", True), ("울트라셋이알세미", True), ("가스트랙스과립", False)]
+
+
+def test_truncated_name_suggests_up_to_three_starting_names():
+    catalog = _Catalog({}, products=[
+        "울트라셋이알세미정(트라마돌염산염·아세트아미노펜)", "울트라셋이알세미정50mg", "울트라셋이알세미정75mg",
+        "울트라셋이알세미정100mg", "울트라셋정",
+    ])
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=["약품명", "울트라셋이알세미..."])), _Jobs(), catalog, b"")
+    d = res.drugs[0]
+    # 4개 넘게 있어도 가장 비슷한(덧붙은 글자가 적은) 3개까지
+    assert (d.name, d.truncated, d.verified, d.not_found) == ("울트라셋이알세미", True, False, False)
+    assert d.suggestions == ["울트라셋이알세미정50mg", "울트라셋이알세미정75mg", "울트라셋이알세미정100mg"]
+
+
+def _ndjson(text: str) -> list[dict]:
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def test_envelope_stream_sends_steps_then_result(client, auth_headers):
+    files = {"image": ("envelope.jpg", b"fake-image", "image/jpeg")}
+    res = client.post("/api/v1/ocr/envelope/stream", files=files, headers=auth_headers)
+    assert res.status_code == 200
+    events = _ndjson(res.text)
+    # 사진 준비 → 글자 읽기 → 읽은 줄 수 → 약 데이터 찾기 → 정리 → 결과
+    assert [(e["type"], e.get("step"), e.get("count")) for e in events[:-1]] == [
+        ("step", "prepare", None), ("step", "read", None), ("lines", None, 11),
+        ("step", "match", None), ("step", "finish", None)]
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["result"]["extracted_names"] == ["해열진통정500mg (예시)", "소화캡슐 (예시)"]
+    # 중간 줄에는 읽은 글자 내용이 없다 (개인정보)
+    assert not any("홍길동" in json.dumps(e, ensure_ascii=False) for e in events[:-1])
+
+
+def test_envelope_stream_rejects_non_image_before_streaming(client, auth_headers):
+    files = {"image": ("note.txt", b"hello", "text/plain")}
+    res = client.post("/api/v1/ocr/envelope/stream", files=files, headers=auth_headers)
+    assert res.status_code == 400
+
+
+def test_envelope_stream_ocr_error_is_last_line(client, auth_headers):
+    from app.dependencies import envelope_ocr_dep
+    from app.main import app
+
+    class _Down(_ReadingOCR):
+        def read(self, image, on_progress=None):
+            raise AppError("OCR_UNAVAILABLE", "OCR 서버에 연결할 수 없습니다.", 503)
+
+    app.dependency_overrides[envelope_ocr_dep] = lambda: _Down(None)
+    try:
+        res = client.post("/api/v1/ocr/envelope/stream",
+                          files={"image": ("e.jpg", b"fake-image", "image/jpeg")}, headers=auth_headers)
+    finally:
+        app.dependency_overrides.pop(envelope_ocr_dep, None)
+    events = _ndjson(res.text)
+    assert events[0] == {"type": "step", "step": "prepare"}
+    assert events[-1]["type"] == "error" and events[-1]["error"]["code"] == "OCR_UNAVAILABLE"
+
+
+def test_surya_stream_counts_lines_and_keeps_scores():
+    pieces = [("<p>가나", -0.01), ("정</p>", -0.02), ("<p>다라", -1.2), ("정</p>", -0.01)]
+    body = "".join(
+        "data: " + json.dumps({"choices": [{"delta": {"content": t}, "logprobs": {"content": [{"token": t, "logprob": lp}]}}]}) + "\n\n"
+        for t, lp in pieces
+    ) + "data: [DONE]\n\n"
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    ocr = SuryaOCR("http://ocr/v1", "m", 5, transport=httpx.MockTransport(handler))
+    events = []
+    reading = ocr.read(_png(100, 100), lambda kind, count: events.append((kind, count)))
+    assert seen["stream"] is True
+    assert reading.lines == ["가나정", "다라정"]
+    # 점수도 한 번에 받을 때와 같이 모인다
+    assert [t for t, _ in reading.tokens] == [t for t, _ in pieces]
+    # 줄 수가 늘 때만 알린다 (글자 내용은 알리지 않음)
+    assert events == [("read", None), ("lines", 1), ("lines", 2)]
+
+
+def test_misread_letter_found_by_variant_search():
+    # 사진 읽기가 '엑'을 '액'으로 읽었는데 점수가 높아 가려지지 않은 경우 (실측)
+    lines = ["투약량 | 횟수 | 일수", "액손SR정 | 1 | 2 | 7"]
+    tokens = (("<td>", 1.0), ("액손SR정", 0.99), ("</td><td>1</td><td>2</td><td>7</td>", 1.0))
+    catalog = _Catalog({})
+    asked: list[list[str]] = []
+
+    def lookup(terms):
+        asked.append(terms)
+        # 허가정보에서 '손SR정'으로 찾은 약을 넣었다고 본다
+        if "손SR정" in terms:
+            catalog.products += ["엑손SR정(에페리손염산염)", "에릭손SR정(에페리손염산염)", "세카리손SR정(에페리손염산염)"]
+
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=lines, tokens=tokens)), _Jobs(), catalog, b"", lookup)
+    assert asked == [["액손SR정"], ["손SR정", "액손SR"]]
+    d = res.drugs[0]
+    # 이름은 바꾸지 않고, 짧은(덧붙은 글자가 적은) 이름부터 제안
+    assert (d.name, d.not_found) == ("액손SR정", False)
+    assert d.suggestions == ["엑손SR정(에페리손염산염)", "에릭손SR정(에페리손염산염)", "세카리손SR정(에페리손염산염)"]
+
+
+def test_name_variants():
+    from app.services.ocr import name_variants
+    assert name_variants("액손SR정") == ["손SR정", "액손SR"]
+    assert name_variants("가나") == []
+
+
+def test_permit_search_skips_cancelled_drugs():
+    from app.providers.drug_label.mfds import parse_permit
+
+    def item(name, cancel):
+        return {"ITEM_NAME": name, "ITEM_SEQ": name, "CANCEL_NAME": cancel, "EE_DOC_DATA": "근육 경직 완화"}
+
+    data = {"body": {"items": [item("엑손SR정", "정상"), item("은엑손연질캡슐", "유효기간만료"), item("가나정", "취하")]}}
+    assert [label.product_name for label in parse_permit(data, active_only=True)] == ["엑손SR정"]
+    assert len(parse_permit(data)) == 3

@@ -11,7 +11,7 @@
 | Backend | Python 3.12 (uv가 버전·패키지 관리), FastAPI, Pydantic v2, pydantic-settings |
 | DB | PostgreSQL + pgvector, SQLAlchemy 2.x, psycopg 3, Alembic |
 | Frontend | React (Vite, JavaScript), Tailwind CSS v4 (`@tailwindcss/vite`) |
-| AI | llama.cpp `llama-server` 라우터 모드(포트 하나, 모델 교체) — 채팅 MedGemma 4B, 임베딩 bge-m3 / OCR PaddleOCR(예정) |
+| AI | llama.cpp `llama-server` 라우터 모드(포트 하나, 모델 교체) — 채팅 MedGemma 4B, 임베딩 bge-m3 / 약 봉투 OCR Surya 2.5(llama.cpp 서버 따로, 포트 8112), 채팅 사진 OCR PaddleOCR(예정) |
 
 ## 실행 방법 (DB → backend → frontend)
 
@@ -305,6 +305,26 @@ cd backend && uv run alembic upgrade head
 - 테이블이 없으면 채팅 화면의 대화 목록이 비어 있고 질문할 때 오류가 납니다. 업그레이드 뒤 백엔드를 다시 켜세요.
 - 백엔드를 다시 켜면 만들던 답은 error로 바뀝니다("답변을 만들지 못했어요 — 다시 물어봐 주세요").
 
+### 7. 약 봉투 사진 분석 (F05, Surya OCR)
+
+`.env`를 바꾸지 않으면 가짜(mock) 결과가 나옵니다. 실제로 사진을 읽으려면 아래 3가지를 합니다. 하나라도 빠지면 분석할 때 오류가 납니다.
+
+1. **모델 파일 받기 (처음 1회, 약 840MB)** — [datalab-to/surya-ocr-2.5-gguf](https://huggingface.co/datalab-to/surya-ocr-2.5-gguf)의 `surya-2.5-Q8_0.gguf`, `surya-2.5-mmproj.gguf` 두 파일을 `%USERPROFILE%\models\surya\`(Windows)에 둡니다.
+   ```bash
+   uvx --from huggingface_hub hf download datalab-to/surya-ocr-2.5-gguf surya-2.5-Q8_0.gguf surya-2.5-mmproj.gguf --local-dir "$USERPROFILE/models/surya"
+   ```
+2. **서버 켜기 (매번, 창을 열어 둠)** — `scripts\ocr_bench\start_surya_server.bat` 실행 (llama.cpp `llama-server` 필요, 4절. 포트 8112, CPU로 실행)
+   - 확인: `curl http://127.0.0.1:8112/health` → `{"status":"ok"}`
+3. **`backend/.env` 설정** 후 백엔드 다시 켜기
+   ```env
+   MOCK_OCR=false
+   OCR_BASE_URL=http://127.0.0.1:8112/v1
+   ```
+
+- 사진 한 장에 30초~1분 걸립니다(처음 보는 사진은 첫 글자까지 20초 남짓). 화면에 단계와 읽은 줄 수가 보입니다.
+- 읽은 약 이름을 공공 API(e약은요·DUR·의약품 제품 허가정보)에서 찾으려면 `DATA_GO_KR_API_KEY`, `DUR_API_URL`·`DUR_API_KEY`가 필요합니다(5-2절, 허가정보 주소 `DRUG_PERMIT_API_URL`은 기본값이 있음). 없으면 우리 약 데이터에서만 찾습니다.
+- 채팅의 사진 첨부는 이 설정을 따르지 않습니다(아직 mock).
+
 ### 매일 켤 때(요약)
 
 ```bash
@@ -312,6 +332,7 @@ python3 scripts/setup_db.py --check                  # DB 살아있는지 (응�
 cd backend && uv run uvicorn app.main:app --reload   # 터미널 1
 cd frontend && npm run dev                            # 터미널 2
 # 약 검색을 실제로 쓸 때: 임베딩 서버도 켠다 (5-3절)
+# 약 봉투 사진을 실제로 읽을 때: scripts\ocr_bench\start_surya_server.bat도 켠다 (7절)
 ```
 
 → http://localhost:5173 접속. API 문서는 http://localhost:8000/docs.
@@ -330,6 +351,8 @@ cd frontend && npm run dev                            # 터미널 2
 | `DATA_GO_KR_API_KEY`, `E_DRUG_API_URL` | 식약처 e약은요 키·주소 |
 | `DUR_API_URL`, `DUR_API_KEY` | 식약처 DUR 품목정보 주소·키 |
 | `ANIMAL_API_URL`, `ANIMAL_API_KEY`, `ANIMAL_API_PATH` | 검역본부 동물의약품 허가 현황 (odcloud) |
+| `MOCK_OCR` | `false`면 약 봉투 사진 분석이 실제 Surya 서버를 씀 (비우면 `USE_MOCK`) |
+| `OCR_BASE_URL`, `OCR_MODEL`, `OCR_TIMEOUT_SECONDS` | Surya 서버 주소(`http://127.0.0.1:8112/v1`)·모델 이름·타임아웃 (7절) |
 | `REQUEST_TIMEOUT_SECONDS` | 외부 호출 타임아웃 |
 | `LOG_LEVEL` | 로그 수준 |
 | `ENABLE_PLANT` | 식물용 약 정보 (확장, 기본 `false`) |

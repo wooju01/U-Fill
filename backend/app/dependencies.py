@@ -20,6 +20,7 @@ from app.db.database import check_db_connection, get_sessionmaker
 from app.prompts import ChatPrompts, prompts_for
 from app.providers import factory
 from app.providers.drug_label.base import DrugLabelProvider
+from app.providers.drug_label.mfds import PERMIT_SOURCE
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
@@ -90,6 +91,10 @@ def embedding_dep(settings: Settings = Depends(get_settings)) -> EmbeddingProvid
 
 def ocr_dep(settings: Settings = Depends(get_settings)) -> OCRProvider:
     return factory.make_ocr(settings)
+
+
+def envelope_ocr_dep(settings: Settings = Depends(get_settings)) -> OCRProvider:
+    return factory.make_envelope_ocr(settings)
 
 
 def public_data_dep(settings: Settings = Depends(get_settings)) -> PublicDataClient:
@@ -213,6 +218,65 @@ def _name_apis(settings: Settings) -> dict[str, list[drug_loader.NameApi]]:
         status = ANIMAL_LISTED if client.is_latest else ANIMAL_UNLISTED
         apis["animal"].append(drug_loader.NameApi(client, ANIMAL_SOURCE, "animal", new_drug_status=status))
     return apis
+
+
+# 약 봉투 분석에서 공공 API를 기다리는 최대 시간(초). 넘으면 그 API는 '찾지 못함'으로 본다 (사용자 결정)
+ENVELOPE_API_WAIT = 10
+# 약 봉투 검색어 하나당 API에서 받을 최대 건수 (짧은 검색어는 결과가 많음)
+ENVELOPE_FETCH_LIMIT = 30
+
+
+def envelope_lookup_dep(
+    background: BackgroundTasks, settings: Settings = Depends(get_settings)
+) -> Iterator[Callable[[list[str]], None] | None]:
+    """약 봉투에서 읽은 이름이 우리 약 데이터에 없을 때, 검색어들을 공공 API(e약은요·DUR·의약품 제품 허가정보)에서
+    동시에 찾아 저장하는 함수. 허가정보는 약 봉투에서만 쓴다 (사용자 결정, 실측: '엑손SR정'은 허가정보에만 있음).
+
+    한 사진에서 여러 번 불러도(못 찾으면 앞·뒤 한 글자 뺀 검색어로 한 번 더) 합쳐서 최대 ENVELOPE_API_WAIT초만
+    기다리고(사용자 결정), 늦은 응답은 버린다. 새로 넣은 약의 상세 채우기·임베딩은 응답 뒤
+    백그라운드로 한다(임베딩이 mock이면 하지 않음 — 가짜 벡터를 넣지 않게. 일괄 적재 스크립트가 나중에 채움).
+    mock 모드거나 사람 약 API 설정이 없으면 None.
+    """
+    apis = list(_name_apis(settings)["human"])
+    if settings.drug_permit_api_url and settings.data_go_kr_api_key:
+        permit = drug_loader.LabelNameSearch(factory.make_permit_search(settings).search_permit)
+        apis.append(drug_loader.NameApi(permit, PERMIT_SOURCE, "human"))
+    if settings.is_mock("drug_db") or not apis:
+        yield None
+        return
+    for session in db_session_dep():
+        deadline: list[float] = []  # 첫 조회부터 잰 마감 시각
+
+        def lookup(terms: list[str]) -> None:
+            if not deadline:
+                deadline.append(time.monotonic() + ENVELOPE_API_WAIT)
+            wait = deadline[0] - time.monotonic()
+            if wait <= 0 or not terms:
+                return
+            pool = ThreadPoolExecutor(max_workers=max(1, len(terms) * len(apis)))
+            futures = {
+                pool.submit(drug_loader.quick_search, na, term, ENVELOPE_FETCH_LIMIT): (na, term)
+                for term in terms
+                for na in apis
+            }
+            repo = SqlDrugsRepository(session)
+            try:
+                for future in as_completed(futures, timeout=wait):
+                    na, term = futures[future]
+                    try:
+                        _, new = drug_loader.save_fetched(na, future.result(), repo)
+                    except Exception:
+                        logging.getLogger(__name__).warning("약 봉투 공공 API 조회 실패: %s", na.source, exc_info=True)
+                        session.rollback()
+                        continue
+                    if new and not settings.is_mock("embedding"):
+                        background.add_task(_complete_in_background, new, term, settings)
+            except FuturesTimeout:
+                logging.getLogger(__name__).info("약 봉투 공공 API 조회 시간 초과 (%d초)", ENVELOPE_API_WAIT)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+
+        yield lookup
 
 
 def name_loader_dep(

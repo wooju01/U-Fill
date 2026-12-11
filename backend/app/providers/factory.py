@@ -12,8 +12,9 @@ from app.providers.llm.base import LLMProvider
 from app.providers.llm.llamacpp import LlamaCppLLM
 from app.providers.llm.mock import MockLLM
 from app.providers.ocr.base import OCRProvider
-from app.providers.ocr.mock import MockOCR
+from app.providers.ocr.mock import MockEnvelopeOCR, MockOCR
 from app.providers.ocr.paddle import PaddleOCRProvider
+from app.providers.ocr.surya import SuryaOCR
 from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.animal_api import AnimalApiClient
 from app.providers.public_data.dur import DurApiClient
@@ -48,6 +49,15 @@ def make_ocr(settings: Settings) -> OCRProvider:
     return PaddleOCRProvider()
 
 
+def make_envelope_ocr(settings: Settings) -> OCRProvider:
+    """약 봉투 사진 분석(F05)용 OCR: MOCK_OCR=false면 Surya 2.5 서버. 채팅 사진 첨부는 make_ocr를 그대로 쓴다."""
+    if settings.is_mock("ocr"):
+        return MockEnvelopeOCR()
+    if not settings.ocr_base_url:
+        raise NotImplementedYetError("OCR_BASE_URL이 비어 있습니다. .env에 Surya 서버 주소를 넣으세요.")
+    return SuryaOCR(settings.ocr_base_url, settings.ocr_model, settings.ocr_timeout_seconds)
+
+
 def make_public_data(settings: Settings) -> PublicDataClient:
     if settings.use_mock:
         return MockPublicDataClient()
@@ -69,6 +79,16 @@ def make_drug_label(settings: Settings) -> DrugLabelProvider:
     if settings.is_mock("web"):
         return MockDrugLabel()
     # 공공데이터 API용 타임아웃을 따로 둔다 (LLM용 긴 타임아웃을 그대로 쓰지 않는다)
+    return MfdsDrugLabel(
+        settings.e_drug_api_url,
+        settings.drug_permit_api_url,
+        settings.data_go_kr_api_key,
+        settings.drug_label_timeout_seconds,
+    )
+
+
+def make_permit_search(settings: Settings) -> MfdsDrugLabel:
+    """식약처 의약품 제품 허가정보 (약 봉투 분석의 실시간 조회용). mock 여부와 상관없이 실제 API를 부른다."""
     return MfdsDrugLabel(
         settings.e_drug_api_url,
         settings.drug_permit_api_url,

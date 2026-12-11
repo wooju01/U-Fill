@@ -1,6 +1,7 @@
 """공공데이터 mock. 모든 데이터는 예시이며 실제 약 정보가 아니다."""
 
 from datetime import date
+from difflib import SequenceMatcher
 
 from app.providers.public_data.base import PublicDataClient
 from app.rules.interaction_rules import InteractionRule
@@ -67,6 +68,24 @@ class MockPublicDataClient(PublicDataClient):
 
     def get_drug(self, drug_id: int) -> DrugDetail | None:
         return next((d for d in MOCK_DRUGS if d.id == drug_id), None)
+
+    def names_containing(self, kind: DrugKind, part: str, limit: int) -> list[str]:
+        """제품명에 글자가 그대로 들어 있는 약 이름 (mock)."""
+        return [d.product_name for d in MOCK_DRUGS if d.kind == kind and part and part in d.product_name][:limit]
+
+    def names_starting(self, kind: DrugKind, prefix: str, limit: int) -> list[str]:
+        """제품명이 이 글자로 시작하는 약 이름, 짧은 것부터 (mock)."""
+        names = [d.product_name for d in MOCK_DRUGS if d.kind == kind and prefix and d.product_name.startswith(prefix)]
+        return sorted(names, key=len)[:limit]
+
+    def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]:
+        """비슷한 제품명 (mock: 글자 비슷함 0.5 이상)."""
+        scored = [
+            (SequenceMatcher(None, name.strip(), d.product_name).ratio(), d.product_name)
+            for d in MOCK_DRUGS
+            if d.kind == kind
+        ]
+        return [n for score, n in sorted(scored, reverse=True) if score >= 0.5][:limit]
 
     def get_food_cautions(self, drug_id: int) -> list[FoodCaution]:
         return MOCK_FOOD_CAUTIONS.get(drug_id, [])

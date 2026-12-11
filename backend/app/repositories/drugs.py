@@ -3,8 +3,10 @@
 mock 모드에서는 MockPublicDataClient가 같은 인터페이스(search_drugs, get_drug)를 맡는다.
 """
 
+import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from typing import Protocol
 
 from sqlalchemy import and_, delete, func, or_, select
@@ -24,6 +26,9 @@ from app.schemas.foods import FoodCaution
 LIST_LIMIT = 300
 # 저장한 병용금기를 다시 조회하는 주기 (식약처 자료가 바뀔 수 있어서)
 COMBO_TABOO_REFRESH = timedelta(days=30)
+# 비슷한 이름 찾기 기준 (pg_trgm, 0~1). 약 봉투에서 틀리게 읽은 이름에 '혹시 이 약?'을 제안할 때
+NAME_SIMILARITY = 0.3
+NAME_WORD_SIMILARITY = 0.6
 
 
 class DrugsRepository(Protocol):
@@ -32,6 +37,9 @@ class DrugsRepository(Protocol):
     def search_drugs(self, kind: DrugKind, query: str) -> list[DrugSummary]: ...
     def get_drug(self, drug_id: int) -> DrugDetail | None: ...
     def get_food_cautions(self, drug_id: int) -> list[FoodCaution]: ...
+    def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]: ...
+    def names_containing(self, kind: DrugKind, part: str, limit: int) -> list[str]: ...
+    def names_starting(self, kind: DrugKind, prefix: str, limit: int) -> list[str]: ...
 
 
 def _summary(d: Drug) -> DrugSummary:
@@ -54,6 +62,67 @@ class SqlDrugsRepository:
             stmt = stmt.where(Drug.product_name.ilike(f"%{q}%"))
         rows = self.session.scalars(stmt.order_by(Drug.product_name).limit(LIST_LIMIT))
         return [_summary(d) for d in rows]
+
+    def names_containing(self, kind: DrugKind, part: str, limit: int) -> list[str]:
+        """제품명에 글자가 그대로 들어 있는 약 이름 (짧은 이름부터)."""
+        q = part.strip()
+        if not q:
+            return []
+        stmt = (
+            select(Drug.product_name)
+            .where(Drug.kind == kind, Drug.product_name.contains(q, autoescape=True))
+            .group_by(Drug.product_name)
+            .order_by(func.length(Drug.product_name), Drug.product_name)
+            .limit(limit)
+        )
+        return list(self.session.scalars(stmt))
+
+    def names_starting(self, kind: DrugKind, prefix: str, limit: int) -> list[str]:
+        """제품명이 이 글자로 시작하는 약 이름. 덧붙은 글자가 적은 것(괄호 속을 뺀 이름이 짧은 것)부터 = 가장 비슷한 것부터.
+
+        봉투에 '...'으로 잘려 인쇄된 이름('울트라셋이알세미...')을 찾는 데 쓴다.
+        """
+        q = prefix.strip()
+        if not q:
+            return []
+        bare = func.regexp_replace(Drug.product_name, r"\([^)]*\)", "", "g")
+        stmt = (
+            select(Drug.product_name)
+            .where(Drug.kind == kind, Drug.product_name.startswith(q, autoescape=True))
+            .group_by(Drug.product_name)
+            .order_by(func.min(func.length(bare)), func.length(Drug.product_name), Drug.product_name)
+            .limit(limit)
+        )
+        return list(self.session.scalars(stmt))
+
+    def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]:
+        """제품명이 비슷한 약 이름 (오타 허용, pg_trgm). 가장 비슷한 것부터.
+
+        글자 전체 비슷함(similarity)이 기준 이상이거나, 읽은 이름이 제품명 앞부분과 거의 같으면(word_similarity) 찾는다.
+        실측: 한 글자 틀린 이름의 similarity는 0.37~0.57.
+        """
+        q = name.strip()
+        if not q:
+            return []
+        # 괄호 속 성분·수출명은 빼고 견준다 (실측: '세브론캡슐(아세틸시스테인)'은 괄호 때문에 '세브론랩솔'과 0.18)
+        bare = func.regexp_replace(Drug.product_name, r"\([^)]*\)", "", "g")
+        sim = func.similarity(q, bare)
+        word_sim = func.word_similarity(q, bare)
+        # 글자 전체가 비슷한 것부터 (실측: 앞부분만 보면 '삼진디아제팜주'와 '…팜정2밀리그람'이 같은 점수).
+        # 점수가 같은 후보가 잘리지 않게 넉넉히 받아 아래에서 다시 줄 세운다
+        stmt = (
+            select(Drug.product_name, func.max(sim).label("sim"), func.max(word_sim).label("word_sim"))
+            .where(Drug.kind == kind, or_(sim >= NAME_SIMILARITY, word_sim >= NAME_WORD_SIMILARITY))
+            .group_by(Drug.product_name)
+            .order_by(func.max(sim).desc(), func.max(word_sim).desc(), func.length(Drug.product_name))
+            .limit(limit * 3)
+        )
+        rows = list(self.session.execute(stmt))
+        # 점수가 같으면 글자를 하나하나 견줘 더 닮은 이름부터 (실측: '…판정2일리그람'에 '…팜정5밀리그람'과 '…팜정2밀리그람'이 같은 점수)
+        def closeness(row) -> tuple:
+            plain = re.sub(r"\([^)]*\)", "", row.product_name)
+            return (-round(row.sim, 3), -round(row.word_sim, 3), -SequenceMatcher(None, q, plain).ratio(), len(plain))
+        return [row.product_name for row in sorted(rows, key=closeness)[:limit]]
 
     def get_drug(self, drug_id: int) -> DrugDetail | None:
         d = self.session.get(Drug, drug_id)
