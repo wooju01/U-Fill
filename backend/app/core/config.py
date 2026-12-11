@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     # 약 봉투 사진 분석(F05)의 OCR. false면 Surya 2.5 서버(llama.cpp)로 읽는다. 채팅 사진 첨부는 따르지 않음
     mock_ocr: bool | None = None
 
-    # Surya 2.5 llama.cpp 서버 주소 (scripts/ocr_bench/start_surya_server.bat, 예: http://127.0.0.1:8112/v1)
+    # Surya 2.5 llama.cpp 서버 주소 (scripts/ocr_bench/start_surya_server.sh·.bat, 예: http://127.0.0.1:8112/v1)
     ocr_base_url: str = ""
     # 서버를 띄울 때 준 --alias 값
     ocr_model: str = "datalab-to/surya-ocr-2.5"

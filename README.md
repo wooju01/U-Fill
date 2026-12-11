@@ -351,11 +351,17 @@ cd backend && uv run alembic upgrade head
 
 `.env`를 바꾸지 않으면 가짜(mock) 결과가 나옵니다. 실제로 사진을 읽으려면 아래 3가지를 합니다. 하나라도 빠지면 분석할 때 오류가 납니다.
 
-1. **모델 파일 받기 (처음 1회, 약 840MB)** — [datalab-to/surya-ocr-2.5-gguf](https://huggingface.co/datalab-to/surya-ocr-2.5-gguf)의 `surya-2.5-Q8_0.gguf`, `surya-2.5-mmproj.gguf` 두 파일을 `%USERPROFILE%\models\surya\`(Windows)에 둡니다.
+1. **모델 파일 받기 (처음 1회, 약 840MB)** — [datalab-to/surya-ocr-2.5-gguf](https://huggingface.co/datalab-to/surya-ocr-2.5-gguf)의 `surya-2.5-Q8_0.gguf`, `surya-2.5-mmproj.gguf` 두 파일을 `~/models/surya/`(macOS·Linux) 또는 `%USERPROFILE%\models\surya\`(Windows)에 둡니다.
    ```bash
+   # macOS·Linux
+   uvx --from huggingface_hub hf download datalab-to/surya-ocr-2.5-gguf surya-2.5-Q8_0.gguf surya-2.5-mmproj.gguf --local-dir ~/models/surya
+   # Windows (Git Bash)
    uvx --from huggingface_hub hf download datalab-to/surya-ocr-2.5-gguf surya-2.5-Q8_0.gguf surya-2.5-mmproj.gguf --local-dir "$USERPROFILE/models/surya"
    ```
-2. **서버 켜기 (매번, 창을 열어 둠)** — `scripts\ocr_bench\start_surya_server.bat` 실행 (llama.cpp `llama-server` 필요, 4절. 포트 8112, CPU로 실행)
+2. **서버 켜기 (매번, 창을 열어 둠)** — llama.cpp `llama-server` 필요(4절), 포트 8112
+   - macOS·Linux: `./scripts/ocr_bench/start_surya_server.sh` (맥은 GPU를 씀, CPU로만: `SURYA_CPU=1 ./scripts/ocr_bench/start_surya_server.sh`)
+   - Windows: `scripts\ocr_bench\start_surya_server.bat` (CPU로 실행)
+   - 두 스크립트는 옵션이 같습니다. 직접 칠 때 `--special`(빠지면 결과가 깨짐)과 `--alias datalab-to/surya-ocr-2.5`(빠지면 백엔드가 거부)를 빼먹지 마세요
    - 확인: `curl http://127.0.0.1:8112/health` → `{"status":"ok"}`
 3. **`backend/.env` 설정** 후 백엔드 다시 켜기
    ```env
@@ -374,7 +380,7 @@ python3 scripts/setup_db.py --check                  # DB 살아있는지 (응�
 cd backend && uv run uvicorn app.main:app --reload   # 터미널 1
 cd frontend && npm run dev                            # 터미널 2
 # 약 검색을 실제로 쓸 때: 임베딩 서버도 켠다 (5-3절)
-# 약 봉투 사진을 실제로 읽을 때: scripts\ocr_bench\start_surya_server.bat도 켠다 (7절)
+# 약 봉투 사진을 실제로 읽을 때: Surya 서버도 켠다 (맥 ./scripts/ocr_bench/start_surya_server.sh, Windows .bat, 7절)
 ```
 
 → http://localhost:5173 접속. API 문서는 http://localhost:8000/docs.
