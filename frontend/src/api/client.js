@@ -71,11 +71,12 @@ export async function request(path, { method = 'GET', params, json, formData } =
 
 // 한 줄에 JSON 하나씩 오는 스트림(NDJSON)을 받는다. 줄마다 onLine(객체)을 부른다.
 // 시작 전 오류(검증 실패 등)는 일반 오류 응답으로 오므로 ApiError로 바꾼다.
-export async function requestStream(path, { json }, onLine) {
-  const headers = { 'Content-Type': 'application/json', ...authHeaders() }
+// 사진처럼 파일을 보내려면 json 대신 formData를 준다.
+export async function requestStream(path, { json, formData }, onLine) {
+  const headers = formData ? authHeaders() : { 'Content-Type': 'application/json', ...authHeaders() }
   let res
   try {
-    res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(json) })
+    res = await fetch(path, { method: 'POST', headers, body: formData ?? JSON.stringify(json) })
   } catch {
     throw new ApiError({ code: 'NETWORK_ERROR', message: '서버에 연결할 수 없습니다.', status: 0 })
   }

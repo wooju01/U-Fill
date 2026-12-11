@@ -17,6 +17,7 @@ export const ENDPOINTS = {
     supplement: '/api/v1/supplements', // F04
   },
   ocrEnvelope: '/api/v1/ocr/envelope', // F05
+  ocrEnvelopeStream: '/api/v1/ocr/envelope/stream', // F05 진행 상황을 한 줄씩 (NDJSON)
   search: '/api/v1/search', // F06
   chat: '/api/v1/chat', // F07
   chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)

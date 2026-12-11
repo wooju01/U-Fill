@@ -1,30 +1,792 @@
-"""F05 약 봉투 사진 분석: OCR로 글자를 읽고 알려진 약 이름과 맞춰 본다."""
+"""F05 약 봉투 사진 분석: OCR로 글자를 읽고, 약 이름과 복용방법(1회 양·하루 횟수·일수)만 골라낸다.
 
+읽은 이름은 바꾸지 않는다. 우리 약 데이터(drugs)에 똑같은 이름이 있으면 '확인됨',
+없으면 비슷한 제품명을 '혹시 이 약인가요?'로 같이 돌려주고 사용자가 고른다 (사용자 결정. 식약처 조회는 하지 않음).
+약 봉투(복약안내)는 약마다 '약 이름 → 생김새 → [약 종류] → 효능 → 1정씩3회7일분 → 보관법' 순서로 적혀 있다.
+OCR은 글자를 틀리게 읽을 수 있어서(1캡슐씩 → 1알술박) 단위는 약 이름의 제형(정·캡슐)으로 채운다.
+환자 이름·병원·약사 같은 개인정보는 돌려주지 않는다. 사진과 읽은 글자는 저장하지 않는다.
+"""
+
+import re
 import uuid
+from collections.abc import Callable
 
-from app.providers.ocr.base import OCRProvider
-from app.providers.public_data.base import PublicDataClient
+from app.providers.ocr.base import OcrProgress, OcrReading, OCRProvider
+from app.repositories.drugs import DrugsRepository
 from app.repositories.ocr_jobs import OcrJobRecord, OcrJobsRepository
-from app.schemas.ocr import OcrEnvelopeResponse
+from app.schemas.ocr import EnvelopeDrug, OcrEnvelopeResponse
+
+# 복용방법: '1정씩3회7일분', '0.5정씩 3회 3일분', OCR이 단위를 틀리게 읽은 '1알술박2회7일분'
+_DOSAGE = re.compile(r"(\d+(?:\.\d+)?)([^\d]{0,4}?)(\d{1,2})회(\d{1,3})일분")
+# 칸이 나뉜 복용방법: '1정 | 3회 | 5일' → '1정씩3회5일분'으로 붙여서 위 규칙으로 읽는다
+_SPLIT_DOSAGE = re.compile(r"(\d+(?:\.\d+)?\s*[가-힣A-Za-z]{0,3})\s*\|\s*(\d{1,2})\s*회\s*\|\s*(\d{1,3})\s*일분?")
+# 문장으로 쓴 복용방법: '트리메부틴정100mg : 1회 1정, 1일 3회 식후 30분' (일수는 있을 때만)
+_SENTENCE_DOSAGE = re.compile(
+    r"1회\s*(\d+(?:\.\d+)?)\s*([가-힣A-Za-z]{0,3})\s*[,，]?\s*(?:1일|하루)\s*(\d{1,2})\s*회"
+)
+_SENTENCE_DAYS = re.compile(r"(\d{1,3})\s*일\s*분")
+# 복용 시간 ('식후 30분', '식전 즉시', '취침 전'). 문장 복용방법 줄에서만 읽는다
+# (봉투 아래 '○식후 즉시 ○식후 30분 …' 같은 고르는 칸은 무엇에 표시했는지 알 수 없어서 읽지 않음)
+_TIMING = re.compile(r"식[전후]\s*(?:\d+\s*분|즉시)?|식간|취침\s*전|공복\s*시?")
+# 표의 칸 구분 (OCR 결과에서 ' | ')
+_CELL = re.compile(r"\s*\|\s*")
+# 약 이름 칸에서 뒤에 붙은 약 종류 ('에디약디에스장용캡슐 [정장제]')
+_CATEGORY = re.compile(r"[\[【].*$")
+# 괄호 속이 한글 약 종류일 때만 '이름 뒤 약 종류'로 본다 (영수증 고르는 칸 '[ V ]'은 아님. 실측: '야간 [ V ]'을 '여간'으로 읽어 약으로 봄)
+_CATEGORY_WORD = re.compile(r"[\[【]\s*[가-힣]{2,}")
+# 이름 끝의 함량 ('액사딘캡슐150mg' → 제형 확인은 '액사딘캡슐'로)
+# '…그람·그램' 앞 글자는 OCR이 틀리게 읽어도 함량으로 본다 (실측: '2밀리그람'을 '2일리그람'으로 읽음)
+_STRENGTH = re.compile(r"\s*\d+(?:[.,]\d+)*\s*(?:mg|[가-힣]{0,2}그[램람]|ml|mL|g|mcg|μg|iu)$", re.IGNORECASE)
+_PAREN = re.compile(r"\([^)]*\)")
+# 약 이름의 끝(제형). OCR이 '캅셀·칼셀·갑낼'처럼 읽는 경우도 받는다
+# 실측: Surya가 '캡슐'을 '캡슬'로 읽음
+_FORM_END = re.compile(r"(?:정|캡슐|캡슬|캅셀|셀|슐|슬|낼|시럽|과립|세립|산|액|연고|크림|겔|젤|패치|플라스터|좌제|주|환|tab|cap)$", re.IGNORECASE)
+_CAPSULE = re.compile(r"(?:캡슐|캡슬|캅셀|캡셀|셀|슐|슬|낼)$")
+# 약 이름이 아닌 칸 (생김새·보관법·표 제목·개인정보 칸)
+_NOT_NAME = re.compile(
+    r"용기|보관|개월|실온|상온|냉장|백색|흰색|색의|원형|타원|장방형|정제$|필름|코팅|코딩|분말|충진|충전|경질|"
+    r"복약|약품|안내|주의|환자|약사|번호|병원|조제|처방|내방|일분|\d회|"
+    # 약제비 영수증의 금액 칸 ('약제비총액'이 '액'으로 끝나도 약이 아님)
+    r"금액|총액|충액|부담금|수납|급여|현금|카드|합계|영수|약제비|"
+    # 영수증의 야간·공휴일 칸과 금액 칸을 틀리게 읽은 글자 (실측: '야간'→'여간', '…전액'→'신생환전액')
+    r"야간|여간|공휴|전액|환액|증액"
+)
+# 영수증 금액 칸 ('6,880 원', '0 원', '22,310')과 ①②③ 표시. 이런 칸이 있는 줄에서는 약 이름을 찾지 않는다
+_MONEY_CELL = re.compile(r"^\(?\d[\d,]*\)?\s*원$|^\d{1,3}(?:,\d{3})+$")
+_RECEIPT_MARK = re.compile(r"[①②③④⑤⑥⑦⑧⑨]|\[\s*[Vv✓]?\s*\]")
+# 약제비 영수증 제목 줄 ('약제비 계산서·영수증'). 이 줄부터 다음 표 제목 줄 전까지는 영수증이라 약 이름을 찾지 않는다
+_RECEIPT_TITLE = re.compile(r"계산서|약제비.*영수증")
+_HANGUL_OR_ALPHA = re.compile(r"[가-힣A-Za-z]")
+# 숫자만 있는 복용방법 표의 제목 줄 ('투약량 | 횟수 | 일수', '1회 | 횟수 | 일수')
+_DOSAGE_HEADER = re.compile(r"(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수")
+# 숫자만 있는 복용방법 칸 ('씨레메드캡슬 100mg | 1 | 2 | 7') → '1씩2회7일분'으로 붙여서 읽는다. 위 표 제목 아래에서만
+_NUMBER_DOSAGE = re.compile(r"\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d{1,2})\s*\|\s*(\d{1,3})\s*$")
+# 표 제목 줄. 이 줄 위(영수증·환자 정보)는 약을 찾지 않는다
+_HEADER = re.compile(r"약품명|(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수")
+# 표 제목이 여러 줄로 나뉘어 읽힌 나머지 줄 ('투약량 | 1 일', '투여량수 | 투 약', '일 수'). 약 이름 찾기에서 건너뛴다
+_HEADER_REST = re.compile(r"^[\s|1회일투약여량횟수복용법및]+$")
+# Surya가 그림을 보고 지어낸 영어 설명 줄 ('An illustration showing a white capsule ...')
+_PICTURE_TEXT = re.compile(r"^[A-Za-z][A-Za-z ,.'()-]{25,}$")
+# 개인정보 줄 (읽은 글자 전체 보기에서도 뺀다). '약사와 상담하세요' 같은 안내 문장은 남긴다
+_PRIVATE = re.compile(
+    r"환자|성명|이름|약사(?![와과에나·])|교부번호|사업자|병원|의원|의사(?![항와과에나·])|전화|주소|주민|생년|tel|el\.|팩스|fax|만\s*\d+\s*세|"
+    r"\d{2,4}\s*-\s*\d{3,4}\s*-\s*\d{4}|"
+    # 주소 줄 ('부산광역시 테스트구 가상길 23', OCR이 틀리게 읽은 '일명로 119')
+    r"특별시|광역시|특별자치|[가-힣]+(?:시|군|구)\s+[가-힣\d]+(?:로|길|동|읍|면)(?:\s|\d|$)|"
+    r"[가-힣]+(?:로|길)\s*\d+(?:-\d+)?(?:\s|$|\()|\d+\s*번지",
+    re.IGNORECASE,
+)
 
 
-def extract_drug_names(lines: list[str], known_names: list[str]) -> list[str]:
-    """OCR 줄 중에 알려진 약 이름이 들어 있는 것만 고른다 (중복 제거, 순서 유지)."""
-    found: list[str] = []
-    for line in lines:
-        for name in known_names:
-            if name in line and name not in found:
-                found.append(name)
-    return found
+def _base_name(name: str) -> str:
+    """제형을 보려고 괄호와 끝의 함량을 뺀다 ('해열진통정500mg (예시)' → '해열진통정')."""
+    return _STRENGTH.sub("", _PAREN.sub("", name).strip()).strip()
+
+
+# 봉투 칸이 좁아 이름 끝을 잘라 인쇄한 표시 ('울트라셋이알세미...', '카두라액스얼셔방정…')
+_TRUNCATED = re.compile(r"(?:\.{2,}|…)\s*$")
+
+
+def _truncated(cell: str) -> bool:
+    """칸의 글자가 '...'으로 잘려 있는지 (뒤에 붙은 [약 종류]는 빼고 본다)."""
+    return bool(_TRUNCATED.search(_CATEGORY.sub("", cell)))
+
+
+def _name_from_cell(cell: str) -> str | None:
+    """칸 하나가 약 이름이면 이름을 돌려준다."""
+    name = _CATEGORY.sub("", cell).strip(" ,.-·:…")
+    if len(name) < 2 or not _HANGUL_OR_ALPHA.search(name) or _NOT_NAME.search(name):
+        return None
+    # 숫자로 시작하는 칸은 이름이 아니다 (표의 '1정' 칸이 '정'으로 끝나도)
+    if name[0].isdigit():
+        return None
+    # 효능 문장은 쉼표·띄어쓰기가 많다 ('위산화의 회체제, 위적항, 상이지침결정'이 '정'으로 끝나도 이름이 아님)
+    if "," in name or _base_name(name).count(" ") > 1:
+        return None
+    if _FORM_END.search(_base_name(name)):
+        return name
+    # '...'으로 잘린 이름은 끝(제형)이 없어도 이름으로 본다 (사용자 결정, 실측: '울트라셋이알세미...').
+    # 띄어쓰기가 있는 글자('흰색 필름코팅정으로...')는 설명이라 빼고, 설명 말('흰색·필름코팅' 등)은 위 _NOT_NAME에서 이미 뺐다
+    if _truncated(cell) and " " not in name and len(re.findall(r"[가-힣]", name)) >= 2:
+        return name
+    # 이름 바로 뒤에 [약 종류]가 붙은 띄어쓰기 없는 낱말은 끝 글자를 틀리게 읽었어도 이름으로 본다
+    # (실측: '메디락디에스장용캡슐 [정장제]'를 '에디약디에스장용잡별 [정장제]'로 읽음)
+    if _CATEGORY_WORD.search(cell) and " " not in name:
+        return name
+    return None
+
+
+def _loose_name(cell: str) -> str | None:
+    """복용방법 표 안에서만 쓰는 느슨한 이름: 끝 글자(제형)를 틀리게 읽었어도 이름 모양이면 받는다 (사용자 결정).
+
+    실측: '세브론캡슐'을 '세브론랩솔'로 읽음. 숫자 칸(1.00 | 3 | 1) 앞에 오는 이름일 때만 쓴다.
+    효능 설명 줄('- 진정 및 안정 효과를…')과 표 제목의 나머지 줄은 이름이 아니다.
+    """
+    if cell.lstrip()[:1] in ("-", "·", "•") or _HEADER_REST.match(cell):
+        return None
+    name = _CATEGORY.sub("", cell).strip(" ,.-·:…")
+    base = _base_name(name)
+    if len(base) < 2 or not _HANGUL_OR_ALPHA.search(base) or _NOT_NAME.search(name) or name[0].isdigit():
+        return None
+    if "," in name or base.count(" ") > 1:
+        return None
+    return name
+
+
+def _amount(text: str) -> str:
+    """1회 양의 끝 0을 뺀다 ('1.00' → '1', '0.50' → '0.5')."""
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _dosage_from_cell(cell: str) -> tuple[str, str, int, int] | None:
+    """칸 하나에서 복용방법을 찾는다: (1회 양, 읽은 단위, 하루 횟수, 일수)."""
+    m = _DOSAGE.search(re.sub(r"\s+", "", cell))
+    if not m or m.group(2).startswith("일"):  # '1일3회3일분'은 봉투 아래 안내 칸 (1회 양이 아님)
+        return None
+    times, days = int(m.group(3)), int(m.group(4))
+    if not (1 <= times <= 12 and 1 <= days <= 365):
+        return None
+    return _amount(m.group(1)), m.group(2), times, days
+
+
+# 약 이름 끝(제형) → 복용 단위 (사용자 결정). 연고·크림·겔은 양을 숫자로 쓰지 않아 단위를 비운다
+_POWDER = re.compile(r"(?:산|과립|세립)$")
+_LIQUID = re.compile(r"(?:시럽|액)$")  # 현탁액·내용액도 '액'으로 끝남
+_PATCH = re.compile(r"(?:패치|플라스터)$")
+# 봉투에 읽힌 물약·가루약 단위 글자 ('5mL씩', '1포씩', '1봉씩'). 봉은 포로 쓴다
+_READ_UNIT_WORD = re.compile(r"m[lL]|ML|cc|CC|밀리리터|포|봉")
+
+
+def _name_unit(name: str | None) -> str | None:
+    """약 이름의 제형으로 정한 단위: 정·캡슐·포(가루약)·mL(물약)·매(붙이는 약). 모르면 None."""
+    if not name:
+        return None
+    base = _base_name(name)
+    if _CAPSULE.search(base):
+        return "캡슐"
+    if base.endswith("정"):
+        return "정"
+    if _POWDER.search(base):
+        return "포"
+    if _LIQUID.search(base):
+        return "mL"
+    if _PATCH.search(base):
+        return "매"
+    return None
+
+
+def _read_unit(read_unit: str) -> str | None:
+    """봉투에서 읽은 단위 글자를 단위로 바꾼다 ('mL씩' → 'mL', '봉' → '포'). 모르는 글자면 None."""
+    text = read_unit.strip()
+    if text.startswith("캡슐"):
+        return "캡슐"
+    if text.startswith("정"):
+        return "정"
+    m = _READ_UNIT_WORD.match(text)
+    if not m:
+        return None
+    return "포" if m.group(0) in ("포", "봉") else "mL"
+
+
+def unit_for(name: str | None, read_unit: str) -> str | None:
+    """복용 단위를 정한다 (사용자 결정).
+
+    정·캡슐은 약 이름의 제형을 먼저 쓴다 (OCR이 단위 글자를 자주 틀리게 읽음: '1캡슐씩' → '1알술박').
+    물약·가루약은 이름만으로 mL인지 포인지 확실하지 않아(스틱 포장 시럽은 '1포씩') 봉투에 읽힌 mL·포·봉을 먼저 쓰고,
+    못 읽었으면 이름으로 정한다. 이름으로도 모르면 읽은 단위가 정·캡슐일 때만 쓴다.
+    """
+    by_name = _name_unit(name)
+    if by_name in ("정", "캡슐"):
+        return by_name
+    read = _read_unit(read_unit)
+    if read in ("mL", "포"):
+        return read
+    return by_name or read
+
+
+def _header_index(lines: list[str]) -> int | None:
+    """표 제목 줄의 위치. 못 읽었으면 None."""
+    return next((i for i, line in enumerate(lines) if _HEADER.search(line)), None)
+
+
+def _body_start(lines: list[str]) -> int:
+    """표 제목 줄 다음부터 약을 찾는다(여러 줄로 나뉜 제목의 나머지 줄도 건너뜀). 제목 줄을 못 읽었으면 처음부터."""
+    i = _header_index(lines)
+    if i is None:
+        return 0
+    i += 1
+    while i < len(lines) and _HEADER_REST.match(lines[i]):
+        i += 1
+    return i
+
+
+def _has_dosage_table(lines: list[str]) -> bool:
+    """숫자만 있는 복용방법 표('투약량 | 횟수 | 일수')가 있는지.
+
+    제목이 여러 줄로 나뉘어 읽혀도('약품명 및 용량 | 복 용 법 | 1 회' / '투약량 | 1 일' / '투여량수 | 투 약' / '일 수')
+    제목 줄과 그 아래 나머지 줄을 붙여 '투약량(1회)·투여(횟수)·일수'가 다 있으면 표로 본다 (사용자 결정).
+    """
+    if any(_DOSAGE_HEADER.search(line) for line in lines):
+        return True
+    i = _header_index(lines)
+    if i is None:
+        return False
+    head = "".join(re.sub(r"[\s|]", "", line) for line in lines[i:_body_start(lines)])
+    return ("투약량" in head or "1회" in head) and ("횟수" in head or "투여" in head) and "일수" in head
+
+
+def _receipt_line(line: str) -> bool:
+    """영수증 금액·고르는 칸이 있는 줄 ('약제내용액(①+②+③) | 6,880 원', '야간 [ V ] (공휴일) [ ]')."""
+    return bool(_RECEIPT_MARK.search(line)) or any(_MONEY_CELL.match(c) for c in _CELL.split(line.strip()))
+
+
+def _same(a: str | None, b: str | None) -> bool:
+    return bool(a and b) and re.sub(r"\s+", "", a) == re.sub(r"\s+", "", b)
+
+
+def _sentence_dosage(line: str, index: int = -1) -> dict | None:
+    """문장으로 쓴 복용방법 줄을 읽는다: 앞에 약 이름이 있으면 이름도 ('· 약이름 : 1회 1정, 1일 3회 식후 30분')."""
+    m = _SENTENCE_DOSAGE.search(line)
+    if not m:
+        return None
+    times = int(m.group(3))
+    if not 1 <= times <= 12:
+        return None
+    head = line[: m.start()].strip(" ·•-:：")
+    days = _SENTENCE_DAYS.search(line[m.end():])
+    timing = _TIMING.search(line[m.end():])
+    src = {"amount": (index, m.start(1), m.end(1)), "times": (index, m.start(3), m.end(3))}
+    if m.group(2):
+        src["read_unit"] = (index, m.start(2), m.end(2))
+    if days:
+        src["days"] = (index, m.end() + days.start(1), m.end() + days.end(1))
+    return {
+        "src": src,
+        "name": _name_from_cell(head) if head else None,
+        "amount": _amount(m.group(1)),
+        "read_unit": m.group(2),
+        "times": times,
+        "days": int(days.group(1)) if days and 1 <= int(days.group(1)) <= 365 else None,
+        "timing": re.sub(r"\s+", " ", timing.group(0)).strip() if timing else None,
+    }
+
+
+def _fill(drug: dict, found: dict) -> None:
+    """표에서 읽은 값을 먼저 쓰고, 비어 있는 값만 문장에서 읽은 값으로 채운다 (사용자 결정)."""
+    for key in ("amount", "read_unit", "times", "days", "timing"):
+        if drug.get(key) is None and found.get(key) is not None:
+            drug[key] = found[key]
+            if key in found.get("src", {}):
+                drug.setdefault("src", {})[key] = found["src"][key]
+
+
+# 복용방법 숫자의 위치를 원래 줄에서 다시 찾는 규칙 (확신 점수 검사용). 띄어쓰기가 있어도 찾는다
+_LOOSE_DOSAGE = re.compile(r"(\d+(?:\.\d+)?)[^\d]{0,8}?(\d{1,2})\s*회\s*(\d{1,3})\s*일\s*분")
+_SPLIT_NUMBERS = re.compile(r"(\d+(?:\.\d+)?)\s*[가-힣A-Za-z]{0,3}\s*\|\s*(\d{1,2})\s*회\s*\|\s*(\d{1,3})\s*일")
+
+
+def _dosage_spans(line: str, index: int, dosage_table: bool, values: tuple[str, int, int]) -> dict:
+    """줄에서 (1회 양, 하루 횟수, 일수) 숫자가 있는 자리 {값 이름: (줄 번호, 시작, 끝)}. 읽은 값과 다르면 비운다."""
+    patterns = ([_NUMBER_DOSAGE] if dosage_table else []) + [_SPLIT_NUMBERS, _LOOSE_DOSAGE]
+    for pattern in patterns:
+        m = pattern.search(line)
+        if m and (_amount(m.group(1)), int(m.group(2)), int(m.group(3))) == values:
+            spans = {key: (index, m.start(g), m.end(g)) for key, g in (("amount", 1), ("times", 2), ("days", 3))}
+            # 1회 양과 횟수 사이의 단위 글자 ('5mL씩', '1포') 자리
+            unit = _READ_UNIT_WORD.search(line, m.end(1), m.start(2))
+            if unit:
+                spans["read_unit"] = (index, unit.start(), unit.end())
+            return spans
+    return {}
+
+
+def extract_envelope_drugs(lines: list[str]) -> list[EnvelopeDrug]:
+    """OCR 줄에서 약 이름과 복용방법을 뽑는다 (아래 _extract에서 숫자 위치는 뺀 것)."""
+    return [drug for drug, _ in _extract(lines)]
+
+
+def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
+    """OCR 줄에서 약 이름과 복용방법을 짝지어 뽑는다.
+
+    약 이름 칸이 나오면 새 약을 시작하고, 그 뒤 처음 나오는 복용방법을 그 약에 붙인다.
+    '1회 1정, 1일 3회' 같은 문장은 앞에 적힌 이름과 같은 약에 붙여 빈 값만 채운다 (같은 약을 두 번 세지 않음).
+    이름 없이 복용방법만 읽혔으면 이름을 비워 둔다 (지어내지 않음).
+    """
+    drugs: list[dict] = []
+    # 숫자만 있는 복용방법 표('투약량 | 횟수 | 일수')가 있는지. 약은 표 제목 줄 아래에서만 찾는다(_body_start)
+    dosage_table = _has_dosage_table(lines)
+    # 복용방법 표 안에서 끝 글자를 틀리게 읽은 이름 (다음 숫자 칸에 붙인다)
+    loose: str | None = None
+    in_receipt = False
+    start = _body_start(lines)
+    for index, line in enumerate(lines[start:], start):
+        original = line
+        # 약제비 영수증 칸(제목 줄부터 다음 표 제목 전까지)과 금액·고르는 칸이 있는 줄에서는 약 이름을 찾지 않는다 (사용자 결정)
+        if _RECEIPT_TITLE.search(line) and "|" not in line:
+            in_receipt = True
+        elif _HEADER.search(line):
+            in_receipt = False
+        if in_receipt or _receipt_line(line):
+            continue
+        sentence = _sentence_dosage(line, index)
+        if sentence:
+            target = next((d for d in drugs if _same(d["name"], sentence["name"])), None)
+            if target is None and sentence["name"] is None:
+                # 이름 없는 문장: 복용방법을 아직 못 찾은 마지막 약에 붙인다
+                target = next((d for d in reversed(drugs) if d["amount"] is None), None)
+            if target is None:
+                target = {"name": sentence["name"], "amount": None}
+                drugs.append(target)
+            _fill(target, sentence)
+            continue
+        line = _SPLIT_DOSAGE.sub(r"\1씩\2회\3일분", line)
+        if dosage_table:
+            line = _NUMBER_DOSAGE.sub(r"| \1씩\2회\3일분", line)
+        for cell in _CELL.split(line):
+            dosage = _dosage_from_cell(cell)
+            if dosage:
+                if not drugs or drugs[-1]["amount"] is not None:
+                    # 이름 칸을 못 알아봤으면 표 안에서 바로 앞에 읽은 이름 모양의 글자를 쓴다 (없으면 비움)
+                    drugs.append({"name": loose, "amount": None})
+                loose = None
+                amount, read_unit, times, days = dosage
+                drugs[-1].update(amount=amount, read_unit=read_unit, times=times, days=days)
+                drugs[-1]["src"] = _dosage_spans(original, index, dosage_table, (amount, times, days))
+                continue
+            name = _name_from_cell(cell)
+            if name:
+                drugs.append({"name": name, "amount": None, "truncated": _truncated(cell)})
+                loose = None
+            elif dosage_table and (candidate := _loose_name(cell)):
+                loose = candidate
+    if dosage_table:
+        # 복용방법 표가 있으면 표의 약만 보여 준다 (사용자 결정). 표 밖(복약안내 칸)에 이름만 따로 적힌 약은 뺀다
+        # (실측: 오른쪽 칸의 같은 약을 '짜레메드캡슬'로 다르게 읽어 약이 하나 더 생김)
+        drugs = [d for d in drugs if d.get("amount") is not None]
+    return [
+        (
+            EnvelopeDrug(
+                name=d["name"],
+                amount=d.get("amount"),
+                unit=unit_for(d["name"], d.get("read_unit") or "") if d.get("amount") else None,
+                times_per_day=d.get("times"),
+                days=d.get("days"),
+                timing=d.get("timing"),
+                truncated=bool(d.get("truncated")),
+            ),
+            d.get("src", {}),
+        )
+        for d in drugs
+    ]
+
+
+def public_line_numbers(lines: list[str]) -> list[int]:
+    """화면에 보여 줄 읽은 글자의 줄 번호: 표 제목 줄부터, 개인정보 줄은 뺀다."""
+    start = _header_index(lines) or 0
+    return [i for i in range(start, len(lines)) if not _PRIVATE.search(lines[i]) and not _PICTURE_TEXT.match(lines[i])]
+
+
+def public_lines(lines: list[str]) -> list[str]:
+    """화면에 보여 줄 읽은 글자."""
+    return [lines[i] for i in public_line_numbers(lines)]
+
+
+# '혹시 이 약인가요?'로 보여 줄 비슷한 이름 수
+SUGGEST_LIMIT = 3
+
+
+def _compact(name: str) -> str:
+    """이름 비교용: 괄호 속 글자와 띄어쓰기를 뺀다 ('라니스정 (위산과다증약)' → '라니스정')."""
+    return re.sub(r"\s+", "", _PAREN.sub("", name))
+
+
+def check_names(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
+    """읽은 이름을 우리 약 데이터와 견준다: 똑같으면 확인됨, 아니면 비슷한 제품명 제안 (이름은 그대로)."""
+    checked = []
+    for d in drugs:
+        if not d.name:
+            checked.append(d)
+            continue
+        query = _PAREN.sub("", d.name).strip()
+        found = catalog.similar_names("human", query, SUGGEST_LIMIT + 1)
+        if any(_compact(n) == _compact(query) for n in found):
+            checked.append(d.model_copy(update={"verified": True}))
+        else:
+            checked.append(d.model_copy(update={"suggestions": found[:SUGGEST_LIMIT]}))
+    return checked
+
+
+# 이보다 확신 점수가 낮은 글자가 약 이름에 있으면 '흐려서 읽을 수 없음'으로 본다 (사용자 결정).
+# 실측: 틀리게 읽은 글자 0.07~0.55 ('세토펜이압서방정'의 '압' 0.15), 맞게 읽었지만 낮은 글자 0.42~0.62.
+# 0.5로 낮춰 봤으나 틀린 글자('카두라엑스'를 '카두라액스'로, '액' 0.54)까지 잘 읽은 글자가 되어 제안을 못 찾아 0.6으로 되돌림 (사용자 결정)
+UNCLEAR_CONFIDENCE = 0.6
+# 점수를 볼 글자: 한글·영문·숫자 (괄호·띄어쓰기는 빼고)
+_SCORED_CHAR = re.compile(r"[가-힣A-Za-z0-9]")
+# 모델 답에서 그림 설명(<img alt="...">)은 화면 글자가 아니라 건너뛴다 (alt에 약 이름이 들어 있을 때가 있음)
+_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+
+
+def _name_scores(reading: OcrReading, bare: str) -> list[tuple[str, float | None]] | None:
+    """이름 글자마다 확신 점수 [(글자, 점수)]. 띄어쓰기는 빼고, 점수를 안 보는 글자(괄호 등)는 None.
+
+    같은 이름이 여러 번 있으면 가장 잘 읽힌 곳(가장 낮은 점수가 가장 높은 곳)을 쓴다.
+    그림 설명(<img alt>) 속 글자는 보지 않는다. 점수가 없거나 답에서 이름을 못 찾으면 None.
+    """
+    if not reading.tokens:
+        return None
+    chars = [c for c in bare if not c.isspace()]
+    if not chars:
+        return None
+    raw, scores = _raw_scores(reading)
+    hidden = [m.span() for m in _IMG_TAG.finditer(raw)]
+    pattern = re.compile(r"\s*".join(re.escape(c) for c in chars))
+    best, best_low = None, None
+    for m in pattern.finditer(raw):
+        if any(a <= m.start() < b for a, b in hidden):
+            continue
+        found = [(raw[i], scores[i] if _SCORED_CHAR.match(raw[i]) else None)
+                 for i in range(m.start(), m.end()) if not raw[i].isspace()]
+        low = min((p for _, p in found if p is not None), default=None)
+        if low is not None and (best_low is None or low > best_low):
+            best, best_low = found, low
+    return best
+
+
+def name_confidence(reading: OcrReading, name: str) -> float | None:
+    """약 이름 글자 중 가장 낮은 확신 점수. 점수가 없거나 답에서 이름을 못 찾으면 None (검사하지 않음).
+
+    괄호 속 약 종류('(항불안제)')는 보지 않는다.
+    """
+    found = _name_scores(reading, _PAREN.sub("", name).strip())
+    return min((p for _, p in found or [] if p is not None), default=None)
+
+
+def search_term(reading: OcrReading, name: str) -> str | None:
+    """공공 API에서 찾을 검색어: 이름(괄호·함량 뺌)에서 잘 읽은 글자(점수 0.6 이상)가 이어진 가장 긴 부분 (사용자 결정).
+
+    공공 API는 이름에 검색어가 그대로 들어 있어야 찾으므로 틀린 글자를 빼고 찾는다
+    ('세브론랩솔' → '세브론', '에디약디에스장용잡별' → '디에스장용'). 2글자보다 짧으면 찾지 않는다.
+    점수를 못 주는 OCR이면 이름 앞 3글자.
+    """
+    bare = _base_name(name)
+    found = _name_scores(reading, bare)
+    if found is None:
+        compact = re.sub(r"\s+", "", bare)
+        return compact[:3] if len(compact) >= 2 else None
+    best, run = "", ""
+    for c, p in found:
+        if p is not None and p >= UNCLEAR_CONFIDENCE:
+            run += c
+            best = max(best, run, key=len)
+        else:
+            run = ""
+    return best if len(best) >= 2 else None
+
+
+def hide_unclear_names(drugs: list[EnvelopeDrug], reading: OcrReading) -> list[EnvelopeDrug]:
+    """흐린 글자가 있는 약 이름은 지우고 '읽을 수 없음'으로 표시한다 (지어낸 글자를 보여 주지 않음).
+
+    약 데이터에 똑같은 이름이 있으면(verified) 점수가 낮아도 맞게 읽은 것으로 본다 (사용자 결정).
+    '혹시 이 약인가요?' 제안은 남기고, 비교할 수 있게 흐린 글자를 '?'로 바꾼 읽힌 글자(read_text)를 같이 준다 (사용자 결정).
+    """
+    result = []
+    for d in drugs:
+        score = name_confidence(reading, d.name) if d.name and not d.verified else None
+        if score is not None and score < UNCLEAR_CONFIDENCE:
+            d = d.model_copy(update={"name": None, "unclear": True, "read_text": masked_name(reading, d.name)})
+        result.append(d)
+    return result
+
+
+def masked_name(reading: OcrReading, name: str) -> str | None:
+    """사진에서 읽힌 이름(괄호 속 약 종류 뺌)에서 흐린 글자(점수 0.6 미만)를 '?'로 바꾼다 ('세토?이?서방정').
+
+    글자가 거의 다 흐려도('???정') 그대로 돌려준다 — 글자 수와 남은 글자가 비교에 도움이 된다 (사용자 결정).
+    """
+    found = _name_scores(reading, _PAREN.sub("", name).strip())
+    if not found:
+        return None
+    return "".join("?" if p is not None and p < UNCLEAR_CONFIDENCE else c for c, p in found)
+
+
+# 모델 답에서 화면 글자가 아닌 부분: 태그·특수 토큰(<|Text|>)·칸 구분·띄어쓰기
+_SKIP_TAG = re.compile(r"<[^>]*>")
+
+
+def _raw_scores(reading: OcrReading) -> tuple[str, list[float]]:
+    """모델 답 전체 글자와 글자마다의 확신 점수."""
+    raw = "".join(t for t, _ in reading.tokens)
+    scores: list[float] = []
+    for token, p in reading.tokens:
+        scores.extend([p] * len(token))
+    return raw, scores
+
+
+def _align(raw: str, scores: list[float], line: str, from_pos: int) -> tuple[list[float | None], int] | None:
+    """답의 from_pos부터 줄을 찾아 글자마다 점수와 끝난 자리를 돌려준다. 못 찾으면 None.
+
+    줄은 모델 답(HTML)에서 태그를 빼고 만든 것이라, 태그·띄어쓰기·칸 구분을 건너뛰며 줄 글자와 맞춰 본다.
+    그림 설명(<img alt>)은 태그째 건너뛴다.
+    """
+    wanted = [(i, c) for i, c in enumerate(line) if not c.isspace() and c != "|"]
+    if not wanted:
+        return None
+    first = re.compile(re.escape(wanted[0][1]))
+    for m in first.finditer(raw, from_pos):
+        found: list[float | None] = [None] * len(line)
+        pos = m.start()
+        for i, c in wanted:
+            while pos < len(raw):
+                if raw[pos].isspace() or raw[pos] == "|":
+                    pos += 1
+                elif raw[pos] == "<" and (tag := _SKIP_TAG.match(raw, pos)):
+                    pos = tag.end()
+                else:
+                    break
+            if pos >= len(raw) or raw[pos] != c:
+                break
+            found[i] = scores[pos]
+            pos += 1
+        else:
+            return found, pos
+    return None
+
+
+def line_scores(reading: OcrReading, line: str) -> list[float | None] | None:
+    """글자 줄 하나의 글자마다 확신 점수 (띄어쓰기·칸 구분 '|'은 None). 점수가 없거나 답에서 줄을 못 찾으면 None."""
+    if not reading.tokens:
+        return None
+    aligned = _align(*_raw_scores(reading), line, 0)
+    return aligned[0] if aligned else None
+
+
+def all_line_scores(reading: OcrReading) -> list[list[float | None] | None]:
+    """모든 줄의 글자별 점수. 줄 순서대로 답을 따라가며 찾는다 (같은 글자 줄이 두 번 있어도 제자리 점수를 쓰게).
+
+    앞 줄 다음에서 못 찾으면 처음부터 찾는다. 점수가 없으면 모두 None.
+    """
+    if not reading.tokens:
+        return [None] * len(reading.lines)
+    raw, scores = _raw_scores(reading)
+    result: list[list[float | None] | None] = []
+    cursor = 0
+    for line in reading.lines:
+        aligned = _align(raw, scores, line, cursor) or _align(raw, scores, line, 0)
+        if aligned and aligned[1] > cursor:
+            cursor = aligned[1]
+        result.append(aligned[0] if aligned else None)
+    return result
+
+
+def unclear_marks(reading: OcrReading, line_numbers: list[int], per_line: list | None = None) -> list[list[int]]:
+    """보여 줄 줄마다 흐린 글자(점수 0.6 미만)의 위치. '읽은 글자 전체 보기'에서 노란 배경으로 칠한다 (사용자 결정)."""
+    per_line = per_line if per_line is not None else all_line_scores(reading)
+    return [
+        [i for i, p in enumerate(per_line[n] or []) if p is not None and p < UNCLEAR_CONFIDENCE]
+        for n in line_numbers
+    ]
+
+
+def hide_unclear_dosage(
+    drugs: list[EnvelopeDrug], sources: list[dict], per_line: list[list[float | None] | None]
+) -> list[EnvelopeDrug]:
+    """복용방법 숫자(1회 양·하루 횟수·일수)에 흐린 글자가 있으면 그 값만 지우고 unclear_fields에 적는다 (사용자 결정).
+
+    숫자 자리를 모르거나 점수가 없으면 검사하지 않는다.
+    """
+    fields = {"amount": "amount", "times": "times_per_day", "days": "days"}
+    result = []
+    for d, src in zip(drugs, sources):
+        update: dict = {}
+        unclear: list[str] = []
+        for key, (index, start, end) in src.items():
+            if key not in fields or getattr(d, fields[key]) is None:
+                continue
+            line = per_line[index] if 0 <= index < len(per_line) else None
+            scored = [p for p in (line or [])[start:end] if p is not None]
+            if scored and min(scored) < UNCLEAR_CONFIDENCE:
+                update[fields[key]] = None
+                unclear.append(fields[key])
+                if key == "amount":
+                    update["unit"] = None
+        result.append(d.model_copy(update={**update, "unclear_fields": unclear}) if unclear else d)
+    return result
+
+
+def settle_units(
+    drugs: list[EnvelopeDrug], extracted: list[EnvelopeDrug], sources: list[dict], per_line: list[list[float | None] | None]
+) -> list[EnvelopeDrug]:
+    """봉투의 단위 글자가 흐리게 읽혔으면(점수 0.6 미만) 그 글자는 버리고 이름으로만 단위를 다시 정한다 (사용자 결정: 또렷할 때만 봉투 글자).
+
+    extracted는 이름을 지우기 전의 약 (흐린 이름이어도 제형 글자는 쓸 수 있음).
+    """
+    result = []
+    for d, original, src in zip(drugs, extracted, sources):
+        span = src.get("read_unit")
+        if span and d.amount is not None:
+            index, start, end = span
+            line = per_line[index] if 0 <= index < len(per_line) else None
+            scored = [p for p in (line or [])[start:end] if p is not None]
+            if scored and min(scored) < UNCLEAR_CONFIDENCE:
+                d = d.model_copy(update={"unit": unit_for(original.name, "")})
+        result.append(d)
+    return result
+
+
+def add_suggestion_units(drugs: list[EnvelopeDrug]) -> list[EnvelopeDrug]:
+    """1회 양은 있는데 단위를 모르는 약에, 제안 이름마다 제형으로 정한 단위를 붙인다 (사용자가 고르면 화면이 채움)."""
+    result = []
+    for d in drugs:
+        if d.amount is not None and d.unit is None and d.suggestions:
+            units = {n: u for n in d.suggestions if (u := unit_for(n, ""))}
+            if units:
+                d = d.model_copy(update={"suggestion_units": units})
+        result.append(d)
+    return result
+
+
+def add_prefix_matches(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
+    """'...'으로 잘린 이름은 그 글자로 시작하는 약을 많아도 가장 비슷한 3개까지 '혹시 이 약인가요?' 맨 앞에 넣는다 (사용자 결정).
+
+    잘린 이름은 뒤가 무엇인지 몰라 약 데이터에 똑같은 이름이 있어도 '확인됨'으로 보지 않는다
+    ('카두라엑스엘서방정...'의 실제 약은 '…서방정4mg'일 수 있음).
+    """
+    result = []
+    for d in drugs:
+        if d.truncated and d.name:
+            found = catalog.names_starting("human", _compact(d.name), SUGGEST_LIMIT)
+            merged = list(dict.fromkeys([*found, *d.suggestions]))[:SUGGEST_LIMIT]
+            d = d.model_copy(update={"verified": False, "suggestions": merged})
+        result.append(d)
+    return result
+
+
+# 잘 읽은 부분이 그대로 들어간 약이 이만큼 이하일 때만 제안에 넣는다 ('서방정'처럼 흔한 말은 수십 개라 넣지 않음)
+PART_MATCH_LIMIT = 3
+
+
+def add_part_matches(drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository) -> list[EnvelopeDrug]:
+    """잘 읽은 부분(search_term)이 제품명에 그대로 들어 있는 약이 3개 이하면 '혹시 이 약인가요?' 맨 앞에 넣는다 (사용자 결정).
+
+    실측: '에디약디에스장용잡별'은 '메디락디에스장용캡슐'과 글자가 셋 달라 비슷함 점수(0.16)로는 못 찾지만,
+    잘 읽은 '디에스장용'이 들어간 약은 그것 하나뿐이다.
+    """
+    result = []
+    for d in drugs:
+        term = search_term(reading, d.name) if d.name and not d.verified else None
+        if term:
+            found = catalog.names_containing("human", term, PART_MATCH_LIMIT + 1)
+            if 0 < len(found) <= PART_MATCH_LIMIT:
+                # 둘 다에 있는 약은 비슷한 순서 그대로, 그다음 잘 읽은 부분만 맞는 약, 그다음 나머지 비슷한 약
+                both = [n for n in d.suggestions if n in found]
+                merged = list(dict.fromkeys([*both, *found, *d.suggestions]))[:SUGGEST_LIMIT]
+                d = d.model_copy(update={"suggestions": merged})
+        result.append(d)
+    return result
+
+
+def name_variants(term: str) -> list[str]:
+    """검색어에서 앞·뒤 한 글자를 뺀 검색어 ('액손SR정' → '손SR정', '액손SR'). 2글자보다 짧으면 뺀다.
+
+    사진 읽기가 글자 하나를 틀렸는데 점수가 높아 못 알아챈 이름을 찾으려고 (사용자 결정, 실측: '엑손SR정'을 '액손SR정'으로 읽음).
+    """
+    return [v for v in dict.fromkeys((term[1:], term[:-1])) if len(v) >= 2]
+
+
+def retry_with_variants(
+    drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository, lookup: Callable[[list[str]], None]
+) -> list[EnvelopeDrug]:
+    """읽은 이름으로 찾아 확인됨도 제안도 없는 약은 앞·뒤 한 글자를 뺀 검색어로 공공 API에서 한 번 더 찾는다 (사용자 결정).
+
+    그 검색어가 제품명에 들어간 약이 3개 이하면 '혹시 이 약인가요?'에 넣는다 (잘 읽은 부분 규칙과 같은 기준).
+    이름은 바꾸지 않고 사용자가 고른다.
+    """
+    variants: dict[int, list[str]] = {}
+    for i, d in enumerate(drugs):
+        if d.name and not d.verified and not d.suggestions and (term := search_term(reading, d.name)):
+            if found := name_variants(term):
+                variants[i] = found
+    if not variants:
+        return drugs
+    lookup(list(dict.fromkeys(v for vs in variants.values() for v in vs)))
+    result = list(drugs)
+    for i, terms in variants.items():
+        d = check_names([drugs[i]], catalog)[0]
+        if not d.verified:
+            parts: list[str] = []
+            for term in terms:
+                found = catalog.names_containing("human", term, PART_MATCH_LIMIT + 1)
+                if 0 < len(found) <= PART_MATCH_LIMIT:
+                    parts += found
+            both = [n for n in d.suggestions if n in parts]
+            d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
+        result[i] = d
+    return result
+
+
+def mark_not_found(drugs: list[EnvelopeDrug]) -> list[EnvelopeDrug]:
+    """또렷하게 읽었는데 약 데이터(DB·공공 API)에 똑같은 약도 비슷한 약도 없으면 '약 데이터에서 찾지 못했어요' (사용자 결정).
+
+    흐린 글자가 있는 약은 '읽을 수 없어요'(unclear)로 따로 보여 준다.
+    """
+    return [
+        d.model_copy(update={"not_found": True}) if d.name and not d.verified and not d.suggestions else d
+        for d in drugs
+    ]
 
 
 def analyze_envelope(
-    ocr: OCRProvider, client: PublicDataClient, repo: OcrJobsRepository, image: bytes
+    ocr: OCRProvider,
+    repo: OcrJobsRepository,
+    catalog: DrugsRepository,
+    image: bytes,
+    lookup: Callable[[list[str]], None] | None = None,
+    progress: OcrProgress | None = None,
 ) -> OcrEnvelopeResponse:
-    # 원본 이미지는 저장하지 않고, 분석 결과(약 이름)만 기록한다
-    lines = ocr.extract_lines(image)
-    known = [d.product_name for d in client.search_drugs("human", "")]
-    names = extract_drug_names(lines, known)
+    """사진 → 약 이름·복용방법. 우리 약 데이터에 없는 이름은 공공 API(lookup)에서 찾아 넣은 뒤 다시 견준다 (사용자 결정).
+
+    lookup은 검색어들을 공공 API에서 찾아 약 데이터에 저장하는 함수 (mock이거나 API 설정이 없으면 None).
+    progress가 있으면 단계를 알린다 (사용자 결정: 진행 상황 표시): "prepare" 사진 준비 → "read" 글자 읽기 →
+    "lines" 읽은 줄 수 → "match" 약 데이터 찾기 → "finish" 정리. 읽은 글자 내용은 알리지 않는다.
+    """
+    # 원본 사진과 읽은 글자는 저장하지 않고, 찾은 약 이름만 기록한다
+    if progress:
+        progress("prepare", None)
+    reading = ocr.read(image, progress) if progress else ocr.read(image)
+    if progress:
+        progress("match", None)
+    extracted = _extract(reading.lines)
+    drugs = check_names([d for d, _ in extracted], catalog)
+    if lookup:
+        missing = [i for i, d in enumerate(drugs) if d.name and (not d.verified or d.truncated)]
+        terms = {i: t for i in missing if (t := search_term(reading, drugs[i].name))}
+        if terms:
+            lookup(list(dict.fromkeys(terms.values())))
+            rechecked = check_names([drugs[i].model_copy(update={"suggestions": []}) for i in terms], catalog)
+            for i, d in zip(terms, rechecked):
+                drugs[i] = d
+    # 잘린 이름은 그 글자로 시작하는 약을 맨 앞에 (잘 읽은 부분 제안 뒤에 해서 순서가 밀리지 않게)
+    drugs = add_part_matches(drugs, reading, catalog)
+    if lookup:
+        drugs = retry_with_variants(drugs, reading, catalog, lookup)
+    drugs = add_prefix_matches(drugs, catalog)
+    drugs = mark_not_found(hide_unclear_names(drugs, reading))
+    per_line = all_line_scores(reading)
+    sources = [src for _, src in extracted]
+    drugs = settle_units(drugs, [d for d, _ in extracted], sources, per_line)
+    drugs = add_suggestion_units(hide_unclear_dosage(drugs, sources, per_line))
+    if progress:
+        progress("finish", None)
+    names = [d.name for d in drugs if d.name]
+    # 약 이름을 하나도 못 읽었어도 사진 전체를 오류로 내지 않고, 약마다 '읽을 수 없어요'로 보여 준다 (사용자 결정)
     job = OcrJobRecord(job_id=uuid.uuid4().hex, status="done", extracted_names=tuple(names))
     repo.save(job)
-    return OcrEnvelopeResponse(job_id=job.job_id, status=job.status, extracted_names=names)
+    shown = public_line_numbers(reading.lines)
+    return OcrEnvelopeResponse(
+        job_id=job.job_id,
+        status=job.status,
+        extracted_names=names,
+        drugs=drugs,
+        lines=[reading.lines[i] for i in shown],
+        line_marks=unclear_marks(reading, shown, per_line),
+    )
