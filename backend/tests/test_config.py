@@ -2,7 +2,7 @@ from app.core.config import Settings
 
 BASE = dict(
     _env_file=None,
-    database_url="postgresql+psycopg://x:x@localhost/x", llm_base_url="", chat_model="", embed_model="",
+    database_url="postgresql+psycopg://x:x@localhost/x", llm_base_url="",
     embedding_dim=8, request_timeout_seconds=1,
 )
 

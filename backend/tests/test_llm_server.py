@@ -1,5 +1,6 @@
 """llama 서버 자동 실행 (app/core/llm_server.py). 진짜 llama 서버 대신 가짜 스크립트를 띄운다."""
 
+import os
 import time
 
 import pytest
@@ -10,7 +11,7 @@ from app.core.config import Settings
 
 def _settings(**kw):
     base = dict(database_url="sqlite://", mock_llm=True, llm_base_url="http://localhost:18080/v1",
-                chat_model="medgemma", embed_model="bge-m3", embedding_dim=1024, llm_preload_extra="")
+                embedding_dim=1024)
     return Settings(**{**base, **kw})
 
 
@@ -18,13 +19,16 @@ def _settings(**kw):
 def state(tmp_path, monkeypatch):
     script = tmp_path / "start_llm.sh"
     script.write_text('echo "port=$LLM_PORT"\nsleep 5\n')
+    # 모델 묶음 파일은 테스트가 바꿀 때 만든다 (바뀌기 전 mtime=0, 바뀐 뒤 0이 아님)
     monkeypatch.setattr(llm_server, "ROOT", tmp_path)
     monkeypatch.setattr(llm_server, "SCRIPT", script)
     monkeypatch.setattr(llm_server, "STATE_DIR", tmp_path / ".llm")
     monkeypatch.setattr(llm_server, "PID_FILE", tmp_path / ".llm" / "llama-server.pid")
     monkeypatch.setattr(llm_server, "LOG_FILE", tmp_path / ".llm" / "llama-server.log")
     monkeypatch.setattr(llm_server, "READY_FILE", tmp_path / ".llm" / "models-ready")
+    monkeypatch.setattr(llm_server, "MODELS_FILE", tmp_path / "models.jsonc")
     monkeypatch.setattr(llm_server, "PRESETS", tmp_path / "llm-models.ini")
+    monkeypatch.setattr(llm_server, "MODELS_LOCAL_FILE", tmp_path / "models.local.jsonc")
     monkeypatch.setattr(llm_server, "is_healthy", lambda url: False)
     monkeypatch.setattr(llm_server, "POLL_SECONDS", 0)
     yield tmp_path
@@ -66,6 +70,83 @@ def test_stop_without_our_server(state):
     assert "없음" in llm_server.stop()
 
 
+def test_start_windows_launches_llama_server_detached(state, monkeypatch):
+    """Windows: start_llm.ps1과 같은 인자로 llama-server를 콘솔 없이 떼어 띄운다."""
+    import shutil
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(shutil, "which", lambda exe: "C:\\llama\\llama-server.exe" if exe == "llama-server" else None)
+    calls = []
+
+    class FakeProc:
+        pid = 4242
+
+    def fake_popen(args, **kw):
+        calls.append((args, kw))
+        return FakeProc()
+
+    monkeypatch.setattr(llm_server.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(llm_server, "_alive", lambda pid: pid == 4242)
+    assert llm_server.start(_settings()).startswith("띄움")
+    (args, kw), = calls
+    assert args[:5] == ["C:\\llama\\llama-server.exe", "--models-preset", str(state / "llm-models.ini"),
+                        "--models-max", "1"]
+    assert args[-4:] == ["--host", "127.0.0.1", "--port", "18080"]
+    assert kw["creationflags"] == 0x00000008 | 0x00020000  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    assert kw["stdout"] is not None and kw["stderr"] == llm_server.subprocess.STDOUT
+    assert llm_server.running_pid() == 4242
+    (state / ".llm" / "llama-server.pid").unlink()  # 가짜 pid가 teardown의 stop()까지 남지 않게
+
+
+def test_start_windows_without_llama_server(state, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(shutil, "which", lambda exe: None)
+    assert "llama-server가 없음" in llm_server.start(_settings())
+    assert llm_server.running_pid() is None
+
+
+def test_alive_windows_uses_process_handle(monkeypatch):
+    """Windows: 핸들이 열리면 살아 있음, 없으면 죽음(접근 거부는 살아 있음)."""
+    import ctypes
+
+    monkeypatch.setattr(os, "name", "nt")
+
+    class FakeKernel32:
+        def OpenProcess(self, access, inherit, pid):
+            self.opened = pid
+            return 1234 if pid == 4242 else 0
+
+        def CloseHandle(self, handle):
+            pass
+
+        def GetLastError(self):
+            return 2 if self.opened == 9999 else 5
+
+    fake = FakeKernel32()
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": fake})(), raising=False)
+    assert llm_server._alive(4242) is True
+    assert llm_server._alive(9999) is False
+    fake.opened = 7777
+    assert llm_server._alive(7777) is True
+
+
+def test_stop_windows_kills_process_tree(state, monkeypatch):
+    """Windows: SIGTERM 대신 taskkill /T /F로 자식(모델별 서버)까지 끈다."""
+    monkeypatch.setattr(os, "name", "nt")
+    (state / ".llm").mkdir(exist_ok=True)
+    (state / ".llm" / "llama-server.pid").write_text("4242")
+    monkeypatch.setattr(llm_server, "_alive", lambda pid: True)
+    runs = []
+    monkeypatch.setattr(llm_server.subprocess, "run",
+                        lambda *a, **k: runs.append((a, k)) or type("R", (), {"returncode": 0})())
+    assert llm_server.stop() == "끔 (pid 4242)"
+    (a, k), = runs
+    assert a[0] == ["taskkill", "/PID", "4242", "/T", "/F"]
+    assert llm_server.running_pid() is None
+
+
 class _FakeRouter:
     """llama 라우터의 /models·/models/load 흉내. load를 받으면 loading을 몇 번 보인 뒤 loaded (받는 중을 흉내)."""
 
@@ -105,15 +186,15 @@ def router(state, monkeypatch):
 def test_preload_downloads_missing_models_once(router, state):
     fake = router({"bge-m3": "unloaded", "medgemma": "unloaded"})
     settings = _settings(mock_llm=False, mock_embedding=False)
-    assert llm_server.preload(settings) == "준비됨: bge-m3, medgemma"
+    assert llm_server.preload(settings, ["bge-m3", "medgemma"]) == "준비됨: bge-m3, medgemma"
     # 임베딩 먼저, 채팅 모델을 마지막에 (첫 질문을 바로 받게)
     assert fake.loads == ["bge-m3", "medgemma"]
     # --reload로 다시 켜져도 다시 하지 않는다
-    assert llm_server.preload(settings) == "이미 준비됨" and fake.loads == ["bge-m3", "medgemma"]
-    # 프리셋 파일이 바뀌면 다시 확인한다
-    (state / "llm-models.ini").write_text("[medgemma]\n")
+    assert llm_server.preload(settings, ["bge-m3", "medgemma"]) == "이미 준비됨" and fake.loads == ["bge-m3", "medgemma"]
+    # 모델 묶음 파일이 바뀌면 다시 확인한다
+    (state / "models.jsonc").write_text('{"default_chat": "medgemma", "default_embedding": "bge-m3", "models": {}}')
     fake.states = {"bge-m3": "unloaded", "medgemma": "loaded"}
-    assert llm_server.preload(settings) == "준비됨: bge-m3, medgemma"
+    assert llm_server.preload(settings, ["bge-m3", "medgemma"]) == "준비됨: bge-m3, medgemma"
     assert fake.loads == ["bge-m3", "medgemma", "bge-m3"]
 
 
@@ -121,34 +202,107 @@ def test_preload_waits_for_model_already_loading(router):
     # 앞서 켜진 백엔드가 받기 시작한 모델은 다시 요청하지 않고 기다린다
     fake = router({"bge-m3": "loaded", "medgemma": "loading"})
     fake.ticks["medgemma"] = 1
-    assert llm_server.preload(_settings(mock_llm=False, mock_embedding=False)) == "준비됨: bge-m3, medgemma"
+    assert llm_server.preload(_settings(mock_llm=False, mock_embedding=False), ["bge-m3", "medgemma"]) == "준비됨: bge-m3, medgemma"
     assert fake.loads == []
 
 
 def test_preload_reports_failure_and_retries_next_time(router, state):
     fake = router({"bge-m3": "unloaded", "medgemma": "unloaded"}, fail={"medgemma"})
     settings = _settings(mock_llm=False, mock_embedding=False)
-    assert llm_server.preload(settings) == "준비 못 함: medgemma"
+    assert llm_server.preload(settings, ["bge-m3", "medgemma"]) == "준비 못 함: medgemma"
     assert not (state / ".llm" / "models-ready").exists()
-    # 프리셋에 없는 이름이면 요청하지 않는다
+    # 목록에 없는 이름이면 요청하지 않는다
     router({"bge-m3": "loaded"})
-    assert llm_server.preload(settings) == "준비 못 함: medgemma"
+    assert llm_server.preload(settings, ["bge-m3", "medgemma"]) == "준비 못 함: medgemma"
 
 
 def test_preload_skips_mock_parts(router):
     fake = router({"bge-m3": "unloaded", "medgemma": "unloaded"})
-    assert llm_server.preload(_settings(mock_llm=False, mock_embedding=True)) == "준비됨: medgemma"
+    assert llm_server.preload(_settings(mock_llm=False, mock_embedding=True), ["bge-m3", "medgemma"]) == "준비됨: medgemma"
     assert fake.loads == ["medgemma"]
-    assert llm_server.preload(_settings()) == "mock이라 건너뜀"
+    assert llm_server.preload(_settings(), ["bge-m3", "medgemma"]) == "mock이라 건너뜀"
 
 
 def test_preload_extra_models_before_default_chat(router):
-    """LLM_PRELOAD_EXTRA(예: medgemma2)도 받아 두고, 기본 채팅 모델을 마지막에 올려 메모리에 남긴다. 기본 모델과 같은 이름은 한 번만."""
+    """같이 쓰는 채팅 모델도 받아 두고, 기본 채팅 모델을 마지막에 올려 메모리에 남긴다. 같은 이름은 한 번만."""
     fake = router({"bge-m3": "unloaded", "medgemma": "unloaded", "medgemma2": "unloaded"})
-    settings = _settings(mock_llm=False, mock_embedding=False, llm_preload_extra="medgemma2, medgemma")
-    assert llm_server.preload(settings) == "준비됨: bge-m3, medgemma2, medgemma"
+    settings = _settings(mock_llm=False, mock_embedding=False)
+    assert llm_server.preload(settings, ["bge-m3", "medgemma2", "medgemma"]) == "준비됨: bge-m3, medgemma2, medgemma"
     assert fake.loads == ["bge-m3", "medgemma2", "medgemma"]
     # 채팅이 mock이면 추가 채팅 모델도 받지 않는다
     fake2 = router({"bge-m3": "unloaded", "medgemma2": "unloaded"})
-    assert llm_server.preload(_settings(mock_llm=True, mock_embedding=False, llm_preload_extra="medgemma2")) == "준비됨: bge-m3"
+    assert llm_server.preload(_settings(mock_llm=True, mock_embedding=False), ["bge-m3", "medgemma2"]) == "준비됨: bge-m3"
     assert fake2.loads == ["bge-m3"]
+
+
+def test_ensure_model_reports_progress_while_waiting(router, monkeypatch, caplog):
+    import logging
+
+    fake = router({"m": "loading"})
+    fake.ticks["m"] = 3
+    monkeypatch.setattr(llm_server, "HEARTBEAT_SECONDS", 0)
+    with caplog.at_level(logging.INFO, logger="app.core.llm_server"):
+        assert llm_server._ensure_model("http://x", "m") is True
+    assert "모델 'm' 준비 중" in caplog.text
+
+
+def test_preload_default_follows_models_jsonc(router):
+    """목록을 비우면 models.jsonc 순서(임베딩 → 같이 쓰는 모델 → 기본 채팅)대로 받는다."""
+    from app.prompts.loader import preload_order
+
+    assert preload_order() == ["bge-m3", "medgemma2", "medgemma"]
+    fake = router({"bge-m3": "unloaded", "medgemma": "unloaded", "medgemma2": "unloaded"})
+    settings = _settings(mock_llm=False, mock_embedding=False)
+    assert llm_server.preload(settings) == "준비됨: bge-m3, medgemma2, medgemma"
+    assert fake.loads == ["bge-m3", "medgemma2", "medgemma"]
+
+
+def _tune_packs():
+    import copy
+
+    return copy.deepcopy({
+        "m1": {"server": {"options": {"hf-repo": "o/m:Q4", "c": 1, "gpu": True}}},
+        "m2": {"server": {"options": {"hf-repo": "o/m:Q4", "c": 1}}},
+    })
+
+
+def test_tune_steps_down_and_saves_local(state, monkeypatch):
+    import json
+    import re
+
+    monkeypatch.setattr(llm_server, "preload_order", lambda: ["m1"])
+    monkeypatch.setattr(llm_server, "load_packs", _tune_packs)
+    monkeypatch.setattr(llm_server, "_restart", lambda settings: True)
+
+    def fake_ensure(root, model):
+        layers = int(re.search(r"n-gpu-layers = (\d+)", llm_server.PRESETS.read_text()).group(1))
+        return layers <= 16
+
+    monkeypatch.setattr(llm_server, "_ensure_model", fake_ensure)
+    out = llm_server.tune(_settings(mock_llm=False, mock_embedding=False))
+    assert out == "m1: 16개 레이어로 조절됨"
+    saved = json.loads((state / "models.local.jsonc").read_text())
+    assert saved["models"]["m1"]["server"]["options"]["n-gpu-layers"] == 16
+
+
+def test_tune_skips_tuned_and_cpu_models(state, monkeypatch):
+    (state / "models.local.jsonc").write_text('{"models": {"m1": {"server": {"options": {"n-gpu-layers": 8}}}}}')
+    monkeypatch.setattr(llm_server, "preload_order", lambda: ["m1", "m2"])
+    monkeypatch.setattr(llm_server, "load_packs", _tune_packs)
+
+    def no_restart(settings):
+        raise AssertionError("서버를 건드리면 안 됨")
+
+    monkeypatch.setattr(llm_server, "_restart", no_restart)
+    out = llm_server.tune(_settings(mock_llm=False, mock_embedding=False))
+    assert out == "m1: 이미 조절됨\nm2: CPU만"
+
+
+def test_tune_reports_missing_local_file(state, monkeypatch):
+    import copy
+
+    monkeypatch.setattr(llm_server, "preload_order", lambda: ["m3"])
+    packs = {"m3": {"server": {"options": {"file-path": "/없음/model.gguf", "c": 1, "gpu": True}}}}
+    monkeypatch.setattr(llm_server, "load_packs", lambda: copy.deepcopy(packs))
+    out = llm_server.tune(_settings(mock_llm=False, mock_embedding=False))
+    assert out == "m3: 파일 없음"

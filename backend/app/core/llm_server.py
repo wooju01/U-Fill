@@ -4,17 +4,19 @@
   따로 켜는 설정은 없다 — 이미 떠 있으면(직접 켠 서버) 그대로 쓴다
 - 백엔드가 꺼져도 llama 서버는 끄지 않는다 (`--reload`로 백엔드가 다시 켜질 때마다 모델을 다시 올리면 수십 초씩 걸림)
 - 상태 파일은 저장소의 `.llm/`에 둔다: `llama-server.pid`(번호), `llama-server.log`(출력). git에는 올리지 않는다
-- 띄운 뒤 기본 모델 2개(EMBED_MODEL·CHAT_MODEL)를 뒤에서 미리 올린다. 모델 파일이 없으면 llama 서버가 이때
-  Hugging Face에서 받는다(첫 질문에서 받느라 시간 초과가 나지 않게). 다 되면 `.llm/models-ready`에 남겨
-  `--reload`로 다시 켜질 때는 건너뛰고, 모델 이름·주소·scripts/llm-models.ini가 바뀌면 다시 한다
+- 띄운 뒤 쓸 모델들(models.jsonc 순서: 임베딩 → 같이 쓰는 채팅 모델 → 기본 채팅 모델)을 뒤에서 미리 올린다.
+  모델 파일이 없으면 llama 서버가 이때 Hugging Face에서 받는다(첫 질문에서 받느라 시간 초과가 나지 않게).
+  다 되면 `.llm/models-ready`에 남겨 `--reload`로 다시 켜질 때는 건너뛴다. 백엔드 실행 전에는
+  `python scripts/ensure_models.py`로 ini 만들기·모델 확인+받기를 미리 끝낼 수 있다
 - 직접 다룰 때: `cd backend && uv run python -m app.core.llm_server status|start|stop|preload`
-- Windows는 아직 직접 켠다 (`scripts/start_llm.ps1`)
+- Windows도 자동으로 켜고 끈다 (llama-server가 PATH에 있어야 — 없으면 scripts/start_llm.ps1을 직접 실행)
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,6 +28,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.config import Settings, get_settings
+from app.prompts.loader import MODELS_FILE, MODELS_LOCAL_FILE, load_packs, preload_order, render_ini
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,10 @@ PID_FILE = STATE_DIR / "llama-server.pid"
 LOG_FILE = STATE_DIR / "llama-server.log"
 READY_FILE = STATE_DIR / "models-ready"
 PRESETS = ROOT / "scripts" / "llm-models.ini"
+# VRAM에 맞게 낮춰 가는 단계: 전부 → 조금씩 → CPU만. llama-server엔 자동 맞춤이 없어서 직접 낮춘다
+TUNE_STEPS = (999, 32, 16, 8, 4, 0)
+# 모델 올리기를 기다리는 동안 몇 초마다 진행 상황을 로그에 남길지 (서버가 바이트 단위 진행률을 안 줘서 경과 시간으로 알림)
+HEARTBEAT_SECONDS = 15
 HEALTH_TIMEOUT = 2.0
 # 미리 올리기: llama 서버가 켜지기를 기다리는 시간, 모델 하나를 받고 올리기를 기다리는 시간(몇 GB를 받을 수 있음)
 WAIT_SERVER_SECONDS = 120
@@ -64,6 +71,8 @@ def is_healthy(base_url: str) -> bool:
 
 
 def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)  # 신호를 보내지 않고 있는지만 본다
     except ProcessLookupError:
@@ -71,6 +80,18 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _alive_windows(pid: int) -> bool:
+    """Windows는 os.kill(pid, 0)을 못 믿어서 프로세스 핸들을 열어 본다."""
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if handle:
+        kernel32.CloseHandle(handle)
+        return True
+    return kernel32.GetLastError() == 5  # 접근 거부는 살아 있다는 뜻
 
 
 def running_pid() -> int | None:
@@ -94,7 +115,7 @@ def start(settings: Settings) -> str:
         # 띄운 지 얼마 안 돼 아직 health에 답하지 않는 중 (--reload로 백엔드가 곧바로 다시 켜진 경우)
         return f"켜지는 중 (pid {pid})"
     if os.name == "nt":
-        return "Windows는 자동 실행을 지원하지 않음 — scripts/start_llm.ps1을 직접 실행하세요"
+        return _start_windows(settings)
     if not SCRIPT.exists():
         return f"스크립트가 없음: {SCRIPT}"
     STATE_DIR.mkdir(exist_ok=True)
@@ -113,11 +134,39 @@ def start(settings: Settings) -> str:
     return f"띄움 (pid {proc.pid}, 로그 {LOG_FILE.relative_to(ROOT)})"
 
 
+def _start_windows(settings: Settings) -> str:
+    """Windows: llama-server를 PATH에서 찾아 직접 띄운다. start_llm.ps1과 같은 인자."""
+    exe = shutil.which("llama-server")
+    if not exe:
+        return "llama-server가 없음 — winget install llama.cpp (설치 후 터미널을 다시 여세요)"
+    STATE_DIR.mkdir(exist_ok=True)
+    args = [exe, "--models-preset", str(PRESETS),
+            "--models-max", os.environ.get("LLM_MODELS_MAX", "1"),
+            "--host", "127.0.0.1", "--port", str(_port(settings.llm_base_url))]
+    with LOG_FILE.open("ab") as log:
+        proc = subprocess.Popen(
+            args,
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            # 콘솔 없이 떼어 놓는다 — 백엔드가 꺼져도 같이 꺼지지 않게 (POSIX의 start_new_session과 같은 역할)
+            creationflags=0x00000008 | 0x00020000,  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        )
+    PID_FILE.write_text(str(proc.pid))
+    return f"띄움 (pid {proc.pid}, 로그 {LOG_FILE.relative_to(ROOT)})"
+
+
 def stop() -> str:
     pid = running_pid()
     if not pid:
         return "우리가 띄운 llama 서버가 없음 (직접 켠 서버는 그 터미널에서 끄세요)"
-    os.kill(pid, signal.SIGTERM)
+    if os.name == "nt":
+        # TerminateProcess는 정리 기회를 안 줘서 자식(모델별 서버)이 남는다 — 트리째 끈다
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        os.kill(pid, signal.SIGTERM)
     PID_FILE.unlink(missing_ok=True)
     return f"끔 (pid {pid})"
 
@@ -128,13 +177,16 @@ def status(settings: Settings) -> str:
     return f"{_root_url(settings.llm_base_url)} {health}" + (f", 우리가 띄운 서버 pid {pid}" if pid else "")
 
 
-def _ready_key(settings: Settings, models: list[str]) -> str:
-    """미리 올리기를 다시 할지 정하는 표시: 주소·모델 이름·프리셋 파일 수정 시각."""
+def _mtime(path: Path) -> int:
     try:
-        mtime = int(PRESETS.stat().st_mtime)
+        return int(path.stat().st_mtime)
     except OSError:
-        mtime = 0
-    return f"{_root_url(settings.llm_base_url)} {' '.join(models)} {mtime}"
+        return 0
+
+
+def _ready_key(settings: Settings, models: list[str]) -> str:
+    """미리 올리기를 다시 할지 정하는 표시: 주소·모델 이름·모델 묶음 파일 수정 시각."""
+    return f"{_root_url(settings.llm_base_url)} {' '.join(models)} {_mtime(MODELS_FILE)} {_mtime(MODELS_LOCAL_FILE)}"
 
 
 def _model_state(root: str, model: str) -> str | None:
@@ -173,7 +225,7 @@ def _ensure_model(root: str, model: str) -> bool:
     if state == "loaded":
         return True
     if state is None:
-        logger.warning("llama 서버 모델 목록에 '%s'가 없음 — scripts/llm-models.ini 섹션 이름을 확인하세요", model)
+        logger.warning("llama 서버 모델 목록에 '%s'가 없음 — models.jsonc의 models 이름을 확인하세요", model)
         return False
     if state != "loading":
         logger.info("모델 '%s' 준비 시작 (처음이면 Hugging Face에서 받느라 몇 분 걸릴 수 있음)", model)
@@ -184,6 +236,7 @@ def _ensure_model(root: str, model: str) -> bool:
             return False
     started = time.monotonic()
     seen_loading = False
+    last_beat = 0.0
     while time.monotonic() - started < WAIT_MODEL_SECONDS:
         state = _model_state(root, model)
         if state == "loaded":
@@ -195,21 +248,24 @@ def _ensure_model(root: str, model: str) -> bool:
             # 올리다가 내려갔거나(받기 실패 등) 1분이 지나도 시작하지 않으면 그만둔다
             logger.warning("모델 '%s'를 올리지 못함 (상태 %s) — llama 서버 로그를 확인하세요", model, state)
             return False
+        if time.monotonic() - started - last_beat >= HEARTBEAT_SECONDS:
+            last_beat = time.monotonic() - started
+            logger.info("모델 '%s' 준비 중 (%.0f초)", model, last_beat)
         time.sleep(POLL_SECONDS)
     logger.warning("모델 '%s' 준비가 %d분 안에 끝나지 않음", model, WAIT_MODEL_SECONDS // 60)
     return False
 
 
-def preload(settings: Settings) -> str:
-    """기본 모델 2개 + LLM_PRELOAD_EXTRA를 미리 올린다(파일이 없으면 받음).
+def preload(settings: Settings, models: list[str] | None = None) -> str:
+    """쓸 모델들을 미리 올린다(파일이 없으면 받음). 목록을 비우면 models.jsonc 순서대로.
 
-    순서: 임베딩 → 추가 채팅 모델(받아 두기만) → 기본 채팅 모델. 한 번에 하나만 올리므로(--models-max 1)
+    순서: 임베딩 → 같이 쓰는 채팅 모델(받아 두기만) → 기본 채팅 모델. 한 번에 하나만 올리므로(--models-max 1)
     마지막에 올린 기본 채팅 모델이 메모리에 남아 첫 질문을 바로 받는다.
     """
-    extra = [m.strip() for m in settings.llm_preload_extra.split(",") if m.strip() and m.strip() != settings.chat_model]
-    models = (
-        ([settings.embed_model] if not settings.is_mock("embedding") else [])
-        + ([*dict.fromkeys(extra), settings.chat_model] if not settings.is_mock("llm") else [])
+    order = models if models is not None else preload_order()
+    embed, rest = order[0], order[1:]
+    models = ([embed] if not settings.is_mock("embedding") else []) + (
+        list(dict.fromkeys(rest)) if not settings.is_mock("llm") else []
     )
     if not models:
         return "mock이라 건너뜀"
@@ -240,10 +296,133 @@ def _preload_in_background(settings: Settings) -> None:
     threading.Thread(target=work, name="llm-preload", daemon=True).start()
 
 
+def _packs_with_layers(packs: dict, name: str, layers: int) -> dict:
+    """ini를 만들 묶음 복사본: 해당 모델만 레이어 수 직접 지정(gpu 약식은 뺀다). 받는 곳은 그대로 둔다."""
+    import copy
+
+    out = copy.deepcopy(packs)
+    options = out[name].setdefault("server", {}).setdefault("options", {})
+    options.pop("gpu", None)
+    options["n-gpu-layers"] = layers
+    return out
+
+
+def _write_presets(packs: dict) -> None:
+    PRESETS.write_text(render_ini(packs), encoding="utf-8")
+
+
+def _read_local() -> dict:
+    import json
+
+    try:
+        data = json.loads(MODELS_LOCAL_FILE.read_text(encoding="utf-8"))
+    except OSError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_local(name: str, layers: int) -> None:
+    """조절된 값을 기계별 파일에 남긴다 (git에 올리지 않음, models.jsonc는 손대지 않음)."""
+    import json
+
+    data = _read_local()
+    models = data.setdefault("models", {})
+    options = models.setdefault(name, {}).setdefault("server", {}).setdefault("options", {})
+    options.pop("gpu", None)
+    options["n-gpu-layers"] = layers
+    MODELS_LOCAL_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _restart(settings: Settings) -> bool:
+    """ini를 바꿨으니 서버를 껐다 켠다. 못 띄우면 False."""
+    stop()
+    start(settings)
+    return _wait_server(settings.llm_base_url)
+
+
+def tune(settings: Settings) -> str:
+    """모델마다 VRAM에 맞는 GPU 레이어 수를 정한다. 전부(999)부터 조금씩 낮춰 올리고, 되면 기계별 파일에 남긴다.
+
+    이미 조절된 모델·GPU를 안 켠 모델은 건너뛴다. 로컬 파일(file-path) 모델은 파일이 없으면
+    바로 실패로 적는다 (레이어를 낮춰도 소용없기 때문). 올리다가 넘치면 서버는 살아 있고
+    올리기만 실패하므로 안전하다.
+    """
+    import os
+
+    names = preload_order()
+    local_models = (_read_local().get("models") or {})
+    results = []
+    for name in names:
+        if name in local_models:
+            results.append(f"{name}: 이미 조절됨")
+            continue
+        options = (load_packs().get(name, {}).get("server") or {}).get("options", {})
+        if "file-path" in options and not os.path.exists(os.path.expanduser(str(options["file-path"]))):
+            results.append(f"{name}: 파일 없음")
+            continue
+        if options.get("gpu") is True:
+            candidates: list[int] = list(TUNE_STEPS)
+            committed = False
+        elif isinstance(options.get("n-gpu-layers"), int):
+            explicit = options["n-gpu-layers"]
+            candidates = [explicit, *[s for s in TUNE_STEPS if s < explicit]]
+            committed = True
+        else:
+            results.append(f"{name}: CPU만")
+            continue
+        tuned = None
+        for layers in candidates:
+            _write_presets(_packs_with_layers(load_packs(), name, layers))
+            if not _restart(settings):
+                results.append(f"{name}: 서버를 못 띄움")
+                tuned = False
+                break
+            if _ensure_model(_root_url(settings.llm_base_url), name):
+                tuned = layers
+                break
+        if tuned is None:
+            results.append(f"{name}: 올리기 실패")
+        elif tuned is False:
+            pass  # 서버를 못 띄움은 이미 적었다
+        elif committed and tuned == candidates[0]:
+            results.append(f"{name}: 지정값 그대로")
+        elif tuned == 999:
+            results.append(f"{name}: 전부 GPU로")
+        else:
+            _write_local(name, tuned)
+            results.append(f"{name}: {tuned}개 레이어로 조절됨")
+    return "\n".join(results)
+
+
+def ensure(settings: Settings) -> str:
+    """백엔드 실행 전 준비: ini 만들기 + 모델 확인·받기. 조절이 필요한 모델은 VRAM에 맞게 낮춰 둔다."""
+    _write_presets(load_packs())
+    start(settings)
+    tuned = tune(settings)
+    ready = preload(settings)
+    return f"{tuned}\n{ready}"
+
+
+def _sync_presets() -> None:
+    """models.jsonc가 바뀌었으면 ini를 다시 만든다. 내용은 같으면 손대지 않는다.
+
+    jsonc만 고치고 ensure를 잊은 채 백엔드를 켜도 서버가 옛날 설정으로 뜨는 일을 막는다.
+    무겁지 않아서(주석 몇 줄 읽기) 매 시작 때 해도 된다. 실패해도 백엔드는 켠다.
+    """
+    try:
+        text = render_ini(load_packs(MODELS_FILE))
+        if not PRESETS.exists() or PRESETS.read_text(encoding="utf-8") != text:
+            PRESETS.write_text(text, encoding="utf-8")
+            logger.info("llama 프리셋 다시 만듦 (models.jsonc 변경)")
+    except Exception:
+        logger.warning("llama 프리셋 동기화 실패 — scripts/ensure_models.py를 직접 실행하세요", exc_info=True)
+
+
 def autostart(settings: Settings) -> None:
     """백엔드 시작 때 부른다. AI를 mock으로 쓰면 아무것도 하지 않는다."""
     if settings.is_mock("llm") and settings.is_mock("embedding"):
         return
+    _sync_presets()
     try:
         logger.info("llama 서버 자동 실행: %s", start(settings))
     except OSError as exc:
@@ -262,7 +441,8 @@ if __name__ == "__main__":
         "stop": stop,
         "status": lambda: status(current),
         "preload": lambda: preload(current),
+        "ensure": lambda: ensure(current),
     }
     if command not in actions:
-        sys.exit("사용: python -m app.core.llm_server status|start|stop|preload")
+        sys.exit("사용: python -m app.core.llm_server status|start|stop|preload|ensure")
     print(actions[command]())

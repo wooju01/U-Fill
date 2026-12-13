@@ -1,7 +1,7 @@
 # llama.cpp llama-server를 라우터 모드로 실행한다 (Windows PowerShell용, scripts/start_llm.sh와 같은 동작)
 #
-# - 포트 하나(기본 8080)에서 채팅(medgemma)과 임베딩(bge-m3)을 모두 처리한다. 임베딩 서버를 따로 띄우지 않는다
-# - 모델 목록·옵션은 scripts/llm-models.ini (모델은 Hugging Face에서 자동으로 받아 캐시에 저장)
+# - 포트 하나(기본 8080)에서 models.jsonc의 모델들을 교체하며 처리한다. 임베딩 서버를 따로 띄우지 않는다
+# - 모델 목록·옵션은 scripts/llm-models.ini (models.jsonc에서 만듦. 모델은 Hugging Face에서 자동으로 받아 캐시에 저장)
 # - LLM_MODELS_MAX=1(기본): 한 번에 하나만 올리고, 다른 모델 요청이 오면 교체한다
 # - backend/.env: LLM_BASE_URL=http://localhost:8080/v1, CHAT_MODEL=medgemma, EMBED_MODEL=bge-m3
 #
