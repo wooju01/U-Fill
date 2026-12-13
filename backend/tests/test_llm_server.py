@@ -324,3 +324,75 @@ def test_tune_reports_missing_local_file(state, monkeypatch):
     monkeypatch.setattr(llm_server, "load_packs", lambda: copy.deepcopy(packs))
     out = llm_server.tune(_settings(mock_llm=False, mock_embedding=False))
     assert out == "m3: 파일 없음"
+
+
+def test_ensure_waits_for_other_loading_before_post(router, monkeypatch, caplog):
+    """a. 다른 모델이 loading 중이면 끝난 뒤 load를 요청하고 성공한다."""
+    import logging
+
+    fake = router({"bge-m3": "unloaded", "medgemma2": "loading"})
+    fake.ticks["medgemma2"] = 4
+    seen = {}
+
+    def post(url, json=None, timeout=None):
+        # load 요청 시점에는 다른 모델 로딩이 끝나 있어야 한다
+        seen["medgemma2"] = fake.states.get("medgemma2")
+        return fake.post(url, json=json, timeout=timeout)
+
+    monkeypatch.setattr(llm_server.httpx, "post", post)
+    with caplog.at_level(logging.INFO, logger="app.core.llm_server"):
+        assert llm_server._ensure_model("http://x", "bge-m3") is True
+    assert fake.loads == ["bge-m3"]
+    assert seen["medgemma2"] != "loading"
+    assert "medgemma2" in caplog.text and "기다림" in caplog.text
+
+
+def test_ensure_retries_after_limit_error(router, monkeypatch):
+    """b. POST가 model limit reached로 한 번 거부돼도 다시 요청해 성공한다."""
+    fake = router({"bge-m3": "unloaded", "medgemma2": "loading"})
+    fake.ticks["medgemma2"] = 4
+    calls: list[str] = []
+
+    def post(url, json=None, timeout=None):
+        calls.append(json["model"])
+        if len(calls) == 1:
+            # 겹침 거부 흉내: 상태는 그대로 두고 500만 돌려준다
+            return type("R", (), {"status_code": 500, "text": "model limit reached, try again later"})()
+        fake.states[json["model"]] = "loading"
+        fake.ticks[json["model"]] = 1
+        return type("R", (), {"status_code": 200, "text": "ok"})()
+
+    monkeypatch.setattr(llm_server.httpx, "post", post)
+    assert llm_server._ensure_model("http://x", "bge-m3") is True
+    assert calls == ["bge-m3", "bge-m3"]
+
+
+def test_ensure_fails_after_60s_quiet_unloaded(router, monkeypatch):
+    """c. 아무것도 로딩 중이 아닌데 대상이 60초 넘게 unloaded면 기존처럼 실패한다."""
+    fake = router({"m": "unloaded"})
+
+    def post(url, json=None, timeout=None):
+        fake.loads.append(json["model"])  # 받아도 loading에 안 들어가는 상황 흉내
+        return type("R", (), {"status_code": 200, "text": "ok"})()
+
+    monkeypatch.setattr(llm_server.httpx, "post", post)
+    now = [1000.0]
+
+    def fake_clock():
+        value = now[0]
+        now[0] += 30.0
+        return value
+
+    monkeypatch.setattr(llm_server.time, "monotonic", fake_clock)
+    assert llm_server._ensure_model("http://x", "m") is False
+    assert fake.loads == ["m"]
+
+
+def test_ensure_loaded_and_missing_kept(router):
+    """d. 이미 loaded면 바로 True, 목록에 없으면 경고 후 False."""
+    fake = router({"a": "loaded"})
+    assert llm_server._ensure_model("http://x", "a") is True
+    assert fake.loads == []
+    fake2 = router({"a": "loaded"})
+    assert llm_server._ensure_model("http://x", "없음") is False
+    assert fake2.loads == []

@@ -219,6 +219,31 @@ def _wait_server(base_url: str) -> bool:
     return False
 
 
+def _other_loading_models(root: str, model: str) -> list[str]:
+    """같은 라우터에서 지금 loading 중인 다른 모델들. 묻지 못하면 빈 목록(차단 없음으로 본다)."""
+    try:
+        data = httpx.get(f"{root}/models", timeout=10).json().get("data", [])
+    except (httpx.HTTPError, ValueError):
+        return []
+    return [str(item.get("id")) for item in data
+            if item.get("id") != model and (item.get("status") or {}).get("value") == "loading"]
+
+
+def _is_limit_error(resp: object) -> bool:
+    """POST /models/load 거부 중 'model limit reached'류인지. 상태코드+본문으로 본다."""
+    status = getattr(resp, "status_code", None)
+    if status is None or status < 400:
+        return False
+    try:
+        body = getattr(resp, "text", "") or ""
+        if not isinstance(body, str):
+            body = str(body)
+    except Exception:
+        body = ""
+    low = body.lower()
+    return ("model limit" in low) or ("limit reached" in low) or ("try again later" in low)
+
+
 def _ensure_model(root: str, model: str) -> bool:
     """모델을 올린다(파일이 없으면 llama 서버가 받는다). 이미 올라가 있거나 받는 중이면 기다리기만 한다."""
     state = _model_state(root, model)
@@ -227,27 +252,86 @@ def _ensure_model(root: str, model: str) -> bool:
     if state is None:
         logger.warning("llama 서버 모델 목록에 '%s'가 없음 — models.jsonc의 models 이름을 확인하세요", model)
         return False
-    if state != "loading":
-        logger.info("모델 '%s' 준비 시작 (처음이면 Hugging Face에서 받느라 몇 분 걸릴 수 있음)", model)
-        try:
-            httpx.post(f"{root}/models/load", json={"model": model}, timeout=30)
-        except httpx.HTTPError as exc:
-            logger.warning("모델 '%s' 올리기 요청 실패: %s", model, exc)
-            return False
     started = time.monotonic()
-    seen_loading = False
+    deadline = started + WAIT_MODEL_SECONDS
+    seen_loading = state == "loading"
+    logged_waiting: set[str] = set()
     last_beat = 0.0
-    while time.monotonic() - started < WAIT_MODEL_SECONDS:
+    # 다른 모델 로딩 때문에 기다린 시간. 60초 조기 실패 판정에서 뺀다(POLL_SECONDS 간격으로 더한다).
+    blocked_seconds = 0.0
+    need_post = state != "loading"
+    if need_post:
+        logger.info("모델 '%s' 준비 시작 (처음이면 Hugging Face에서 받느라 몇 분 걸릴 수 있음)", model)
+    while need_post:
+        # POST 전에 다른 모델이 loading 중이면 끝날 때까지 기다렸다가 요청한다 (전체 상한 공유)
+        cur = _model_state(root, model)
+        if cur == "loaded":
+            logger.info("모델 '%s' 준비됨 (%.0f초)", model, time.monotonic() - started)
+            return True
+        if cur == "loading":
+            seen_loading = True
+            need_post = False
+            break
+        others = _other_loading_models(root, model)
+        if others:
+            for other in others:
+                if other not in logged_waiting:
+                    logged_waiting.add(other)
+                    logger.info("모델 '%s'가 로딩 중이라 '%s' 올리기를 기다림", other, model)
+            if time.monotonic() >= deadline:
+                logger.warning("모델 '%s' 준비가 %d분 안에 끝나지 않음", model, WAIT_MODEL_SECONDS // 60)
+                return False
+            if time.monotonic() - started - last_beat >= HEARTBEAT_SECONDS:
+                last_beat = time.monotonic() - started
+                logger.info("모델 '%s' 준비 중 (%.0f초)", model, last_beat)
+            time.sleep(POLL_SECONDS)
+            blocked_seconds += POLL_SECONDS
+            continue
+        try:
+            resp = httpx.post(f"{root}/models/load", json={"model": model}, timeout=30)
+        except httpx.HTTPError as exc:
+            limit_resp = getattr(exc, "response", None)
+            if limit_resp is not None and _is_limit_error(limit_resp):
+                resp = limit_resp
+            else:
+                logger.warning("모델 '%s' 올리기 요청 실패: %s", model, exc)
+                return False
+        if _is_limit_error(resp):
+            # 겹침으로 거부됨 — 다른 모델 로딩이 끝나면 다시 요청한다 (전체 상한 공유)
+            logger.info("모델 '%s' 올리기가 거부됨(다른 모델 로딩 중) — 로딩이 끝나면 다시 요청함", model)
+            if not _other_loading_models(root, model):
+                # 로딩 중인 모델이 없는데도 거부되면 바로 돌지 않고 한 간격 쉰다
+                if time.monotonic() >= deadline:
+                    logger.warning("모델 '%s' 준비가 %d분 안에 끝나지 않음", model, WAIT_MODEL_SECONDS // 60)
+                    return False
+                time.sleep(POLL_SECONDS)
+            continue
+        need_post = False
+    while time.monotonic() < deadline:
         state = _model_state(root, model)
         if state == "loaded":
             logger.info("모델 '%s' 준비됨 (%.0f초)", model, time.monotonic() - started)
             return True
         if state == "loading":
             seen_loading = True
-        elif seen_loading or time.monotonic() - started > 60:
-            # 올리다가 내려갔거나(받기 실패 등) 1분이 지나도 시작하지 않으면 그만둔다
-            logger.warning("모델 '%s'를 올리지 못함 (상태 %s) — llama 서버 로그를 확인하세요", model, state)
-            return False
+        else:
+            others = _other_loading_models(root, model)
+            if others:
+                for other in others:
+                    if other not in logged_waiting:
+                        logged_waiting.add(other)
+                        logger.info("모델 '%s'가 로딩 중이라 '%s' 올리기를 기다림", other, model)
+            elif seen_loading or time.monotonic() - started - blocked_seconds > 60:
+                # 아무것도 로딩 중이 아닌데 대상이 60초 넘게 loading에 안 들어가면 그만둔다
+                logger.warning("모델 '%s'를 올리지 못함 (상태 %s) — llama 서버 로그를 확인하세요", model, state)
+                return False
+            if others:
+                if time.monotonic() - started - last_beat >= HEARTBEAT_SECONDS:
+                    last_beat = time.monotonic() - started
+                    logger.info("모델 '%s' 준비 중 (%.0f초)", model, last_beat)
+                time.sleep(POLL_SECONDS)
+                blocked_seconds += POLL_SECONDS
+                continue
         if time.monotonic() - started - last_beat >= HEARTBEAT_SECONDS:
             last_beat = time.monotonic() - started
             logger.info("모델 '%s' 준비 중 (%.0f초)", model, last_beat)
