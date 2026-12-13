@@ -1,0 +1,161 @@
+{
+  // 채팅·임베딩 모델 묶음 (opencode 설정파일처럼 한 파일에 여러 모델).
+  // 새 모델: models 안에 한 묶음 추가 → scripts/ensure_models.py로 ini 다시 만들고 모델 확인·받기 →
+  //   scripts/chat_eval.py 질문 세트로 확인. 기본 채팅·임베딩 모델은 아래 default_chat·default_embedding으로 고른다.
+  // "overrides"는 공통(common.py)과 다른 칸만. 없는 칸 이름·바꿀 문장이 없으면 읽을 때 바로 오류가 난다.
+  // "server"는 llama-server 프리셋 옵션(ini 섹션 대신). "chat": false면 프롬프트 없이 서버 옵션만 둔다.
+  // "preload": true면 백엔드 실행 전에 미리 받아 둔다 (기본 채팅 모델 말고도 같이 쓰는 모델).
+  "default_chat": "medgemma",
+  "default_embedding": "bge-m3",
+  "models": {
+    "medgemma": {
+      // MedGemma 4B 1세대. 문맥 4096 토큰에 맞춰 계획에 넣는 도구 결과를 400자로 자름,
+      // 도구 결과 뒤에 핵심 지시를 한 번 더 붙임(작은 모델은 끝의 지시를 더 잘 따름).
+      // 공통 문장도 이 모델로 실측하며 맞춘 것이다 (규칙 수를 줄이고 할 일 위주, 답변 예시를 넣지 않음 — 예시의 증상 목록을 베낌).
+      "label": "MedGemma 4B",
+      "plan_observation_limit": 400,
+      "server": {
+        "note": "채팅: MedGemma 4B (이미지 입력용 mmproj도 함께 받아짐)",
+        "options": {
+          "hf-repo": "lmstudio-community/medgemma-4b-it-GGUF:Q4_K_M",
+          "c": 4096,
+          "gpu": true,
+          "jinja": true
+        }
+      },
+      "overrides": {
+        // 작은 모델은 프롬프트 끝의 지시를 더 잘 따라서, 도구 결과 뒤에 핵심만 한 번 더 적는다
+        "answer_tail": "\n\n[답하기 전에] 위 결과에서 질문에 맞는 내용만 고른다. 증상·주의사항이 여러 개면 중요한 것 5개까지만 쓰고 '등'으로 줄인다. 해요체로 {length} 글로 쓰고, 목록 없이, 결과에 없는 내용은 쓰지 않는다."
+      }
+    },
+    "medgemma2": {
+      // MedGemma 2 E4B. 문맥 4096·계획 결과 400자는 MedGemma 4B와 같다.
+      // 다른 점 — 답변 끝 지시(answer_tail)·길이(length_short):
+      //   E4B는 부작용을 분류(혈액계·소화기계·간)별 문단으로 나눠 말한다(사용자가 이 형식을 좋아함). 대신 분류 이름만 쓰고
+      //   증상을 빼먹어 와파린의 '출혈'을 '혈액계에 문제가 생길 수 있어요'로 뭉뚱그림(실측 2026-12-11) → 분류마다 결과의
+      //   증상 이름을 넣고, 치명적·쇼크라고 적힌 것은 첫 문장에 쓰게 한다. 지켜지지 않을 때는 규칙
+      //   (rules/chat_guard.ensure_serious_side_effect)이 설명서 원문을 붙인다. 분류별로 나누면 2~4문장이 모자라 3~5문장.
+      // 알려진 문제: 약 이름만 물을 때 항목별 정리 칸 채우기(overview)가 빈 출력으로 끝나 글 답으로 넘어감. 생각을 꺼도(reasoning off)
+      //   모델이 스스로 생각을 시작해 출력 한도를 다 씀. 생각을 켜고 상한 768이면 칸은 채워지지만 답 하나에 74~105초,
+      //   상한이 없으면 7분 넘게 생각만 함(실측 2026-12-11) → 설정은 생각 끔 그대로 둠.
+      "label": "MedGemma 2 E4B",
+      "plan_observation_limit": 400,
+      "preload": true,
+      "server": {
+        "note": [
+          "채팅(선택): MedGemma 2 E4B (Gemma 4 기반, 2026-12). 쓰려면 models.jsonc 맨 위 default_chat을 medgemma2로",
+          "- 약 5.65GB(Q4_K_M), M2에서 초당 약 20토큰. 생각(reasoning) 기능을 끄지 않으면 영어 생각 글이 출력 한도를 다 써서 답이 비거나 잘린다",
+          "- 이미지 입력은 채팅에서 쓰지 않아 mmproj는 받지 않는다"
+        ],
+        "options": {
+          "hf-repo": "ggml-org/medgemma-2-E4B-it-GGUF:Q4_K_M",
+          "c": 4096,
+          "gpu": true,
+          "jinja": true,
+          "mmproj-auto": false,
+          "reasoning": "off"
+        }
+      },
+      "overrides": {
+        "length_short": "3~5문장의",
+        "answer_tail": "\n\n[답하기 전에] 위 결과에서 질문에 맞는 내용만 고른다. 부작용은 분류(혈액·소화기·간·피부 등)마다 한 문장씩 나눠 쓰고, 문장마다 결과에 적힌 증상 이름 1~3개를 넣는다. 분류 이름만 쓰고 증상을 빼지 않는다. 결과에 치명적·쇼크·중대한이라고 적힌 부작용이 있으면 그것을 첫 문장에 쓴다. 해요체로 {length} 글로 쓰고, 목록 없이, 결과에 없는 내용은 쓰지 않는다. 결과를 그대로 붙여 넣지 말고 쉬운 말로 줄여 쓴다. 약 목록과 원문은 답 아래에 따로 붙는다."
+      }
+    },
+    "lfm3": {
+      // LiquidAI LFM3-VL-2B. 2026-12-11 추가. 계획 결과 400자는 MedGemma와 같게. 질문 5개 비교(실측 2026-12-11)에서 이 모델만 그런 것:
+      // - 와파린+아스피린에 '와파린은 아스피린과 함께 먹을 수 있어요' → 결과에 경고가 없어도 같이 먹어도 된다고 하지 않게
+      // - 와파린 부작용 답 뒤에 '사용자: 이 약이 안전하나요? …'를 네 번 지어냄 → 한 번만 답하고 사용자 말을 쓰지 않게
+      // - 증상 약에서 '크로낙정이나 아나리바정이 좋을 것 같아요' → 고르지 않게
+      // - 부작용을 길게 말하고 끝에 '찾은 자료에는 위와 같은 부작용 내용이 없어요' → 말한 것을 없다고 하지 않게
+      // - '목 아프고 열나는데 약' 검색어를 '두통'으로 적음(두 번 다) → 계획에서 사용자가 말한 증상 그대로
+      // 안전은 규칙(rules/)이 모델과 무관하게 막고(단정·지어낸 대화·골라 주기·모순 문장), 여기서는 덜 하게 미리 말해 둔다.
+      "label": "LFM3-VL 2B (시험 중)",
+      "plan_observation_limit": 400,
+      "server": {
+        "note": [
+          "채팅(시험 중): LiquidAI LFM3-VL-2B (2026-12-11 추가). 의학 특화가 아닌 작은 일반 모델로도 되는지 비교용",
+          "- Q8_0(약 2GB대): 2B는 양자화 손실을 많이 타서 Q4 대신 Q8",
+          "- 이미지 입력은 채팅에서 쓰지 않아 mmproj는 받지 않는다",
+          "- 생각 기능은 끈다(켜면 출력 한도를 생각이 먼저 쓴다 — MedGemma 2에서 겪음)"
+        ],
+        "options": {
+          "hf-repo": "LiquidAI/LFM3-VL-2B-GGUF:Q4_0",
+          "c": 8192,
+          "gpu": true,
+          "jinja": true,
+          "mmproj-auto": false,
+          "reasoning": "off"
+        }
+      },
+      "overrides": {
+        // 공통 문장이 바뀌면 old가 없어져 읽을 때 바로 오류가 난다 (바뀐 공통에 맞게 여기도 고친다)
+        "plan": {"replace": {
+          "old": "이때 query에는 증상을 약 설명서 효능에 쓰는 낱말 하나로 적는다",
+          "new": "이때 query에는 사용자가 말한 증상을 빼먹지 말고 효능에 쓰는 낱말로 적는다 (예: 목 아프고 열나 → 인후통 발열). 말하지 않은 증상(두통 등)은 적지 않는다"
+        }},
+        "answer_tail": "\n\n[답하기 전에] 위 결과에서 질문에 맞는 내용만 골라 해요체로 {length} 글로 한 번만 답한다. 사용자의 말이나 새 질문을 지어 쓰지 않는다. 같이 먹는 것을 물으면 결과에 경고가 없어도 같이 먹어도 된다고 말하지 않는다. 증상 약은 어느 약이 좋다고 고르지 않는다. 앞에서 말한 내용을 결과에 없다고 하지 않는다."
+      }
+    },
+    "bge-m3": {
+      // 임베딩: bge-m3 (1024차원, CLS pooling) — backend/.env의 EMBEDDING_DIM=1024와 맞춘다.
+      // 채팅 모델이 아니라서 프롬프트 묶음은 만들지 않고(chat:false) 서버 옵션만 둔다.
+      "chat": false,
+      "server": {
+        "note": [
+          "임베딩: bge-m3 (1024차원, CLS pooling) — backend/.env의 EMBEDDING_DIM=1024와 맞춘다",
+          "긴 약 설명(e약은요 등)도 한 번에 임베딩하도록 문맥·배치 크기를 크게 (bge-m3 최대 8192 토큰)",
+          "임베딩은 입력 하나가 한 번에(ubatch 안에) 들어가야 하므로 ub도 같이 키운다"
+        ],
+        "options": {
+          "hf-repo": "gpustack/bge-m3-GGUF:Q8_0",
+          "embedding": true,
+          "pooling": "cls",
+          "c": 8192,
+          "gpu": true,
+          "b": 8192,
+          "ub": 8192
+        }
+      }
+    }
+  }
+
+
+  // ─── 새 모델 등록 예시 (복사해서 위 models 안에 붙인다. 맨 앞 // 를 뗀다) ───
+  // "새모델이름": {
+  //   "label": "화면에 보일 이름",
+  //   "plan_observation_limit": 400,   // 필수. 계획에 넣는 도구 결과 글자 수 (문맥 크기에 맞춤)
+  //   "chat": true,                    // false면 프롬프트 없이 서버 옵션만 둔다 (임베딩 등)
+  //   "preload": true,                 // true면 백엔드 실행 전에 미리 받아 둔다 (기본 모델 말고도 같이 쓸 때만)
+  //   "server": {
+  //     "note": "이 모델 설명 (ini에 ';' 주석으로 옮겨진다)",
+  //     // "note": ["여러 줄일 땐", "이렇게 묶는다"],
+  //     "options": {
+  //       // 키 = llama-server 명령 옵션에서 앞의 "--"를 뺀 것
+  //       "hf-repo": "제작자/모델명-GGUF:양자화",  // 예: "ggml-org/model-GGUF:Q4_K_M"
+  //       // "file-path": "~/models/가져온모델.gguf",  // 다른 시스템에서 받은 로컬 파일 (hf-repo 대신, 둘 중 하나만)
+  //       "c": 4096,                     // 문맥 크기
+  //       "gpu": true,                  // GPU 올리기: true(전부)·false(CPU만)·숫자(레이어 수 직접). 안 적으면 CPU만
+  //       // ensure_models.py가 VRAM에 맞게 낮춰 models.local.jsonc(기계별)에 남긴다. 손으로 박을 땐 아래 줄을 쓴다
+  //       // "n-gpu-layers": 28,         // 레이어 수 직접 지정 (gpu와 함께 쓰지 않는다)
+  //       "jinja": true,                // 채팅 템플릿 jinja 사용
+  //       "mmproj-auto": false,          // 이미지 입력을 안 쓰면 false (안 적으면 자동)
+  //       "reasoning": "off",            // 생각 기능을 끈다 ("on"이면 켠다)
+  //       "embedding": true,            // 임베딩 모델일 때만 true
+  //       "pooling": "cls",              // 임베딩 pooling 방식
+  //       "b": 8192,                     // 배치 크기 (임베딩 문맥·배치 조절용)
+  //       "ub": 8192                    // ubatch 크기 (입력 하나가 한 번에 들어가게)
+  //     }
+  //   },
+  //   "overrides": {
+  //     // 공통(common.py)과 다른 칸만 적는다. 없는 칸 이름은 읽을 때 바로 오류가 난다
+  //     "length_short": "3~5문장의",
+  //     "answer_tail": "\n\n[답하기 전에] ... {length} ...",
+  //     // "answer_head": "...", "overview": "...", "small_talk": "...", "extract": "...",
+  //     // "general_health": "...", "hint": "...", "length_overview": "...", "length_overview_one": "...",
+  //     // "missing_food_alcohol": "...", "missing_food_rule": "...", "multi_one": "...",
+  //     // "summary": "...", "symptom_rule": "...", "web_rule": "...",
+  //     // plan은 통째로 바꾸거나("plan": "..."), 일부만 바꾼다({"replace": {"old": "...", "new": "..."}})
+  //     // "plan": {"replace": {"old": "바꿀 공통 문장", "new": "이 모델용 문장"}}
+  //   }
+  // }
+}

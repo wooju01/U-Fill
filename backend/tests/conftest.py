@@ -12,8 +12,6 @@ os.environ.update(
         "USE_MOCK_WEB": "true",
         "MOCK_WEB": "true",
         "LLM_BASE_URL": "http://localhost:8080/v1",
-        "CHAT_MODEL": "medgemma",
-        "EMBED_MODEL": "bge-m3",
         # 로컬 .env의 부분 전환(MOCK_*)이 테스트에 섞이지 않게 모두 mock으로 고정
         "MOCK_LLM": "true",
         "MOCK_EMBEDDING": "true",

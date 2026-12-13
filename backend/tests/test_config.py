@@ -2,7 +2,7 @@ from app.core.config import Settings
 
 BASE = dict(
     _env_file=None,
-    database_url="postgresql+psycopg://x:x@localhost/x", llm_base_url="", chat_model="", embed_model="",
+    database_url="postgresql+psycopg://x:x@localhost/x", llm_base_url="",
     embedding_dim=8, request_timeout_seconds=1,
 )
 
@@ -35,3 +35,22 @@ def test_old_use_mock_is_ignored():
     # 예전 .env에 USE_MOCK=true가 남아 있어도 오류 없이 무시한다
     s = Settings(**BASE, use_mock=True)
     assert s.mock_parts() == []
+
+
+def test_startup_warns_for_every_missing_key():
+    from app.main import startup_warnings
+
+    warnings = startup_warnings(Settings(**BASE))
+    assert any("DATA_GO_KR_API_KEY" in w for w in warnings)
+    assert any("WIKI_USER_AGENT" in w for w in warnings)
+    assert any("DUR_API_URL" in w for w in warnings)
+    assert any("ANIMAL_API_URL" in w for w in warnings)
+    # 해당 기능이 mock이면 경고하지 않는다
+    assert startup_warnings(Settings(**BASE, mock_web=True, mock_drug_db=True)) == []
+    # naver 제공자인데 키가 없으면 naver 경고를, 키가 있으면 아무 경고도 내지 않는다
+    assert any("NAVER_API_KEY" in w for w in startup_warnings(Settings(**BASE, web_search_provider="naver")))
+    full = dict(
+        data_go_kr_api_key="키", wiki_user_agent="앱/1.0", dur_api_url="https://x", dur_api_key="키",
+        animal_api_url="https://x", animal_api_path="p", animal_api_key="키",
+    )
+    assert startup_warnings(Settings(**BASE, **full)) == []

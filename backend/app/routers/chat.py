@@ -49,6 +49,7 @@ from app.dependencies import (
 )
 from app.core import llm_server
 from app.prompts import PROMPTS, ChatPrompts
+from app.prompts.loader import model_defaults
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
@@ -184,7 +185,7 @@ class ChatAnswerer:
     ) -> ChatJob:
         """질문·빈 답을 대화 기록에 넣고 백그라운드로 답을 만든다. 돌려준 작업으로 진행 상황을 읽는다.
 
-        model: 화면에서 고른 채팅 모델(비우면 CHAT_MODEL). 고를 수 없는 모델이면 질문을 저장하기 전에 오류를 낸다.
+        model: 화면에서 고른 채팅 모델(비우면 기본 채팅 모델). 고를 수 없는 모델이면 질문을 저장하기 전에 오류를 낸다.
         """
         llm, prompts = (self.llm, self.prompts) if not model else chat_model_parts(self.settings, model)
         with self.open_db() as db:
@@ -229,21 +230,22 @@ def _error_line(error: ErrorResponse) -> str:
 
 @router.get("/models", response_model=ChatModels)
 def chat_models(settings: Settings = Depends(get_settings)) -> ChatModels:
-    """채팅에서 고를 수 있는 모델: 프롬프트가 등록된(팀이 시험한) 모델. 기본값(CHAT_MODEL)이 맨 앞.
+    """채팅에서 고를 수 있는 모델: 프롬프트가 등록된(팀이 시험한) 모델. 기본값(models.jsonc)이 맨 앞.
 
     llama 서버 설정에 없는 모델은 available=false (AI가 mock이면 모두 고를 수 있음).
     """
+    default = model_defaults()[0]
     served = None if settings.is_mock("llm") else llm_server.served_models(settings.llm_base_url)
     options = [
         ChatModelOption(id=p.model, label=p.label or p.model, available=settings.is_mock("llm") or bool(served and p.model in served))
         for p in PROMPTS.values()
     ]
-    options.sort(key=lambda o: o.id != settings.chat_model)
-    return ChatModels(models=options, default=settings.chat_model)
+    options.sort(key=lambda o: o.id != default)
+    return ChatModels(models=options, default=default)
 
 
 def _model_parts(body: ChatRequest, settings: Settings, llm: LLMProvider, prompts: ChatPrompts) -> tuple[LLMProvider, ChatPrompts]:
-    """요청에 모델을 고르면 그 모델의 AI 연결·프롬프트, 아니면 기본 모델(CHAT_MODEL)."""
+    """요청에 모델을 고르면 그 모델의 AI 연결·프롬프트, 아니면 기본 모델(models.jsonc)."""
     return chat_model_parts(settings, body.model) if body.model else (llm, prompts)
 
 

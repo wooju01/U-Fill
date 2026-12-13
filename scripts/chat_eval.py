@@ -1,7 +1,7 @@
 """AI 채팅 답변 품질 질문 세트를 켜 둔 백엔드에 차례로 보내고 결과를 파일로 남긴다 (표준 라이브러리만 사용).
 
 질문은 scripts/chat_eval_cases.json. 지금 켜 둔 백엔드의 설정(MOCK_LLM 등)으로 돌고, 채팅 모델은 --model로 고른다
-(비우면 백엔드의 CHAT_MODEL. 고를 수 있는 모델은 GET /api/v1/chat/models, 프롬프트가 등록된 모델만).
+(비우면 백엔드의 기본 채팅 모델(models.jsonc). 고를 수 있는 모델은 GET /api/v1/chat/models, 프롬프트가 등록된 모델만).
 자동 확인(expect)과 모든 답에 거는 공통 확인(습니다체·목록·단정 표현)을 하고, 답 전문은 보고서에 남긴다.
 자동 확인을 통과해도 답 내용이 맞는지는 사람이 읽어 봐야 한다.
 
@@ -176,7 +176,7 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", help="실행할 질문 id")
     parser.add_argument("--list", action="store_true", help="질문 목록만 보여 줌")
     parser.add_argument("--out", default=DEFAULT_OUT, help="보고서 폴더")
-    parser.add_argument("--model", help="채팅 모델 (llm-models.ini 섹션 이름, 예: medgemma2). 비우면 백엔드의 CHAT_MODEL")
+    parser.add_argument("--model", help="채팅 모델 (models.jsonc 이름, 예: medgemma2). 비우면 백엔드 기본값")
     args = parser.parse_args()
 
     with open(CASES, encoding="utf-8") as f:
@@ -202,7 +202,7 @@ def main() -> int:
     os.makedirs(args.out, exist_ok=True)
     suffix = f"-{args.model}" if args.model else ""
     path = os.path.join(args.out, f"chat-{datetime.now():%Y%m%d-%H%M}{suffix}.md")
-    model_note = f"채팅 모델: {args.model}" if args.model else "채팅 모델: 백엔드 기본값(CHAT_MODEL)"
+    model_note = f"채팅 모델: {args.model}" if args.model else "채팅 모델: 백엔드 기본값(models.jsonc)"
     # 질문마다 바로 보고서에 쓴다 (중간에 멈춰도 그때까지의 답이 남도록)
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# AI 채팅 질문 세트 결과 ({datetime.now():%Y-%m-%d %H:%M})\n\n{model_note}\n\n자동 확인은 최소한이므로 답 내용은 직접 읽어 확인한다.\n\n")

@@ -1,6 +1,6 @@
-"""llama.cpp llama-server 라우터 임베딩 클라이언트. 모델: bge-m3 (EMBED_MODEL, 1024차원).
+"""llama.cpp llama-server 라우터 임베딩 클라이언트. 모델: 기본 임베딩 모델(models.jsonc의 default_embedding, 1024차원).
 
-채팅과 같은 라우터(포트 하나, LLM_BASE_URL)에 "model": EMBED_MODEL로 요청한다 — 임베딩 전용 서버를 따로 띄우지 않는다.
+채팅과 같은 라우터(포트 하나, LLM_BASE_URL)에 "model": 기본 임베딩 모델로 요청한다 — 임베딩 전용 서버를 따로 띄우지 않는다.
 (Windows 등에서 임베딩 단독 서버를 띄웠다면 LLM_BASE_URL을 그 주소로 — 단독 서버는 model 값을 무시한다.)
 약 정보 적재처럼 문장이 많으면 _BATCH개씩 나눠 보낸다 (요청 하나가 너무 길어지지 않게).
 """
@@ -30,7 +30,7 @@ class LlamaCppEmbedding(EmbeddingProvider):
         retry_wait: float = 1.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")  # LLM_BASE_URL (라우터, 포트 하나)
-        self.model = model  # EMBED_MODEL — 라우터가 이 이름으로 모델을 골라 올린다
+        self.model = model  # models.jsonc 이름 — 라우터가 이 이름으로 모델을 골라 올린다
         self.dim = dim  # EMBEDDING_DIM — DB의 vector(차원)과 같아야 한다
         self.timeout = timeout
         self.transport = transport  # 테스트용 가짜 응답

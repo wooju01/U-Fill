@@ -773,7 +773,9 @@ def test_interaction_question_keeps_interaction_tool(client):
 
 
 def test_extract_drug_names_keeps_longer_overlapping_name():
-    from app.prompts.medgemma import MEDGEMMA
+    from app.prompts import PROMPTS
+
+    MEDGEMMA = PROMPTS["medgemma"]
     from app.services.chat import extract_drug_names
 
     class _LLM(_NamesLLM):
@@ -860,22 +862,20 @@ def test_overview_question_asks_for_longer_answer(client):
 
 def test_chat_uses_prompts_of_chat_model():
     from app.prompts import prompts_for
-    from app.prompts.medgemma import MEDGEMMA
+    from app.prompts import PROMPTS
+
+    MEDGEMMA = PROMPTS["medgemma"]
 
     assert prompts_for("medgemma") is MEDGEMMA
     assert prompts_for("다른-모델") is None
 
 
-def test_chat_refuses_model_without_prompts(client):
-    # 다른 모델로 바꿨는데 그 모델용 프롬프트가 없으면, MedGemma용 프롬프트를 그대로 쓰지 않고 오류를 낸다
-    from app.core.config import Settings, get_settings
-    from app.main import app
+def test_chat_refuses_model_without_prompts(client, monkeypatch):
+    # 기본 모델용 프롬프트가 없으면, 다른 모델용 프롬프트를 그대로 쓰지 않고 오류를 낸다
+    import app.dependencies as deps
 
-    app.dependency_overrides[get_settings] = lambda: Settings(chat_model="다른-모델")
-    try:
-        res = client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "타이레놀 뭐야?"}]})
-    finally:
-        app.dependency_overrides.pop(get_settings, None)
+    monkeypatch.setattr(deps, "prompts_for", lambda name: None)
+    res = client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "타이레놀 뭐야?"}]})
     assert_error(res, 500, "PROMPTS_NOT_FOUND")
 
 
