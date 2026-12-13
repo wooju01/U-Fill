@@ -676,18 +676,40 @@ def make_efficacy_lookup(settings: Settings) -> Callable[[str], list[str]] | Non
     return lookup
 
 
+_ingredient_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+def make_ingredient_lookup(settings: Settings) -> Callable[[str], list[str]] | None:
+    """품목기준코드 → 성분 이름들 (DUR 품목정보, 같은 성분 중복 판정). 약 데이터에 성분이 비어 있을 때만 부른다.
+
+    서버 메모리에 하루 기억. mock DB이거나 DUR 키가 없으면 None. 실패는 예외 그대로(저장 안 함).
+    """
+    if settings.is_mock("drug_db") or not (settings.dur_api_url and settings.dur_api_key):
+        return None
+
+    def lookup(item_code: str) -> list[str]:
+        cached = _ingredient_cache.get(item_code)
+        if cached and time.monotonic() - cached[0] < EFFICACY_TTL_SECONDS:
+            return cached[1]
+        names = factory.make_dur_client(settings).fetch_ingredients(item_code)
+        _ingredient_cache[item_code] = (time.monotonic(), names)
+        return names
+
+    return lookup
+
+
 def dur_lookups_dep(
     settings: Settings = Depends(get_settings), drugs: DrugsRepository = Depends(drugs_repo_dep)
 ) -> DurLookups:
     """조합 경고(F08·F09)·복용 요약(F12)의 식약처 DUR 조회. 약 데이터가 mock이면 mock 예시 규칙으로 판정한다.
 
-    병용금기는 상세 화면·채팅과 같은 함수(조회한 약만 DB에 저장), 효능군은 서버 메모리에 하루 기억.
+    병용금기는 상세 화면·채팅과 같은 함수(조회한 약만 DB에 저장), 효능군·성분(DB에 없을 때)은 서버 메모리에 하루 기억.
     """
     if settings.is_mock("drug_db"):
         return DurLookups(mock=True)
     fetch = make_combo_taboo_fetcher(settings, drugs)
     taboos = (lambda drug_id, item_code: fetch(drug_id, item_code)[0]) if fetch else None
-    return DurLookups(taboos=taboos, efficacy=make_efficacy_lookup(settings))
+    return DurLookups(taboos=taboos, efficacy=make_efficacy_lookup(settings), ingredients=make_ingredient_lookup(settings))
 
 
 def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):

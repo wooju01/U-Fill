@@ -49,6 +49,13 @@ export default function Interactions() {
               <p>{c.ingredient_a} · {c.ingredient_b} — {c.description}</p>
             </div>
           ))}
+          {(result.same_ingredients ?? []).map((s, i) => (
+            <div key={`s${i}`} className="rounded-lg border border-red-200 bg-white p-4 text-sm">
+              <WarningBadge level="danger">같은 성분 중복 · {s.ingredient}</WarningBadge>
+              <p className="mt-1 font-semibold">{s.drugs.join(', ')}</p>
+              <p>{s.description}</p>
+            </div>
+          ))}
           {result.duplicates.map((d, i) => (
             <div key={`d${i}`} className="rounded-lg border border-amber-200 bg-white p-4 text-sm">
               <WarningBadge>효능군 중복 · {d.efficacy_group}</WarningBadge>
