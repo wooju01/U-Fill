@@ -35,3 +35,11 @@ def test_old_use_mock_is_ignored():
     # 예전 .env에 USE_MOCK=true가 남아 있어도 오류 없이 무시한다
     s = Settings(**BASE, use_mock=True)
     assert s.mock_parts() == []
+
+
+def test_startup_warns_without_data_go_kr_key():
+    from app.main import startup_warnings
+
+    assert any("DATA_GO_KR_API_KEY" in w for w in startup_warnings(Settings(**BASE)))
+    assert startup_warnings(Settings(**BASE, mock_web=True)) == []
+    assert startup_warnings(Settings(**BASE, data_go_kr_api_key="키")) == []

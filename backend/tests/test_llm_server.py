@@ -1,6 +1,7 @@
 """llama 서버 자동 실행 (app/core/llm_server.py). 진짜 llama 서버 대신 가짜 스크립트를 띄운다."""
 
 import os
+import shutil
 import time
 
 import pytest
@@ -31,6 +32,7 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(llm_server, "MODELS_LOCAL_FILE", tmp_path / "models.local.jsonc")
     monkeypatch.setattr(llm_server, "is_healthy", lambda url: False)
     monkeypatch.setattr(llm_server, "POLL_SECONDS", 0)
+    monkeypatch.setattr(shutil, "which", lambda exe: "/가짜/llama-server")
     yield tmp_path
     llm_server.stop()
 
@@ -64,6 +66,22 @@ def test_autostart_only_when_ai_is_real(state, monkeypatch):
     llm_server.autostart(_settings(mock_llm=False))
     # 띄운 뒤 기본 모델 미리 올리기를 뒤에서 시작한다
     assert llm_server.running_pid() and len(preloads) == 1
+
+
+def test_autostart_exits_without_llama_binary(state, monkeypatch):
+    """서버가 꺼져 있는데 실행 파일도 없으면 안내만 남기고 끝낸다."""
+    monkeypatch.setattr(shutil, "which", lambda exe: None)
+    with pytest.raises(SystemExit, match="llama-server가 없음"):
+        llm_server.autostart(_settings(mock_llm=False, mock_embedding=False))
+
+
+def test_autostart_waits_for_models_when_asked(state, monkeypatch):
+    """wait_for_models=true면 모델을 다 올린 뒤 돌아오고, 뒤에서 받지 않는다."""
+    calls = []
+    monkeypatch.setattr(llm_server, "preload", lambda settings: calls.append("preload") or "준비됨")
+    monkeypatch.setattr(llm_server, "_preload_in_background", lambda settings: calls.append("background"))
+    llm_server.autostart(_settings(mock_llm=False, mock_embedding=False), True)
+    assert calls == ["preload"]
 
 
 def test_stop_without_our_server(state):

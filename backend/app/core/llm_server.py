@@ -418,19 +418,33 @@ def _sync_presets() -> None:
         logger.warning("llama 프리셋 동기화 실패 — scripts/ensure_models.py를 직접 실행하세요", exc_info=True)
 
 
-def autostart(settings: Settings) -> None:
-    """백엔드 시작 때 부른다. AI를 mock으로 쓰면 아무것도 하지 않는다."""
+def autostart(settings: Settings, wait_for_models: bool = False) -> None:
+    """백엔드 시작 때 부른다. AI를 mock으로 쓰면 아무것도 하지 않는다.
+
+    wait_for_models가 true면 기본 모델을 다 올릴 때까지 기다렸다가 돌아온다
+    (uvicorn이 뜨기 전에 준비를 끝낼 때). false면 뒤에서 받는다.
+    """
     if settings.is_mock("llm") and settings.is_mock("embedding"):
         return
     _sync_presets()
-    try:
-        logger.info("llama 서버 자동 실행: %s", start(settings))
-    except OSError as exc:
-        # 띄우지 못해도 백엔드는 켜진다 (채팅이 'AI 서버에 연결할 수 없습니다'로 알려 줌)
-        logger.warning("llama 서버 자동 실행 실패: %s", exc)
-        return
-    # 기본 모델은 뒤에서 받고 올린다 (몇 GB를 받는 동안 백엔드 시작을 붙잡지 않게)
-    _preload_in_background(settings)
+    if not is_healthy(settings.llm_base_url):
+        if shutil.which("llama-server") is None:
+            sys.exit(
+                "종료: llama-server가 없음 — "
+                "macOS: brew install llama.cpp / Windows: winget install llama.cpp "
+                "(직접 깔았으면 PATH 확인)"
+            )
+        try:
+            logger.info("llama 서버 자동 실행: %s", start(settings))
+        except OSError as exc:
+            # 띄우지 못해도 백엔드는 켜진다 (채팅이 'AI 서버에 연결할 수 없습니다'로 알려 줌)
+            logger.warning("llama 서버 자동 실행 실패: %s", exc)
+            return
+    if wait_for_models:
+        logger.info("모델 준비: %s", preload(settings))
+    else:
+        # 기본 모델은 뒤에서 받고 올린다 (몇 GB를 받는 동안 백엔드 시작을 붙잡지 않게)
+        _preload_in_background(settings)
 
 
 if __name__ == "__main__":

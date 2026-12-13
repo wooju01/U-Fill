@@ -1,9 +1,11 @@
 """환경 설정. 모든 설정값은 .env(또는 환경 변수)에서 읽는다. 코드에 기본 접속 정보를 두지 않는다."""
 
+import sys
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -114,5 +116,14 @@ MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr")
 
 @lru_cache
 def get_settings() -> Settings:
-    """설정 객체를 한 번만 만들어 재사용한다."""
-    return Settings()
+    """설정 객체를 한 번만 만들어 재사용한다. .env가 없어 필수값이 비면 복사 방법을 알려주고 그대로 실패한다."""
+    try:
+        return Settings()
+    except ValidationError:
+        if not Path(".env").exists():
+            sys.exit(
+                "종료: backend/.env 파일이 없습니다. "
+                "backend/.env.example을 복사해 backend/.env로 만들고 값을 채우세요 "
+                "(Windows: copy .env.example .env)"
+            )
+        raise
