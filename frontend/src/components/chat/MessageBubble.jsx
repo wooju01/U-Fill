@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { ROUTES } from '../../constants/routes.js'
 import { useTypewriter } from '../../hooks/useTypewriter.js'
 import AgentTrace from './AgentTrace.jsx'
 import PhotoConfirm from './PhotoConfirm.jsx'
@@ -36,6 +38,30 @@ function Avatar() {
 
 // 말풍선 하나. 도우미 답변은 생각 과정 → 답변(타자 효과) → 근거 순서로 보여 준다.
 // 약 이름 제안 ("혹시 이 약인가요?"). 누르면 그 이름으로 다시 묻는다
+// 답 아래 화면 이동 버튼: 서버는 화면 이름(page)만 보내고 경로는 여기서 정한다
+const LINK_ROUTES = {
+  medications: ROUTES.medications,
+  medications_import: ROUTES.medicationsImport,
+}
+
+function PageLinks({ items }) {
+  const links = items.filter((l) => LINK_ROUTES[l.page])
+  if (links.length === 0) return null
+  return (
+    <div className="mt-3 flex flex-wrap gap-1.5">
+      {links.map((l) => (
+        <Link
+          key={l.page}
+          to={LINK_ROUTES[l.page]}
+          className="rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+        >
+          {l.label} →
+        </Link>
+      ))}
+    </div>
+  )
+}
+
 function Suggestions({ items, onPick }) {
   return (
     <div className="mt-3 flex flex-wrap gap-1.5">
@@ -96,6 +122,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
           </p>
         )}
         {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} />}
+        {finished && message.links?.length > 0 && <PageLinks items={message.links} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}
         {finished && <SourceList sources={message.sources} labelSources={message.labelSources} webSources={message.webSources} />}
       </div>

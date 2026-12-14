@@ -125,7 +125,32 @@ def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
     표기만 다른 같은 값("300.0"과 "300", "1,000"과 "1000")은 같은 숫자로 본다.
     """
     allowed = {_number_value(n) for n in _NUMBER.findall(context)}
+    reply = _drop_grounded_dates(reply, context)
     return tuple(n for n in _NUMBER.findall(reply) if _number_value(n) not in allowed)
+
+
+# 답의 날짜 표현 ('26년 6월 13일', '6월 13일'). 근거에 같은 날(YYYYMMDD)이 있으면 숫자 검사에서 뺀다
+# (실측: 내 기록 근거는 '2026년 6월 13일 (20260613)'인데 사용자를 따라 '26년 6월 13일'로 쓰자 '26'이 근거 없는 숫자로 막힘).
+# 날짜는 복용량·횟수가 아니고, 근거에 그 날이 있을 때만 빼므로 지어낸 날짜는 그대로 걸린다
+_REPLY_DATE = re.compile(r"(?<!\d)(?:(\d{4}|\d{2})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+
+
+def _drop_grounded_dates(reply: str, context: str) -> str:
+    days = set(re.findall(r"(?<!\d)(20\d{6})(?!\d)", context))
+    if not days:
+        return reply
+
+    def check(match: re.Match[str]) -> str:
+        year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+        tail = f"{month:02d}{day:02d}"
+        if year:
+            full = int(year) + (2000 if len(year) == 2 else 0)
+            hit = f"{full:04d}{tail}" in days
+        else:
+            hit = any(d.endswith(tail) for d in days)
+        return " " if hit else match.group(0)
+
+    return _REPLY_DATE.sub(check, reply)
 
 
 def has_overconfident_claim(reply: str) -> bool:
@@ -201,10 +226,12 @@ def drop_contradicting_no_info(reply: str, context: str) -> str:
 # 도구 이름표는 떼고, 결과 줄을 옮긴 문장('제품명: 이 약은 …', '…에서 효능에 …이 적힌 약 N개')은 뺀다 — 약 목록과 원문은 규칙이 답 아래에 붙인다
 _TOOL_TAG = re.compile(
     r"^\s*\[(?:우리 약 정보 검색|식약처 약 설명서|백과사전 검색|내 복약 목록|같이 먹어도 되는지 확인|증상으로 약 찾기"
-    r"|식약처 DUR 병용금기|확인한 약|도구 결과)\]\s*"
+    r"|식약처 DUR 병용금기|확인한 약|도구 결과|내 기록 날짜 목록|내 기록 날짜|날짜별 내 기록 조회|지금 먹는 약|지난 약)\]\s*"
 )
 _COPIED_RESULT = re.compile(
     r"^\s*-?\s*[가-힣A-Za-z0-9().·]{2,40}\s*:\s*[\"“]?이\s*약은|e약은요에서\s*효능에\s*.{0,30}적힌\s*약\s*\d+\s*개"
+    # 내 약·내 기록 도구 결과 줄 ('…: 조제일 20260613', '2026년 6월 13일 (20260613) 조제: …') — 8자리 날짜는 사람이 쓰는 말이 아님
+    r"|조제일\s*\d{8}|\(\d{8}\)"
 )
 
 

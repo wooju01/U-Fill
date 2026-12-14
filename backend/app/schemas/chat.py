@@ -84,6 +84,13 @@ class WebSource(BaseModel):
     url: str
 
 
+class ChatLink(BaseModel):
+    """답 아래에 붙는 화면 이동 버튼. page는 화면 이름(경로는 프론트 constants/routes.js가 정함)."""
+
+    label: str
+    page: Literal["medications", "medications_import"]
+
+
 class NameSuggestion(BaseModel):
     """약 이름 제안: 질문 속 original을 name으로 바꿔 다시 물어볼 수 있다 (오타 대응)."""
 
@@ -114,6 +121,8 @@ class ChatResponse(ApiResponse):
     steps: list[AgentStep] = []
     # 아무 자료도 못 찾았을 때, 오타로 보이는 약 이름의 비슷한 실제 이름 ("혹시 이 약인가요?")
     suggestions: list[NameSuggestion] = []
+    # 답 아래 화면 이동 버튼 (진료정보 넣기 요청 → 내 정보·가져오기 화면)
+    links: list[ChatLink] = []
     # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
     emergency: bool
 

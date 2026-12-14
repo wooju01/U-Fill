@@ -430,3 +430,37 @@ def off_topic_question(text: str, first: bool) -> bool:
     if _HEALTH_WORDS.search(text) or ANIMAL_WORDS.search(text) or _VAGUE.search(text) or symptom_terms(text):
         return False
     return first or not _FOLLOW_UP.search(text)
+
+
+# 진료정보(심평원 PDF)를 내 정보에 넣고 싶다는 요청: 채팅에서 가져오지 않고 가져오기 화면으로 안내한다.
+# 파일 비밀번호(생년월일)는 브라우저에서만 쓰고 민감정보 동의도 사용자가 직접 해야 해서 AI가 대신할 수 없다.
+RECORD_IMPORT_REPLY = (
+    "약이나 진료 기록은 채팅이 아니라 '내 정보' 화면에서 넣을 수 있어요. "
+    "약을 직접 적으려면 '내 정보', 심평원 '내 진료정보 열람' PDF를 넣으려면 '진료정보 가져오기'를 눌러 주세요. "
+    "PDF 파일과 생년월일은 브라우저에서만 쓰고 서버로 보내지 않아요.\n\n"
+    "넣은 뒤에는 채팅에서 '내 약 알려줘', '최근에 받은 약은 언제 받았어?'처럼 물어보시면 돼요."
+)
+# 무엇을 넣는지: 진료·처방 기록, 심평원, PDF
+_RECORD_SOURCE = re.compile(
+    r"진료\s*(?:정보|기록|내역)|기본\s*진료|처방\s*(?:조제|기록|내역)|투약\s*(?:기록|내역)|심평원|심사평가원|pdf",
+    re.IGNORECASE,
+)
+# 넣는 말 ('저장된·등록된'처럼 이미 된 것은 뺌)
+_PUT_IN = r"넣(?:고|을|어|으|는)|저장\s*(?:하|해|할)|올리|올려|올릴|등록\s*(?:하|해|할)|추가\s*(?:하|해|할)"
+_RECORD_PUT = re.compile(_PUT_IN)
+_RECORD_FETCH = re.compile(r"가져\s*(?:오|와|올)|불러\s*(?:오|와|올)")
+# 내 정보'에' 넣는다 — '내 정보에 있는 약'처럼 읽는 질문은 넣는 말이 없어 걸리지 않는다
+_MY_INFO_PUT = re.compile(r"내\s*정보\s*(?:에|로)\s*(?:\S+\s*)?(?:" + _PUT_IN + ")")
+# 이미 넣은 기록을 묻는 말 ('진료 기록 가져와서 언제 갔는지 알려줘')
+_RECORD_ASK = re.compile(r"알려|보여|언제|무슨|뭐|어떤|있어|있나|확인")
+
+
+def wants_record_import(text: str) -> bool:
+    """진료정보를 내 정보에 넣고 싶다는 요청이면 True. 기록 내용을 묻는 질문은 False (내 기록 도구가 답함)."""
+    if _MY_INFO_PUT.search(text):
+        return True
+    if not _RECORD_SOURCE.search(text):
+        return False
+    if _RECORD_PUT.search(text):
+        return True
+    return bool(_RECORD_FETCH.search(text)) and not _RECORD_ASK.search(text)

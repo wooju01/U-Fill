@@ -13,6 +13,7 @@ from app.rules.chat_guard import soften_endings
 from app.providers.web_search.text import clean_query, keywords
 from app.schemas.chat import ChatEvent, ChatMessage
 from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
+from app.services.chat_tools.records import _parse_dates
 
 # 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
 OFF_TOPIC = "off_topic"
@@ -109,12 +110,16 @@ _NOT_DRUG_WORDS = {
 _SEARCH_TURNS = 3
 
 FOOD_HINT = "lookup_drug_label"
+RECORDS_BY_DATE = "get_my_records_by_dates"
+# 내 정보(내 약·내 기록)를 보는 도구 — 약 이름 도구가 못 찾았을 때 힌트에 있으면 이쪽으로 (아래 decide 안전망)
+_RECORD_TOOLS = ("get_my_meds", RECORDS_BY_DATE, "list_my_record_dates")
 # 힌트 키워드 (결정하지 않고 AI에게 알려만 준다). 맞는 것을 모두 알려 준다
 _KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
     (r"같이|함께|병용|겹치|중복", "check_interactions"),
     # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 찾는다
     (r"술|음주|자몽|우유|커피|콜라|주스|녹차|음식", FOOD_HINT),
-    (r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중|등록한", "get_my_meds"),
+    # '지금 먹는 약은 뭐야?'처럼 '내'가 없어도 내 약을 묻는 말 (실측: 힌트가 없어 '지금'으로 우리 약·식약처·백과사전을 찾음)
+    (r"내\s*약|내가\s*(먹는|먹고|먹은|먹었|복용)|복용\s*중|등록한|(지금|요즘|현재|최근)\s*(먹는|먹고|먹은|복용)|먹고\s*있는\s*약", "get_my_meds"),
     (r"날짜|기록|내역|메모|진찰|진료|며칠|언제|기간", "list_my_record_dates"),
     (r"^\s*(안녕|고마워|고맙|감사|반가|ㅎㅇ|하이|수고|잘\s*가|ㅋㅋ|ㅎㅎ)|누구(야|세요|니)\s*\??\s*$", NO_TOOL),
 )
@@ -123,6 +128,9 @@ _KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
 def keyword_hints(question: str) -> list[str]:
     """질문 키워드로 맞을 가능성이 높은 행동들 (순서 = 규칙 순서)."""
     hints = [tool for pattern, tool in _KEYWORD_HINTS if re.search(pattern, question)]
+    # 날짜를 적었으면 그날 기록을 바로 본다 ('2026년 6월 13일에 복용한 약 목록 알려줘' — 실측: 약 이름 검색으로 감)
+    if _parse_dates(question):
+        hints.insert(0, RECORDS_BY_DATE)
     # '같이 먹으면 안 되는 음식'처럼 음식 낱말이 있으면 '같이'는 음식 이야기다
     if FOOD_HINT in hints and "check_interactions" in hints:
         hints.remove("check_interactions")
@@ -300,6 +308,13 @@ def decide(
         and not any(s.action == SYMPTOM_ACTION for s in done)
     ):
         return SYMPTOM_ACTION, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 증상으로 약 찾기", True
+    # 내 약·내 기록 질문인데 약 이름 도구가 결과 없이 끝나면 힌트의 내 정보 도구로
+    # (실측: '지금 먹는 약은 뭐야?'에 '지금'으로 우리 약·식약처·백과사전을 찾고 백과사전 '지금' 글로 답하다 숫자 검사에 막힘)
+    if last is not None and last.action in _NAME_TOOLS and not last.result.observation:
+        used = {s.action for s in done}
+        record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
+        if record is not None:
+            return record, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 내 정보에서 찾기", True
 
     system = (
         prompts.plan.replace("{tools}", _TOOL_LINES)
@@ -354,9 +369,24 @@ def decide(
         # (실측: '엘리퀴스랑 같이 먹으면 안되는거있어?'에 검색어만 바꿔 병용 확인을 세 번 부름)
         reason = "같은 확인을 반복해서 규칙으로 진행"
 
+    # 내 정보 질문은 백과사전으로 가지 않는다: 식약처에도 없으면 내 정보에서 가져온 것만으로 답한다
+    # (백과사전 요약은 확인되지 않은 정보이고, 실측: '지금 먹는 약'에 백과사전 '지금' 글을 근거로 씀)
+    if reason is None and action == ENCYCLOPEDIA and _record_question(done, hints):
+        reason = "내 정보 질문이라 백과사전은 찾지 않음"
     if reason is None:
         return action, query, _clean_thought(thought, action), False
-    return rule_next(done, hints), _rule_query(done, default_query), f"(규칙) {reason}", True
+    nxt = rule_next(done, hints)
+    if nxt == ENCYCLOPEDIA and _record_question(done, hints):
+        nxt = ANSWER
+    return nxt, _rule_query(done, default_query), f"(규칙) {reason}", True
+
+
+ENCYCLOPEDIA = "search_encyclopedia"
+
+
+def _record_question(done: list[_Step], hints: list[str]) -> bool:
+    """내 약·내 기록을 묻는 질문인지 (내 정보 도구를 이미 썼거나 힌트에 있음)."""
+    return any(s.action in _RECORD_TOOLS for s in done) or any(t in _RECORD_TOOLS for t in hints)
 
 
 # 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다

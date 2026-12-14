@@ -39,13 +39,15 @@ from app.rules.drug_classes import ensure_interaction_caution
 from app.rules.symptoms import (
     CLARIFY_REPLY,
     OFF_TOPIC_REPLY,
+    RECORD_IMPORT_REPLY,
     drop_unlisted_drugs,
     general_health_question,
     off_topic_question,
     symptom_request,
     to_introduction,
+    wants_record_import,
 )
-from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
+from app.schemas.chat import AgentStep, ChatEvent, ChatLink, ChatMessage, ChatResponse, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
     NO_TOOL,
@@ -129,6 +131,16 @@ def _chat_events(
     # 1) 응급 표현은 규칙이 판정한다
     if check_message(question).emergency:
         yield _done(ChatResponse(reply=emergency_reply(question), sources=[], emergency=True))
+        return
+
+    # 진료정보·약을 내 정보에 넣고 싶다는 요청은 채팅에서 하지 않고 화면으로 안내한다 (PDF 비밀번호·동의는 브라우저 몫)
+    if wants_record_import(question):
+        step = AgentStep(thought="내 정보 화면으로 안내해요", tool="내 정보에 넣기 안내", query="", found=True, by_rule=True)
+        links = [
+            ChatLink(label="진료정보 가져오기", page="medications_import"),
+            ChatLink(label="내 정보", page="medications"),
+        ]
+        yield _done(ChatResponse(reply=RECORD_IMPORT_REPLY, sources=[], emergency=False, steps=[step], links=links))
         return
 
     # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)

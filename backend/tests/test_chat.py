@@ -186,6 +186,15 @@ def test_agent_reads_my_meds(client, my_meds):
     assert body["tools_used"] == ["내 복약 목록"] and "항응고정 (예시)" in llm.systems[-1]
 
 
+def test_agent_skips_encyclopedia_for_my_records(client, my_meds):
+    """내 정보 질문은 AI가 백과사전을 골라도 찾지 않고 내 정보에서 가져온 것만으로 답한다."""
+    llm = _PlanningLLM("get_my_meds", ("search_encyclopedia", "항응고정"))
+    _use_llm(llm)
+    body = _ask(client, "지금 먹는 약은 뭐야?", my_meds)
+    assert body["tools_used"] == ["내 복약 목록"]
+    assert body["web_sources"] == []
+
+
 def test_chat_needs_login(client):
     # 다른 API와 같이 채팅도 로그인이 필요하다 (토큰이 틀리면 401)
     res = client.post(
@@ -1148,3 +1157,22 @@ def test_tidy_reply_drops_copied_tool_result():
         "사리돈에이정: 이 약은 두통, 치통 등에 사용해요. 이브큐레이디연질캡슐: 이 약은 두통, 생"
     )
     assert tidy_reply(raw) == "목이 아프고 열이 날 때 쓰는 약으로 사리돈에이정이 있어요."
+
+
+def test_chat_record_import_request_gets_links(client):
+    """진료정보를 내 정보에 넣고 싶다고 하면 AI 없이 가져오기·내 정보 화면 버튼을 붙인다."""
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "진료정보 내 정보에 넣고 싶어"}]}))
+    assert "내 정보" in body["reply"]
+    assert [link["page"] for link in body["links"]] == ["medications_import", "medications"]
+
+
+def test_record_import_rule_skips_record_questions():
+    """이미 넣은 기록을 묻는 질문은 안내로 돌리지 않는다 (내 기록 도구가 답함)."""
+    from app.rules.symptoms import wants_record_import
+
+    assert wants_record_import("심평원 pdf 올리고 싶은데")
+    assert wants_record_import("처방 내역 저장하고 싶어")
+    assert not wants_record_import("내 정보에 있는 약 알려줘")
+    assert not wants_record_import("내 정보에 등록된 약 뭐야")
+    assert not wants_record_import("진료 기록 가져와서 언제 병원 갔는지 알려줘")
+    assert not wants_record_import("내가 최근에 먹었던 약은 언제 먹었던 약이야?")

@@ -9,6 +9,9 @@ from app.rules.chat_guard.safety import _SENTENCE_GAP
 # 줄 앞의 목록 기호 (*, -, •, 1.) 와 굵은 글씨 표시
 _LIST_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s+")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+# 굵은 글씨·목록을 정리하고도 남은 별표 (기울임 '*…*', 문장으로 나뉘어 짝을 잃은 별표).
+# 실측: LFM3가 '*설명서에는 … 적혀 있어요.*'처럼 기울임을 써서 별표가 그대로 보임
+_STRAY_STAR = re.compile(r"\*+")
 
 
 def flatten_markdown(reply: str) -> str:
@@ -16,7 +19,7 @@ def flatten_markdown(reply: str) -> str:
     text = _BOLD.sub(r"\1", reply)
     lines = [line.strip() for line in text.splitlines()]
     if not any(_LIST_MARK.match(line) for line in lines):
-        return text
+        return _STRAY_STAR.sub("", text)
     parts = []
     for line in lines:
         if not line:
@@ -24,7 +27,7 @@ def flatten_markdown(reply: str) -> str:
         line = _LIST_MARK.sub("", line).strip()
         # '다음과 같습니다:'처럼 목록을 여는 문장의 콜론은 마침표로
         parts.append(line[:-1] + "." if line.endswith(":") else line)
-    return " ".join(parts)
+    return _STRAY_STAR.sub("", " ".join(parts))
 
 
 # '~습니다'체 → '~요'체. 흔하고 바꿔도 뜻이 같은 어미만 바꾼다 (다릅니다·높습니다처럼 불규칙한 것은 그대로)
