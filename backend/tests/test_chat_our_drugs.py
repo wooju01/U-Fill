@@ -76,7 +76,7 @@ class FakeRepo:
 
 def _ctx(search_text, question=None):
     return ToolContext(
-        retriever=FakeRetriever(), web=None, label=None, client=MockPublicDataClient(), my_meds=None, profile_id="demo",
+        retriever=FakeRetriever(), web=None, label=None, client=MockPublicDataClient(), my_meds=None, user_id="demo",
         search_text=search_text, query_vector=[], question=question or search_text, last_question=question or search_text,
         drugs=FakeRepo(),
     )

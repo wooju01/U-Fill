@@ -12,7 +12,7 @@ function todayKey() {
 
 // 체크한 약을 내 정보(내 약 목록)에 넣는다. 약 봉투 화면과 같은 기준: 약 이름·하루 횟수가 있어야 넣고(일수는 없어도 됨),
 // 조제일자는 사진에서 읽은 날짜 → 못 읽었으면 오늘(바꿀 수 있음), 이미 내 정보에 있는 약은 한 번 묻는다
-function AddToMine({ items, readDate }) {
+function AddToMine({ items, readDate, added, onAdded }) {
   const [date, setDate] = useState(readDate ?? todayKey())
   const [state, setState] = useState({ phase: 'idle' }) // idle | busy | dup | done
   const picked = items.filter((it) => it.checked && it.name.trim())
@@ -38,11 +38,12 @@ function AddToMine({ items, readDate }) {
         failed.push(r.name)
       }
     }
-    const added = targets.length - failed.length
+    const count = targets.length - failed.length
+    if (count) onAdded?.()
     const skipped = noTimes.length ? ` 하루 횟수를 읽지 못해 뺀 약: ${noTimes.map((r) => r.name).join(', ')}.` : ''
     setState({
       phase: 'done',
-      message: (failed.length ? `${added}개를 넣었어요. 넣지 못한 약: ${failed.join(', ')}.` : `${added}개를 내 정보에 넣었어요.`) + skipped,
+      message: (failed.length ? `${count}개를 넣었어요. 넣지 못한 약: ${failed.join(', ')}.` : `${count}개를 내 정보에 넣었어요.`) + skipped,
     })
   }
 
@@ -60,6 +61,8 @@ function AddToMine({ items, readDate }) {
     }
   }
 
+  // 예전에 이 카드에서 넣었으면 (대화 기록) 다시 넣지 않게 알린다
+  if (added && state.phase === 'idle') return <p className="text-xs text-emerald-700">이 사진의 약을 내 정보에 넣었어요. &lsquo;내 정보&rsquo;에서 볼 수 있어요.</p>
   if (state.phase === 'done') return <p className="text-xs text-emerald-700">{state.message} &lsquo;내 정보&rsquo;에서 볼 수 있어요.</p>
   if (state.phase === 'dup') {
     return (
@@ -221,7 +224,7 @@ function Row({ item, disabled, onChange, drugId }) {
   )
 }
 
-export default function PhotoConfirm({ photo, onAsk }) {
+export default function PhotoConfirm({ photo, onAsk, onAdded }) {
   const [items, setItems] = useState(() => photo.drugs.map(toItem))
   const disabled = photo.used || !onAsk
   const picked = items.filter((it) => it.checked && it.name.trim()).map((it) => it.name.trim())
@@ -271,7 +274,7 @@ export default function PhotoConfirm({ photo, onAsk }) {
               : '질문할 약을 골라 주세요'}
         </button>
       )}
-      <AddToMine items={items} readDate={photo.dispense_date ?? null} />
+      <AddToMine items={items} readDate={photo.dispense_date ?? null} added={photo.added} onAdded={onAdded} />
     </div>
   )
 }

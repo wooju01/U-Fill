@@ -18,12 +18,12 @@ from app.schemas.care_visits import (
 )
 
 
-def list_visits(repo: CareVisitsRepository, profile_id: str) -> CareVisitListResponse:
+def list_visits(repo: CareVisitsRepository, user_id: str) -> CareVisitListResponse:
     """저장된 진찰 기록을 그대로 돌려준다."""
-    return CareVisitListResponse(profile_id=profile_id, items=repo.list(profile_id))
+    return CareVisitListResponse(user_id=user_id, items=repo.list(user_id))
 
 
-def add_visit(repo: CareVisitsRepository, profile_id: str, data: CareVisitCreate) -> CareVisitResponse:
+def add_visit(repo: CareVisitsRepository, user_id: str, data: CareVisitCreate) -> CareVisitResponse:
     """진찰 1건을 직접 등록한다. 날짜·병원·상병이 다 있어야 한다."""
     values = data.model_dump()
     if not values["visit_date"].strip() or not values["institution"].strip() or not values["disease_name"].strip():
@@ -31,7 +31,7 @@ def add_visit(repo: CareVisitsRepository, profile_id: str, data: CareVisitCreate
     with _add_lock:
         visit = CareVisit(
             id=repo.next_id(),
-            profile_id=profile_id,
+            user_id=user_id,
             visit_date=values["visit_date"].strip(),
             institution=values["institution"].strip(),
             department=values["department"].strip(),
@@ -48,19 +48,19 @@ def add_visit(repo: CareVisitsRepository, profile_id: str, data: CareVisitCreate
         return CareVisitResponse(item=repo.add(visit))
 
 
-def _own_or_404(repo: CareVisitsRepository, profile_id: str, visit_id: int) -> CareVisit:
-    visit = repo.get(profile_id, visit_id)
+def _own_or_404(repo: CareVisitsRepository, user_id: str, visit_id: int) -> CareVisit:
+    visit = repo.get(user_id, visit_id)
     if visit is None:
         raise NotFoundError(f"진찰 기록을 찾을 수 없습니다: {visit_id}")
     return visit
 
 
 def update_visit(
-    repo: CareVisitsRepository, profile_id: str, visit_id: int, data: CareVisitCreate
+    repo: CareVisitsRepository, user_id: str, visit_id: int, data: CareVisitCreate
 ) -> CareVisitResponse:
     """진찰 1건을 고친다. 금액·등록시각은 그대로 둔다."""
     with _add_lock:
-        old = _own_or_404(repo, profile_id, visit_id)
+        old = _own_or_404(repo, user_id, visit_id)
         values = {**old.model_dump(), **data.model_dump()}
         if not values["visit_date"].strip() or not values["institution"].strip() or not values["disease_name"].strip():
             raise AppError("INVALID_REQUEST", "날짜·병원·상병명을 모두 입력하세요.", 422)
@@ -79,11 +79,11 @@ def update_visit(
         return CareVisitResponse(item=repo.update(new))
 
 
-def delete_visit(repo: CareVisitsRepository, profile_id: str, visit_id: int) -> CareVisitDeleteResponse:
+def delete_visit(repo: CareVisitsRepository, user_id: str, visit_id: int) -> CareVisitDeleteResponse:
     """진찰 1건을 지운다."""
     with _add_lock:
-        _own_or_404(repo, profile_id, visit_id)
-        repo.delete(profile_id, visit_id)
+        _own_or_404(repo, user_id, visit_id)
+        repo.delete(user_id, visit_id)
         return CareVisitDeleteResponse(deleted_id=visit_id)
 
 # id 발급→저장을 한 번에 묶는다 (메모리 저장소용. 실DB는 시퀀스·제약이 담당).
@@ -126,7 +126,7 @@ def _visit_identity(values: dict) -> tuple[str, ...]:
 
 def import_visits(
     repo: CareVisitsRepository,
-    profile_id: str,
+    user_id: str,
     rows: list[CareVisitImportRow],
 ) -> CareVisitImportResponse:
     """편집된 진료 행을 저장한다. 같은 진료(날짜·상병)는 한 번만, 빈 상병명·기관 행은 건너뛴다."""
@@ -151,7 +151,7 @@ def import_visits(
     seen: set[str] = set()
     seen_identities: set[tuple[str, ...]] = set()
     with _add_lock:
-        existing_rows = repo.list(profile_id)
+        existing_rows = repo.list(user_id)
         existing = {v.row_hash for v in existing_rows if v.row_hash}
         # 기관·금액이 달라도 같은 진료면 중복으로 본다 (직접 등록 뒤 가져오기)
         existing_identities = {_visit_identity(v.model_dump()) for v in existing_rows}
@@ -173,7 +173,7 @@ def import_visits(
                 repo.add(
                     CareVisit(
                         id=repo.next_id(),
-                        profile_id=profile_id,
+                        user_id=user_id,
                         visit_date=values["visit_date"].strip(),
                         institution=values["institution"].strip(),
                         department=values["department"].strip(),

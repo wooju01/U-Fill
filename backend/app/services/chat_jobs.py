@@ -190,6 +190,52 @@ def start_answer(
     return StartedAnswer(conversation, asked, answer)
 
 
+PHOTO_TITLE = "사진으로 약 찾기"
+
+
+def save_photo_card(
+    history: ChatHistoryRepository,
+    jobs: ChatJobs,
+    user_id: int,
+    conversation_id: int | None,
+    question: str,
+    card: dict[str, Any],
+) -> StartedAnswer:
+    """채팅 사진의 확인 카드를 대화 기록에 남긴다 (다른 대화로 갔다 와도·다른 기기에서도 보이게).
+
+    사용자 말은 사진 표시(extra.photo)와 함께 적은 글자만, 답 자리는 카드(extra.photo_card: 찾은 약 이름·확인 상태·제안·
+    복용방법·조제일자). 사진 원본과 읽은 글자 전체는 저장하지 않는다 (건강정보 동의서의 저장 항목과 같음).
+    카드는 답 글자가 비어 있어 AI에게 넘기는 대화 기록(history_messages)에는 들어가지 않는다.
+    대화방이 없으면 만든다(제목은 적은 글자, 없으면 '사진으로 약 찾기'). 남의 대화방은 404, 답을 만드는 중이면 409
+    (질문과 답 사이에 끼면 AI에게 넘기는 기록이 어긋난다).
+    """
+    if conversation_id is None:
+        conversation = history.create_conversation(user_id, question.strip() or PHOTO_TITLE)
+    else:
+        found = history.get_conversation(user_id, conversation_id)
+        if found is None:
+            raise AppError("NOT_FOUND", "대화를 찾을 수 없어요.", 404)
+        if jobs.running_in(found.id):
+            raise AppError("CHAT_BUSY", "이 대화에서 아직 답변을 만드는 중이에요. 끝난 뒤에 다시 올려 주세요.", 409)
+        conversation = found
+    asked = history.add_message(conversation.id, "user", question.strip(), extra={"photo": True})
+    shown = history.add_message(conversation.id, "assistant", "", extra={"photo_card": {**card, "used": False, "added": False}})
+    return StartedAnswer(conversation, asked, shown)
+
+
+def mark_photo_card(
+    history: ChatHistoryRepository, user_id: int, message_id: int, used: bool | None, added: bool | None
+) -> dict[str, Any]:
+    """카드에서 '이 약들로 질문하기'(used)·'내 정보에 추가'(added)를 했는지 남긴다 (다시 열어도 같은 버튼 상태)."""
+    msg = history.get_message(message_id)
+    card = (msg.extra or {}).get("photo_card") if msg else None
+    if msg is None or card is None or history.get_conversation(user_id, msg.conversation_id) is None:
+        raise AppError("NOT_FOUND", "사진 카드를 찾을 수 없어요.", 404)
+    card = {**card, **({"used": used} if used is not None else {}), **({"added": added} if added is not None else {})}
+    history.finish_message(msg.id, msg.content, msg.status, {**(msg.extra or {}), "photo_card": card})
+    return card
+
+
 def _model_extra(model: str) -> dict[str, Any] | None:
     return {"model": model} if model else None
 
@@ -203,27 +249,36 @@ def run_answer(job: ChatJob, events: Iterator[ChatEvent], history: ChatHistoryRe
 
     화면 연결과 상관없이 끝까지 돈다. 오류가 나도 대화 기록의 답을 error로 바꿔 pending으로 남지 않게 한다.
     """
+    steps: list[dict[str, Any]] = []  # 오류로 끊기면 그때까지의 단계를 답과 함께 저장한다
     try:
         for event in events:
             job.push(_event_json(event))
+            if event.step is not None and event.type == "tool":
+                steps.append({**event.step.model_dump(mode="json"), "failed": True})  # 끝나기 전에 끊기면 실패
+            elif event.step is not None and event.type == "tool_done" and steps:
+                steps[-1] = event.step.model_dump(mode="json")
             if event.type == "done" and event.response is not None:
                 response = event.response
                 extra = response.model_dump(mode="json", exclude={"reply", "disclaimer"}) | (_model_extra(job.model) or {})
                 history.finish_message(job.message_id, response.reply, "done", extra)
     except AppError as exc:
         logger.warning("채팅 답변 실패 (message_id=%s) %s: %s", job.message_id, exc.code, exc.message)
-        _fail(job, history, exc.message, exc.code, exc.status)
+        _fail(job, history, exc.message, exc.code, exc.status, steps)
     except Exception:
         logger.exception("채팅 답변 작업 실패 (message_id=%s)", job.message_id)
-        _fail(job, history, FAILED_REPLY, "INTERNAL_ERROR", 500)
+        _fail(job, history, FAILED_REPLY, "INTERNAL_ERROR", 500, steps)
     finally:
         job.finish()
 
 
-def _fail(job: ChatJob, history: ChatHistoryRepository, message: str, code: str, status: int) -> None:
+def _fail(
+    job: ChatJob, history: ChatHistoryRepository, message: str, code: str, status: int, steps: list[dict[str, Any]]
+) -> None:
     job.push({"type": "error", "message": message, "error": {"code": code, "message": message, "status": status}})
+    # 그때까지의 도구 호출도 남긴다 — 다시 열어도 어디까지 찾았고 어느 호출이 끊겼는지 보이게
+    extra = ({"steps": steps} if steps else {}) | (_model_extra(job.model) or {})
     try:
-        history.finish_message(job.message_id, message, "error", _model_extra(job.model))
+        history.finish_message(job.message_id, message, "error", extra or None)
     except Exception:
         logger.exception("채팅 답변 실패 기록 저장 실패 (message_id=%s)", job.message_id)
 

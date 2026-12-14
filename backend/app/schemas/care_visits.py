@@ -9,7 +9,7 @@ from app.schemas.common import ApiResponse, clean_dispense_date
 
 class CareVisit(BaseModel):
     id: int
-    profile_id: str
+    user_id: str
     visit_date: str = ""
     institution: str = Field(default="", max_length=200)
     department: str = Field(default="", max_length=100)
@@ -82,5 +82,5 @@ class CareVisitImportResponse(ApiResponse):
 
 
 class CareVisitListResponse(ApiResponse):
-    profile_id: str
+    user_id: str
     items: list[CareVisit]

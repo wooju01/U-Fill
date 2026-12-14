@@ -28,11 +28,11 @@ from app.schemas.medications import (
 _add_lock = threading.Lock()
 
 
-def list_medications(repo: MedicationsRepository, profile_id: str) -> MedicationListResponse:
-    return MedicationListResponse(profile_id=profile_id, items=repo.list(profile_id))
+def list_medications(repo: MedicationsRepository, user_id: str) -> MedicationListResponse:
+    return MedicationListResponse(user_id=user_id, items=repo.list(user_id))
 
 
-def add_medication(repo: MedicationsRepository, client: PublicDataClient, profile_id: str, data: MedicationCreate) -> MedicationResponse:
+def add_medication(repo: MedicationsRepository, client: PublicDataClient, user_id: str, data: MedicationCreate) -> MedicationResponse:
     # 이름을 직접 쓰면 카탈로그를 거치지 않고 그대로 저장한다 (상호작용 체크는 drug_id 있는 것만).
     # 표시용 이름의 수식은 무력화한다 (가져오기와 같은 규칙).
     if data.drug_id is None:
@@ -51,7 +51,7 @@ def add_medication(repo: MedicationsRepository, client: PublicDataClient, profil
     with _add_lock:
         med = Medication(
             id=repo.next_id(),
-            profile_id=profile_id,
+            user_id=user_id,
             drug_id=drug_id,
             origin="",
             drug_name=drug_name,
@@ -65,20 +65,20 @@ def add_medication(repo: MedicationsRepository, client: PublicDataClient, profil
         return MedicationResponse(item=repo.add(med))
 
 
-def _own_or_404(repo: MedicationsRepository, profile_id: str, med_id: int) -> Medication:
+def _own_or_404(repo: MedicationsRepository, user_id: str, med_id: int) -> Medication:
     """내 약이 아니면 404 (남의 약 id를 찍어도 없는 것으로 나온다)."""
-    med = repo.get(profile_id, med_id)
+    med = repo.get(user_id, med_id)
     if med is None:
         raise NotFoundError(f"약을 찾을 수 없습니다: {med_id}")
     return med
 
 
 def update_medication(
-    repo: MedicationsRepository, client: PublicDataClient, profile_id: str, med_id: int, data: MedicationCreate
+    repo: MedicationsRepository, client: PublicDataClient, user_id: str, med_id: int, data: MedicationCreate
 ) -> MedicationResponse:
     """약 한 건을 고친다. 이름 규칙은 등록과 같다 (직접 입력은 그대로, 카탈로그는 DB 이름)."""
     with _add_lock:
-        old = _own_or_404(repo, profile_id, med_id)
+        old = _own_or_404(repo, user_id, med_id)
         if data.drug_id is None:
             drug_id: int | None = None
             drug_name = _neutralize_formula(data.product_name)
@@ -104,11 +104,11 @@ def update_medication(
         return MedicationResponse(item=repo.update(new))
 
 
-def delete_medication(repo: MedicationsRepository, profile_id: str, med_id: int) -> MedicationDeleteResponse:
+def delete_medication(repo: MedicationsRepository, user_id: str, med_id: int) -> MedicationDeleteResponse:
     """약 한 건을 지운다."""
     with _add_lock:
-        _own_or_404(repo, profile_id, med_id)
-        repo.delete(profile_id, med_id)
+        _own_or_404(repo, user_id, med_id)
+        repo.delete(user_id, med_id)
         return MedicationDeleteResponse(deleted_id=med_id)
 
 
@@ -131,15 +131,15 @@ def delete_by_date(
     meds_repo: MedicationsRepository,
     visits_repo: CareVisitsRepository,
     memos_repo: DateMemosRepository,
-    profile_id: str,
+    user_id: str,
     day: str,
 ) -> MedicationDateDeleteResponse:
     """그날 약·진찰·메모를 지운다. 남의 자료는 건드리지 않음."""
     date_key = _clean_day(day)
     with _add_lock:
-        deleted_meds = meds_repo.delete_by_date(profile_id, date_key)
-        deleted_visits = visits_repo.delete_by_date(profile_id, date_key)
-        deleted_memo = memos_repo.delete(profile_id, date_key)
+        deleted_meds = meds_repo.delete_by_date(user_id, date_key)
+        deleted_visits = visits_repo.delete_by_date(user_id, date_key)
+        deleted_memo = memos_repo.delete(user_id, date_key)
     return MedicationDateDeleteResponse(
         deleted_meds=deleted_meds,
         deleted_visits=deleted_visits,
@@ -234,14 +234,14 @@ def _resolve_drug(client: PublicDataClient, product_name: str, ingredient_text: 
 def import_medications(
     repo: MedicationsRepository,
     client: PublicDataClient,
-    profile_id: str,
+    user_id: str,
     data: MedicationImportRequest,
 ) -> MedicationImportResponse:
     """편집된 행을 저장한다. 같은 해시는 한 번만, 빈 제품명은 건너뛴다."""
     if not data.rows:
         raise AppError("INVALID_REQUEST", "저장할 행이 없습니다.", 422)
     items, skipped, duplicates = _import_value_rows(
-        repo, client, profile_id, [row.model_dump() for row in data.rows], [""] * len(data.rows)
+        repo, client, user_id, [row.model_dump() for row in data.rows], [""] * len(data.rows)
     )
     return MedicationImportResponse(items=items, skipped=skipped, duplicates=duplicates)
 
@@ -249,7 +249,7 @@ def import_medications(
 def _import_value_rows(
     repo: MedicationsRepository,
     client: PublicDataClient,
-    profile_id: str,
+    user_id: str,
     values_list: list[dict],
     origins: list[str],
 ) -> tuple[list[Medication], list[int], list[str]]:
@@ -260,7 +260,7 @@ def _import_value_rows(
     seen: set[str] = set()
     seen_identities: set[tuple[str, ...]] = set()
     with _add_lock:
-        existing_rows = repo.list(profile_id)
+        existing_rows = repo.list(user_id)
         existing = {m.row_hash for m in existing_rows if m.row_hash}
         # 기관·출처가 달라도 같은 약이면 중복으로 본다 (엑셀→PDF 다시 올리기, 직접 등록 뒤 가져오기)
         existing_identities = {_dose_identity(m.model_dump()) for m in existing_rows}
@@ -283,7 +283,7 @@ def _import_value_rows(
                 repo.add(
                     Medication(
                         id=repo.next_id(),
-                        profile_id=profile_id,
+                        user_id=user_id,
                         drug_id=drug.id if drug else None,
                         origin=origin,
                         drug_name=drug.product_name if drug else display_name,
@@ -311,7 +311,7 @@ def _import_value_rows(
 def import_pdf_doses(
     repo: MedicationsRepository,
     client: PublicDataClient,
-    profile_id: str,
+    user_id: str,
     rows: list[MedicationImportPdfRow],
 ) -> tuple[list[Medication], list[int], list[str]]:
     """PDF 처방조제정보 행을 11컬럼 값으로 바꿔 저장한다. 약국 행은 조제기관에, 병원 행은 처방기관에 둔다."""
@@ -358,7 +358,7 @@ def import_pdf_doses(
     merged_values = [groups[key]["values"] for key in order]
     # 출처는 합쳐서 남긴다 (예: 외래·처방조제). DB 칸(String(20))을 넘지 않게 자른다
     merged_origins = ["·".join(groups[key]["origins"])[:20] for key in order]
-    items, skipped, duplicates = _import_value_rows(repo, client, profile_id, merged_values, merged_origins)
+    items, skipped, duplicates = _import_value_rows(repo, client, user_id, merged_values, merged_origins)
     # 합쳐져서 저장된 행은 결과에 밝혀 미리보기 행 수와 맞춘다 (이미 있던 약은 기존 중복 안내만 둔다)
     saved = {m.row_hash for m in items if m.row_hash}
     for key in order:

@@ -24,7 +24,7 @@ def _now():
 
 def _med(med_id, profile, day, name="무코스타정", **over):
     base = {
-        "id": med_id, "profile_id": profile, "drug_id": None, "origin": "외래",
+        "id": med_id, "user_id": profile, "drug_id": None, "origin": "외래",
         "drug_name": name, "time_slots": [], "memo": None,
         "dispense_date": day, "prescriber": "하늘병원", "dispenser": "하늘후문약국",
         "product_name": name, "efficacy_class": "", "ingredient_text": "",
@@ -37,7 +37,7 @@ def _med(med_id, profile, day, name="무코스타정", **over):
 
 def _visit(visit_id, profile, day, disease="발바닥근막섬유종증", **over):
     base = {
-        "id": visit_id, "profile_id": profile, "visit_date": day,
+        "id": visit_id, "user_id": profile, "visit_date": day,
         "institution": "하늘병원", "department": "재활의학과", "visit_type": "외래",
         "disease_code": "M722", "disease_name": disease, "visit_days": "1",
         "total_cost": "39,790", "benefit_amount": "23,890", "self_cost": "15,900",
@@ -48,7 +48,7 @@ def _visit(visit_id, profile, day, disease="발바닥근막섬유종증", **over
 
 
 def _memo(memo_id, profile, day, text="다음에 재진"):
-    return DateMemo(id=memo_id, profile_id=profile, memo_date=day, text=text, created_at=_now())
+    return DateMemo(id=memo_id, user_id=profile, memo_date=day, text=text, created_at=_now())
 
 
 def _ctx(lookup="1", search_text="", question=""):
@@ -65,7 +65,7 @@ def _ctx(lookup="1", search_text="", question=""):
     memos = InMemoryDateMemosRepository([_memo(1, "1", "20260720")])
     return ToolContext(
         retriever=None, web=None, label=None, client=None, my_meds=meds,
-        care_visits=visits, date_memos=memos, profile_id=lookup,
+        care_visits=visits, date_memos=memos, user_id=lookup,
         search_text=search_text, query_vector=[], question=question, last_question=question,
     )
 
@@ -146,7 +146,7 @@ def test_my_meds_splits_current_and_past():
         med("직접약", "", "", ["아침"]),
     ] + [med(f"옛약{i}", f"2020010{i}", "3") for i in range(1, 6)]
     repo = SimpleNamespace(list=lambda _pid: meds)
-    body = get_my_meds(SimpleNamespace(profile_id="1", my_meds=repo)).observation
+    body = get_my_meds(SimpleNamespace(user_id="1", my_meds=repo)).observation
     assert body.startswith("[지금 먹는 약 · 2개]")
     # 괄호 속 성분·규격은 뺀다 (사용자 요청: 잘 보이게)
     assert "- 타론캡슐 (" in body and "티로프라미드" not in body and "0.1g" not in body and "_(" not in body
@@ -188,7 +188,7 @@ def test_my_meds_adds_efficacy_from_our_db():
         SimpleNamespace(drug_name="직접약", product_name="", dispense_date="", days_total="", time_slots=[],
                         memo=None, dose_once="", doses_daily="", drug_id=None),
     ]
-    ctx = SimpleNamespace(profile_id="1", my_meds=SimpleNamespace(list=lambda _p: meds), drug_repo=drugs)
+    ctx = SimpleNamespace(user_id="1", my_meds=SimpleNamespace(list=lambda _p: meds), drug_repo=drugs)
     body = get_my_meds(ctx).observation
     assert "- 타론캡슐 (효능: 위장운동조절)" in body
     # 답 아래에 붙일 목록: 줄마다 약 하나 + 효능

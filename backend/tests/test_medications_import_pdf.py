@@ -73,7 +73,7 @@ def _auth_headers(c, login_id):
     return {"Authorization": f"Bearer {body['access_token']}"}
 
 
-CONSENT = "2026-12-10"
+CONSENT = "2026-12-14"
 
 
 def _import(c, payload, headers):

@@ -11,6 +11,7 @@ from app.dependencies import current_user_dep, fail_interrupted_answers
 from app.routers import (
     auth,
     chat,
+    consents,
     drugs_animal,
     drugs_human,
     drugs_plant,
@@ -34,6 +35,7 @@ ROUTERS = [
     health.router,
     auth.router,  # 로그인
     medications.router,  # F01
+    consents.router,  # 민감정보 동의 (F01 가져오기·F05 약 봉투)
     drugs_human.router,  # F02
     drugs_animal.router,  # F03
     supplements.router,  # F04

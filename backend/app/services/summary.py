@@ -32,12 +32,12 @@ def is_current(med: Medication, today: date) -> bool:
 
 
 def summarize(
-    repo: MedicationsRepository, drugs: DrugsRepository, dur: DurLookups, llm: LLMProvider, profile_id: str,
+    repo: MedicationsRepository, drugs: DrugsRepository, dur: DurLookups, llm: LLMProvider, user_id: str,
     today: date | None = None,
 ) -> SummaryResponse:
-    meds = repo.list(profile_id)
+    meds = repo.list(user_id)
     if not meds:
-        return SummaryResponse(profile_id=profile_id, med_count=0, lines=["등록된 약이 없습니다."])
+        return SummaryResponse(user_id=user_id, med_count=0, lines=["등록된 약이 없습니다."])
 
     used_slots = [s for s in SLOT_ORDER if any(s in m.time_slots for m in meds)]
     if used_slots:
@@ -65,4 +65,4 @@ def summarize(
 
     with error_stage("복용 요약 문장"):
         lines.append(llm.generate(_SYSTEM, lines[0]))
-    return SummaryResponse(profile_id=profile_id, med_count=len(meds), lines=lines)
+    return SummaryResponse(user_id=user_id, med_count=len(meds), lines=lines)

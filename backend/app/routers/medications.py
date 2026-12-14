@@ -178,9 +178,9 @@ def import_medications_pdf(
 ) -> MedicationImportPdfResponse:
     """내 진료정보 열람 PDF에서 뽑은 투약·진료 행을 따로 저장한다. 투약은 11컬럼 해시, 진료는 5컬럼 해시로 중복을 막는다."""
     # 동의 버전이 다르면 여기서 422로 막고 행은 하나도 저장하지 않는다
-    profile_id = str(user.id)
+    user_id = str(user.id)
     consent_service.require_consent(
-        consents_repo, profile_id, consent_service.HIRA_PDF_IMPORT_KEY, body.consent_version.strip()
+        consents_repo, user_id, consent_service.HEALTH_INFO_KEY, body.consent_version.strip()
     )
     # 요청 검사가 빈 목록을 막으므로 doses·visits 중 하나는 반드시 있다 (둘 다 비면 422)
     if body.doses:

@@ -151,15 +151,18 @@ function Suggestions({ items, onPick }) {
   )
 }
 
-export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
+export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedPhoto }) {
   const { shown, typing } = useTypewriter(message.content ?? '', Boolean(message.animate))
 
   if (message.role === 'user') {
     return (
       <div className="flex justify-end">
         <div className="flex max-w-[80%] flex-col items-end gap-1.5">
-          {/* 첨부한 사진은 이 화면에서만 보인다 (서버에 저장하지 않음) */}
+          {/* 첨부한 사진은 이 화면에서만 보인다 (서버에 저장하지 않음). 다시 열면 '사진' 표시만 */}
           {message.image && <img src={message.image} alt="첨부한 사진" className="max-h-48 rounded-2xl border border-slate-200 object-cover shadow-sm" />}
+          {!message.image && message.photoSent && (
+            <div className="rounded-2xl rounded-br-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500">📷 사진 (원본은 저장하지 않아요)</div>
+          )}
           {message.content && (
             <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 text-sm leading-6 text-white shadow-sm">
               {message.content}
@@ -195,7 +198,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
             />
           </div>
         )}
-        {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} />}
+        {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} onAdded={onAddedPhoto} />}
         {finished && message.links?.length > 0 && <PageLinks items={message.links} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}
         {finished && <SourceList sources={message.sources} labelSources={message.labelSources} webSources={message.webSources} />}

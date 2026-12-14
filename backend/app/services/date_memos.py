@@ -27,13 +27,13 @@ def _clean_date(memo_date: str) -> str:
     return digits
 
 
-def list_date_memos(repo: DateMemosRepository, profile_id: str) -> DateMemoListResponse:
+def list_date_memos(repo: DateMemosRepository, user_id: str) -> DateMemoListResponse:
     """저장된 일자별 메모를 그대로 돌려준다."""
-    return DateMemoListResponse(profile_id=profile_id, items=repo.list(profile_id))
+    return DateMemoListResponse(user_id=user_id, items=repo.list(user_id))
 
 
 def upsert_date_memo(
-    repo: DateMemosRepository, profile_id: str, memo_date: str, text: str
+    repo: DateMemosRepository, user_id: str, memo_date: str, text: str
 ) -> DateMemoResponse:
     """일자별 메모를 쓴다. 빈 글이면 지운다."""
     day = _clean_date(memo_date)
@@ -42,12 +42,12 @@ def upsert_date_memo(
         raise AppError("INVALID_REQUEST", "메모는 500자까지 쓸 수 있습니다.", 422)
     with _memo_lock:
         if not body:
-            repo.delete(profile_id, day)
+            repo.delete(user_id, day)
             return DateMemoResponse(item=None)
-        old = repo.get(profile_id, day)
+        old = repo.get(user_id, day)
         memo = DateMemo(
             id=old.id if old else 0,
-            profile_id=profile_id,
+            user_id=user_id,
             memo_date=day,
             text=body,
             created_at=old.created_at if old else datetime.now(timezone.utc),

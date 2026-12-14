@@ -2,16 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import {
   SOCKET_ABORTED,
   SOCKET_CLOSED,
+  HEALTH_INFO_CONSENT,
+  agreeConsent,
   askChat,
   deleteConversation,
   renameConversation,
   findPhotoDrugs,
+  markPhotoCard,
+  getConsent,
   getConversation,
   listChatModels,
   listConversations,
   resumeChat,
 } from '../api'
 import ChatComposer from '../components/chat/ChatComposer.jsx'
+import ConsentDialog from '../components/chat/ConsentDialog.jsx'
 import ConversationList from '../components/chat/ConversationList.jsx'
 import MessageBubble from '../components/chat/MessageBubble.jsx'
 import ModelPicker from '../components/chat/ModelPicker.jsx'
@@ -101,8 +106,15 @@ function responseFields(res) {
 }
 
 // 대화 기록(DB)의 말 하나 → 말풍선
+// 사진 카드: 대화 기록에 남긴 카드 내용 + 카드 메시지 번호 (질문함·추가함을 남길 때 씀)
+function photoFromCard(card, messageId) {
+  return { drugs: card.drugs ?? [], dispense_date: card.dispense_date ?? null, question: card.question ?? '', used: !!card.used, added: !!card.added, messageId }
+}
+
 function fromStored(m) {
-  if (m.role === 'user') return { id: m.id, role: 'user', content: m.content }
+  // 사진 원본은 저장하지 않아 '사진' 표시만 다시 그린다
+  if (m.role === 'user') return { id: m.id, role: 'user', content: m.content, photoSent: !!m.extra?.photo }
+  if (m.extra?.photo_card) return { id: m.id, role: 'assistant', content: '', steps: [], photo: photoFromCard(m.extra.photo_card, m.id) }
   if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], status: '이어서 받는 중', pending: true }
   return { id: m.id, role: 'assistant', content: m.content, failed: m.status === 'error', model: m.extra?.model, ...responseFields(m.extra) }
 }
@@ -110,7 +122,7 @@ function fromStored(m) {
 // 진행 상황 이벤트를 답변 자리(마지막 메시지)에 반영한다
 // 아직 끝나지 않은 도구 호출(pending)은 실패로 확정한다 — error로 끊기면 tool_done이 오지 않기 때문
 function failPendingSteps(steps) {
-  return steps.map((s) => (s.pending ? { ...s, pending: false, found: false } : s))
+  return steps.map((s) => (s.pending ? { ...s, pending: false, found: false, failed: true } : s))
 }
 
 function applyEvent(msg, event) {
@@ -141,6 +153,8 @@ export default function Chat() {
   const [image, setImage] = useState(null) // { file, preview }
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  // 사진 분석 전 건강정보 동의: 동의서(서버)와 동의를 기다리는 사진 { consent, text, picked, busy }
+  const [consentAsk, setConsentAsk] = useState(null)
   const [models, setModels] = useState([])
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY))
   // 고를 수 있는 모델 목록·기본값 (모델을 다시 고를 때 쓴다)
@@ -381,8 +395,43 @@ export default function Chat() {
 
   // 사진을 보내면: 서버가 약 이름을 찾아 확인 → 화면에 확인 카드. 답변은 사용자가 이름을 고른 뒤 글자 질문으로 한다
   // picked: 처음 화면의 사진 카드처럼 입력창을 거치지 않고 바로 보낼 사진
+  // 동의 전에는 사진을 읽지 않는다: 지금 버전에 동의하지 않았으면 동의서 창을 먼저 띄운다 (서버도 403으로 막음)
   async function sendPhoto(text, picked = image) {
     if (!picked || loading) return
+    setError(null)
+    try {
+      const consent = await getConsent(HEALTH_INFO_CONSENT)
+      if (!consent.agreed) {
+        setConsentAsk({ consent, text, picked, busy: false })
+        return
+      }
+    } catch (err) {
+      setError(err)
+      return
+    }
+    await runPhoto(text, picked)
+  }
+
+  async function agreePhotoConsent() {
+    const { consent, text, picked } = consentAsk
+    setConsentAsk((ask) => ({ ...ask, busy: true }))
+    try {
+      await agreeConsent(HEALTH_INFO_CONSENT, consent.version)
+    } catch (err) {
+      setConsentAsk(null)
+      setError(err)
+      return
+    }
+    setConsentAsk(null)
+    await runPhoto(text, picked)
+  }
+
+  function declinePhotoConsent() {
+    setConsentAsk(null)
+    setError(new Error('민감정보(건강정보) 수집·이용에 동의해야 사진을 분석할 수 있어요.'))
+  }
+
+  async function runPhoto(text, picked) {
     const { file, preview } = picked
     setMessages((prev) => [
       ...prev,
@@ -395,21 +444,41 @@ export default function Chat() {
     setLoading(true)
     const { signal } = viewRef.current
     try {
-      const res = await findPhotoDrugs(await shrinkImage(file))
+      const res = await findPhotoDrugs(await shrinkImage(file), { question: text.trim(), conversationId: currentId })
+      refreshList() // 카드는 대화 기록에 남았다 (대화방이 없었으면 새로 생김)
       if (signal.aborted) return
-      updateLast((msg) => ({ ...msg, pending: false, photo: { drugs: res.drugs, dispense_date: res.dispense_date ?? null, question: text.trim(), used: false } }))
+      if (res.conversation_id && res.conversation_id !== currentId) rememberCurrent(res.conversation_id)
+      updateLast((msg) => ({
+        ...msg,
+        id: res.message_id,
+        pending: false,
+        photo: { drugs: res.drugs, dispense_date: res.dispense_date ?? null, question: text.trim(), used: false, added: false, messageId: res.message_id },
+      }))
     } catch (err) {
       if (signal.aborted) return
       setMessages((prev) => prev.slice(0, -1))
       setError(err)
+      // 그사이 동의서가 바뀌었으면(서버 403) 새 동의서를 보여 준다
+      if (err.code === 'CONSENT_REQUIRED') getConsent(HEALTH_INFO_CONSENT).then((consent) => setConsentAsk({ consent, text, picked, busy: false })).catch(() => {})
     } finally {
       if (!signal.aborted) setLoading(false)
     }
   }
 
+  // 카드에서 한 일을 대화 기록에도 남긴다 (다시 열어도 같은 버튼 상태). 못 남겨도 화면은 그대로
+  function markPhoto(photo, mark) {
+    if (photo?.messageId) markPhotoCard(photo.messageId, mark).catch(() => {})
+  }
+
+  function addedPhoto(index) {
+    setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, photo: { ...m.photo, added: true } } : m)))
+    markPhoto(messages[index].photo, { added: true })
+  }
+
   function askPhoto(index, names) {
     const question = photoQuestion(names, messages[index].photo.question)
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, photo: { ...m.photo, used: true } } : m)))
+    markPhoto(messages[index].photo, { used: true })
     send(question, names)
   }
 
@@ -456,6 +525,7 @@ export default function Chat() {
                 message={m}
                 onSuggest={loading ? null : (sg) => send(withSuggestion(messages[i - 1]?.content ?? '', sg))}
                 onAskPhoto={loading ? null : (names) => askPhoto(i, names)}
+                onAddedPhoto={() => addedPhoto(i)}
               />
             ))}
             <div ref={bottomRef} />
@@ -475,6 +545,9 @@ export default function Chat() {
             onImage={attach}
           />
           <p className="text-center text-[11px] text-slate-400">AI 답변은 틀릴 수 있어요. 복용 전 의사·약사와 꼭 상담하세요.</p>
+          {consentAsk && (
+            <ConsentDialog consent={consentAsk.consent} busy={consentAsk.busy} onAgree={agreePhotoConsent} onDecline={declinePhotoConsent} />
+          )}
         </div>
       </div>
       </div>

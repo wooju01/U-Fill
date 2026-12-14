@@ -14,12 +14,12 @@ from app.schemas.medications import Medication
 class MedicationsRepository(Protocol):
     """복약 목록 저장소 인터페이스."""
 
-    def list(self, profile_id: str) -> list[Medication]: ...
+    def list(self, user_id: str) -> list[Medication]: ...
     def add(self, med: Medication) -> Medication: ...
-    def get(self, profile_id: str, med_id: int) -> Medication | None: ...
+    def get(self, user_id: str, med_id: int) -> Medication | None: ...
     def update(self, med: Medication) -> Medication: ...
-    def delete(self, profile_id: str, med_id: int) -> bool: ...
-    def delete_by_date(self, profile_id: str, dispense_date: str) -> int: ...
+    def delete(self, user_id: str, med_id: int) -> bool: ...
+    def delete_by_date(self, user_id: str, dispense_date: str) -> int: ...
     def next_id(self) -> int: ...
 
 
@@ -29,36 +29,36 @@ class InMemoryMedicationsRepository:
     def __init__(self, seed: list[Medication] | None = None) -> None:
         self._items: list[Medication] = list(seed or [])
 
-    def list(self, profile_id: str) -> list[Medication]:
-        return [m for m in self._items if m.profile_id == profile_id]
+    def list(self, user_id: str) -> list[Medication]:
+        return [m for m in self._items if m.user_id == user_id]
 
     def add(self, med: Medication) -> Medication:
         self._items.append(med)
         return med
 
-    def get(self, profile_id: str, med_id: int) -> Medication | None:
+    def get(self, user_id: str, med_id: int) -> Medication | None:
         for m in self._items:
-            if m.id == med_id and m.profile_id == profile_id:
+            if m.id == med_id and m.user_id == user_id:
                 return m
         return None
 
     def update(self, med: Medication) -> Medication:
         for i, m in enumerate(self._items):
-            if m.id == med.id and m.profile_id == med.profile_id:
+            if m.id == med.id and m.user_id == med.user_id:
                 self._items[i] = med
                 return med
         return med
 
-    def delete(self, profile_id: str, med_id: int) -> bool:
+    def delete(self, user_id: str, med_id: int) -> bool:
         for i, m in enumerate(self._items):
-            if m.id == med_id and m.profile_id == profile_id:
+            if m.id == med_id and m.user_id == user_id:
                 del self._items[i]
                 return True
         return False
 
-    def delete_by_date(self, profile_id: str, dispense_date: str) -> int:
+    def delete_by_date(self, user_id: str, dispense_date: str) -> int:
         kept = [m for m in self._items
-                if not (m.profile_id == profile_id and m.dispense_date == dispense_date)]
+                if not (m.user_id == user_id and m.dispense_date == dispense_date)]
         removed = len(self._items) - len(kept)
         self._items[:] = kept
         return removed
@@ -71,7 +71,7 @@ def _to_schema(row: DbMedication) -> Medication:
     """DB 행을 서비스용 모델로 바꾼다."""
     return Medication(
         id=row.id,
-        profile_id=row.profile_id,
+        user_id=row.user_id,
         drug_id=row.drug_id,
         origin=row.origin or "",
         drug_name=row.drug_name or "",
@@ -99,15 +99,15 @@ class SqlMedicationsRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def list(self, profile_id: str) -> list[Medication]:
+    def list(self, user_id: str) -> list[Medication]:
         rows = self.session.scalars(
-            select(DbMedication).where(DbMedication.profile_id == profile_id).order_by(DbMedication.id)
+            select(DbMedication).where(DbMedication.user_id == user_id).order_by(DbMedication.id)
         ).all()
         return [_to_schema(r) for r in rows]
 
     def add(self, med: Medication) -> Medication:
         row = DbMedication(
-            profile_id=med.profile_id,
+            user_id=med.user_id,
             drug_id=med.drug_id,
             origin=med.origin or "",
             drug_name=med.drug_name or "",
@@ -136,20 +136,20 @@ class SqlMedicationsRepository:
         top = self.session.scalars(select(func.max(DbMedication.id))).first()
         return (top or 0) + 1
 
-    def _row(self, profile_id: str, med_id: int) -> DbMedication | None:
+    def _row(self, user_id: str, med_id: int) -> DbMedication | None:
         return self.session.scalars(
             select(DbMedication).where(
-                DbMedication.profile_id == profile_id, DbMedication.id == med_id
+                DbMedication.user_id == user_id, DbMedication.id == med_id
             )
         ).first()
 
-    def get(self, profile_id: str, med_id: int) -> Medication | None:
-        row = self._row(profile_id, med_id)
+    def get(self, user_id: str, med_id: int) -> Medication | None:
+        row = self._row(user_id, med_id)
         return _to_schema(row) if row is not None else None
 
     def update(self, med: Medication) -> Medication:
         # 편집 가능한 칸만 덮어쓴다 (가져오기 원본·해시는 손대지 않는다)
-        row = self._row(med.profile_id, med.id)
+        row = self._row(med.user_id, med.id)
         row.drug_id = med.drug_id
         row.drug_name = med.drug_name or ""
         row.product_name = med.product_name
@@ -161,18 +161,18 @@ class SqlMedicationsRepository:
         self.session.refresh(row)
         return _to_schema(row)
 
-    def delete(self, profile_id: str, med_id: int) -> bool:
-        row = self._row(profile_id, med_id)
+    def delete(self, user_id: str, med_id: int) -> bool:
+        row = self._row(user_id, med_id)
         if row is None:
             return False
         self.session.delete(row)
         self.session.commit()
         return True
 
-    def delete_by_date(self, profile_id: str, dispense_date: str) -> int:
+    def delete_by_date(self, user_id: str, dispense_date: str) -> int:
         res = self.session.execute(
             sql_delete(DbMedication).where(
-                DbMedication.profile_id == profile_id,
+                DbMedication.user_id == user_id,
                 DbMedication.dispense_date == dispense_date,
             )
         )

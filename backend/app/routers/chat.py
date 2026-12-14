@@ -13,7 +13,7 @@ import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -26,6 +26,7 @@ from app.dependencies import (
     ChatAnswerDbOpener,
     chat_answer_db_dep,
     care_visits_repo_dep,
+    consents_repo_dep,
     chat_history_repo_dep,
     chat_jobs_dep,
     make_combo_taboo_fetcher,
@@ -58,6 +59,7 @@ from app.providers.public_data.mock import MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.consents import ConsentsRepository
 from app.repositories.date_memos import DateMemosRepository
 from app.repositories.drugs import DrugsRepository
 from app.repositories.chat_history import ChatHistoryRepository
@@ -72,6 +74,8 @@ from app.schemas.chat import (
     ChatModelOption,
     ChatModels,
     ChatPhotoResponse,
+    PhotoCardMark,
+    PhotoCardMarked,
     ChatRequest,
     ChatResponse,
     ChatResume,
@@ -87,9 +91,19 @@ from app.schemas.chat_history import (
 from app.schemas.common import ErrorResponse
 from app.services import chat as service
 from app.services import chat_photo
+from app.services import consents as consent_service
 from app.services import ocr as envelope_service
 from app.repositories.ocr_jobs import OcrJobsRepository
-from app.services.chat_jobs import ChatJob, ChatJobs, history_messages, run_answer, start_answer, start_in_background
+from app.services.chat_jobs import (
+    ChatJob,
+    ChatJobs,
+    history_messages,
+    mark_photo_card,
+    run_answer,
+    save_photo_card,
+    start_answer,
+    start_in_background,
+)
 from app.services.chat_tools import ToolContext
 
 logger = logging.getLogger(__name__)
@@ -150,7 +164,7 @@ def tool_context_factory(
             # 로그인한 사용자의 내 정보 (F01: 사용자별 복약·진찰·메모)
             care_visits=care_visits,
             date_memos=date_memos,
-            profile_id=str(user_id),
+            user_id=str(user_id),
             search_text=search_text,
             query_vector=query_vector,
             web_max_results=settings.web_search_max_results,
@@ -302,13 +316,22 @@ def chat_stream(
 @router.post("/photo", response_model=ChatPhotoResponse)
 def chat_photo_drugs(
     image: UploadFile = File(..., description="약 봉투·처방전·약 상자 사진 (저장하지 않음)"),
+    question: str = Form("", max_length=2000, description="사진과 함께 적은 글자"),
+    conversation_id: int | None = Form(None, description="카드를 남길 대화방 (없으면 새로 만듦)"),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+    chat_jobs: ChatJobs = Depends(chat_jobs_dep),
     ocr: OCRProvider = Depends(ocr_dep),
     drugs: DrugsRepository = Depends(drugs_repo_dep),
     label: DrugLabelProvider = Depends(drug_label_dep),
     web: WebSearchProvider = Depends(web_search_dep),
     jobs: OcrJobsRepository = Depends(ocr_jobs_repo_dep),
     lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
+    consents: ConsentsRepository = Depends(consents_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
 ) -> ChatPhotoResponse:
+    # 사진에는 이름·병원·병명 같은 민감정보가 있어 건강정보 동의 없이는 읽지 않는다 (OCR 전에 막음, 화면이 먼저 동의서를 띄움)
+    if not consent_service.has_consent(consents, str(user.id), consent_service.HEALTH_INFO_KEY):
+        raise AppError("CONSENT_REQUIRED", "사진을 분석하려면 민감정보(건강정보) 수집·이용에 동의해야 해요.", 403)
     # OCR·식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
 
@@ -322,7 +345,24 @@ def chat_photo_drugs(
         return result
 
     found = chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze)
-    return ChatPhotoResponse(drugs=found, dispense_date=read.get("dispense_date"))
+    # 확인 카드를 대화 기록에 남긴다 (사진 원본·읽은 글자 전체는 남기지 않음)
+    card = {"drugs": [d.model_dump(mode="json") for d in found], "dispense_date": read.get("dispense_date"), "question": question.strip()}
+    saved = save_photo_card(history, chat_jobs, user.id, conversation_id, question, card)
+    return ChatPhotoResponse(
+        drugs=found, dispense_date=read.get("dispense_date"),
+        conversation_id=saved.conversation.id, message_id=saved.answer.id,
+    )
+
+
+@router.patch("/photo-cards/{message_id}", response_model=PhotoCardMarked)
+def mark_photo(
+    message_id: int,
+    body: PhotoCardMark,
+    user: UserPublic = Depends(current_user_dep),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+) -> PhotoCardMarked:
+    """사진 카드에서 질문했는지·내 정보에 추가했는지 남긴다 (다시 열어도 같은 버튼 상태). 남의 카드는 404."""
+    return PhotoCardMarked(card=mark_photo_card(history, user.id, message_id, body.used, body.added))
 
 
 # ---------- 대화 기록 (다른 기기에서 로그인해도 같은 대화) ----------

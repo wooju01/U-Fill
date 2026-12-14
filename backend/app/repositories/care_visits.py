@@ -14,12 +14,12 @@ from app.schemas.care_visits import CareVisit
 class CareVisitsRepository(Protocol):
     """진료 저장소 인터페이스."""
 
-    def list(self, profile_id: str) -> list[CareVisit]: ...
+    def list(self, user_id: str) -> list[CareVisit]: ...
     def add(self, visit: CareVisit) -> CareVisit: ...
-    def get(self, profile_id: str, visit_id: int) -> CareVisit | None: ...
+    def get(self, user_id: str, visit_id: int) -> CareVisit | None: ...
     def update(self, visit: CareVisit) -> CareVisit: ...
-    def delete(self, profile_id: str, visit_id: int) -> bool: ...
-    def delete_by_date(self, profile_id: str, visit_date: str) -> int: ...
+    def delete(self, user_id: str, visit_id: int) -> bool: ...
+    def delete_by_date(self, user_id: str, visit_date: str) -> int: ...
     def next_id(self) -> int: ...
 
 
@@ -29,36 +29,36 @@ class InMemoryCareVisitsRepository:
     def __init__(self, seed: list[CareVisit] | None = None) -> None:
         self._items: list[CareVisit] = list(seed or [])
 
-    def list(self, profile_id: str) -> list[CareVisit]:
-        return [v for v in self._items if v.profile_id == profile_id]
+    def list(self, user_id: str) -> list[CareVisit]:
+        return [v for v in self._items if v.user_id == user_id]
 
     def add(self, visit: CareVisit) -> CareVisit:
         self._items.append(visit)
         return visit
 
-    def get(self, profile_id: str, visit_id: int) -> CareVisit | None:
+    def get(self, user_id: str, visit_id: int) -> CareVisit | None:
         for v in self._items:
-            if v.id == visit_id and v.profile_id == profile_id:
+            if v.id == visit_id and v.user_id == user_id:
                 return v
         return None
 
     def update(self, visit: CareVisit) -> CareVisit:
         for i, v in enumerate(self._items):
-            if v.id == visit.id and v.profile_id == visit.profile_id:
+            if v.id == visit.id and v.user_id == visit.user_id:
                 self._items[i] = visit
                 return visit
         return visit
 
-    def delete(self, profile_id: str, visit_id: int) -> bool:
+    def delete(self, user_id: str, visit_id: int) -> bool:
         for i, v in enumerate(self._items):
-            if v.id == visit_id and v.profile_id == profile_id:
+            if v.id == visit_id and v.user_id == user_id:
                 del self._items[i]
                 return True
         return False
 
-    def delete_by_date(self, profile_id: str, visit_date: str) -> int:
+    def delete_by_date(self, user_id: str, visit_date: str) -> int:
         kept = [v for v in self._items
-                if not (v.profile_id == profile_id and v.visit_date == visit_date)]
+                if not (v.user_id == user_id and v.visit_date == visit_date)]
         removed = len(self._items) - len(kept)
         self._items[:] = kept
         return removed
@@ -71,7 +71,7 @@ def _to_schema(row: DbCareVisit) -> CareVisit:
     """DB 행을 서비스용 모델로 바꾼다."""
     return CareVisit(
         id=row.id,
-        profile_id=row.profile_id,
+        user_id=row.user_id,
         visit_date=row.visit_date or "",
         institution=row.institution or "",
         department=row.department or "",
@@ -93,15 +93,15 @@ class SqlCareVisitsRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def list(self, profile_id: str) -> list[CareVisit]:
+    def list(self, user_id: str) -> list[CareVisit]:
         rows = self.session.scalars(
-            select(DbCareVisit).where(DbCareVisit.profile_id == profile_id).order_by(DbCareVisit.id)
+            select(DbCareVisit).where(DbCareVisit.user_id == user_id).order_by(DbCareVisit.id)
         ).all()
         return [_to_schema(r) for r in rows]
 
     def add(self, visit: CareVisit) -> CareVisit:
         row = DbCareVisit(
-            profile_id=visit.profile_id,
+            user_id=visit.user_id,
             visit_date=visit.visit_date,
             institution=visit.institution,
             department=visit.department,
@@ -124,19 +124,19 @@ class SqlCareVisitsRepository:
         top = self.session.scalars(select(func.max(DbCareVisit.id))).first()
         return (top or 0) + 1
 
-    def _row(self, profile_id: str, visit_id: int) -> DbCareVisit | None:
+    def _row(self, user_id: str, visit_id: int) -> DbCareVisit | None:
         return self.session.scalars(
             select(DbCareVisit).where(
-                DbCareVisit.profile_id == profile_id, DbCareVisit.id == visit_id
+                DbCareVisit.user_id == user_id, DbCareVisit.id == visit_id
             )
         ).first()
 
-    def get(self, profile_id: str, visit_id: int) -> CareVisit | None:
-        row = self._row(profile_id, visit_id)
+    def get(self, user_id: str, visit_id: int) -> CareVisit | None:
+        row = self._row(user_id, visit_id)
         return _to_schema(row) if row is not None else None
 
     def update(self, visit: CareVisit) -> CareVisit:
-        row = self._row(visit.profile_id, visit.id)
+        row = self._row(visit.user_id, visit.id)
         row.visit_date = visit.visit_date
         row.institution = visit.institution or ""
         row.department = visit.department or ""
@@ -152,18 +152,18 @@ class SqlCareVisitsRepository:
         self.session.refresh(row)
         return _to_schema(row)
 
-    def delete(self, profile_id: str, visit_id: int) -> bool:
-        row = self._row(profile_id, visit_id)
+    def delete(self, user_id: str, visit_id: int) -> bool:
+        row = self._row(user_id, visit_id)
         if row is None:
             return False
         self.session.delete(row)
         self.session.commit()
         return True
 
-    def delete_by_date(self, profile_id: str, visit_date: str) -> int:
+    def delete_by_date(self, user_id: str, visit_date: str) -> int:
         res = self.session.execute(
             sql_delete(DbCareVisit).where(
-                DbCareVisit.profile_id == profile_id,
+                DbCareVisit.user_id == user_id,
                 DbCareVisit.visit_date == visit_date,
             )
         )

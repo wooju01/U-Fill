@@ -19,6 +19,7 @@ export const ENDPOINTS = {
   // 사람 약 상세 뒤에 붙는 병용금기 경로 (/api/v1/drugs/human/{id}/combo-taboos)
   comboTaboos: '/combo-taboos',
   medicationsImportPdf: '/api/v1/medications/import-pdf', // F01 심평원 내 진료정보 열람(PDF) 가져오기
+  consent: (key) => `/api/v1/consents/${key}`, // 민감정보 동의서 보기·동의하기 (PDF 가져오기·약 봉투 사진)
   drugHumanIds: '/api/v1/drugs/human/ids', // F02 약 이름 → 약 번호 (약 봉투 화면에서 상세 화면 열기)
   drugs: {
     human: '/api/v1/drugs/human', // F02
@@ -31,7 +32,8 @@ export const ENDPOINTS = {
   search: '/api/v1/search', // F06
   chat: '/api/v1/chat', // F07
   chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)
-  chatPhoto: '/api/v1/chat/photo', // F07 (사진에서 약 이름 찾기)
+  chatPhoto: '/api/v1/chat/photo', // F07 (사진에서 약 이름 찾기, 확인 카드는 대화 기록에 남김)
+  chatPhotoCard: (id) => `/api/v1/chat/photo-cards/${id}`, // F07 사진 카드에서 질문함·내 정보에 추가함 남기기
   chatWs: '/api/v1/chat/ws', // F07 WebSocket (질문·이어받기, 답은 서버가 끝까지 만들어 저장)
   chatConversations: '/api/v1/chat/conversations', // F07 내 대화 목록·내용·제목 바꾸기·지우기
   chatModels: '/api/v1/chat/models', // F07 고를 수 있는 채팅 모델

@@ -113,8 +113,14 @@ export async function streamChat(messages, onEvent, drugNames = []) {
 }
 
 // 사진(약 봉투·처방전·약 상자)에서 약 이름을 찾아 실제 약 이름인지 확인한다. 사진은 서버에 저장되지 않는다
-export function findPhotoDrugs(image) {
+// 확인 카드는 서버가 대화 기록에 남긴다 (conversationId가 없으면 새 대화방). 사진 원본은 남기지 않음
+export function findPhotoDrugs(image, { question = '', conversationId = null } = {}) {
   const formData = new FormData()
   formData.append('image', image, 'photo.jpg')
+  formData.append('question', question)
+  if (conversationId) formData.append('conversation_id', String(conversationId))
   return request(ENDPOINTS.chatPhoto, { method: 'POST', formData })
 }
+
+// 사진 카드에서 한 일 (used: 고른 약으로 질문함, added: 내 정보에 추가함)
+export const markPhotoCard = (messageId, mark) => request(ENDPOINTS.chatPhotoCard(messageId), { method: 'PATCH', json: mark })
