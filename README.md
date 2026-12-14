@@ -182,7 +182,7 @@ brew install llama.cpp      # 최초 1회 (macOS)
 ./scripts/start_llm.sh      # http://127.0.0.1:8080, 터미널을 차지하므로 켜 둔다
 ```
 
-`MOCK_LLM=false`(AI를 실제로 씀)면 직접 켜지 않아도 된다. 백엔드가 켜질 때 llama 서버가 꺼져 있으면 대신 띄우고(로그 `.llm/llama-server.log`), 이미 떠 있으면 그대로 쓴다. 그다음 기본 모델 2개(bge-m3·채팅 모델)와 화면에서 고를 수 있는 MedGemma 2 E4B(`LLM_PRELOAD_EXTRA`, 기본 `medgemma2`)를 뒤에서 미리 올리고, 처음이면 이때 Hugging Face에서 받는다(MedGemma 2만 약 5.65GB, 받는 동안 첫 채팅은 시간 초과가 날 수 있음). 받지 않으려면 `.env`에 `LLM_PRELOAD_EXTRA=`(빈 값). 백엔드를 꺼도 llama 서버는 계속 켜져 있다 (macOS·Linux만, Windows는 직접 켠다).
+`MOCK_LLM=false`(AI를 실제로 씀)면 직접 켜지 않아도 된다. 백엔드가 켜질 때 llama 서버가 꺼져 있으면 대신 띄우고(로그 `.llm/llama-server.log`), 이미 떠 있으면 그대로 쓴다. 그다음 기본 모델 2개(bge-m3·채팅 모델)와 화면에서 고를 수 있는 MedGemma 2 E4B(`LLM_PRELOAD_EXTRA`, 기본 `medgemma2`)를 뒤에서 미리 올리고, 처음이면 이때 Hugging Face에서 받는다(MedGemma 2만 약 5.65GB, 받는 동안 첫 채팅은 시간 초과가 날 수 있음). 받지 않으려면 `.env`에 `LLM_PRELOAD_EXTRA=`(빈 값). 백엔드를 꺼도 llama 서버는 계속 켜져 있다 (Windows는 `scripts/start_llm.ps1`을 창 없이 띄우므로 `winget install llama.cpp`로 llama-server를 먼저 설치).
 
 ```bash
 cd backend
@@ -343,7 +343,7 @@ cd backend && uv run alembic upgrade head
 | `chat_messages` | 질문·답 한 줄씩. 답 상태 pending(만드는 중)/done/error, 근거·단계는 `extra`(JSONB). 사진·OCR 원문은 저장하지 않음 |
 
 - 병용금기(5-6절)도 같은 날 0008을 만들어서 `0009_merge_combo_chat`이 두 갈래를 합칩니다. 어느 쪽 0008까지 올린 DB든 `alembic upgrade head` 한 번이면 0009까지 올라갑니다.
-- 확인: `uv run alembic current` → `0009_merge_combo_chat (head)`. 테이블은 `psql -d ufill -c '\dt chat_*'`.
+- 확인: `uv run alembic current` → `0012_date_memos (head)`. 테이블은 `psql -d ufill -c '\dt chat_*'`.
 - 테이블이 없으면 채팅 화면의 대화 목록이 비어 있고 질문할 때 오류가 납니다. 업그레이드 뒤 백엔드를 다시 켜세요.
 - 백엔드를 다시 켜면 만들던 답은 error로 바뀝니다("답변을 만들지 못했어요 — 다시 물어봐 주세요").
 

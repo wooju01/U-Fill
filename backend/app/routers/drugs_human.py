@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.dependencies import combo_taboo_dep, drugs_repo_dep
 from app.repositories.drugs import DrugsRepository
-from app.schemas.drugs import ComboTabooResponse, DrugDetailResponse, DrugListResponse
+from app.schemas.drugs import ComboTabooResponse, DrugDetailResponse, DrugIdsRequest, DrugIdsResponse, DrugListResponse
 from app.services import drugs as service
 
 router = APIRouter(prefix="/api/v1/drugs/human", tags=["F02 사람 약"])
@@ -16,6 +16,12 @@ def search(
     client: DrugsRepository = Depends(drugs_repo_dep),
 ) -> DrugListResponse:
     return service.search_drugs(client, "human", q)
+
+
+@router.post("/ids", response_model=DrugIdsResponse)
+def ids(body: DrugIdsRequest, client: DrugsRepository = Depends(drugs_repo_dep)) -> DrugIdsResponse:
+    """약 이름 → 약 번호. 약 봉투 화면에서 약 이름을 누르면 상세 화면을 새 탭으로 연다."""
+    return service.find_drug_ids(client, "human", body.names)
 
 
 @router.get("/{drug_id}", response_model=DrugDetailResponse)

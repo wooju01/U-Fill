@@ -40,6 +40,28 @@ class DrugsRepository(Protocol):
     def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]: ...
     def names_containing(self, kind: DrugKind, part: str, limit: int) -> list[str]: ...
     def names_starting(self, kind: DrugKind, prefix: str, limit: int) -> list[str]: ...
+    def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]: ...
+
+
+def compact_name(name: str) -> str:
+    """이름 비교용: 괄호 속 글자와 띄어쓰기를 뺀다 (약 봉투 '확인됨'과 같은 기준)."""
+    return re.sub(r"\s+", "", re.sub(r"\([^)]*\)", "", name))
+
+
+def pick_ids(names: list[str], rows: list[tuple[int, str]]) -> dict[str, int]:
+    """이름마다 약 번호 하나: 제품명이 똑같은 약 먼저, 없으면 괄호·띄어쓰기를 뺀 이름이 같은 약 중 이름이 짧은 것."""
+    exact = {}
+    loose: dict[str, tuple[int, str]] = {}
+    for drug_id, product in sorted(rows, key=lambda r: (len(r[1]), r[0])):
+        exact.setdefault(product, drug_id)
+        loose.setdefault(compact_name(product), (drug_id, product))
+    found = {}
+    for n in names:
+        if n in exact:
+            found[n] = exact[n]
+        elif compact_name(n) and (hit := loose.get(compact_name(n))) is not None:
+            found[n] = hit[0]
+    return found
 
 
 def _summary(d: Drug) -> DrugSummary:
@@ -94,6 +116,15 @@ class SqlDrugsRepository:
             .limit(limit)
         )
         return list(self.session.scalars(stmt))
+
+    def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]:
+        """약 이름 → 약 번호. 제품명이 똑같거나 괄호·띄어쓰기를 뺀 이름이 같은 약만 (비슷한 이름은 찾지 않음)."""
+        keys = {k for n in names if (k := compact_name(n))}
+        if not keys:
+            return {}
+        bare = func.regexp_replace(func.regexp_replace(Drug.product_name, r"\([^)]*\)", "", "g"), r"\s+", "", "g")
+        stmt = select(Drug.id, Drug.product_name).where(Drug.kind == kind, bare.in_(keys))
+        return pick_ids(names, [(r.id, r.product_name) for r in self.session.execute(stmt)])
 
     def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]:
         """제품명이 비슷한 약 이름 (오타 허용, pg_trgm). 가장 비슷한 것부터.

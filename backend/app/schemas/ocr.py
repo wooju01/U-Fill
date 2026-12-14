@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.common import ApiResponse, ErrorResponse
 
@@ -47,6 +47,28 @@ class OcrEnvelopeResponse(ApiResponse):
     lines: list[str] = []
     # lines의 줄마다 흐린 글자(확신 점수 0.6 미만)의 글자 위치. 점수를 못 주는 OCR이면 모두 빈 목록
     line_marks: list[list[int]] = []
+    # 사진에서 읽은 조제일자 ('YYYYMMDD'). 못 읽었으면 없음 — 그때는 저장한 날을 쓴다 (사용자 결정)
+    dispense_date: str | None = None
+
+
+class EnvelopeNameCheckRequest(BaseModel):
+    """분석 결과에서 사용자가 직접 고친 약 이름 (사용자 결정: 고친 이름으로 약 데이터를 다시 찾음)."""
+
+    name: str = Field(min_length=1, max_length=100)
+
+
+class EnvelopeNameCheckResponse(ApiResponse):
+    """고친 이름을 사진 분석과 같은 기준으로 찾은 결과.
+
+    똑같은 약이 있으면 verified, 비슷한 약만 있으면 suggestions(최대 3개), 아무것도 없으면 not_found.
+    """
+
+    name: str
+    verified: bool = False
+    suggestions: list[str] = []
+    # 제안 이름마다 그 이름의 제형으로 정한 단위 ({'세브론캡슐': '캡슐'}). 고친 칸에 단위가 없을 때 화면이 씀
+    suggestion_units: dict[str, str] = {}
+    not_found: bool = False
 
 
 class OcrEnvelopeEvent(BaseModel):

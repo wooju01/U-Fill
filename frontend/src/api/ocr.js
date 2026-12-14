@@ -24,3 +24,7 @@ export async function analyzeEnvelopeStream(file, onProgress) {
   if (!result) throw new ApiError({ code: 'STREAM_ENDED', message: '분석 결과를 받지 못했어요. 다시 시도해 주세요.', status: 0 })
   return result
 }
+
+// F05 분석 결과에서 직접 고친 약 이름을 사진 분석과 같은 기준으로 다시 찾는다 (공공 API까지, 최대 10초 안팎)
+// → {name, verified, suggestions, suggestion_units, not_found}
+export const checkEnvelopeName = (name) => request(ENDPOINTS.ocrEnvelopeCheckName, { method: 'POST', json: { name } })

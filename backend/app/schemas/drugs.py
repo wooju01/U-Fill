@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.common import ApiResponse
 
@@ -64,3 +64,14 @@ class ComboTabooResponse(ApiResponse):
     total_rows: int  # API의 전체 건수 (상대 제품 기준)
     truncated: bool  # 건수가 많아 일부 페이지만 받았는지
     items: list[ComboTaboo]
+
+
+class DrugIdsRequest(BaseModel):
+    """약 이름 → 약 번호 찾기 (약 봉투 화면에서 이름을 누르면 상세 화면을 열려고)."""
+
+    names: list[str] = Field(min_length=1, max_length=100)
+
+
+class DrugIdsResponse(ApiResponse):
+    # 찾은 이름만 들어 있다 (못 찾은 이름은 빠짐)
+    ids: dict[str, int]

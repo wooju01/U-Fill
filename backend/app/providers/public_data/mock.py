@@ -78,6 +78,12 @@ class MockPublicDataClient(PublicDataClient):
         names = [d.product_name for d in MOCK_DRUGS if d.kind == kind and prefix and d.product_name.startswith(prefix)]
         return sorted(names, key=len)[:limit]
 
+    def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]:
+        """약 이름 → 약 번호 (mock)."""
+        from app.repositories.drugs import pick_ids
+
+        return pick_ids(names, [(d.id, d.product_name) for d in MOCK_DRUGS if d.kind == kind])
+
     def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]:
         """비슷한 제품명 (mock: 글자 비슷함 0.5 이상)."""
         scored = [

@@ -14,7 +14,7 @@ from collections.abc import Callable
 from app.providers.ocr.base import OcrProgress, OcrReading, OCRProvider
 from app.repositories.drugs import DrugsRepository
 from app.repositories.ocr_jobs import OcrJobRecord, OcrJobsRepository
-from app.schemas.ocr import EnvelopeDrug, OcrEnvelopeResponse
+from app.schemas.ocr import EnvelopeDrug, EnvelopeNameCheckResponse, OcrEnvelopeResponse
 
 # 복용방법: '1정씩3회7일분', '0.5정씩 3회 3일분', OCR이 단위를 틀리게 읽은 '1알술박2회7일분'
 _DOSAGE = re.compile(r"(\d+(?:\.\d+)?)([^\d]{0,4}?)(\d{1,2})회(\d{1,3})일분")
@@ -57,12 +57,17 @@ _RECEIPT_MARK = re.compile(r"[①②③④⑤⑥⑦⑧⑨]|\[\s*[Vv✓]?\s*\]")
 # 약제비 영수증 제목 줄 ('약제비 계산서·영수증'). 이 줄부터 다음 표 제목 줄 전까지는 영수증이라 약 이름을 찾지 않는다
 _RECEIPT_TITLE = re.compile(r"계산서|약제비.*영수증")
 _HANGUL_OR_ALPHA = re.compile(r"[가-힣A-Za-z]")
-# 숫자만 있는 복용방법 표의 제목 줄 ('투약량 | 횟수 | 일수', '1회 | 횟수 | 일수')
-_DOSAGE_HEADER = re.compile(r"(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수")
-# 숫자만 있는 복용방법 칸 ('씨레메드캡슬 100mg | 1 | 2 | 7') → '1씩2회7일분'으로 붙여서 읽는다. 위 표 제목 아래에서만
-_NUMBER_DOSAGE = re.compile(r"\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d{1,2})\s*\|\s*(\d{1,3})\s*$")
+# 숫자만 있는 복용방법 표의 제목 줄 ('투약량 | 횟수 | 일수', '1회 | 횟수 | 일수').
+# 제목이 한 칸에 붙어 읽히고 앞 두 낱말을 틀리게 읽어도('… | 부약성 항수 일수', 실제 '투약량 횟수 일수')
+# 마지막 칸이 '낱말 낱말 일수'면 같은 제목으로 본다 (사용자 결정)
+_DOSAGE_HEADER = re.compile(r"(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수|\|\s*[^\s|]+\s+[^\s|]+\s+일\s*수\s*$")
+# 숫자만 있는 복용방법 칸 ('씨레메드캡슬 100mg | 1 | 2 | 7') → '1씩2회7일분'으로 붙여서 읽는다. 위 표 제목 아래에서만.
+# 숫자 셋이 칸으로 나뉘지 않고 한 칸에 띄어 읽혀도('… | 1 6 3') 같은 칸으로 본다 (사용자 결정)
+_NUMBER_DOSAGE = re.compile(r"\|\s*(\d+(?:\.\d+)?)(?:\s*\|\s*|\s+)(\d{1,2})(?:\s*\|\s*|\s+)(\d{1,3})\s*$")
 # 표 제목 줄. 이 줄 위(영수증·환자 정보)는 약을 찾지 않는다
-_HEADER = re.compile(r"약품명|(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수")
+_HEADER = re.compile(r"약품명|" + _DOSAGE_HEADER.pattern)
+# 약 이름 바로 아래 괄호로만 된 약 종류 줄 ('(당뇨병 치료제)'). 이 줄 다음부터 복용방법 숫자까지는 성분·설명 줄이다
+_CATEGORY_LINE = re.compile(r"^\s*\(.+\)\s*$")
 # 표 제목이 여러 줄로 나뉘어 읽힌 나머지 줄 ('투약량 | 1 일', '투여량수 | 투 약', '일 수'). 약 이름 찾기에서 건너뛴다
 _HEADER_REST = re.compile(r"^[\s|1회일투약여량횟수복용법및]+$")
 # Surya가 그림을 보고 지어낸 영어 설명 줄 ('An illustration showing a white capsule ...')
@@ -318,6 +323,9 @@ def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
     # 복용방법 표 안에서 끝 글자를 틀리게 읽은 이름 (다음 숫자 칸에 붙인다)
     loose: str | None = None
     in_receipt = False
+    # 복용방법 표에서 '약 이름 → (약 종류)' 줄 다음이면 복용방법 숫자가 나올 때까지 이름을 찾지 않는다 (사용자 결정).
+    # 실측: 성분 줄 '메트포르민염산염 500mg'을 '헤로로로임상상정 100mg'으로 읽어 끝 '정' 때문에 약 이름으로 봄
+    in_ingredients = False
     start = _body_start(lines)
     for index, line in enumerate(lines[start:], start):
         original = line
@@ -339,6 +347,9 @@ def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
                 drugs.append(target)
             _fill(target, sentence)
             continue
+        if dosage_table and _CATEGORY_LINE.match(line) and (loose or (drugs and drugs[-1]["amount"] is None)):
+            in_ingredients = True
+            continue
         line = _SPLIT_DOSAGE.sub(r"\1씩\2회\3일분", line)
         if dosage_table:
             line = _NUMBER_DOSAGE.sub(r"| \1씩\2회\3일분", line)
@@ -349,9 +360,12 @@ def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
                     # 이름 칸을 못 알아봤으면 표 안에서 바로 앞에 읽은 이름 모양의 글자를 쓴다 (없으면 비움)
                     drugs.append({"name": loose, "amount": None})
                 loose = None
+                in_ingredients = False
                 amount, read_unit, times, days = dosage
                 drugs[-1].update(amount=amount, read_unit=read_unit, times=times, days=days)
                 drugs[-1]["src"] = _dosage_spans(original, index, dosage_table, (amount, times, days))
+                continue
+            if in_ingredients:
                 continue
             name = _name_from_cell(cell)
             if name:
@@ -735,6 +749,91 @@ def mark_not_found(drugs: list[EnvelopeDrug]) -> list[EnvelopeDrug]:
     ]
 
 
+def _part_matches(catalog: DrugsRepository, terms: list[str]) -> list[str]:
+    """검색어가 제품명에 그대로 들어간 약이 검색어마다 3개 이하일 때만 모은다 (잘 읽은 부분 규칙과 같은 기준)."""
+    parts: list[str] = []
+    for term in terms:
+        found = catalog.names_containing("human", term, PART_MATCH_LIMIT + 1)
+        if 0 < len(found) <= PART_MATCH_LIMIT:
+            parts += found
+    return parts
+
+
+def check_edited_name(
+    catalog: DrugsRepository, name: str, lookup: Callable[[list[str]], None] | None = None
+) -> EnvelopeNameCheckResponse:
+    """분석 결과에서 사용자가 직접 고친 이름을 사진 분석과 같은 기준으로 다시 찾는다 (사용자 결정).
+
+    우리 약 데이터에 똑같은 약 → 확인됨, 없으면 공공 API(lookup, e약은요·DUR·허가정보)에서 찾아 넣고 다시 견준다.
+    그래도 없으면 이름(괄호·함량 뺌)이 그대로 들어간 약 3개 이하, 그다음 앞·뒤 한 글자 뺀 검색어로 한 번 더.
+    직접 친 이름은 흐린 글자가 없으니 이름 전체를 잘 읽은 부분으로 본다. 아무것도 없으면 '현재 허가 목록에 없는 약'.
+    """
+    name = name.strip()
+    d = check_names([EnvelopeDrug(name=name)], catalog)[0]
+    compact = re.sub(r"\s+", "", _base_name(name))
+    term = compact if len(compact) >= 2 else None
+    if lookup and term and not d.verified:
+        lookup([term])
+        d = check_names([d.model_copy(update={"suggestions": []})], catalog)[0]
+    if term and not d.verified:
+        parts = _part_matches(catalog, [term])
+        both = [n for n in d.suggestions if n in parts]
+        d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
+    if lookup and term and not d.verified and not d.suggestions and (variants := name_variants(term)):
+        lookup(variants)
+        d = check_names([d], catalog)[0]
+        if not d.verified:
+            parts = _part_matches(catalog, variants)
+            d = d.model_copy(update={"suggestions": list(dict.fromkeys([*parts, *d.suggestions]))[:SUGGEST_LIMIT]})
+    d = mark_not_found([d])[0]
+    return EnvelopeNameCheckResponse(
+        name=name,
+        verified=d.verified,
+        suggestions=d.suggestions,
+        suggestion_units={n: u for n in d.suggestions if (u := unit_for(n, ""))},
+        not_found=d.not_found,
+    )
+
+
+# 조제일자 칸 ('조제일 2020.02.07', '조 제 일 자 | 2020.02.13', '조제일자: 2020-02-13'). 글자 사이 띄어쓰기도 받는다
+_DISPENSE_DATE = re.compile(
+    r"조\s*제\s*일(\s*자)?\s*[:|]?\s*(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})"
+)
+
+
+def find_dispense_date(reading: OcrReading) -> str | None:
+    """사진에서 조제일자를 읽는다 ('YYYYMMDD'). 못 읽었으면 None (사용자 결정: 그때는 저장한 날을 쓰고 사용자가 고침).
+
+    날짜가 여러 개면 약제비 영수증 칸(영수증 제목 줄 아래)의 날짜를 먼저 쓴다 (사용자 결정,
+    실측: 봉투 위 '조제일 2020.02.07', 영수증 '조제일자 2020.02.13'). 숫자에 흐린 글자(점수 0.6 미만)가 있거나
+    없는 날짜면 쓰지 않는다. 조제일자 줄은 개인정보 줄이라 날짜만 꺼내고 줄은 보여 주지 않는다.
+    """
+    from datetime import date
+
+    per_line = all_line_scores(reading)
+    found: list[tuple[bool, str]] = []
+    in_receipt = False
+    for i, line in enumerate(reading.lines):
+        # 영수증 제목은 앞 글자를 틀리게 읽기도 해서('약재비 재산사·영수증') '영수증'만 있어도 영수증 칸으로 본다
+        if _RECEIPT_TITLE.search(line) or "영수증" in line:
+            in_receipt = True
+        m = _DISPENSE_DATE.search(line)
+        if not m:
+            continue
+        scores = per_line[i] if i < len(per_line) and per_line[i] else []
+        digits = [p for p in scores[m.start(2):m.end(4)] if p is not None]
+        if digits and min(digits) < UNCLEAR_CONFIDENCE:
+            continue
+        y, mo, d = int(m.group(2)), int(m.group(3)), int(m.group(4))
+        try:
+            date(y, mo, d)
+        except ValueError:
+            continue
+        found.append((in_receipt, f"{y:04d}{mo:02d}{d:02d}"))
+    receipt = [v for r, v in found if r]
+    return (receipt or [v for _, v in found] or [None])[0]
+
+
 def analyze_envelope(
     ocr: OCRProvider,
     repo: OcrJobsRepository,
@@ -789,4 +888,5 @@ def analyze_envelope(
         drugs=drugs,
         lines=[reading.lines[i] for i in shown],
         line_marks=unclear_marks(reading, shown, per_line),
+        dispense_date=find_dispense_date(reading),
     )
