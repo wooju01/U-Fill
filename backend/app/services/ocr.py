@@ -36,12 +36,13 @@ _CATEGORY = re.compile(r"[\[【].*$")
 _CATEGORY_WORD = re.compile(r"[\[【]\s*[가-힣]{2,}")
 # 이름 끝의 함량 ('액사딘캡슐150mg' → 제형 확인은 '액사딘캡슐'로)
 # '…그람·그램' 앞 글자는 OCR이 틀리게 읽어도 함량으로 본다 (실측: '2밀리그람'을 '2일리그람'으로 읽음)
-_STRENGTH = re.compile(r"\s*\d+(?:[.,]\d+)*\s*(?:mg|[가-힣]{0,2}그[램람]|ml|mL|g|mcg|μg|iu)$", re.IGNORECASE)
+# 칸이 좁아 함량 단위가 잘려 인쇄돼도('500밀', '500밀리') 함량으로 본다 (실측: '종근당아목시실린캡슐500밀')
+_STRENGTH = re.compile(r"\s*\d+(?:[.,]\d+)*\s*(?:mg|[가-힣]{0,2}그[램람]|밀리?|ml|mL|g|mcg|μg|iu)$", re.IGNORECASE)
 _PAREN = re.compile(r"\([^)]*\)")
 # 약 이름의 끝(제형). OCR이 '캅셀·칼셀·갑낼'처럼 읽는 경우도 받는다
-# 실측: Surya가 '캡슐'을 '캡슬'로 읽음
-_FORM_END = re.compile(r"(?:정|캡슐|캡슬|캅셀|셀|슐|슬|낼|시럽|과립|세립|산|액|연고|크림|겔|젤|패치|플라스터|좌제|주|환|tab|cap)$", re.IGNORECASE)
-_CAPSULE = re.compile(r"(?:캡슐|캡슬|캅셀|캡셀|셀|슐|슬|낼)$")
+# 실측: Surya가 '캡슐'을 '캡슬'로, '캡 술'(띄어쓰기까지)로 읽음 — 제형은 띄어쓰기를 빼고 본다(_form_base)
+_FORM_END = re.compile(r"(?:정|캡슐|캡슬|캡술|캅셀|셀|슐|슬|낼|시럽|과립|세립|산|액|연고|크림|겔|젤|패치|플라스터|좌제|주|환|tab|cap)$", re.IGNORECASE)
+_CAPSULE = re.compile(r"(?:캡슐|캡슬|캡술|캅셀|캡셀|셀|슐|슬|낼)$")
 # 약 이름이 아닌 칸 (생김새·보관법·표 제목·개인정보 칸)
 _NOT_NAME = re.compile(
     r"용기|보관|개월|실온|상온|냉장|백색|흰색|색의|원형|타원|장방형|정제$|필름|코팅|코딩|분말|충진|충전|경질|"
@@ -88,6 +89,11 @@ def _base_name(name: str) -> str:
     return _STRENGTH.sub("", _PAREN.sub("", name).strip()).strip()
 
 
+def _form_base(name: str) -> str:
+    """제형 확인용: _base_name에서 띄어쓰기까지 뺀다 (실측: '뮤카란캡슐200mg'을 '뮤카란캡 술200 mg'으로 읽음)."""
+    return re.sub(r"\s+", "", _base_name(name))
+
+
 # 봉투 칸이 좁아 이름 끝을 잘라 인쇄한 표시 ('울트라셋이알세미...', '카두라액스얼셔방정…')
 _TRUNCATED = re.compile(r"(?:\.{2,}|…)\s*$")
 
@@ -97,18 +103,36 @@ def _truncated(cell: str) -> bool:
     return bool(_TRUNCATED.search(_CATEGORY.sub("", cell)))
 
 
+# 이름 앞뒤에 붙은 특수 문자 ('*타이레놀정', '타이레놀정*', '"타이레놀정"', '▶타이레놀정◀'). 떼고 이름으로 본다 (사용자 결정).
+# 괄호는 이름에 붙은 성분·함량('(아세트아미노펜)')일 수 있어 짝이 맞으면 남긴다
+_EDGE_LEAD = re.compile(r"^[^가-힣A-Za-z0-9(]+")
+_EDGE_TAIL = re.compile(r"[^가-힣A-Za-z0-9)]+$")
+
+
+def _trim_edges(text: str) -> str:
+    """이름 앞뒤의 특수 문자와 짝 없는 괄호를 뗀다."""
+    text = _EDGE_LEAD.sub("", _EDGE_TAIL.sub("", text))
+    while text.endswith(")") and text.count(")") > text.count("("):
+        text = _EDGE_TAIL.sub("", text[:-1])
+    while text.startswith("(") and text.count("(") > text.count(")"):
+        text = _EDGE_LEAD.sub("", text[1:])
+    return text
+
+
 def _name_from_cell(cell: str) -> str | None:
     """칸 하나가 약 이름이면 이름을 돌려준다."""
-    name = _CATEGORY.sub("", cell).strip(" ,.-·:…")
+    # 괄호 앞 '_'도 뗀다 (실측: '*코푸시럽_(0.2g,3mg)')
+    name = re.sub(r"_+(?=\()", "", _trim_edges(_CATEGORY.sub("", cell)))
     if len(name) < 2 or not _HANGUL_OR_ALPHA.search(name) or _NOT_NAME.search(name):
         return None
     # 숫자로 시작하는 칸은 이름이 아니다 (표의 '1정' 칸이 '정'으로 끝나도)
     if name[0].isdigit():
         return None
-    # 효능 문장은 쉼표·띄어쓰기가 많다 ('위산화의 회체제, 위적항, 상이지침결정'이 '정'으로 끝나도 이름이 아님)
-    if "," in name or _base_name(name).count(" ") > 1:
+    # 효능 문장은 쉼표·띄어쓰기가 많다 ('위산화의 회체제, 위적항, 상이지침결정'이 '정'으로 끝나도 이름이 아님).
+    # 괄호 속 쉼표는 함량이라 괜찮다 ('코푸시럽(0.2g,3mg)')
+    if "," in _PAREN.sub("", name) or _base_name(name).count(" ") > 1:
         return None
-    if _FORM_END.search(_base_name(name)):
+    if _FORM_END.search(_form_base(name)):
         return name
     # '...'으로 잘린 이름은 끝(제형)이 없어도 이름으로 본다 (사용자 결정, 실측: '울트라셋이알세미...').
     # 띄어쓰기가 있는 글자('흰색 필름코팅정으로...')는 설명이라 빼고, 설명 말('흰색·필름코팅' 등)은 위 _NOT_NAME에서 이미 뺐다
@@ -129,7 +153,7 @@ def _loose_name(cell: str) -> str | None:
     """
     if cell.lstrip()[:1] in ("-", "·", "•") or _HEADER_REST.match(cell):
         return None
-    name = _CATEGORY.sub("", cell).strip(" ,.-·:…")
+    name = _trim_edges(_CATEGORY.sub("", cell))
     base = _base_name(name)
     if len(base) < 2 or not _HANGUL_OR_ALPHA.search(base) or _NOT_NAME.search(name) or name[0].isdigit():
         return None
@@ -166,7 +190,7 @@ def _name_unit(name: str | None) -> str | None:
     """약 이름의 제형으로 정한 단위: 정·캡슐·포(가루약)·mL(물약)·매(붙이는 약). 모르면 None."""
     if not name:
         return None
-    base = _base_name(name)
+    base = _form_base(name)
     if _CAPSULE.search(base):
         return "캡슐"
     if base.endswith("정"):
@@ -276,6 +300,35 @@ def _sentence_dosage(line: str, index: int = -1) -> dict | None:
     }
 
 
+# 이름표가 붙은 복용방법 ('1회투약량 1' / '1일투여횟수 3 총투약일수 3'). 두 줄로 나뉘어 읽혀도 받는다.
+# 실측: Surya가 '총'을 '충'으로 읽음
+_LABEL_AMOUNT = re.compile(r"1\s*회\s*투\s*약\s*량\s*[:：]?\s*(\d+(?:\.\d+)?)")
+_LABEL_TIMES = re.compile(r"1\s*일\s*투\s*여\s*횟\s*수\s*[:：]?\s*(\d{1,2})")
+_LABEL_DAYS = re.compile(r"[총충]\s*투\s*약\s*일\s*수\s*[:：]?\s*(\d{1,3})")
+
+
+def _labeled_dosage(lines: list[str], index: int) -> tuple[dict, int] | None:
+    """'1회투약량 1'로 시작하는 줄과 (필요하면) 다음 줄에서 복용방법을 읽는다. (찾은 값, 쓴 줄 수). 아니면 None."""
+    m = _LABEL_AMOUNT.search(lines[index])
+    if not m:
+        return None
+    found: dict = {"amount": _amount(m.group(1)), "src": {"amount": (index, m.start(1), m.end(1))}}
+    used = 1
+    for key, pattern, low, high in (("times", _LABEL_TIMES, 1, 12), ("days", _LABEL_DAYS, 1, 365)):
+        for i in (index, index + 1):
+            if i >= len(lines):
+                continue
+            hit = pattern.search(lines[i])
+            if hit and low <= int(hit.group(1)) <= high:
+                found[key] = int(hit.group(1))
+                found["src"][key] = (i, hit.start(1), hit.end(1))
+                used = max(used, i - index + 1)
+                break
+    if "times" not in found and "days" not in found:
+        return None
+    return found, used
+
+
 def _fill(drug: dict, found: dict) -> None:
     """표에서 읽은 값을 먼저 쓰고, 비어 있는 값만 문장에서 읽은 값으로 채운다 (사용자 결정)."""
     for key in ("amount", "read_unit", "times", "days", "timing"):
@@ -326,8 +379,14 @@ def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
     # 복용방법 표에서 '약 이름 → (약 종류)' 줄 다음이면 복용방법 숫자가 나올 때까지 이름을 찾지 않는다 (사용자 결정).
     # 실측: 성분 줄 '메트포르민염산염 500mg'을 '헤로로로임상상정 100mg'으로 읽어 끝 '정' 때문에 약 이름으로 봄
     in_ingredients = False
+    # 이름표 복용방법('1회투약량 1')이 이름보다 먼저 읽혔을 때 다음 이름에 붙일 값.
+    # 실측: Surya가 어떤 약은 이름 → 복용방법, 어떤 약은 복용방법 → 이름 순서로 읽음
+    pending: dict | None = None
+    skip_until = 0
     start = _body_start(lines)
     for index, line in enumerate(lines[start:], start):
+        if index < skip_until:
+            continue
         original = line
         # 약제비 영수증 칸(제목 줄부터 다음 표 제목 전까지)과 금액·고르는 칸이 있는 줄에서는 약 이름을 찾지 않는다 (사용자 결정)
         if _RECEIPT_TITLE.search(line) and "|" not in line:
@@ -335,6 +394,20 @@ def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
         elif _HEADER.search(line):
             in_receipt = False
         if in_receipt or _receipt_line(line):
+            continue
+        labeled = _labeled_dosage(lines, index)
+        if labeled:
+            found, used = labeled
+            skip_until = index + used
+            if drugs and drugs[-1]["amount"] is None:
+                # 복용방법을 아직 못 찾은 바로 앞 약의 것
+                _fill(drugs[-1], found)
+            else:
+                if pending:
+                    # 이름을 못 찾은 복용방법은 이름을 비워 둔다 (지어내지 않음)
+                    drugs.append({"name": None, "amount": None})
+                    _fill(drugs[-1], pending)
+                pending = found
             continue
         sentence = _sentence_dosage(line, index)
         if sentence:
@@ -368,11 +441,21 @@ def _extract(lines: list[str]) -> list[tuple[EnvelopeDrug, dict]]:
             if in_ingredients:
                 continue
             name = _name_from_cell(cell)
+            if name and drugs and drugs[-1]["amount"] is None and _same(drugs[-1]["name"], name):
+                # Surya가 같은 이름 줄을 연달아 두 번 읽는다 (실측: 칸마다 '레드로피정' / '레드로피정').
+                # 복용방법이 나오기 전에 같은 이름이 또 나오면 같은 약으로 본다
+                continue
             if name:
                 drugs.append({"name": name, "amount": None, "truncated": _truncated(cell)})
                 loose = None
+                if pending:
+                    _fill(drugs[-1], pending)
+                    pending = None
             elif dosage_table and (candidate := _loose_name(cell)):
                 loose = candidate
+    if pending:
+        drugs.append({"name": None, "amount": None})
+        _fill(drugs[-1], pending)
     if dosage_table:
         # 복용방법 표가 있으면 표의 약만 보여 준다 (사용자 결정). 표 밖(복약안내 칸)에 이름만 따로 적힌 약은 뺀다
         # (실측: 오른쪽 칸의 같은 약을 '짜레메드캡슬'로 다르게 읽어 약이 하나 더 생김)
@@ -414,17 +497,27 @@ def _compact(name: str) -> str:
     return re.sub(r"\s+", "", _PAREN.sub("", name))
 
 
+# OCR이 '캡슐'을 틀리게 읽은 글자 ('타론캡술', '타론캡슬', '타론캡 술'). 약 데이터와 견줄 때는 '캡슐'로 본다 (사용자 결정)
+_CAPSULE_MISREAD = re.compile(r"캡\s*[술슬]")
+
+
 def check_names(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
-    """읽은 이름을 우리 약 데이터와 견준다: 똑같으면 확인됨, 아니면 비슷한 제품명 제안 (이름은 그대로)."""
+    """읽은 이름을 우리 약 데이터와 견준다: 똑같으면 확인됨, 아니면 비슷한 제품명 제안 (이름은 그대로).
+
+    '캡술·캡슬'은 '캡슐'로 바꿔 견주고, 그렇게 해서 확인되면 이름도 '캡슐'로 고쳐 보여 준다 (사용자 결정).
+    """
     checked = []
     for d in drugs:
         if not d.name:
             checked.append(d)
             continue
-        query = _PAREN.sub("", d.name).strip()
+        query = _CAPSULE_MISREAD.sub("캡슐", _PAREN.sub("", d.name).strip())
         found = catalog.similar_names("human", query, SUGGEST_LIMIT + 1)
         if any(_compact(n) == _compact(query) for n in found):
-            checked.append(d.model_copy(update={"verified": True}))
+            update: dict = {"verified": True}
+            if _CAPSULE_MISREAD.search(d.name):
+                update["name"] = _CAPSULE_MISREAD.sub("캡슐", d.name)
+            checked.append(d.model_copy(update=update))
         else:
             checked.append(d.model_copy(update={"suggestions": found[:SUGGEST_LIMIT]}))
     return checked
