@@ -40,13 +40,14 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 |---|---|
 | `api/` | 기능별 API 호출 함수. `client.js`가 fetch와 표준 오류(`ApiError`) 처리. 화면은 `../api`(index.js)에서 가져옴 |
 | `constants/` | `endpoints.js`(API 경로), `routes.js`(화면 경로·메뉴), `drugs.js`(약 종류·시간대), `disclaimer.js`, `holidays.js`(달력 공휴일) |
-| `hooks/` | `useApi`, `useTypewriter`(채팅 답변 타자 효과), `searchCache`(검색 결과 기억) 등 공통 훅 |
+| `hooks/` | `useApi`, `useTypewriter`(채팅 답변 타자 효과), `searchCache`(검색 결과 기억), `envelopeAnalysis`(약 봉투 분석 상태를 화면 밖에 두어 다른 화면에 갔다 와도 분석이 계속되고, 결과는 탭을 닫기 전까지 sessionStorage에 남음. 로그인·로그아웃 때 지움) 등 공통 훅 |
 | `router/` | 화면 라우팅 (`index.jsx`) |
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge`, `Pagination` |
-| `components/drug/` | 약 관련 UI: `DrugCard` |
+| `components/drug/` | 약 관련 UI: `DrugCard`, `DrugNameLink`(약 번호를 알면 이름을 누를 때 `DrugDetailModal` — 화면 가운데 창에 항목·병용금기, '크게 보기'는 상세 화면 새 탭), `ComboTaboos`(병용금기, 상세 화면과 창이 같이 씀) |
 | `components/medication/` | 내 정보 UI: `MedCalendar`(화면 오른쪽 위에 떠 있는 달력: 약 받은 날·복용 기간·진찰 날 표시, 날짜를 누르면 그 날짜 카드가 있는 쪽으로 넘기고 스크롤, 1년 보기). 공휴일은 `constants/holidays.js` |
 | `components/chat/` | AI 채팅 UI: `ConversationList`(왼쪽 내 대화 목록, 답변 중·대기 중 표시, 연필 버튼으로 제목 바꾸기), `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드), `ModelPicker`(머리말의 AI 모델 고르기. 대화를 열면 그 대화에서 마지막으로 답한 모델(답의 `extra.model`)로, 새 대화는 브라우저에 기억한 값으로). WebSocket 연결·이어받기는 `api/chat.js`(`askChat`·`resumeChat`) |
+| `components/envelope/` | 약 봉투 분석 UI 도구: `dialog.jsx`(가운데 확인 창 `useDialog`), `drugFields.js`(수정 칸 검사 `validate`·단위 `UNITS`, 내 약 목록 값 `toMedication`·같은 약 비교 `sameKey`). 약 봉투 화면(`pages/EnvelopeUpload`)은 분석 결과 한 칸: 줄마다 '수정'(`DrugEditor`), 조제일자 칸, '내 약 목록에 추가' |
 | `utils/` | 화면과 무관한 도구 함수: `image.js`(사진을 보내기 전에 브라우저에서 줄이기) |
 | `pages/` | 화면 하나당 파일 하나 |
 | `styles/` | `index.css`(Tailwind import), `classes.js`(자주 쓰는 클래스 묶음) |

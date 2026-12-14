@@ -19,6 +19,7 @@ export const ENDPOINTS = {
   // 사람 약 상세 뒤에 붙는 병용금기 경로 (/api/v1/drugs/human/{id}/combo-taboos)
   comboTaboos: '/combo-taboos',
   medicationsImportPdf: '/api/v1/medications/import-pdf', // F01 심평원 내 진료정보 열람(PDF) 가져오기
+  drugHumanIds: '/api/v1/drugs/human/ids', // F02 약 이름 → 약 번호 (약 봉투 화면에서 상세 화면 열기)
   drugs: {
     human: '/api/v1/drugs/human', // F02
     animal: '/api/v1/drugs/animal', // F03
@@ -26,6 +27,7 @@ export const ENDPOINTS = {
   },
   ocrEnvelope: '/api/v1/ocr/envelope', // F05
   ocrEnvelopeStream: '/api/v1/ocr/envelope/stream', // F05 진행 상황을 한 줄씩 (NDJSON)
+  ocrEnvelopeCheckName: '/api/v1/ocr/envelope/check-name', // F05 직접 고친 약 이름 다시 찾기
   search: '/api/v1/search', // F06
   chat: '/api/v1/chat', // F07
   chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)

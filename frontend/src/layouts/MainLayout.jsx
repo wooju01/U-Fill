@@ -11,6 +11,8 @@ export default function MainLayout() {
   const navigate = useNavigate()
   const [me, setMe] = useState(null)
   const fullScreen = location.pathname === ROUTES.chat
+  // 약 봉투 화면은 왼쪽 분석 + 오른쪽 저장 기록 표를 나란히 두어서 넓게
+  const wide = location.pathname === ROUTES.envelope
 
   // 화면이 바뀔 때마다 로그인 상태를 다시 확인한다
   useEffect(() => {
@@ -72,7 +74,7 @@ export default function MainLayout() {
       <DisclaimerBanner />
       </div>
       {/* AI 채팅은 좌우 여백 없이 남은 화면을 꽉 채운다 */}
-      <main className={fullScreen ? 'min-h-0 flex-1' : 'mx-auto max-w-4xl px-4 py-6'}>
+      <main className={fullScreen ? 'min-h-0 flex-1' : `mx-auto ${wide ? 'max-w-7xl' : 'max-w-4xl'} px-4 py-6`}>
         <Outlet />
       </main>
     </div>

@@ -16,7 +16,12 @@ from app.repositories.drugs import DrugsRepository
 from app.repositories.ocr_jobs import OcrJobsRepository
 from app.routers._image import MAX_IMAGE_BYTES, check_image
 from app.schemas.common import ErrorResponse
-from app.schemas.ocr import OcrEnvelopeEvent, OcrEnvelopeResponse
+from app.schemas.ocr import (
+    EnvelopeNameCheckRequest,
+    EnvelopeNameCheckResponse,
+    OcrEnvelopeEvent,
+    OcrEnvelopeResponse,
+)
 from app.services import ocr as service
 
 router = APIRouter(prefix="/api/v1/ocr", tags=["F05 약 봉투 분석"])
@@ -93,3 +98,14 @@ def analyze_envelope_stream(
     # 프록시가 모아서 한꺼번에 보내지 않게
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers=headers)
+
+
+# async가 아닌 def: 공공 API 조회가 최대 10초 걸려서 다른 요청을 막지 않게 스레드에서 돈다
+@router.post("/envelope/check-name", response_model=EnvelopeNameCheckResponse)
+def check_edited_name(
+    body: EnvelopeNameCheckRequest,
+    catalog: DrugsRepository = Depends(drugs_repo_dep),
+    lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
+) -> EnvelopeNameCheckResponse:
+    """분석 결과에서 직접 고친 약 이름을 사진 분석과 같은 기준으로 다시 찾는다 (사용자 결정)."""
+    return service.check_edited_name(catalog, body.name, lookup)

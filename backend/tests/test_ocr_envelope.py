@@ -12,6 +12,7 @@ from app.providers.ocr.base import OcrReading
 from app.services.ocr import (
     _extract,
     analyze_envelope,
+    check_edited_name,
     check_names,
     extract_envelope_drugs,
     hide_unclear_names,
@@ -653,3 +654,70 @@ def test_permit_search_skips_cancelled_drugs():
     data = {"body": {"items": [item("엑손SR정", "정상"), item("은엑손연질캡슐", "유효기간만료"), item("가나정", "취하")]}}
     assert [label.product_name for label in parse_permit(data, active_only=True)] == ["엑손SR정"]
     assert len(parse_permit(data)) == 3
+
+
+# 제목이 한 칸에 붙어 틀리게 읽히고('부약성 항수 일수'), 숫자 셋이 한 칸에 띄어 읽히고('1 6 3'),
+# 약 이름 → (약 종류) 아래에 성분 줄이 있는 봉투 (실측 모양, 이름은 예시)
+INGREDIENT_LINES = [
+    "김예시 남",
+    "약품사진 | 약품명/성분 | 복약안내 | 부약성 항수 일수",
+    "해열진통정(예시)",
+    "(해열진통제)",
+    "예시성분 500mg | 식후에 복용하세요. | 1 3 5",
+    "혈당강하서방정5/100-",
+    "(당뇨병 치료제)",
+    "가나다라성분 5mg",
+    "헤로로로임상상정 100mg | 포개기 하세요",
+    "식사와 함께 복용하세요. | 1 2 7",
+]
+
+
+def test_spaced_numbers_and_ingredient_lines():
+    drugs = [(d.name, d.amount, d.times_per_day, d.days) for d in extract_envelope_drugs(INGREDIENT_LINES)]
+    # 숫자 셋을 1회 양·하루 횟수·일수로 읽고, 성분 줄('…정 100mg')은 약 이름으로 보지 않는다
+    assert drugs == [("해열진통정(예시)", "1", 3, 5), ("혈당강하서방정5/100", "1", 2, 7)]
+
+
+def test_dispense_date_prefers_receipt():
+    from app.services.ocr import find_dispense_date
+
+    lines = ["김예시 님", "조제일 2020.02.07 · 조제약사 예시", "약제비 계산서·영수증", "조 제 일 자 | 2020.02.13"]
+    assert find_dispense_date(OcrReading(lines=lines)) == "20200213"
+    # 영수증이 없으면 봉투의 날짜, 없는 날짜·날짜가 없으면 None
+    assert find_dispense_date(OcrReading(lines=lines[:2])) == "20200207"
+    assert find_dispense_date(OcrReading(lines=["조제일자: 2020.13.40"])) is None
+    assert find_dispense_date(OcrReading(lines=["약품명"])) is None
+
+
+def test_edited_name_verified_suggested_or_not_found():
+    # 직접 고친 이름: 똑같은 약이 있으면 확인됨 (공공 API는 부르지 않음)
+    asked: list[list[str]] = []
+    catalog = _Catalog({"가나정": ["가나정"]})
+    res = check_edited_name(catalog, " 가나정 ", lambda terms: asked.append(terms))
+    assert (res.name, res.verified, res.suggestions, res.not_found, asked) == ("가나정", True, [], False, [])
+
+    # 없으면 공공 API에서 찾아 넣고, 이름이 그대로 들어간 약(3개 이하)을 제안. 단위도 함께
+    catalog = _Catalog({})
+
+    def lookup(terms):
+        asked.append(terms)
+        catalog.products.append("세브론캡슐")
+
+    res = check_edited_name(catalog, "세브론 (진해거담제)", lookup)
+    assert asked == [["세브론"]]
+    assert (res.verified, res.suggestions, res.suggestion_units, res.not_found) == (
+        False, ["세브론캡슐"], {"세브론캡슐": "캡슐"}, False)
+
+    # 그래도 없으면 앞·뒤 한 글자 뺀 검색어로 한 번 더, 아무것도 없으면 '현재 허가 목록에 없는 약'
+    asked.clear()
+    res = check_edited_name(_Catalog({}), "알비스정", lambda terms: asked.append(terms))
+    assert asked == [["알비스정"], ["비스정", "알비스"]]
+    assert (res.verified, res.suggestions, res.not_found) == (False, [], True)
+
+
+def test_edited_name_route(client, auth_headers):
+    res = client.post("/api/v1/ocr/envelope/check-name", json={"name": "없는약이름정"}, headers=auth_headers)
+    body = assert_ok(res)
+    assert body["name"] == "없는약이름정"
+    assert set(body) >= {"verified", "suggestions", "suggestion_units", "not_found"}
+    assert_error(client.post("/api/v1/ocr/envelope/check-name", json={"name": ""}, headers=auth_headers), 422, "VALIDATION_ERROR")

@@ -35,3 +35,13 @@ def test_combo_taboos_grouped_by_ingredient(client, auth_headers):
         app.dependency_overrides.pop(combo_taboo_dep, None)
     assert [i["ingredient"] for i in body["items"]] == ["미졸라스틴", "피모짓"]
     assert body["items"][1]["reason"] == "QT연장"
+
+
+def test_drug_ids_by_name(client, auth_headers):
+    """약 봉투 화면에서 이름을 누르면 상세 화면을 열려고 이름으로 약 번호를 찾는다."""
+    url = "/api/v1/drugs/human/ids"
+    names = ["해열진통정 500mg (예시)", "해열진통정500mg", "없는약정", "반려견 구충정 (예시)"]
+    ids = assert_ok(client.post(url, json={"names": names}, headers=auth_headers))["ids"]
+    # 똑같은 이름, 괄호·띄어쓰기만 다른 이름은 찾고, 없는 약·동물용 약은 빠진다
+    assert ids == {"해열진통정 500mg (예시)": 1, "해열진통정500mg": 1}
+    assert_error(client.post(url, json={"names": []}, headers=auth_headers), 422, "VALIDATION_ERROR")
