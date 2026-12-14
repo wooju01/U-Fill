@@ -95,6 +95,101 @@ def test_ensure_in_background_runs_ensure(state, monkeypatch):
     assert calls == ["ensure"]
 
 
+def _ready_setup(state, monkeypatch):
+    """ensure 캐시 테스트용: 모델 목록은 m1 하나로 고정한다."""
+    monkeypatch.setattr(llm_server, "preload_order", lambda *a: ["m1"])
+    monkeypatch.setattr(llm_server, "load_packs", lambda *a, **k: {})
+    return _settings(mock_llm=False, mock_embedding=False)
+
+
+def test_ensure_skips_tune_and_preload_when_ready(state, monkeypatch):
+    """READY 표시가 맞으면 조절·올리기를 통째로 건너뛴다."""
+    settings = _ready_setup(state, monkeypatch)
+    (state / ".llm").mkdir(exist_ok=True)
+    (state / ".llm" / "models-ready").write_text(llm_server._ready_key(settings, ["m1"]))
+    calls = []
+    monkeypatch.setattr(llm_server, "tune", lambda *a, **k: calls.append("tune") or "t")
+    monkeypatch.setattr(llm_server, "_preload_inner",
+                        lambda *a, **k: calls.append("inner") or ("p", []))
+    assert llm_server.ensure(settings) == "이미 준비됨"
+    assert calls == []
+
+
+def test_ensure_tunes_and_preloads_when_not_ready(state, monkeypatch):
+    """READY 표시가 안 맞으면 조절부터 돌린다."""
+    settings = _ready_setup(state, monkeypatch)
+    calls = []
+    monkeypatch.setattr(llm_server, "tune", lambda *a, **k: calls.append("tune") or "t")
+    monkeypatch.setattr(llm_server, "_preload_inner",
+                        lambda *a, **k: calls.append("inner") or ("p", []))
+    assert llm_server.ensure(settings) == "t\np"
+    assert calls == ["tune", "inner"]
+
+
+def test_ensure_retries_after_dropping_failed(state, monkeypatch, caplog):
+    """낡은 조절값으로 실패하면 버리고 같은 실행에서 다시 잰다."""
+    import logging
+
+    settings = _ready_setup(state, monkeypatch)
+    (state / "models.local.jsonc").write_text(
+        '{"models": {"m1": {"server": {"options": {"n-gpu-layers": 16}}}}}')
+    tunes = []
+    monkeypatch.setattr(llm_server, "tune", lambda *a, **k: tunes.append(1) or "t")
+    loads = iter([("준비 못 함: m1", ["m1"]), ("준비됨: m1", [])])
+    monkeypatch.setattr(llm_server, "_preload_inner", lambda *a, **k: next(loads))
+    with caplog.at_level(logging.INFO, logger="app.core.llm_server"):
+        assert llm_server.ensure(settings) == "t\nt\n준비됨: m1"
+    assert tunes == [1, 1]
+    assert "m1" not in llm_server._read_local().get("models", {})
+    assert "다시 조절" in caplog.text
+
+
+def test_tune_ignores_local_when_ram_changes(state, monkeypatch, caplog):
+    """기계 메모리가 바뀌면 기록된 조절값을 무시하고 다시 잰다."""
+    import json
+    import logging
+
+    (state / "models.local.jsonc").write_text(
+        '{"system": {"ram_total": 1}, "models": {"m1": {"server": {"options": {"n-gpu-layers": 8}}}}}')
+    monkeypatch.setattr(llm_server, "_system_ram_total", lambda: 2 * 1024 ** 3)
+    monkeypatch.setattr(llm_server, "preload_order", lambda: ["m1"])
+    monkeypatch.setattr(llm_server, "load_packs", _tune_packs)
+    monkeypatch.setattr(llm_server, "_restart", lambda settings: True)
+    monkeypatch.setattr(llm_server, "_ensure_model", lambda root, model: True)
+    with caplog.at_level(logging.INFO, logger="app.core.llm_server"):
+        assert llm_server.tune(_settings(mock_llm=False, mock_embedding=False)) == "m1: 전부 GPU로"
+    assert "달라짐" in caplog.text
+    saved = json.loads((state / "models.local.jsonc").read_text())
+    assert saved["models"]["m1"]["server"]["options"]["n-gpu-layers"] == 999
+    assert saved["system"]["ram_total"] == 2 * 1024 ** 3
+
+
+def test_ensure_skips_tune_when_all_mock(state, monkeypatch):
+    """전부 mock이면 조절도 안 한다."""
+    monkeypatch.setattr(llm_server, "preload_order", lambda *a: ["m1"])
+    monkeypatch.setattr(llm_server, "load_packs", lambda *a, **k: {})
+    calls = []
+    monkeypatch.setattr(llm_server, "tune", lambda *a, **k: calls.append("tune") or "t")
+    assert llm_server.ensure(_settings()) == "mock이라 건너뜀"
+    assert calls == []
+
+
+def test_tune_saves_full_gpu_and_skips_next_time(state, monkeypatch):
+    """999로 된 값도 남겨 다음부터 건너뛴다."""
+    import json
+
+    monkeypatch.setattr(llm_server, "preload_order", lambda: ["m1"])
+    monkeypatch.setattr(llm_server, "load_packs", _tune_packs)
+    restarts = []
+    monkeypatch.setattr(llm_server, "_restart", lambda settings: restarts.append(1) or True)
+    monkeypatch.setattr(llm_server, "_ensure_model", lambda root, model: True)
+    assert llm_server.tune(_settings(mock_llm=False, mock_embedding=False)) == "m1: 전부 GPU로"
+    saved = json.loads((state / "models.local.jsonc").read_text())
+    assert saved["models"]["m1"]["server"]["options"]["n-gpu-layers"] == 999
+    assert llm_server.tune(_settings(mock_llm=False, mock_embedding=False)) == "m1: 이미 조절됨"
+    assert restarts == [1]
+
+
 def test_stop_without_our_server(state):
     assert "없음" in llm_server.stop()
 
@@ -334,6 +429,53 @@ def test_tune_logs_each_attempt(state, monkeypatch, caplog):
     assert "레이어 999 실패 → 낮춰서 다시 시도" in caplog.text
     assert "GPU 레이어 32 시도" in caplog.text
     assert "GPU 레이어 16 시도" in caplog.text
+
+
+def test_model_processes_lists_router_children(state, monkeypatch):
+    """라우터 자식만 --alias로 골라 pid·RSS를 돌려준다."""
+    class R:
+        returncode = 0
+        stdout = (
+            "  100     1   1000   2000 10:00 llama-server --models-preset x --port 8080\n"
+            "  101   100 204800 409600 00:30 llama-server --alias m1 --port 0\n"
+            "  102    50   1000   2000 00:01 something else\n"
+            "  103   100   1000   2000 00:01 llama-server --port 0\n"  # alias 없음
+        )
+
+    monkeypatch.setattr(llm_server.subprocess, "run", lambda *a, **k: R())
+    monkeypatch.setattr(llm_server, "running_pid", lambda: 100)
+    assert llm_server.model_processes() == {
+        "m1": {"pid": 101, "rss_mb": 200, "vsz_mb": 400, "etime": "00:30"}}
+    assert llm_server.children() == "m1: pid 101, RSS 200MB"
+    monkeypatch.setattr(llm_server, "running_pid", lambda: None)
+    assert llm_server.model_processes() == {}
+    assert llm_server.children() == "실행 중인 모델 없음"
+
+
+def test_ensure_logs_peak_rss(router, monkeypatch, caplog):
+    """실패할 때 자식이 먹던 최대 RSS를 함께 남긴다."""
+    import logging
+
+    calls = {"n": 0}
+
+    def get(url, timeout=None):
+        calls["n"] += 1
+        value = "loading" if calls["n"] <= 2 else "unloaded"
+        status = {"value": value}
+        if value == "unloaded":
+            status["failed"] = True
+        return type("R", (), {"json": lambda _self: {"data": [{"id": "m", "status": status}]}})()
+
+    def post(url, json=None, timeout=None):
+        return type("R", (), {"status_code": 200, "text": "ok"})()
+
+    monkeypatch.setattr(llm_server.httpx, "get", get)
+    monkeypatch.setattr(llm_server.httpx, "post", post)
+    monkeypatch.setattr(llm_server, "model_processes",
+                        lambda *a, **k: {"m": {"pid": 5, "rss_mb": 1234, "vsz_mb": 2000, "etime": "00:01"}})
+    with caplog.at_level(logging.WARNING, logger="app.core.llm_server"):
+        assert llm_server._ensure_model("http://x", "m") is False
+    assert "최대 RSS 1234MB" in caplog.text
 
 
 def test_tune_skips_tuned_and_cpu_models(state, monkeypatch):
