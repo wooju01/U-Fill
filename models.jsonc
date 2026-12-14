@@ -116,6 +116,30 @@
           "ub": 8192
         }
       }
+    },
+    "surya": {
+      // 약 봉투 사진 분석(F05)·채팅 사진 첨부용 OCR. 8080 라우터에서 같이 쓴다 (8112 단독 서버는 옛 방식).
+      // 채팅 모델이 아니라서 프롬프트 묶음은 만들지 않고(chat:false) 서버 옵션만 둔다.
+      // --special 필수: Surya는 글자 배치 표시를 특수 토큰으로 낸다 (빠지면 결과가 깨짐).
+      // id는 "surya", API 이름은 alias(datalab-to/surya-ocr-2.5 — OCR_MODEL과 같아야 백엔드가 받아들임).
+      // mmproj는 적지 않는다 — mmproj-auto(기본 켜짐)가 같은 저장소에서 받아 온다.
+      "chat": false,
+      "preload": true,
+      "server": {
+        "note": [
+          "OCR: Surya 2.5 (약 봉투 사진 분석·채팅 사진 첨부, 8080 라우터에서 같이 씀)",
+          "처음 올릴 때 약 840MB를 Hugging Face에서 받는다"
+        ],
+        "options": {
+          "hf-repo": "datalab-to/surya-ocr-2.5-gguf:Q8_0",
+          "c": 16384,
+          "jinja": true,
+          "special": true,
+          "parallel": 1,
+          "alias": "datalab-to/surya-ocr-2.5",
+          "gpu": true
+        }
+      }
     }
   }
 

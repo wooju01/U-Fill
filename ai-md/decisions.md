@@ -2,6 +2,8 @@
 
 새 결정은 맨 위에 추가한다. 형식: 날짜 — 결정 / 이유
 
+- **2026-12-14** — OCR(Surya 2.5)을 8112 단독 서버에서 8080 라우터 프리셋으로 합침(`models.jsonc` surya 묶음: id `surya`·API 이름 alias `datalab-to/surya-ocr-2.5`, `--special`·슬롯 1·문맥 16384, mmproj는 mmproj-auto가 같은 저장소에서 받음). `OCR_BASE_URL`을 비우면 라우터(`LLM_BASE_URL`)를 쓰고, `preload`에 넣어 백엔드 시작 때 미리 받는다(마지막은 기본 채팅 모델 그대로). 단독 기동 스크립트는 디버깅용으로 남김 / 사용자 요청(따로 띄우지 말고 8080에 통합). 실측: 프리셋 alias 라우팅·`--special`·mmproj-auto·logprobs·스트리밍 통과, `ensure`(tune 전부 GPU로 + preload `bge-m3, medgemma2, surya, medgemma`) 정상, 합성 이미지로 200 확인. 주의: `--models-max 1`이라 OCR을 하면 채팅 모델이 내려갔다가 다음 질문에 다시 올라옴(라우터가 알아서, 겹치면 preload 대기·재시도 로직이 처리)
+
 - **2026-12-13** — 시작 순서 바꿈. uvicorn이 뜨기 전에 모델까지 다 올리고(`autostart(..., True)`), llama-server 실행 파일이 없으면 안내 후 종료한다. 외부 키(DATA_GO_KR·DUR·동물의약품·NAVER/WIKI)가 비면 시작 때 경고만 남긴다(mock으로 꺼진 기능은 제외) / 사용자 요청.
 - **2026-12-13** — `.env`가 없으면 `get_settings`가 복사 안내 한 줄만 남기고 종료한다(코드 1, 트레이스백 없음). 값이 있는데 파일만 없을 때는 그대로 둔다 / 사용자 요청(윈도우 실행 오류).
 - **2026-12-13** — Windows 자동 시작을 붙임. `start()`가 nt면 llama-server를 PATH에서 찾아 `DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP`으로 떼어 띄우고(ps1과 같은 인자), `stop()`은 `taskkill /T /F`로 트리째 끄고, `_alive`는 핸들로 확인한다. tune의 재시작 루프가 윈도우에서도 그대로 돈다 / 사용자 요청.

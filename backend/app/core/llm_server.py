@@ -343,7 +343,7 @@ def _ensure_model(root: str, model: str) -> bool:
 def preload(settings: Settings, models: list[str] | None = None) -> str:
     """쓸 모델들을 미리 올린다(파일이 없으면 받음). 목록을 비우면 models.jsonc 순서대로.
 
-    순서: 임베딩 → 같이 쓰는 채팅 모델(받아 두기만) → 기본 채팅 모델. 한 번에 하나만 올리므로(--models-max 1)
+    순서: 임베딩 → 같이 쓰는 모델(받아 두기만) → 기본 채팅 모델. 한 번에 하나만 올리므로(--models-max 1)
     마지막에 올린 기본 채팅 모델이 메모리에 남아 첫 질문을 바로 받는다.
     """
     order = models if models is not None else preload_order()

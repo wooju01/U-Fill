@@ -73,6 +73,9 @@
                       "description": "GPU에 올릴 레이어 수 직접 지정 (gpu와 함께 쓰지 않는다)"
                     },
                     "jinja": { "type": "boolean" },
+                    "special": { "type": "boolean", "description": "특수 토큰 출력을 켠다 (Surya처럼 배치 표시를 특수 토큰으로 내는 모델)" },
+                    "parallel": { "type": "integer", "minimum": 1, "description": "서버 슬롯 수 (Surya 단독 서버는 1)" },
+                    "alias": { "type": "string", "description": "API에서 쓰는 모델 이름 (서버의 --alias, 콤마로 여러 개 가능)" },
                     "mmproj-auto": { "type": "boolean" },
                     "reasoning": { "type": "string" },
                     "embedding": { "type": "boolean" },

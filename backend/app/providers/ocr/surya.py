@@ -2,7 +2,7 @@
 
 surya-ocr 패키지는 쓰지 않고 켜 둔 서버에 직접 요청한다 (패키지가 PaddleOCR과 huggingface-hub 버전이 충돌함).
 요청 형식은 surya 패키지의 '사진 한 장 통째로 읽기'(full page)와 같다: 사진 + 학습 때 쓴 지시문 그대로.
-서버는 scripts/ocr_bench/start_surya_server.bat (--special, --alias datalab-to/surya-ocr-2.5).
+서버는 8080 라우터의 surya 프리셋(models.jsonc, --special, --alias datalab-to/surya-ocr-2.5).
 사진과 읽은 글자는 저장하지도, 로그에 남기지도 않는다.
 """
 
@@ -131,7 +131,7 @@ class SuryaOCR(OCRProvider):
         except httpx.HTTPError as exc:
             raise AppError(
                 "OCR_UNAVAILABLE",
-                "OCR 서버에 연결할 수 없습니다. Surya 서버(start_surya_server.bat)가 켜져 있는지 확인하세요.",
+                "OCR 서버에 연결할 수 없습니다. llama 라우터(8080)가 켜져 있는지 확인하세요.",
                 503, {"url": url},
             ) from exc
 

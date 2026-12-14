@@ -30,11 +30,12 @@ def test_registered_models_have_labels():
     assert PROMPTS["medgemma"].label == "MedGemma 4B"
     # MedGemma 4B는 끝 지시를 쓴다 (작은 모델은 끝의 지시를 더 잘 따름)
     assert "[답하기 전에]" in PROMPTS["medgemma"].answer_tail
-    # 임베딩(bge-m3)은 채팅 묶음에 없다
+    # 임베딩(bge-m3)·OCR(surya)은 채팅 묶음에 없다
     assert "bge-m3" not in PROMPTS
+    assert "surya" not in PROMPTS
     # 기본 모델과 미리 받기 순서는 models.jsonc 맨 위에서 정한다
     assert model_defaults() == ("medgemma", "bge-m3")
-    assert preload_order() == ["bge-m3", "medgemma2", "medgemma"]
+    assert preload_order() == ["bge-m3", "medgemma2", "surya", "medgemma"]
 
 
 def test_jsonc_allows_comments_and_trailing_commas():
