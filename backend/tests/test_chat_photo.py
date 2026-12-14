@@ -44,6 +44,8 @@ def test_chat_photo_confirms_and_flags_misread(client, auth_headers):
     assert drugs["해열진통정"]["confirmed"] and drugs["해열진통정"]["name"] == "해열진통정 500mg (예시)"
     assert drugs["해열진통정"]["source"] == "우리 약 정보"
     assert drugs["소염진퉁정"]["confirmed"] is False and drugs["소염진퉁정"]["name"] is None
+    # 사진에서 읽은 조제일자를 함께 넘긴다 ('내 정보에 추가'가 쓴다. mock 봉투는 날짜가 없으면 None)
+    assert "dispense_date" in body
 
 
 def test_chat_photo_rejects_non_image(client, auth_headers):
@@ -145,6 +147,10 @@ def test_photo_uses_envelope_analysis_result():
     # 잘린 이름은 똑같은 약이 있어도 확인됨으로 보지 않는다 (약 봉투 분석과 같음)
     assert not drugs[3].confirmed and drugs[3].text == "울트라셋이알세미…"
     assert from_envelope(EnvelopeDrug(unclear=True)).text == "읽을 수 없는 글자"
+    # 복용방법도 그대로 넘긴다 (흐린 값은 비우고 unclear_fields로)
+    dosed = from_envelope(EnvelopeDrug(name="타론캡슐", verified=True, amount="1", unit="캡슐", times_per_day=3, unclear_fields=["days"], timing="식후 30분"))
+    assert (dosed.amount, dosed.unit, dosed.times_per_day, dosed.days, dosed.timing) == ("1", "캡슐", 3, None, "식후 30분")
+    assert dosed.unclear_fields == ["days"]
 
 
 def test_photo_falls_back_to_cells_when_envelope_finds_nothing():

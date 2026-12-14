@@ -113,12 +113,16 @@ def from_envelope(drug: EnvelopeDrug) -> PhotoDrug:
     """약 봉투 분석(F05) 결과 하나 → 채팅 확인 카드 한 줄. 우리 약 데이터와 똑같은 이름만 확인됨."""
     suggestions = drug.suggestions[:3]
     first = suggestions[0] if suggestions else None
+    # 복용방법도 그대로 넘긴다 (카드에 한 줄로. 나중에 약 봉투 화면을 채팅으로 옮길 계획 — 2026-12-14)
+    dosage = drug.model_dump(include={"amount", "unit", "times_per_day", "days", "timing", "unclear_fields", "suggestion_units"})
     if drug.unclear or not drug.name:
-        return PhotoDrug(text=drug.read_text or "읽을 수 없는 글자", confirmed=False, suggestion=first, suggestions=suggestions, unclear=True)
+        return PhotoDrug(
+            text=drug.read_text or "읽을 수 없는 글자", confirmed=False, suggestion=first, suggestions=suggestions, unclear=True, **dosage
+        )
     if drug.verified and not drug.truncated:
-        return PhotoDrug(text=drug.name, confirmed=True, name=drug.name, ask_name=ask_name(drug.name), source=OUR_DATA_SOURCE)
+        return PhotoDrug(text=drug.name, confirmed=True, name=drug.name, ask_name=ask_name(drug.name), source=OUR_DATA_SOURCE, **dosage)
     text = f"{drug.name}…" if drug.truncated else drug.name
-    return PhotoDrug(text=text, confirmed=False, suggestion=first, suggestions=suggestions)
+    return PhotoDrug(text=text, confirmed=False, suggestion=first, suggestions=suggestions, **dosage)
 
 
 def find_photo_drugs(

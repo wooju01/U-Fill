@@ -158,12 +158,22 @@ class PhotoDrug(BaseModel):
     suggestions: list[str] = []
     # 이름에 흐린 글자가 있어 읽을 수 없음 (text는 흐린 글자를 '?'로 바꾼 글자)
     unclear: bool = False
+    # 복용방법 (약 봉투 분석 F05에서 읽은 그대로, 읽지 못한 값은 비어 있음). 카드에 '1회 1정 · 하루 3번 · 7일 · 식후 30분'
+    amount: str | None = None
+    unit: str | None = None
+    times_per_day: int | None = None
+    days: int | None = None
+    timing: str | None = None
+    unclear_fields: list[str] = []  # 흐린 글자라 지운 복용방법 값 ('amount' 등) — 그 값만 '읽지 못했어요'
+    suggestion_units: dict[str, str] = {}  # 단위를 모를 때 제안 이름마다 그 제형 단위
 
 
 class ChatPhotoResponse(ApiResponse):
     """채팅 사진 첨부: 사진에서 찾은 약 이름들. 사진과 OCR 원문은 저장하지 않는다."""
 
     drugs: list[PhotoDrug]
+    # 사진에서 읽은 조제일자 ('YYYYMMDD', 약 봉투 분석 F05). 못 읽었으면 없음 — '내 정보에 추가'는 오늘 날짜를 묻는다
+    dispense_date: str | None = None
 
 
 class ChatModelOption(BaseModel):

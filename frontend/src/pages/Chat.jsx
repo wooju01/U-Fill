@@ -397,7 +397,7 @@ export default function Chat() {
     try {
       const res = await findPhotoDrugs(await shrinkImage(file))
       if (signal.aborted) return
-      updateLast((msg) => ({ ...msg, pending: false, photo: { drugs: res.drugs, question: text.trim(), used: false } }))
+      updateLast((msg) => ({ ...msg, pending: false, photo: { drugs: res.drugs, dispense_date: res.dispense_date ?? null, question: text.trim(), used: false } }))
     } catch (err) {
       if (signal.aborted) return
       setMessages((prev) => prev.slice(0, -1))

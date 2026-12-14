@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 // 에이전트가 단계마다 생각하고 부른 도구를 보여 준다.
 // 일하는 중(live)에는 호출마다 한 행씩 + 맨 아래 지금 하는 일을 보여 주고,
-// 끝나면 "N단계 · 성공 M · 실패 K · 도구 → 도구" 요약으로 접는다 (눌러서 단계별 생각을 펼칠 수 있음).
+// 끝나면 "N단계 · 성공 M · 실패 K · 우리 약 3 · 식약처 1" (도구별 부른 횟수, 처음 부른 순서) 요약으로 접는다 (눌러서 단계별 생각을 펼칠 수 있음).
 function StepIcon({ step }) {
   if (step.pending) return <span className="mt-0.5 h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
   if (step.found) return <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-[8px] text-white">✓</span>
@@ -74,12 +74,19 @@ export default function AgentTrace({ steps, live = false, status, thought, answe
 
   const ok = steps.filter((s) => !s.pending && s.found).length
   const fail = steps.filter((s) => !s.pending && !s.found).length
+  // 같은 도구를 여러 번 부르면 이름을 되풀이하지 않고 횟수로 센다
+  const counts = new Map()
+  for (const s of steps) {
+    const name = s.tool.replace(' 정보 검색', '').replace(' 약 설명서', '')
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  const tools = [...counts].map(([name, n]) => `${name} ${n}`).join(' · ')
   return (
     <div className="mb-2 text-xs">
       <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-slate-500 hover:bg-slate-200">
           <span>🔎</span>
           <span>
-            {steps.length}단계 · 성공 {ok} · 실패 {fail} · {steps.map((s) => s.tool.replace(' 정보 검색', '').replace(' 약 설명서', '')).join(' → ')}
+            {steps.length}단계 · 성공 {ok} · 실패 {fail} · {tools}
           </span>
           <span className="text-slate-400">{open ? '▲' : '▼'}</span>
       </button>
