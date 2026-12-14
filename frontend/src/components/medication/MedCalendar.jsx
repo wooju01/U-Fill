@@ -17,8 +17,8 @@ export default function MedCalendar({ marks, takingDays, initialKey, selectedKey
     : { y: today.getFullYear(), m: today.getMonth() }
   const [view, setView] = useState(start)
   const [yearMode, setYearMode] = useState(false)
-  // 좁은 화면에서는 본문을 가리지 않게 접힌 채로 시작한다
-  const [open, setOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1400)
+  // 처음엔 늘 펼친 채로 시작하고, 사용자가 접기 버튼으로 접을 수 있다
+  const [open, setOpen] = useState(true)
 
   function move(delta) {
     setView(({ y, m }) => {
