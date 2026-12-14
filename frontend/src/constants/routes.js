@@ -6,7 +6,6 @@ export const ROUTES = {
   search: '/search',
   drugDetail: (kind, id) => `/drugs/${kind}/${id}`,
   medications: '/medications',
-  medicationsImport: '/medications/import',
   envelope: '/envelope',
   interactions: '/interactions',
   schedule: '/schedule',

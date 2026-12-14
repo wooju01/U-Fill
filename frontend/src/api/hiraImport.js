@@ -52,6 +52,18 @@ export function importHiraRows(rows) {
   return request(ENDPOINTS.medicationsImport, { method: 'POST', json: { rows: clean } })
 }
 
+// PDF 파일 검사 (드래그로 올린 파일에도 같은 검사를 쓴다). 통과하면 파일 그대로 돌려준다.
+export function checkHiraPdf(file) {
+  if (!file) return null
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error(`${file.name}: 파일이 너무 큽니다. 20MB 이하만 올릴 수 있습니다.`)
+  }
+  if (!/\.pdf$/i.test(file.name)) {
+    throw new Error(`${file.name}: PDF 파일만 올릴 수 있습니다. 심평원 내 진료정보 열람에서 받은 PDF를 올려주세요.`)
+  }
+  return file
+}
+
 // ---- 심평원 내 진료정보 열람(PDF) 가져오기 ----
 // 파일 열기·복호화·파싱은 워커(브라우저 안)에서만 한다. 서버에는 행 데이터만 JSON으로 간다.
 

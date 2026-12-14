@@ -7,7 +7,6 @@ import Signup from '../pages/Signup.jsx'
 import Search from '../pages/Search.jsx'
 import DrugDetail from '../pages/DrugDetail.jsx'
 import Medications from '../pages/Medications.jsx'
-import HiraImport from '../pages/HiraImport.jsx'
 import EnvelopeUpload from '../pages/EnvelopeUpload.jsx'
 import Interactions from '../pages/Interactions.jsx'
 import Schedule from '../pages/Schedule.jsx'
@@ -26,7 +25,6 @@ export default function AppRouter() {
           <Route path="search" element={<Search />} />
           <Route path="drugs/:kind/:id" element={<DrugDetail />} />
           <Route path="medications" element={<Medications />} />
-          <Route path="medications/import" element={<HiraImport />} />
           <Route path="envelope" element={<EnvelopeUpload />} />
           <Route path="interactions" element={<Interactions />} />
           <Route path="schedule" element={<Schedule />} />
