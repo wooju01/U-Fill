@@ -124,7 +124,7 @@ def model_defaults(path: Path = MODELS_FILE) -> tuple[str, str]:
 
 
 def preload_order(path: Path = MODELS_FILE) -> list[str]:
-    """백엔드 실행 전에 미리 받을 모델 순서: 임베딩 → 같이 쓰는 채팅 모델 → 기본 채팅 모델."""
+    """백엔드 실행 전에 미리 받을 모델 순서: 임베딩 → 같이 쓰는 모델(OCR 등) → 기본 채팅 모델."""
     packs = load_packs(path)
     chat_default, embed_default = model_defaults(path)
     names = [embed_default]

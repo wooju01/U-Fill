@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # 약 봉투 사진 분석(F05)용 Surya 2.5 OCR 서버 (llama.cpp llama-server) — macOS·Linux용
+# 옛 방식: 지금은 8080 라우터(models.jsonc의 surya 묶음)에서 같이 써서 따로 띄우지 않는다.
+# 이 스크립트는 라우터를 못 쓰는 때의 디버깅용으로 남긴다.
 # Windows는 같은 폴더의 start_surya_server.bat. 옵션은 bat과 같게 맞춘다.
 #
 # - 모델 파일 두 개를 처음 한 번 받는다 (약 840MB, https://huggingface.co/datalab-to/surya-ocr-2.5-gguf):

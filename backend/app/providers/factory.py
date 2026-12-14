@@ -1,7 +1,6 @@
 """부분별 mock 설정(MOCK_*)에 따라 mock 또는 실제 구현을 고른다."""
 
 from app.core.config import Settings
-from app.core.exceptions import NotImplementedYetError
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.drug_label.mfds import MfdsDrugLabel
 from app.providers.drug_label.mock import MockDrugLabel
@@ -54,12 +53,11 @@ def make_ocr(settings: Settings) -> OCRProvider:
 
 
 def make_envelope_ocr(settings: Settings) -> OCRProvider:
-    """약 봉투 사진 분석(F05)용 OCR: MOCK_OCR=false면 Surya 2.5 서버. 채팅 사진 첨부는 make_ocr를 그대로 쓴다."""
+    """약 봉투 사진 분석(F05)용 OCR: MOCK_OCR=false면 8080 라우터의 Surya 2.5. 채팅 사진 첨부는 make_ocr를 그대로 쓴다."""
     if settings.is_mock("ocr"):
         return MockEnvelopeOCR()
-    if not settings.ocr_base_url:
-        raise NotImplementedYetError("OCR_BASE_URL이 비어 있습니다. .env에 Surya 서버 주소를 넣으세요.")
-    return SuryaOCR(settings.ocr_base_url, settings.ocr_model, settings.ocr_timeout_seconds)
+    # OCR_BASE_URL을 비우면 라우터(LLM_BASE_URL)를 쓴다 — Surya가 8080에 함께 있어서 따로 적지 않아도 된다
+    return SuryaOCR(settings.ocr_base_url or settings.llm_base_url, settings.ocr_model, settings.ocr_timeout_seconds)
 
 
 def make_public_data(settings: Settings) -> PublicDataClient:
