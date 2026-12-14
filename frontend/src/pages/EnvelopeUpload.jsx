@@ -2,7 +2,19 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
 import DrugNameLink from '../components/drug/DrugNameLink.jsx'
 import { OK, useDialog } from '../components/envelope/dialog.jsx'
-import { LABELS, UNITS, fromInput, sameKey, toInput, toMedication, validate } from '../components/envelope/drugFields.js'
+import {
+  DAYS_CHOICES,
+  LABELS,
+  TIMES_CHOICES,
+  UNITS,
+  amountChoices,
+  fromInput,
+  sameKey,
+  toInput,
+  toMedication,
+  validate,
+  withCurrent,
+} from '../components/envelope/drugFields.js'
 import { addMedication, findHumanDrugIds, listMedications } from '../api'
 import {
   chooseName,
@@ -91,10 +103,10 @@ const canEditName = (drug) => !drug.verified && !(drug.suggestions?.length > 0)
 function DrugEditor({ drug, chosen, nameEditable, onSave, onCancel }) {
   const [draft, setDraft] = useState(() => ({
     ...(nameEditable ? { name: drug.name ?? '' } : {}),
-    amount: drug.amount ?? '',
+    amount: drug.amount != null ? String(drug.amount) : '',
     unit: drug.unit ?? (chosen ? drug.suggestion_units?.[chosen] : null) ?? '',
-    times_per_day: drug.times_per_day ?? '',
-    days: drug.days ?? '',
+    times_per_day: drug.times_per_day != null ? String(drug.times_per_day) : '',
+    days: drug.days != null ? String(drug.days) : '',
     timing: drug.timing ?? '',
   }))
   const [errors, setErrors] = useState({})
@@ -117,10 +129,32 @@ function DrugEditor({ drug, chosen, nameEditable, onSave, onCancel }) {
       onChange={change(key)}
       aria-label={LABELS[key]}
       aria-invalid={Boolean(errors[key])}
-      className={`rounded border px-1.5 py-1 text-sm ${errors[key] ? 'border-red-400 bg-red-50' : 'border-slate-300'} ${props.className ?? 'w-16'}`}
+      className={`rounded border px-1.5 py-1 text-sm ${errors[key] ? 'border-red-400 bg-red-50' : 'border-slate-300 bg-white'} ${props.className ?? 'w-16'}`}
       {...props}
     />
   )
+  // 숫자 고르는 칸. 못 읽은 값은 '선택'(빈 값)으로 둔다. 목록 밖 값(사진에서 읽은 하루 4번 등)은 목록에 넣어 둔다
+  const choice = (key, choices) => {
+    const current = String(draft[key] ?? '')
+    // 목록에 있는 값은 목록의 글자로 맞춘다 ('1.0' → '1')
+    const value = choices.find((c) => current !== '' && Number(c) === Number(current)) ?? current
+    return (
+      <select
+        value={value}
+        onChange={change(key)}
+        aria-label={LABELS[key]}
+        aria-invalid={Boolean(errors[key])}
+        className={`rounded border px-1 py-1 text-sm ${errors[key] ? 'border-red-400 bg-red-50' : 'border-slate-300 bg-white'}`}
+      >
+        <option value="">선택</option>
+        {withCurrent(choices, current).map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    )
+  }
   return (
     <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-3 text-sm">
       {dialog}
@@ -133,7 +167,7 @@ function DrugEditor({ drug, chosen, nameEditable, onSave, onCancel }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex items-center gap-1">
           <span className="text-slate-500">1회</span>
-          {input('amount', { placeholder: '양', inputMode: 'decimal' })}
+          {choice('amount', amountChoices(draft.unit))}
           <select
             value={draft.unit}
             onChange={(e) => {
@@ -157,11 +191,11 @@ function DrugEditor({ drug, chosen, nameEditable, onSave, onCancel }) {
         </span>
         <span className="flex items-center gap-1">
           <span className="text-slate-500">하루</span>
-          {input('times_per_day', { className: 'w-12', inputMode: 'numeric' })}
+          {choice('times_per_day', TIMES_CHOICES)}
           <span className="text-slate-500">번</span>
         </span>
         <span className="flex items-center gap-1">
-          {input('days', { className: 'w-14', inputMode: 'numeric' })}
+          {choice('days', DAYS_CHOICES)}
           <span className="text-slate-500">일</span>
         </span>
         {input('timing', { className: 'w-24', placeholder: '식후 30분' })}
@@ -492,6 +526,10 @@ export default function EnvelopeUpload() {
         </form>
         {state.loading && <Progress step={progress.step} lines={progress.lines} readSince={progress.readSince} />}
         <ErrorMessage error={state.error} />
+        {/* OCR 서버가 보낸 오류 문장 (사용자 결정: 원인을 볼 수 있게 작은 회색 글씨로) */}
+        {state.error?.details?.server_message && (
+          <p className="-mt-1 px-3 text-xs text-slate-400">OCR 서버 내용: {state.error.details.server_message}</p>
+        )}
         {state.interrupted && (
           <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
             분석하는 중에 새로고침해서 분석이 멈췄어요. 사진을 다시 골라 분석해 주세요.

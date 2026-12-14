@@ -157,12 +157,19 @@ class SuryaOCR(OCRProvider):
         count = 0
         try:
             for line in res.iter_lines():
+                # 답을 보내기 시작한 뒤(200)에 난 오류는 'error: {...}' 줄이나 "error"가 든 data 줄로 온다.
+                # 건너뛰면 읽은 글자 0줄로 끝나 '찾은 약 0개'로 보였다 (실측: GPU 오류 ErrorDeviceLost)
+                if line.startswith("error: "):
+                    _raise_stream_error(json.loads(line[len("error: "):]))
                 if not line.startswith("data: "):
                     continue
                 data = line[len("data: "):].strip()
                 if data == "[DONE]":
                     break
-                choices = json.loads(data).get("choices") or []
+                chunk = json.loads(data)
+                if "error" in chunk:
+                    _raise_stream_error(chunk)
+                choices = chunk.get("choices") or []
                 if not choices:
                     continue
                 piece = (choices[0].get("delta") or {}).get("content") or ""
@@ -179,10 +186,40 @@ class SuryaOCR(OCRProvider):
         return OcrReading(lines=html_to_lines(content), tokens=_tokens({"logprobs": {"content": items}}, content))
 
 
+SERVER_MESSAGE_LIMIT = 300
+
+
+def _server_message(body: object) -> str | None:
+    """OCR 서버 오류 본문({"error": {"message"}} 또는 {"message"})에서 오류 문장만 꺼낸다.
+
+    본문 전체는 넣지 않는다 — 읽은 글자가 섞여 있을 수 있어서. 화면에 작은 글씨로 보여 준다 (사용자 결정).
+    """
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error", body)
+    message = error.get("message") if isinstance(error, dict) else error
+    if not isinstance(message, str) or not message.strip():
+        return None
+    return message.strip()[:SERVER_MESSAGE_LIMIT]
+
+
+def _raise_stream_error(body: object) -> None:
+    details: dict = {"status": 200}
+    if message := _server_message(body):
+        details["server_message"] = message
+    raise AppError("OCR_ERROR", "OCR 서버가 오류를 돌려줬습니다.", 502, details)
+
+
 def _check_status(res: httpx.Response) -> None:
     if res.status_code >= 400:
-        # 응답 본문에 읽은 글자가 있을 수 있어 오류에 넣지 않는다
-        raise AppError("OCR_ERROR", "OCR 서버가 오류를 돌려줬습니다.", 502, {"status": res.status_code})
+        details: dict = {"status": res.status_code}
+        try:
+            message = _server_message(res.json())
+        except ValueError:
+            message = None
+        if message:
+            details["server_message"] = message
+        raise AppError("OCR_ERROR", "OCR 서버가 오류를 돌려줬습니다.", 502, details)
 
 
 def _tokens(choice: dict, content: str) -> tuple[tuple[str, float], ...]:

@@ -247,6 +247,24 @@ def test_check_names_verified_or_suggestions_without_renaming():
     assert checked[3].suggestions == []
 
 
+def test_special_chars_around_name_are_trimmed():
+    # 이름 앞뒤의 특수 문자는 떼고 이름으로 본다 (짝이 맞는 괄호는 남김)
+    cells = ["*가나정500mg", "가나정*", "※가나정", "▶가나정◀", '"가나정"', "#가나정;", "가나정(예시))", "가나캡슐 [정장제]*"]
+    names = [extract_envelope_drugs(["약품명 | 복용법", f"{c} | 1정씩3회7일분"])[0].name for c in cells]
+    assert names == ["가나정500mg", "가나정", "가나정", "가나정", "가나정", "가나정", "가나정(예시)", "가나캡슐"]
+
+
+def test_capsule_misread_is_verified_as_capsule():
+    # '캡술·캡슬·캡 술'은 약 데이터와 견줄 때 '캡슐'로 보고, 확인되면 이름도 '캡슐'로 고친다
+    catalog = _Catalog({"가나캡슐": ["가나캡슐"]})
+    drugs = [EnvelopeDrug(name="가나캡술"), EnvelopeDrug(name="가나캡슬 (예시)"), EnvelopeDrug(name="가나캡 술"),
+             EnvelopeDrug(name="다라캡술")]
+    checked = check_names(drugs, catalog)
+    assert [(d.name, d.verified) for d in checked] == [
+        ("가나캡슐", True), ("가나캡슐 (예시)", True), ("가나캡슐", True), ("다라캡술", False),
+    ]
+
+
 def test_receipt_public_lines_start_at_table():
     lines = public_lines(RECEIPT_LINES)
     assert lines[0] == "투약량 | 횟수 | 일수"
@@ -302,6 +320,33 @@ def test_surya_server_down_is_standard_error():
     with pytest.raises(AppError) as err:
         ocr.extract_lines(_png(100, 100))
     assert err.value.code == "OCR_UNAVAILABLE" and err.value.status == 503
+
+
+@pytest.mark.parametrize("error_line", [
+    'error: {"code": 500, "message": "failed to process mtmd chunk", "type": "server_error"}',
+    'data: {"error": {"code": 500, "message": "failed to process mtmd chunk", "type": "server_error"}}',
+])
+def test_surya_stream_error_after_200_is_error_not_empty(error_line):
+    # 실측: 답을 보내기 시작한 뒤(200) GPU 오류가 나면 오류 줄이 온다. 전에는 건너뛰어 '찾은 약 0개'로 보였음
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = 'data: {"choices": [{"delta": {"content": ""}}]}\n\n' + error_line + "\n\n"
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+    ocr = SuryaOCR("http://ocr/v1", "m", 5, transport=httpx.MockTransport(handler))
+    with pytest.raises(AppError) as err:
+        ocr.read(_png(100, 100), on_progress=lambda kind, count: None)
+    assert err.value.code == "OCR_ERROR"
+    assert err.value.details["server_message"] == "failed to process mtmd chunk"
+
+
+def test_surya_error_status_keeps_only_server_message():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": {"code": 500, "message": "model failed to load"}, "content": "읽은 글자"})
+
+    ocr = SuryaOCR("http://ocr/v1", "m", 5, transport=httpx.MockTransport(handler))
+    with pytest.raises(AppError) as err:
+        ocr.extract_lines(_png(100, 100))
+    assert err.value.details == {"status": 500, "server_message": "model failed to load"}
 
 
 # 실제 Surya 답의 일부와 글자 조각별 확신 점수 (흐린 봉투 사진 실측 값)
@@ -721,3 +766,40 @@ def test_edited_name_route(client, auth_headers):
     assert body["name"] == "없는약이름정"
     assert set(body) >= {"verified", "suggestions", "suggestion_units", "not_found"}
     assert_error(client.post("/api/v1/ocr/envelope/check-name", json={"name": ""}, headers=auth_headers), 422, "VALIDATION_ERROR")
+
+
+def test_repeated_name_lines_and_spaced_capsule():
+    """Surya가 칸 이름을 두 번씩 읽고 '캡슐'을 '캡 술'로 읽어도 약 5개를 한 번씩 찾는다 (실측: 서울베스트의원 봉투)."""
+    lines = [
+        "(기침약)", "임부|레드로피정", "임부|레드로피정", "흰색 정제 (실온보관)",
+        "(가래제거약)", "뮤카란캡 술200 mg", "흰색 경질캡 술 (실온보관)",
+        "(해열진통제)", "타이레 놀8시간이알서방정", "타이레 놀8시간이알서방정", "흰색 서방정 (실온보관)",
+        "애니코프캡 술300 mg", "애니코프캡 술300 mg", "노랑/백색 경질캡 술 (실온보관)",
+        "베아티린정", "베아티린정", "흰색 정제 (차광실온보관)",
+    ]
+    drugs = extract_envelope_drugs(lines)
+    assert [d.name for d in drugs] == [
+        "레드로피정", "뮤카란캡 술200 mg", "타이레 놀8시간이알서방정", "애니코프캡 술300 mg", "베아티린정",
+    ]
+    assert drugs[1].amount is None and unit_for("뮤카란캡 술200 mg", "") == "캡슐"
+
+
+def test_labeled_dosage_before_or_after_name_and_cut_strength():
+    """'1회투약량 1 / 1일투여횟수 3 총투약일수 3'을 읽고, 이름보다 먼저 읽혀도 다음 이름에 붙인다.
+    잘린 함량('500밀')과 괄호 속 쉼표('(0.2g,3mg)')가 있어도 이름으로 본다 (실측)."""
+    lines = [
+        "약품명 약품사진 복약안내",
+        "*타이레놀이알서방정", "1회투약량 1", "1일투여횟수 3 충투약일수 3", "흰색 서방정",
+        "(헤얼진통제)", "실온보관",
+        "1회투약량 1", "1일투여횟수 3 충투약일수 3", "유테란캡셀200밀리그램", "흰색 경질캡슐",
+        "*중근당아목시실린캡슐500밀", "1회투약량 1", "1일투여횟수 3 충투약일수 2",
+        "주홍/황색 경질캡슐", "실온보관",
+        "1회투약량 2", "1일투여횟수 3 충투약일수 3", "*코푸시럽_(0.2g,3mg)", "적색 시럽제",
+    ]
+    drugs = extract_envelope_drugs(lines)
+    assert [(d.name, d.amount, d.times_per_day, d.days) for d in drugs] == [
+        ("타이레놀이알서방정", "1", 3, 3),
+        ("유테란캡셀200밀리그램", "1", 3, 3),
+        ("중근당아목시실린캡슐500밀", "1", 3, 2),
+        ("코푸시럽(0.2g,3mg)", "2", 3, 3),
+    ]
