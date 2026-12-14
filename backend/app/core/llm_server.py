@@ -4,7 +4,8 @@
   따로 켜는 설정은 없다 — 이미 떠 있으면(직접 켠 서버) 그대로 쓴다
 - 백엔드가 꺼져도 llama 서버는 끄지 않는다 (`--reload`로 백엔드가 다시 켜질 때마다 모델을 다시 올리면 수십 초씩 걸림)
 - 상태 파일은 저장소의 `.llm/`에 둔다: `llama-server.pid`(번호), `llama-server.log`(출력). git에는 올리지 않는다
-- 띄운 뒤 쓸 모델들(models.jsonc 순서: 임베딩 → 같이 쓰는 채팅 모델 → 기본 채팅 모델)을 뒤에서 미리 올린다.
+- 띄운 뒤 쓸 모델들을 VRAM에 맞게 조절하고(models.jsonc 순서대로 전부(999)부터 낮춰 올리기,
+  결과는 models.local.jsonc) 미리 올린다. 임베딩 → 같이 쓰는 채팅 모델 → 기본 채팅 모델 순이다.
   모델 파일이 없으면 llama 서버가 이때 Hugging Face에서 받는다(첫 질문에서 받느라 시간 초과가 나지 않게).
   다 되면 `.llm/models-ready`에 남겨 `--reload`로 다시 켜질 때는 건너뛴다. 백엔드 실행 전에는
   `python scripts/ensure_models.py`로 ini 만들기·모델 확인+받기를 미리 끝낼 수 있다
@@ -201,6 +202,18 @@ def _model_state(root: str, model: str) -> str | None:
     return None
 
 
+def _model_failed(root: str, model: str) -> bool:
+    """라우터가 자식 실패를 알렸는지 (unloaded + status.failed). 낡은 표시일 수 있어 loading을 본 뒤에만 믿는다."""
+    try:
+        data = httpx.get(f"{root}/models", timeout=10).json().get("data", [])
+    except (httpx.HTTPError, ValueError):
+        return False
+    for item in data:
+        if item.get("id") == model:
+            return bool((item.get("status") or {}).get("failed"))
+    return False
+
+
 def served_models(base_url: str) -> set[str] | None:
     """llama 라우터가 내놓는 모델 이름들 (scripts/llm-models.ini 섹션 등). 묻지 못하면 None."""
     try:
@@ -321,6 +334,10 @@ def _ensure_model(root: str, model: str) -> bool:
                     if other not in logged_waiting:
                         logged_waiting.add(other)
                         logger.info("모델 '%s'가 로딩 중이라 '%s' 올리기를 기다림", other, model)
+            elif seen_loading and _model_failed(root, model):
+                # 라우터가 자식 실패를 바로 알림 (unloaded + failed) — 60초를 기다리지 않는다
+                logger.warning("모델 '%s' 올리기 실패 (라우터가 실패를 알림, VRAM 부족 가능) — llama 서버 로그를 확인하세요", model)
+                return False
             elif seen_loading or time.monotonic() - started - blocked_seconds > 60:
                 # 아무것도 로딩 중이 아닌데 대상이 60초 넘게 loading에 안 들어가면 그만둔다
                 logger.warning("모델 '%s'를 올리지 못함 (상태 %s) — llama 서버 로그를 확인하세요", model, state)
@@ -370,10 +387,10 @@ def preload(settings: Settings, models: list[str] | None = None) -> str:
     return f"준비됨: {', '.join(models)}"
 
 
-def _preload_in_background(settings: Settings) -> None:
+def _ensure_in_background(settings: Settings) -> None:
     def work() -> None:
         try:
-            logger.info("기본 모델 미리 올리기: %s", preload(settings))
+            logger.info("기본 모델 미리 올리기: %s", ensure(settings))
         except Exception:  # 뒤에서 도는 작업이라 실패해도 백엔드에는 영향이 없게
             logger.exception("기본 모델 미리 올리기 실패")
 
@@ -456,6 +473,7 @@ def tune(settings: Settings) -> str:
             continue
         tuned = None
         for layers in candidates:
+            logger.info("모델 '%s' 조절: GPU 레이어 %d 시도", name, layers)
             _write_presets(_packs_with_layers(load_packs(), name, layers))
             if not _restart(settings):
                 results.append(f"{name}: 서버를 못 띄움")
@@ -464,6 +482,7 @@ def tune(settings: Settings) -> str:
             if _ensure_model(_root_url(settings.llm_base_url), name):
                 tuned = layers
                 break
+            logger.info("모델 '%s' 레이어 %d 실패 → 낮춰서 다시 시도", name, layers)
         if tuned is None:
             results.append(f"{name}: 올리기 실패")
         elif tuned is False:
@@ -505,8 +524,8 @@ def _sync_presets() -> None:
 def autostart(settings: Settings, wait_for_models: bool = False) -> None:
     """백엔드 시작 때 부른다. AI를 mock으로 쓰면 아무것도 하지 않는다.
 
-    wait_for_models가 true면 기본 모델을 다 올릴 때까지 기다렸다가 돌아온다
-    (uvicorn이 뜨기 전에 준비를 끝낼 때). false면 뒤에서 받는다.
+    wait_for_models가 true면 모델 조절(VRAM 맞춤)까지 다 끝낼 때까지 기다렸다가 돌아온다
+    (uvicorn이 뜨기 전에 준비를 끝낼 때). false면 뒤에서 조절·받는다.
     """
     if settings.is_mock("llm") and settings.is_mock("embedding"):
         return
@@ -525,10 +544,10 @@ def autostart(settings: Settings, wait_for_models: bool = False) -> None:
             logger.warning("llama 서버 자동 실행 실패: %s", exc)
             return
     if wait_for_models:
-        logger.info("모델 준비: %s", preload(settings))
+        logger.info("모델 준비: %s", ensure(settings))
     else:
         # 기본 모델은 뒤에서 받고 올린다 (몇 GB를 받는 동안 백엔드 시작을 붙잡지 않게)
-        _preload_in_background(settings)
+        _ensure_in_background(settings)
 
 
 if __name__ == "__main__":

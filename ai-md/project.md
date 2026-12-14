@@ -49,7 +49,7 @@
 모델: `gpustack/bge-m3-GGUF:Q8_0` (약 635MB, 1024차원, 한국어 포함 다국어). 저장소 밖에 둔다.
 
 - 기본(팀 공통): `python3 scripts/ensure_models.py`로 `models.jsonc`에서 `scripts/llm-models.ini`를 만들고 llama 서버를 켜 모델을 확인·받아 둔다. 그 뒤 `./scripts/start_llm.sh` — 라우터 모드, 포트 8080. 요청의 `model` 값이면 그 모델을 올린다.
-- 자동 실행(macOS·Linux): `MOCK_LLM=false`면 백엔드가 켜질 때 꺼져 있는 llama 서버를 띄우고, `models.jsonc` 순서(임베딩 → 같이 쓰는 모델 → 기본 채팅 모델)대로 뒤에서 미리 올린다 — 처음이면 이때 Hugging Face에서 받는다(로그 `.llm/llama-server.log`, 백엔드를 꺼도 llama 서버는 그대로). 확인·끄기·미리 올리기: `cd backend && uv run python -m app.core.llm_server status|stop|preload`
+- 자동 실행(macOS·Linux): `MOCK_LLM=false`면 백엔드가 켜질 때 꺼져 있는 llama 서버를 띄우고, 모든 모델에 `ensure`를 돌린다(VRAM 맞춤 999→32→16→8→4→0, 결과는 `models.local.jsonc`, 이미 조절된 모델은 건너뜀). 그 뒤 `models.jsonc` 순서(임베딩 → 같이 쓰는 모델 → 기본 채팅 모델)대로 미리 올린다 — 처음이면 이때 Hugging Face에서 받는다(로그 `.llm/llama-server.log`, 백엔드를 꺼도 llama 서버는 그대로). 확인·끄기·미리 올리기: `cd backend && uv run python -m app.core.llm_server status|stop|preload`
 - 임베딩만 따로 띄우기 (Windows 등 `start_llm.sh`를 못 쓸 때): [llama.cpp 릴리스](https://github.com/ggml-org/llama.cpp/releases)의 `llama-*-bin-win-cpu-x64.zip`을 풀고
   `llama-server.exe -m <경로>\bge-m3-Q8_0.gguf --embedding --pooling cls -c 8192 -b 8192 -ub 8192 --host 127.0.0.1 --port 8081`
   → `backend/.env`의 `LLM_BASE_URL=http://127.0.0.1:8081/v1` (단독 서버는 `model` 값을 무시한다)
