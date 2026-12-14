@@ -49,8 +49,42 @@ function group(items, keyOf) {
 const groupLabels = (list) => group(list, (s) => s.url || `${s.product_name}|${s.source}`)
 // 우리 약: 같은 약 번호면 한 장 (효능·부작용·주의사항 → '효능·부작용·주의사항')
 const groupOurs = (list) => group(list, (s) => `${s.kind}:${s.drug_id}`)
-// 백과사전: 같은 글 주소면 한 장
-const groupWeb = (list) => group(list, (w) => w.url || w.title)
+// 백과사전: 같은 제목이면 한 장. 네이버 지식백과는 같은 제목 글이 여러 사전에 있어 주소가 달라서
+// (실측: '두통 - 네이버 지식백과' 두 장이 서로 다른 글) 주소는 모아 두고 카드 안에 '글 1 · 글 2'로 단다
+function groupWeb(list) {
+  const groups = new Map()
+  for (const w of list) {
+    const key = (w.title || w.url).replace(/\s+/g, ' ').trim()
+    const g = groups.get(key) ?? { key, title: w.title, urls: [] }
+    if (w.url && !g.urls.includes(w.url)) g.urls.push(w.url)
+    groups.set(key, g)
+  }
+  return [...groups.values()]
+}
+
+// 백과사전 카드: 제목은 첫 글로, 같은 제목 글이 더 있으면 아래에 '글 1 · 글 2 …' 링크
+function WebCard({ title, urls }) {
+  const cls = 'flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900'
+  return (
+    <div className={cls}>
+      <span className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">확인 필요</span>
+      <span className="min-w-0">
+        <a href={urls[0]} target="_blank" rel="noopener noreferrer" className="block truncate font-medium hover:underline">
+          {title}
+        </a>
+        {urls.length > 1 && (
+          <span className="mt-0.5 flex flex-wrap gap-x-2 opacity-80">
+            {urls.map((u, i) => (
+              <a key={u} href={u} target="_blank" rel="noopener noreferrer" className="underline hover:opacity-100">
+                글 {i + 1}
+              </a>
+            ))}
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}
 
 export default function SourceList({ sources = [], labelSources = [], webSources = [] }) {
   if (!sources.length && !labelSources.length && !webSources.length) return null
@@ -65,7 +99,7 @@ export default function SourceList({ sources = [], labelSources = [], webSources
           <SourceCard key={s.key} tone="ours" badge="우리 약" title={s.product_name} sub={`${s.sections.join('·')} · ${s.source}`} to={ROUTES.drugDetail(s.kind, s.drug_id)} />
         ))}
         {groupWeb(webSources).map((w) => (
-          <SourceCard key={w.key} tone="web" badge="확인 필요" title={w.title} href={w.url} />
+          <WebCard key={w.key} title={w.title} urls={w.urls} />
         ))}
       </div>
       {webSources.length > 0 && (
