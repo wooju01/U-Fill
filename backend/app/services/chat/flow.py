@@ -9,6 +9,7 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
+    strip_drug_links,
     ANIMAL_WORDS,
     drop_missing_food_claims,
     label_mentions_alcohol,
@@ -143,6 +144,8 @@ def chat_events(
     prompts: 지금 채팅 모델(CHAT_MODEL)에 맞춘 프롬프트 묶음 (app/prompts/).
     동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
     """
+    # 앞 답의 약 이름 링크('[타론캡슐](drug:12)')는 AI에게 넘기지 않는다 (번호를 옮겨 적으면 숫자 검사에 걸림)
+    messages = [m.model_copy(update={"content": strip_drug_links(m.content)}) for m in messages]
     by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
     for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
         if event.type == "delta" and by_question and event.text:
@@ -349,7 +352,9 @@ def _chat_events(
     from_records = any(s.action in _RECORD_TOOLS for s in done)
     if is_overview(question) and not from_web and not symptom_steps and not from_records:
         yield ChatEvent(type="answering", message="설명서 내용을 항목별로 정리하는 중")
-        reply = yield from _overview_reply(llm, prompts, context, prescription, _overview_title(context))
+        # 우리 약 데이터에서 찾은 약이면 머리줄 이름에 약 번호 링크 (식약처에서 방금 찾은 약은 아직 번호가 없음)
+        ids = {src.product_name: src.drug_id for s in done for src in s.result.sources if getattr(src, "kind", "") == "human"}
+        reply = yield from _overview_reply(llm, prompts, context, prescription, _overview_title(context, ids))
         if reply:
             yield from _deltas(reply)
     if reply is None:

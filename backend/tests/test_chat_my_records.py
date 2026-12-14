@@ -192,7 +192,8 @@ def test_my_meds_adds_efficacy_from_our_db():
     body = get_my_meds(ctx).observation
     assert "- 타론캡슐 (효능: 위장운동조절)" in body
     # 답 아래에 붙일 목록: 줄마다 약 하나 + 효능
-    assert "- **타론캡슐** — 위장운동조절" in get_my_meds(ctx).appendix
+    # 우리 약 데이터의 번호를 알면 이름을 링크로 (화면이 누르면 약 상세 창), 번호가 없으면 이름 그대로
+    assert "- **[타론캡슐](drug:7)** — 위장운동조절" in get_my_meds(ctx).appendix
     assert "두 번째" not in body and "- 직접약" in body and "직접약 (효능" not in body
 
 
@@ -435,3 +436,16 @@ def test_record_answer_drops_copied_efficacies_and_hides_names():
     # 질문에 그 약 이름이 있으면 가리지 않는다
     assert _hide_record_names(context, ["타론캡슐"], "타론캡슐 언제 받았어?") == context
     assert strip_tool_echo("[2026년 6월 13일 (20260613)] 위장 약이에요.") == "위장 약이에요."
+
+
+def test_drug_links_are_stripped_for_ai_and_title_links_our_drug():
+    """링크는 AI에게 넘기지 않고, 항목별 정리 머리줄은 우리 약 데이터의 약이면 링크로."""
+    from app.rules.chat_guard import drug_link, strip_drug_links
+    from app.services.chat.overview import _overview_title
+
+    assert drug_link("타론캡슐", 7) == "[타론캡슐](drug:7)" and drug_link("직접약", None) == "직접약"
+    assert strip_drug_links("- **[타론캡슐](drug:7)** — 위장운동조절, [타이레놀]") == "- **타론캡슐** — 위장운동조절, [타이레놀]"
+    context = "[식약처 e약은요] 타이레놀정500밀리그람(아세트아미노펜) (한국존슨앤드존슨)\n- 효능: 해열"
+    title = _overview_title(context, {"타이레놀정500밀리그람(아세트아미노펜)": 3})
+    assert title.startswith("**[타이레놀정500밀리그람(아세트아미노펜)](drug:3)** — ")
+    assert _overview_title(context).startswith("**타이레놀정500밀리그람(아세트아미노펜)** — ")
