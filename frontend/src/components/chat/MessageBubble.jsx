@@ -1,31 +1,55 @@
 import { Link } from 'react-router-dom'
 import { ROUTES } from '../../constants/routes.js'
 import { useTypewriter } from '../../hooks/useTypewriter.js'
+import DrugNameLink from '../drug/DrugNameLink.jsx'
 import AgentTrace from './AgentTrace.jsx'
 import PhotoConfirm from './PhotoConfirm.jsx'
 import SourceList from './SourceList.jsx'
 
 // 약을 통째로 물은 답변의 항목 이름 ('효능: …') — 굵게 보여 준다 (백엔드 chat_guard.OVERVIEW_LABELS와 같은 이름)
 const OVERVIEW_LABEL = /^(효능|용법|먹으면 안 되는 사람|조심할 사람|흔한 부작용|드물지만 심한 부작용|꼭 알아 둘 것|같이 먹을 때 주의|임부·어린이·고령자):/
-// 여러 약 답변의 약 이름 머리줄 ('[타이레놀]')
+// 여러 약 답변의 약 이름 머리줄 ('[타이레놀]', 우리 약이면 '[[타이레놀](drug:3)]' — 이름을 누르면 약 상세 창)
 const DRUG_HEAD = /^\[.+\]$/
 
 // 굵은 글씨 '**…**' (짝이 맞는 것만. 답을 받는 중에 짝이 아직 없으면 별표가 잠깐 그대로 보인다)
 const BOLD = /\*\*(.+?)\*\*/g
+// 약 이름 링크 '[타론캡슐](drug:12)' — 백엔드가 만든 목록에만 붙는다(사람 약 번호). 누르면 약 상세 창
+const DRUG_LINK = /\[([^[\]\n]+)\]\(drug:(\d+)\)/g
 
-function Inline({ text }) {
+// 받는 중인 마지막 줄 끝의 덜 온 링크('[타론캡슐](dr')는 이름만 보여 준다
+function trimPartialLink(text) {
+  return text.replace(/\]\((?:d(?:r(?:u(?:g(?::\d*)?)?)?)?)?$/, '').replace(/\[(?=[^\]]*$)/, '')
+}
+
+function Links({ text, partial }) {
+  const parts = []
+  let last = 0
+  for (const m of text.matchAll(DRUG_LINK)) {
+    if (m.index > last) parts.push(text.slice(last, m.index))
+    parts.push(
+      <DrugNameLink key={`l${m.index}`} id={Number(m[2])} fullLink={false}>
+        {m[1]}
+      </DrugNameLink>,
+    )
+    last = m.index + m[0].length
+  }
+  if (last < text.length) parts.push(partial ? trimPartialLink(text.slice(last)) : text.slice(last))
+  return parts
+}
+
+function Inline({ text, partial = false }) {
   const parts = []
   let last = 0
   for (const m of text.matchAll(BOLD)) {
-    if (m.index > last) parts.push(text.slice(last, m.index))
+    if (m.index > last) parts.push(<Links key={`t${last}`} text={text.slice(last, m.index)} />)
     parts.push(
       <strong key={m.index} className="font-semibold text-slate-900">
-        {m[1]}
+        <Links text={m[1]} />
       </strong>,
     )
     last = m.index + m[0].length
   }
-  if (last < text.length) parts.push(text.slice(last))
+  if (last < text.length) parts.push(<Links key={`t${last}`} text={text.slice(last)} partial={partial} />)
   return parts
 }
 
@@ -40,7 +64,7 @@ function ReplyText({ text, cursor }) {
     if (heading) {
       return (
         <div key={i} className="mt-1 font-semibold text-slate-900">
-          <Inline text={heading[1]} />
+          <Inline text={heading[1]} partial={!!end} />
           {end}
         </div>
       )
@@ -51,7 +75,7 @@ function ReplyText({ text, cursor }) {
         <div key={i} className="flex gap-2 pl-1">
           <span className="select-none text-emerald-600">•</span>
           <span className="min-w-0">
-            <Inline text={bullet[1]} />
+            <Inline text={bullet[1]} partial={!!end} />
             {end}
           </span>
         </div>
@@ -61,12 +85,14 @@ function ReplyText({ text, cursor }) {
     const content = label ? (
       <>
         <strong className="font-semibold text-slate-900">{label[1]}</strong>
-        <Inline text={line.slice(label[1].length)} />
+        <Inline text={line.slice(label[1].length)} partial={!!end} />
       </>
     ) : DRUG_HEAD.test(line) ? (
-      <strong className="font-semibold text-emerald-800">{line}</strong>
+      <strong className="font-semibold text-emerald-800">
+        [<Links text={line.slice(1, -1)} />]
+      </strong>
     ) : (
-      <Inline text={line} />
+      <Inline text={line} partial={!!end} />
     )
     return (
       <div key={i} className="whitespace-pre-wrap">

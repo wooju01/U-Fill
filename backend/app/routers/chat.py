@@ -313,10 +313,16 @@ def chat_photo_drugs(
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
 
     # 약 봉투 분석(F05, 소휘님 코드)을 그대로 부른다 — 흐린 글자 가리기·우리 약 데이터 확인·공공 API 조회·제안이 같다
-    def analyze(image_bytes: bytes):
-        return envelope_service.analyze_envelope(ocr, jobs, drugs, image_bytes, lookup)
+    # 사진에서 읽은 조제일자도 넘긴다 (확인 카드의 '내 정보에 추가'가 쓴다)
+    read: dict[str, str | None] = {}
 
-    return ChatPhotoResponse(drugs=chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze))
+    def analyze(image_bytes: bytes):
+        result = envelope_service.analyze_envelope(ocr, jobs, drugs, image_bytes, lookup)
+        read["dispense_date"] = result.dispense_date
+        return result
+
+    found = chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze)
+    return ChatPhotoResponse(drugs=found, dispense_date=read.get("dispense_date"))
 
 
 # ---------- 대화 기록 (다른 기기에서 로그인해도 같은 대화) ----------
