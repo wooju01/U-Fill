@@ -61,6 +61,7 @@ from app.services.chat_tools.records import (  # noqa: F401
     _visit_record_line,
     _RECORD_DATES_QUERY_LIMIT,
     get_my_records_by_dates,
+    get_my_records,
 )
 from app.services.chat_tools.interactions import (  # noqa: F401
     _MY_MEDS_WORDS,

@@ -30,7 +30,7 @@ const LIST_POLL_MS = 3000
 
 const EXAMPLES = [
   { icon: '💊', label: '부작용', q: '타이레놀 부작용 알려줘' },
-  { icon: '📋', label: '내 약', q: '내가 먹고 있는 약 알려줘' },
+  { icon: '📋', label: '내 약', q: '최근에 먹은 약 알려줘' },
   { icon: '🔀', label: '같이 먹기', q: '타이레놀이랑 내 약 같이 먹어도 돼?' },
 ]
 

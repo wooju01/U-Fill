@@ -12,6 +12,8 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 # 굵은 글씨·목록을 정리하고도 남은 별표 (기울임 '*…*', 문장으로 나뉘어 짝을 잃은 별표).
 # 실측: LFM3가 '*설명서에는 … 적혀 있어요.*'처럼 기울임을 써서 별표가 그대로 보임
 _STRAY_STAR = re.compile(r"\*+")
+# 문장이 이미 끝났는지 (마침표·물음표·느낌표, 닫는 괄호·따옴표 뒤도)
+_SENTENCE_END = re.compile(r"[.!?。][)\]\"'”’]*$")
 
 
 def flatten_markdown(reply: str) -> str:
@@ -20,13 +22,21 @@ def flatten_markdown(reply: str) -> str:
     lines = [line.strip() for line in text.splitlines()]
     if not any(_LIST_MARK.match(line) for line in lines):
         return _STRAY_STAR.sub("", text)
+    lines = [line for line in lines if line]
     parts = []
-    for line in lines:
-        if not line:
-            continue
+    for i, line in enumerate(lines):
+        is_item = bool(_LIST_MARK.match(line))
         line = _LIST_MARK.sub("", line).strip()
         # '다음과 같습니다:'처럼 목록을 여는 문장의 콜론은 마침표로
-        parts.append(line[:-1] + "." if line.endswith(":") else line)
+        if line.endswith(":"):
+            line = line[:-1] + "."
+        elif is_item and not _SENTENCE_END.search(line):
+            # 끝맺지 않은 목록 항목: 다음 줄도 항목이면 쉼표, 아니면 마침표로 닫는다.
+            # 그냥 이어 붙이면 항목들과 다음 문장이 한 문장이 되어 나열 검사가 문장째 뺀다
+            # (실측 LFM3: '- 타론캡슐(…)' 줄들 뒤의 '추가 정보가…'까지 한 문장 → 약 목록이 통째로 빠짐)
+            following = lines[i + 1] if i + 1 < len(lines) else ""
+            line += "," if _LIST_MARK.match(following) else "."
+        parts.append(line)
     return _STRAY_STAR.sub("", " ".join(parts))
 
 

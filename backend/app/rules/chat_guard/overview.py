@@ -108,7 +108,7 @@ def compose_overview(
     title: str | None = None,
     consult: bool = True,
 ) -> str | None:
-    """AI가 채운 칸으로 '효능: …' 줄을 만든다. 근거로 확인된 줄이 2개 미만이면 None (글로 답하는 방식으로 돌아간다)."""
+    """AI가 채운 칸으로 '- **효능**: …' 목록 줄(markdown)을 만든다. 근거로 확인된 줄이 2개 미만이면 None (글로 답하는 방식으로 돌아간다)."""
     if not fields:
         return None
     plain_context = _plain(context)
@@ -119,7 +119,7 @@ def compose_overview(
         for key in group:
             line = _overview_line(key, fields, context, plain_context, prescription)
             if line:
-                lines.append(f"{OVERVIEW_LABELS[key]}: {line}")
+                lines.append(f"- **{OVERVIEW_LABELS[key]}**: {line}")
         count += len(lines)
         if lines:
             groups.append("\n".join(lines))

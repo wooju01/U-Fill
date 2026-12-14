@@ -27,6 +27,8 @@ class ChatPrompts:
     answer_tail: str
     # 증상으로 약 찾기 결과로 답할 때 덧붙이는 지시
     symptom_rule: str
+    # 내 약·내 기록 결과로 답할 때 맨 끝에 붙이는 지시 (작은 모델은 끝 지시를 잘 따른다)
+    record_rule: str
     # 질문한 음식(우유 등)이 찾은 자료에 없을 때 맨 끝에 붙이는 지시 ({foods}, 자료에 술 주의가 있으면 {alcohol})
     missing_food_rule: str
     missing_food_alcohol: str
@@ -58,6 +60,7 @@ class ChatPrompts:
         symptom: bool = False,
         missing_foods: tuple[str, ...] | list[str] = (),
         label_alcohol: bool = False,
+        records: bool = False,
     ) -> str:
         head = self.answer_head + (self.web_rule if from_web else "") + (self.symptom_rule if symptom else "")
         text = (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
@@ -66,6 +69,8 @@ class ChatPrompts:
             fill = {"foods": foods, "foods_wa": foods + _wa(foods)}
             alcohol = self.missing_food_alcohol.format(**fill) if label_alcohol else ""
             text += self.missing_food_rule.format(alcohol=alcohol, **fill)
+        if records:
+            text += self.record_rule
         return text
 
 

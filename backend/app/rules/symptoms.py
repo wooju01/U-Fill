@@ -304,9 +304,9 @@ def symptom_evidence(terms: list[str], drugs: list[SymptomDrug], question: str, 
         shown = _quoted_subject("·".join(terms))
         if drugs:
             parts += [
-                f"[근거] 식약처 e약은요에서 효능에 {shown} 적힌 약이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
-                + "\n".join(f"{d.name}\n  효능 원문: “{efficacy_quote(d)}”" for d in drugs),
-                f"고른 기준: 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요"
+                f"**근거** 식약처 e약은요에서 효능에 {shown} 적힌 약이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
+                + "\n".join(f"- **{d.name}** — 효능 원문: “{efficacy_quote(d)}”" for d in drugs),
+                f"**고른 기준** 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요"
                 "(감기약처럼 여러 증상 중 하나이거나 원인이 붙은 약은 뒤로). 근거 카드를 누르면 설명서 전체를 볼 수 있어요.",
             ]
         else:
@@ -324,8 +324,8 @@ def symptom_evidence(terms: list[str], drugs: list[SymptomDrug], question: str, 
         if any(t in _PAIN_TERMS for t in terms):
             note = ALCOHOL_PAINKILLER_NOTE
         if grouped:
-            cited = "\n".join(f"{'·'.join(names)}\n  주의 원문: “{q}”" for names, q in grouped.values())
-            note = f"{note}\n설명서의 술(음주) 주의:\n{cited}"
+            cited = "\n".join(f"- **{'·'.join(names)}** — 주의 원문: “{q}”" for names, q in grouped.values())
+            note = f"{note}\n**설명서의 술(음주) 주의**\n{cited}"
         # 술 이야기는 근거 목록보다 먼저 보인다 (약 목록을 보고 바로 먹지 않도록)
         parts.insert(0, note)
     parts += consult

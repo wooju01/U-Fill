@@ -10,24 +10,69 @@ const OVERVIEW_LABEL = /^(효능|용법|먹으면 안 되는 사람|조심할 �
 // 여러 약 답변의 약 이름 머리줄 ('[타이레놀]')
 const DRUG_HEAD = /^\[.+\]$/
 
-function ReplyText({ text }) {
-  return text.split('\n').map((line, i) => {
+// 굵은 글씨 '**…**' (짝이 맞는 것만. 답을 받는 중에 짝이 아직 없으면 별표가 잠깐 그대로 보인다)
+const BOLD = /\*\*(.+?)\*\*/g
+
+function Inline({ text }) {
+  const parts = []
+  let last = 0
+  for (const m of text.matchAll(BOLD)) {
+    if (m.index > last) parts.push(text.slice(last, m.index))
+    parts.push(
+      <strong key={m.index} className="font-semibold text-slate-900">
+        {m[1]}
+      </strong>,
+    )
+    last = m.index + m[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}
+
+// 답변 글: 줄마다 보여 주고, markdown 일부(굵은 글씨·'- ' 목록·'## ' 제목)만 해석한다.
+// 백엔드가 만든 목록(내 약 목록·증상 근거)에 쓰고, HTML은 해석하지 않는다. cursor = 받는 중 표시(마지막 줄 끝)
+function ReplyText({ text, cursor }) {
+  const lines = text.split('\n')
+  return lines.map((line, i) => {
+    const end = i === lines.length - 1 ? cursor : null
+    if (!line.trim()) return <div key={i} className="h-3" />
+    const heading = line.match(/^#{1,3}\s+(.*)$/)
+    if (heading) {
+      return (
+        <div key={i} className="mt-1 font-semibold text-slate-900">
+          <Inline text={heading[1]} />
+          {end}
+        </div>
+      )
+    }
+    const bullet = line.match(/^\s*[-*•]\s+(.*)$/)
+    if (bullet) {
+      return (
+        <div key={i} className="flex gap-2 pl-1">
+          <span className="select-none text-emerald-600">•</span>
+          <span className="min-w-0">
+            <Inline text={bullet[1]} />
+            {end}
+          </span>
+        </div>
+      )
+    }
     const label = line.match(OVERVIEW_LABEL)
     const content = label ? (
       <>
         <strong className="font-semibold text-slate-900">{label[1]}</strong>
-        {line.slice(label[1].length)}
+        <Inline text={line.slice(label[1].length)} />
       </>
     ) : DRUG_HEAD.test(line) ? (
       <strong className="font-semibold text-emerald-800">{line}</strong>
     ) : (
-      line
+      <Inline text={line} />
     )
     return (
-      <span key={i}>
-        {i > 0 && '\n'}
+      <div key={i} className="whitespace-pre-wrap">
         {content}
-      </span>
+        {end}
+      </div>
     )
   })
 }
@@ -116,10 +161,12 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto }) {
         {message.failed && <p className="mb-1 text-xs font-semibold text-amber-700">⚠️ 답변을 만들지 못했어요 — 다시 물어봐 주세요</p>}
         <AgentTrace steps={message.steps ?? []} live={message.pending} status={working ? message.status : '답변 쓰는 중'} thought={message.liveThought} answering={message.answering || !working} />
         {shown && (
-          <p className="whitespace-pre-wrap">
-            <ReplyText text={shown} />
-            {(typing || message.pending) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />}
-          </p>
+          <div>
+            <ReplyText
+              text={shown}
+              cursor={(typing || message.pending) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />}
+            />
+          </div>
         )}
         {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} />}
         {finished && message.links?.length > 0 && <PageLinks items={message.links} />}

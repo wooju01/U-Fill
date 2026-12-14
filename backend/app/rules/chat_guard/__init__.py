@@ -123,6 +123,8 @@ from app.rules.chat_guard.audience import (  # noqa: F401
 )
 from app.rules.chat_guard.grounding import (  # noqa: F401
     UNVERIFIED_NOTE,
+    record_topic_claim,
+    drop_record_topic_claims,
     _LIST_MIN_ITEMS,
     _ITEM_END,
     _CLAUSE_END,
