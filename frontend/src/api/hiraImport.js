@@ -1,9 +1,8 @@
 import { ENDPOINTS } from '../constants/endpoints.js'
 import { request } from './client.js'
-import { CONSENT_VERSION, DOSE_PDF_FIELDS, FIELDS, MAX_FILE_BYTES, VISIT_PDF_FIELDS } from './hiraFormat.js'
+import { DOSE_PDF_FIELDS, FIELDS, MAX_FILE_BYTES, VISIT_PDF_FIELDS } from './hiraFormat.js'
 
-export { FIELDS, DOSE_PDF_FIELDS, VISIT_PDF_FIELDS, CONSENT_VERSION }
-export { CONSENT_FULL_TEXT, CONSENT_TITLE } from './hiraFormat.js'
+export { FIELDS, DOSE_PDF_FIELDS, VISIT_PDF_FIELDS }
 
 // 심평원 '내가 먹는 약 한눈에' 엑셀 가져오기.
 // 파일 열기·복호화·파싱은 워커(브라우저 안)에서만 한다. 서버에는 행 데이터만 JSON으로 간다.

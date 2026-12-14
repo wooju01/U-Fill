@@ -3,7 +3,9 @@
 from app.main import app
 from app.dependencies import users_repo_dep
 from app.repositories.users import InMemoryUsersRepository
-from app.services.consents import CURRENT_CONSENT_VERSION
+from app.services.consents import FORMS, HEALTH_INFO_KEY
+
+CURRENT_CONSENT_VERSION = FORMS[HEALTH_INFO_KEY].version
 from tests.conftest import assert_ok, assert_error
 from tests.test_medications import _auth_headers
 

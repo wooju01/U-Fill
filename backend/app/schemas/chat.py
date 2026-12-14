@@ -3,7 +3,7 @@
 HTTP 채팅(/chat, /chat/stream)은 화면이 대화 기록을 매번 보내고, WebSocket 채팅(/chat/ws)은 서버가 대화방(DB)에서 읽는다.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -106,6 +106,7 @@ class AgentStep(BaseModel):
     query: str
     found: bool  # 도구가 결과를 찾았는지
     by_rule: bool = False  # AI 대신 규칙이 정한 단계인지 (AI 형식 오류·결과 없이 멈춤 등)
+    failed: bool = False  # 오류로 호출이 끝나지 못함 (found=False와 구분: 그건 호출은 됐는데 결과 없음)
 
 
 class ChatResponse(ApiResponse):
@@ -174,6 +175,20 @@ class ChatPhotoResponse(ApiResponse):
     drugs: list[PhotoDrug]
     # 사진에서 읽은 조제일자 ('YYYYMMDD', 약 봉투 분석 F05). 못 읽었으면 없음 — '내 정보에 추가'는 오늘 날짜를 묻는다
     dispense_date: str | None = None
+    # 카드를 남긴 대화 기록 (대화방이 없었으면 새로 만든 대화방, 카드 메시지 번호 — '질문함'·'추가함'을 남길 때 씀)
+    conversation_id: int | None = None
+    message_id: int | None = None
+
+
+class PhotoCardMark(BaseModel):
+    """사진 카드에서 한 일: 고른 약으로 질문함(used)·내 정보에 추가함(added). 보낸 것만 바꾼다."""
+
+    used: bool | None = None
+    added: bool | None = None
+
+
+class PhotoCardMarked(ApiResponse):
+    card: dict[str, Any]
 
 
 class ChatModelOption(BaseModel):

@@ -18,7 +18,7 @@ def isolated_visits(client):
     app.dependency_overrides.pop(users_repo_dep, None)
 
 
-CONSENT = "2026-12-10"
+CONSENT = "2026-12-14"
 
 VISIT = {
     "visit_date": "2026-07-25",

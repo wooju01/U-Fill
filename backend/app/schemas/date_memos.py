@@ -9,14 +9,14 @@ from app.schemas.common import ApiResponse
 
 class DateMemo(BaseModel):
     id: int = 0
-    profile_id: str = ""
+    user_id: str = ""
     memo_date: str = Field(default="", max_length=8)
     text: str = Field(default="", max_length=500)
     created_at: datetime | None = None
 
 
 class DateMemoListResponse(ApiResponse):
-    profile_id: str
+    user_id: str
     items: list[DateMemo]
 
 

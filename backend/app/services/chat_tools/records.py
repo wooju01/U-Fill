@@ -144,9 +144,9 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
     """내가 등록한 복약 목록 (F01). 오늘 먹는 약과 지난 약(최근 조제일 순, 날짜별로 묶음)을 나눈다."""
     from app.services.summary import is_current  # 오늘 먹는 약 판단은 복용 요약(F12)과 같은 기준
 
-    if not ctx.profile_id:
+    if not ctx.user_id:
         return ToolResult("- 로그인하지 않아 내 약 목록을 볼 수 없습니다. 로그인한 뒤 '내 정보'에 약을 등록하면 확인할 수 있어요.")
-    meds = ctx.my_meds.list(ctx.profile_id)
+    meds = ctx.my_meds.list(ctx.user_id)
     if not meds:
         return ToolResult("- 등록된 약이 없습니다.")
     today = datetime.now().date()
@@ -300,7 +300,7 @@ _RECORD_DATES_LIMIT = 30
 
 def list_my_record_dates(ctx: ToolContext) -> ToolResult:
     """내 정보에 기록이 있는 날짜 목록 (약·진찰·메모). 날짜를 정해 기록을 볼 때 먼저 쓴다."""
-    if not ctx.profile_id:
+    if not ctx.user_id:
         return ToolResult("- 로그인하지 않아 내 기록을 볼 수 없습니다. 로그인한 뒤 '내 정보'에 기록을 저장하면 확인할 수 있어요.")
     counts: dict[str, dict[str, int]] = {}
 
@@ -311,13 +311,13 @@ def list_my_record_dates(ctx: ToolContext) -> ToolResult:
         slot[kind] += 1
 
     if ctx.my_meds is not None:
-        for med in ctx.my_meds.list(ctx.profile_id):
+        for med in ctx.my_meds.list(ctx.user_id):
             mark(med.dispense_date, "med")
     if ctx.care_visits is not None:
-        for visit in ctx.care_visits.list(ctx.profile_id):
+        for visit in ctx.care_visits.list(ctx.user_id):
             mark(visit.visit_date, "visit")
     if ctx.date_memos is not None:
-        for memo in ctx.date_memos.list(ctx.profile_id):
+        for memo in ctx.date_memos.list(ctx.user_id):
             mark(memo.memo_date, "memo")
     if not counts:
         return ToolResult("- 내 정보에 저장된 기록이 없습니다.")
@@ -369,11 +369,11 @@ _RECORD_DATES_QUERY_LIMIT = 10
 
 def get_my_records_by_dates(ctx: ToolContext) -> ToolResult:
     """고른 날짜(YYYYMMDD)의 복약·진찰·메모. 날짜 목록은 '내 기록 날짜 목록'으로 먼저 확인한다."""
-    if not ctx.profile_id:
+    if not ctx.user_id:
         return ToolResult("- 로그인하지 않아 내 기록을 볼 수 없습니다. 로그인한 뒤 '내 정보'에 기록을 저장하면 확인할 수 있어요.")
-    meds = ctx.my_meds.list(ctx.profile_id) if ctx.my_meds is not None else []
-    visits = ctx.care_visits.list(ctx.profile_id) if ctx.care_visits is not None else []
-    memos = ctx.date_memos.list(ctx.profile_id) if ctx.date_memos is not None else []
+    meds = ctx.my_meds.list(ctx.user_id) if ctx.my_meds is not None else []
+    visits = ctx.care_visits.list(ctx.user_id) if ctx.care_visits is not None else []
+    memos = ctx.date_memos.list(ctx.user_id) if ctx.date_memos is not None else []
     dates = _parse_dates(ctx.search_text) or _parse_dates(f"{ctx.question} {ctx.last_question}")
     note = ""
     if not dates:

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
-import { CONSENT_FULL_TEXT, CONSENT_TITLE, CONSENT_VERSION, DOSE_PDF_FIELDS, VISIT_PDF_FIELDS, checkHiraPdf, hiraPdfToData, importHiraPdfData } from '../api'
+import { DOSE_PDF_FIELDS, HEALTH_INFO_CONSENT, VISIT_PDF_FIELDS, agreeConsent, checkHiraPdf, getConsent, hiraPdfToData, importHiraPdfData } from '../api'
 import { buttonClass, inputClass } from '../styles/classes.js'
 
 // 심평원 내 진료정보 열람(PDF) 가져오기: 안내 → 파일 올리기 → 미리보기·고치기 → 결과
@@ -82,6 +82,8 @@ export default function HiraImport({ onImported } = {}) {
   const [result, setResult] = useState(null)
   const [consentOpen, setConsentOpen] = useState(false)
   const [consentedVersion, setConsentedVersion] = useState(null)
+  // 서버의 동의서(제목·전문·버전·동의 여부). 이미 지금 버전에 동의했으면 동의서 창을 건너뛴다
+  const [consent, setConsent] = useState(null)
   const [state, setState] = useState({ error: null, loading: false })
   // 미리보기 쪽 나누기. 날짜 그룹 기준으로 한 쪽에 5·10·20개 (기본 10)
   const [groupsPage, setGroupsPage] = useState(1)
@@ -134,18 +136,49 @@ export default function HiraImport({ onImported } = {}) {
     setFiles(files.filter((_, j) => j !== i))
   }
 
-  // 불러오기를 누르면 동의서 전문 모달이 먼저 뜬다. 동의해야 파싱으로 넘어간다
+  useEffect(() => {
+    getConsent(HEALTH_INFO_CONSENT)
+      .then((c) => {
+        setConsent(c)
+        if (c.agreed) setConsentedVersion(c.version)
+      })
+      .catch(() => {}) // 못 받으면 불러오기를 누를 때 다시 받는다
+  }, [])
+
+  // 불러오기를 누르면 (아직 동의하지 않았으면) 동의서 전문 모달이 먼저 뜬다. 동의해야 파싱으로 넘어간다
   async function parse(e) {
     e.preventDefault()
-    if (!consentedVersion) {
-      setConsentOpen(true)
+    if (consentedVersion) {
+      await doParse()
       return
     }
-    await doParse()
+    if (!consent) {
+      try {
+        const c = await getConsent(HEALTH_INFO_CONSENT)
+        setConsent(c)
+        if (c.agreed) {
+          setConsentedVersion(c.version)
+          await doParse()
+          return
+        }
+      } catch (error) {
+        setState({ error, loading: false })
+        return
+      }
+    }
+    setConsentOpen(true)
   }
 
   async function agreeAndParse() {
-    setConsentedVersion(CONSENT_VERSION)
+    try {
+      const c = await agreeConsent(HEALTH_INFO_CONSENT, consent.version)
+      setConsent(c)
+      setConsentedVersion(c.version)
+    } catch (error) {
+      setConsentOpen(false)
+      setState({ error, loading: false })
+      return
+    }
     setConsentOpen(false)
     await doParse()
   }
@@ -218,7 +251,8 @@ export default function HiraImport({ onImported } = {}) {
     setGroupsPage(1)
     setBarVisible(false)
     setConsentOpen(false)
-    setConsentedVersion(null)
+    // 서버에 남은 동의는 그대로 — 다시 가져올 때 동의서를 또 묻지 않는다
+    setConsentedVersion(consent?.agreed ? consent.version : null)
     setState({ error: null, loading: false })
   }
 
@@ -326,10 +360,10 @@ export default function HiraImport({ onImported } = {}) {
           </form>
 
           {consentOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={CONSENT_TITLE}>
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={consent?.title}>
               <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5">
-                <h2 className="text-base font-bold">{CONSENT_TITLE}</h2>
-                <p className="mt-3 whitespace-pre-line text-sm text-slate-700">{CONSENT_FULL_TEXT}</p>
+                <h2 className="text-base font-bold">{consent?.title}</h2>
+                <p className="mt-3 whitespace-pre-line text-sm text-slate-700">{consent?.text}</p>
                 <div className="mt-4 flex gap-2">
                   <button className={buttonClass} onClick={agreeAndParse}>동의하고 불러오기</button>
                   <button
@@ -440,7 +474,7 @@ export default function HiraImport({ onImported } = {}) {
 
           <ErrorMessage error={state.error} />
           <p className="text-xs text-slate-500">
-            민감정보 수집·이용 동의 완료 (v{consentedVersion || CONSENT_VERSION})
+            민감정보 수집·이용 동의 완료 (v{consentedVersion})
           </p>
           {/* 저장 버튼 자리. 이 행이 화면 밖으로 나가면 아래 고정 바가 대신 보인다 */}
           <div ref={sentinelRef}>

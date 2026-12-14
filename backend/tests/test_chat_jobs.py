@@ -6,7 +6,7 @@ import pytest
 
 from app.core.exceptions import AppError
 from app.repositories.chat_history import InMemoryChatHistoryRepository
-from app.schemas.chat import ChatEvent, ChatResponse
+from app.schemas.chat import AgentStep, ChatEvent, ChatResponse
 from app.services.chat_jobs import (
     FAILED_REPLY,
     ChatJob,
@@ -73,6 +73,28 @@ def test_run_answer_marks_error_instead_of_leaving_pending():
     assert job.done and job.events[-1]["type"] == "error"
     saved = history.get_message(started.answer.id)
     assert (saved.status, saved.content) == ("error", FAILED_REPLY)
+
+
+def test_run_answer_saves_steps_and_marks_interrupted_call_failed():
+    # 결과 없음(found=False)과 오류로 끊긴 호출(failed=True)을 나눠 저장한다 — 다시 열어도 같은 표시
+    history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
+    started = start_answer(history, jobs, 1, None, "q")
+    job = ChatJob(message_id=started.answer.id, user_id=1, conversation_id=started.conversation.id)
+    empty = AgentStep(thought="", tool="우리 약 정보 검색", query="보드카", found=False)
+    cut = AgentStep(thought="", tool="식약처 약 설명서", query="보드카", found=False)
+
+    def broken():
+        yield ChatEvent(type="tool", message="찾는 중", step=empty)
+        yield ChatEvent(type="tool_done", message="결과 없음", step=empty)
+        yield ChatEvent(type="tool", message="찾는 중", step=cut)
+        raise RuntimeError("모델 서버 꺼짐")
+
+    run_answer(job, broken(), history)
+
+    steps = history.get_message(started.answer.id).extra["steps"]
+    assert [(s["tool"], s["found"], s["failed"]) for s in steps] == [
+        ("우리 약 정보 검색", False, False), ("식약처 약 설명서", False, True),
+    ]
 
 
 def test_reader_can_resume_from_where_it_left_off():

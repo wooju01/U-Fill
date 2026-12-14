@@ -2,17 +2,25 @@ import { useState } from 'react'
 
 // 에이전트가 단계마다 생각하고 부른 도구를 보여 준다.
 // 일하는 중(live)에는 호출마다 한 행씩 + 맨 아래 지금 하는 일을 보여 주고,
-// 끝나면 "N단계 · 성공 M · 실패 K · 우리 약 3 · 식약처 1" (도구별 부른 횟수, 처음 부른 순서) 요약으로 접는다 (눌러서 단계별 생각을 펼칠 수 있음).
+// 끝나면 "N단계 · 성공 M · 결과 없음 K (· 실패 F) · 우리 약 3 · 식약처 1" (도구별 부른 횟수, 처음 부른 순서) 요약으로 접는다 (눌러서 단계별 생각을 펼칠 수 있음).
 function StepIcon({ step }) {
   if (step.pending) return <span className="mt-0.5 h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
   if (step.found) return <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-[8px] text-white">✓</span>
+  // 호출은 됐는데 결과가 없음 — 실패(✕)와 구분해 회색 줄표
+  if (!step.failed) return <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full border-2 border-slate-300 text-[8px] text-slate-400">–</span>
   return <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full border-2 border-red-300 text-[8px] text-red-400">✕</span>
 }
 
-// 도구 호출 한 건의 상태 문구 (호출 중 / 성공 / 실패)
+// 도구 호출 한 건의 상태 문구 (호출 중 / 성공 / 결과 없음 / 실패)
+// 결과 없음 = 호출은 됐는데 찾은 게 없음, 실패 = 오류로 호출이 끝나지 못함 (Chat.jsx failPendingSteps)
 function stepStatus(step) {
   if (step.pending) return '도구 호출 중'
-  return step.found ? '호출 성공' : '호출 실패(결과 없음)'
+  if (step.found) return '호출 성공'
+  return step.failed ? '호출 실패' : '결과 없음'
+}
+function statusColor(step) {
+  if (step.pending || step.found) return 'text-emerald-600'
+  return step.failed ? 'text-red-400' : 'text-slate-400'
 }
 
 function StepRow({ step }) {
@@ -21,8 +29,7 @@ function StepRow({ step }) {
       <p className={step.pending ? 'font-medium text-emerald-700' : 'text-slate-600'}>
         {step.tool}
         {step.query && <span className="font-normal text-slate-400"> · {step.query.slice(0, 20)}</span>}
-        {step.by_rule && <span className="ml-1 rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-400">규칙</span>}
-        <span className={`ml-1 font-normal ${step.pending ? 'text-emerald-600' : step.found ? 'text-emerald-600' : 'text-red-400'}`}>{stepStatus(step)}</span>
+        <span className={`ml-1 font-normal ${statusColor(step)}`}>{stepStatus(step)}</span>
       </p>
       {step.thought && <p className="text-slate-400">{step.thought}</p>}
     </div>
@@ -73,7 +80,8 @@ export default function AgentTrace({ steps, live = false, status, thought, answe
   if (!steps.length) return null
 
   const ok = steps.filter((s) => !s.pending && s.found).length
-  const fail = steps.filter((s) => !s.pending && !s.found).length
+  const empty = steps.filter((s) => !s.pending && !s.found && !s.failed).length
+  const fail = steps.filter((s) => !s.pending && !s.found && s.failed).length
   // 같은 도구를 여러 번 부르면 이름을 되풀이하지 않고 횟수로 센다
   const counts = new Map()
   for (const s of steps) {
@@ -86,7 +94,7 @@ export default function AgentTrace({ steps, live = false, status, thought, answe
       <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-slate-500 hover:bg-slate-200">
           <span>🔎</span>
           <span>
-            {steps.length}단계 · 성공 {ok} · 실패 {fail} · {tools}
+            {steps.length}단계 · 성공 {ok} · 결과 없음 {empty}{fail ? ` · 실패 ${fail}` : ''} · {tools}
           </span>
           <span className="text-slate-400">{open ? '▲' : '▼'}</span>
       </button>

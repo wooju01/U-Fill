@@ -26,7 +26,7 @@ class ToolContext:
     client: PublicDataClient | None
     my_meds: MedicationsRepository
     # 로그인한 사용자 id. 비어 있으면 로그인하지 않음 → 내 약 목록 없음
-    profile_id: str
+    user_id: str
     # 이번 도구 호출의 검색어 (AI가 고른 약 이름, 없으면 최근 질문들)
     search_text: str
     query_vector: list[float]

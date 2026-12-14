@@ -35,6 +35,7 @@
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
 | F12 | 복용 상태 2~3줄 요약. 조합 경고는 F08·F09와 같은 판정, **오늘 먹는 약**(조제일부터 복용일수 동안, 조제일자 없는 직접 등록은 늘)끼리만 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
+| 동의 | 민감정보(건강정보) 저장 동의서 하나(`health_info`): 심평원 PDF 가져오기·약 봉투 사진. 전문·버전은 서버가 주고 동의 여부를 기록 | `GET/POST /api/v1/consents/{key}` | 로그인 필수 (사용자별) |
 | 인증 | 회원가입·로그인·내 정보·로그아웃 | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout` | 메모리 저장 (JWT, 세션별 폐기) |
 
 ## 실행

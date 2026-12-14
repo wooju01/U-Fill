@@ -100,7 +100,7 @@ def test_check_interactions_explanation():
 
 
 def _med(dispense_date: str = "", days_total: str = "") -> Medication:
-    return Medication(id=1, profile_id="1", drug_name="약", dispense_date=dispense_date, days_total=days_total,
+    return Medication(id=1, user_id="1", drug_name="약", dispense_date=dispense_date, days_total=days_total,
                       created_at=datetime(2026, 1, 1))
 
 

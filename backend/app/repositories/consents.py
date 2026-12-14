@@ -13,7 +13,7 @@ from app.schemas.consents import PrivacyConsent
 class ConsentsRepository(Protocol):
     """동의 기록 저장소 인터페이스."""
 
-    def get(self, profile_id: str, consent_key: str, version: str) -> PrivacyConsent | None: ...
+    def get(self, user_id: str, consent_key: str, version: str) -> PrivacyConsent | None: ...
     def add(self, consent: PrivacyConsent) -> PrivacyConsent: ...
     def next_id(self) -> int: ...
 
@@ -24,12 +24,12 @@ class InMemoryConsentsRepository:
     def __init__(self) -> None:
         self._items: list[PrivacyConsent] = []
 
-    def get(self, profile_id: str, consent_key: str, version: str) -> PrivacyConsent | None:
+    def get(self, user_id: str, consent_key: str, version: str) -> PrivacyConsent | None:
         return next(
             (
                 c
                 for c in self._items
-                if c.profile_id == profile_id and c.consent_key == consent_key and c.version == version
+                if c.user_id == user_id and c.consent_key == consent_key and c.version == version
             ),
             None,
         )
@@ -48,10 +48,10 @@ class SqlConsentsRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def get(self, profile_id: str, consent_key: str, version: str) -> PrivacyConsent | None:
+    def get(self, user_id: str, consent_key: str, version: str) -> PrivacyConsent | None:
         row = self.session.scalars(
             select(DbPrivacyConsent).where(
-                DbPrivacyConsent.profile_id == profile_id,
+                DbPrivacyConsent.user_id == user_id,
                 DbPrivacyConsent.consent_key == consent_key,
                 DbPrivacyConsent.version == version,
             )
@@ -60,7 +60,7 @@ class SqlConsentsRepository:
             return None
         return PrivacyConsent(
             id=row.id,
-            profile_id=row.profile_id,
+            user_id=row.user_id,
             consent_key=row.consent_key,
             version=row.version,
             agreed_at=row.agreed_at,
@@ -70,7 +70,7 @@ class SqlConsentsRepository:
     def add(self, consent: PrivacyConsent) -> PrivacyConsent:
         now = datetime.now(timezone.utc)
         row = DbPrivacyConsent(
-            profile_id=consent.profile_id,
+            user_id=consent.user_id,
             consent_key=consent.consent_key,
             version=consent.version,
             agreed_at=now,
@@ -81,7 +81,7 @@ class SqlConsentsRepository:
         self.session.refresh(row)
         return PrivacyConsent(
             id=row.id,
-            profile_id=row.profile_id,
+            user_id=row.user_id,
             consent_key=row.consent_key,
             version=row.version,
             agreed_at=row.agreed_at,

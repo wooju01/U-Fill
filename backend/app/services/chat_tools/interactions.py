@@ -35,9 +35,9 @@ def _my_drugs(ctx: ToolContext) -> list[DrugDetail]:
 
     내 약의 drug_id는 F01이 우리 약 데이터(MOCK_DRUG_DB=false면 DB) 번호로 등록한다. 가져온 약(심평원)은 drug_id가 없어 빠진다.
     """
-    if not ctx.profile_id:
+    if not ctx.user_id:
         return []
-    return [d for m in ctx.my_meds.list(ctx.profile_id) if m.drug_id is not None and (d := ctx.drug_repo.get_drug(m.drug_id))]
+    return [d for m in ctx.my_meds.list(ctx.user_id) if m.drug_id is not None and (d := ctx.drug_repo.get_drug(m.drug_id))]
 
 
 # 병용금기 사유는 길 수 있어 근거에는 앞부분만

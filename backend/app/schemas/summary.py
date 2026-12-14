@@ -6,6 +6,6 @@ from app.schemas.common import ApiResponse
 
 
 class SummaryResponse(ApiResponse):
-    profile_id: str
+    user_id: str
     med_count: int
     lines: list[str] = Field(min_length=1, max_length=3)

@@ -51,7 +51,7 @@ class MedicationCreate(BaseModel):
 
 class Medication(BaseModel):
     id: int
-    profile_id: str
+    user_id: str
     # 가져온 약은 카탈로그에 없을 수 있어 비워 둔다 (조합경고·요약은 있는 것만 쓴다)
     drug_id: int | None = None
     # 심평원 PDF 투약 행의 처방/조제 구분 (예: 외래·처방조제). 직접 등록·엑셀은 빈값
@@ -78,7 +78,7 @@ class Medication(BaseModel):
 
 
 class MedicationListResponse(ApiResponse):
-    profile_id: str
+    user_id: str
     items: list[Medication]
 
 
