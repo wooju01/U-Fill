@@ -110,9 +110,10 @@ function Avatar() {
 // 말풍선 하나. 도우미 답변은 생각 과정 → 답변(타자 효과) → 근거 순서로 보여 준다.
 // 약 이름 제안 ("혹시 이 약인가요?"). 누르면 그 이름으로 다시 묻는다
 // 답 아래 화면 이동 버튼: 서버는 화면 이름(page)만 보내고 경로는 여기서 정한다
+// 가져오기는 독립 화면이 없어 내 정보 안에 있으므로 ?import=1로 패널을 펼친 채 보낸다
 const LINK_ROUTES = {
   medications: ROUTES.medications,
-  medications_import: ROUTES.medicationsImport,
+  medications_import: `${ROUTES.medications}?import=1`,
 }
 
 function PageLinks({ items }) {
