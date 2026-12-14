@@ -39,12 +39,13 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 | 폴더 | 역할 |
 |---|---|
 | `api/` | 기능별 API 호출 함수. `client.js`가 fetch와 표준 오류(`ApiError`) 처리. 화면은 `../api`(index.js)에서 가져옴 |
-| `constants/` | `endpoints.js`(API 경로), `routes.js`(화면 경로·메뉴), `drugs.js`(약 종류·시간대), `disclaimer.js` |
+| `constants/` | `endpoints.js`(API 경로), `routes.js`(화면 경로·메뉴), `drugs.js`(약 종류·시간대), `disclaimer.js`, `holidays.js`(달력 공휴일) |
 | `hooks/` | `useApi`, `useTypewriter`(채팅 답변 타자 효과), `searchCache`(검색 결과 기억) 등 공통 훅 |
 | `router/` | 화면 라우팅 (`index.jsx`) |
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge`, `Pagination` |
 | `components/drug/` | 약 관련 UI: `DrugCard` |
+| `components/medication/` | 내 정보 UI: `MedCalendar`(화면 오른쪽 위에 떠 있는 달력: 약 받은 날·복용 기간·진찰 날 표시, 날짜를 누르면 그 날짜 카드가 있는 쪽으로 넘기고 스크롤, 1년 보기). 공휴일은 `constants/holidays.js` |
 | `components/chat/` | AI 채팅 UI: `ConversationList`(왼쪽 내 대화 목록, 답변 중·대기 중 표시, 연필 버튼으로 제목 바꾸기), `MessageBubble`(말풍선), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드), `ModelPicker`(머리말의 AI 모델 고르기. 대화를 열면 그 대화에서 마지막으로 답한 모델(답의 `extra.model`)로, 새 대화는 브라우저에 기억한 값으로). WebSocket 연결·이어받기는 `api/chat.js`(`askChat`·`resumeChat`) |
 | `utils/` | 화면과 무관한 도구 함수: `image.js`(사진을 보내기 전에 브라우저에서 줄이기) |
 | `pages/` | 화면 하나당 파일 하나 |

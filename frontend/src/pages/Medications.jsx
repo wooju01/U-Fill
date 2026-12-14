@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useApi } from '../hooks/useApi.js'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
 import { addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, listCareVisits, listDateMemos, listMedications, updateCareVisit, updateMedication, upsertDateMemo } from '../api'
 import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
 import { inputClass } from '../styles/classes.js'
 import HiraImport from './HiraImport.jsx'
+import MedCalendar from '../components/medication/MedCalendar.jsx'
 
 const DAY_MS = 86400000
 const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토']
@@ -275,8 +276,56 @@ export default function Medications() {
     setPage(Math.min(Math.max(p, 1), totalPages))
   }
 
+  // 달력 표시: 약 받은 날(조제일자)·진찰한 날 개수, 복용 중인 날(조제일부터 복용일수 동안)
+  const calendarMarks = {}
+  medGroups.forEach((g) => {
+    if (g.key !== 'direct') calendarMarks[g.key] = { meds: g.items.length, visits: 0 }
+  })
+  visitGroups.forEach((g) => {
+    if (g.key === 'direct') return
+    calendarMarks[g.key] = { meds: calendarMarks[g.key]?.meds ?? 0, visits: g.items.length }
+  })
+  const takingDays = new Set()
+  items.forEach((m) => {
+    const s = parseDay(m.dispense_date)
+    const total = parseInt(m.days_total, 10)
+    if (!s || !(total >= 1 && total <= 3650)) return
+    // 한 약이 너무 길게 칠하지 않도록 1년까지만
+    for (let i = 0; i < Math.min(total, 366); i++) {
+      const d = new Date(s.getFullYear(), s.getMonth(), s.getDate() + i)
+      takingDays.add(`${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`)
+    }
+  })
+  const latestKey = dateCards.find((c) => c.key !== 'direct')?.key ?? null
+
+  // 달력에서 날짜를 누르면 그 카드가 있는 쪽으로 넘기고, 그려진 뒤 카드로 스크롤한다
+  const [jump, setJump] = useState(null)
+  const [flashKey, setFlashKey] = useState(null)
+  function pickDate(key) {
+    const idx = dateCards.findIndex((c) => c.key === key)
+    if (idx < 0) return
+    setPage(Math.floor(idx / perPage) + 1)
+    setJump({ key, at: Date.now() })
+  }
+  useEffect(() => {
+    if (!jump) return
+    const el = document.getElementById(`date-card-${jump.key}`)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setFlashKey(jump.key)
+    const t = setTimeout(() => setFlashKey(null), 1600)
+    return () => clearTimeout(t)
+  }, [jump])
+
   return (
     <div className="space-y-5">
+      {/* 달력: 화면 오른쪽 위에 늘 떠 있다 (헤더 바로 아래, 스크롤해도 그대로) */}
+      {!meds.loading && !visits.loading && !meds.error && !visits.error && (
+        <aside className="fixed top-24 right-3 z-10">
+          <MedCalendar marks={calendarMarks} takingDays={takingDays} initialKey={latestKey}
+            selectedKey={jump?.key} onPick={pickDate} />
+        </aside>
+      )}
       {/*<h1 className="rounded-2xl bg-white px-4 py-2 text-xl font-bold text-slate-800 shadow-sm ring-1 ring-slate-200">*/}
       {/*  내 정보*/}
       {/*</h1>*/}
@@ -358,6 +407,7 @@ export default function Medications() {
               onMemoChanged={memos.reload}
               onDateChanged={() => { meds.reload(); visits.reload(); memos.reload() }}
               deleteMode={deleteMode}
+              flash={flashKey === card.key}
             />
           ))}
           <div className="flex justify-center">
@@ -454,7 +504,7 @@ function DateMemoBox({ memo, dateKey, onChanged }) {
   )
 }
 
-function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode }) {
+function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode, flash }) {
   const period = maxPeriodLabel(meds)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -476,7 +526,8 @@ function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoCha
   const parts = [`약 ${meds.length}개`, `진찰 ${visits.length}개`]
   if (memo) parts.push('메모')
   return (
-    <article className="space-y-2 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm">
+    <article id={dateKey ? `date-card-${dateKey}` : undefined}
+      className={`scroll-mt-28 space-y-2 rounded-3xl border bg-white p-3 shadow-sm transition-shadow duration-500 ${flash ? 'border-emerald-400 ring-4 ring-emerald-300' : 'border-slate-200'}`}>
       {deleteMode && dateKey && (
         <div className="flex justify-center">
           <button
