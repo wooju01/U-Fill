@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useApi } from '../hooks/useApi.js'
+import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
 import { addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, listCareVisits, listDateMemos, listMedications, updateCareVisit, updateMedication, upsertDateMemo } from '../api'
 import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
@@ -166,63 +168,6 @@ function dateLabel(key, multiYear) {
   return multiYear ? `${key.slice(2, 4)}년 ${md} ${week}` : `${md} ${week}`
 }
 
-// 쪽 번호 창 (1 2 … 5 6 7 … 11 12). 일곱 쪽까지는 다 보여준다
-function pageWindow(page, total) {
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
-  const nums = [...new Set([1, 2, page - 1, page, page + 1, total - 1, total])]
-    .filter((n) => n >= 1 && n <= total)
-    .sort((a, b) => a - b)
-  const out = []
-  nums.forEach((n, i) => {
-    if (i > 0 && n - nums[i - 1] > 1) out.push('…')
-    out.push(n)
-  })
-  return out
-}
-
-// 한 쪽에 몇 장씩 볼지 (1·3·5·10). 번호 버튼보다 위에 둔다
-function CountSelect({ perPage, onPerPage }) {
-  return (
-    <div className="flex items-center justify-center gap-2">
-      <span className="text-xs font-bold text-slate-500">한 쪽에</span>
-      <div className="flex items-center gap-1 rounded-2xl bg-white px-2 py-1 shadow-sm ring-1 ring-slate-200" role="group" aria-label="한 쪽에 보여줄 날짜 수">
-        {[1, 3, 5, 10].map((n) => (
-          <button
-            key={n} type="button" onClick={() => onPerPage(n)} aria-pressed={perPage === n}
-            className={`rounded-xl px-3 py-1.5 text-sm font-bold ${perPage === n ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
-          >
-            {n}개
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-// 쪽 이동 (첫·이전·번호·다음·마지막). 쪽이 하나면 안 보인다
-function PageNav({ page, totalPages, onPage }) {
-  if (totalPages <= 1) return null
-  const edge = 'rounded-xl bg-white px-2.5 py-1 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-30'
-  const num = (n) => `min-w-8 rounded-xl px-2 py-1 text-sm font-bold ${n === page ? 'bg-emerald-500 text-white shadow-sm' : 'bg-white text-slate-600 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100'}`
-  return (
-    <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="쪽 이동">
-      <button type="button" aria-label="첫 쪽" disabled={page <= 1} onClick={() => onPage(1)} className={edge}>«</button>
-      <button type="button" aria-label="이전 쪽" disabled={page <= 1} onClick={() => onPage(page - 1)} className={edge}>‹</button>
-      {pageWindow(page, totalPages).map((n, i) =>
-        n === '…' ? (
-          <span key={`gap${i}`} className="px-1 text-sm font-bold text-slate-400">…</span>
-        ) : (
-          <button key={n} type="button" aria-label={`${n}쪽`} aria-current={n === page ? 'page' : undefined} onClick={() => onPage(n)} className={num(n)}>
-            {n}
-          </button>
-        ),
-      )}
-      <button type="button" aria-label="다음 쪽" disabled={page >= totalPages} onClick={() => onPage(page + 1)} className={edge}>›</button>
-      <button type="button" aria-label="마지막 쪽" disabled={page >= totalPages} onClick={() => onPage(totalPages)} className={edge}>»</button>
-    </div>
-  )
-}
-
 export default function Medications() {
   const meds = useApi(listMedications)
   const visits = useApi(listCareVisits)
@@ -234,7 +179,9 @@ export default function Medications() {
   }
   const [addOpen, setAddOpen] = useState(false)
   const [sharedDate, setSharedDate] = useState(todayStr())
-  const [importOpen, setImportOpen] = useState(false)
+  // 채팅 등 다른 화면에서 ?import=1로 오면 가져오기 패널을 펼친 채 시작한다
+  const [searchParams] = useSearchParams()
+  const [importOpen, setImportOpen] = useState(searchParams.get('import') === '1')
   const [deleteMode, setDeleteMode] = useState(false)
   // 세로 목록 쪽 나누기. 한 쪽 날짜 카드 수 1·3·5·10개 중 고름
   const [page, setPage] = useState(1)

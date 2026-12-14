@@ -1,8 +1,7 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
-import { CONSENT_FULL_TEXT, CONSENT_TITLE, CONSENT_VERSION, DOSE_PDF_FIELDS, VISIT_PDF_FIELDS, hiraPdfToData, importHiraPdfData } from '../api'
-import { ROUTES } from '../constants/routes.js'
+import { CONSENT_FULL_TEXT, CONSENT_TITLE, CONSENT_VERSION, DOSE_PDF_FIELDS, VISIT_PDF_FIELDS, checkHiraPdf, hiraPdfToData, importHiraPdfData } from '../api'
 import { buttonClass, inputClass } from '../styles/classes.js'
 
 // 심평원 내 진료정보 열람(PDF) 가져오기: 안내 → 파일 올리기 → 미리보기·고치기 → 결과
@@ -72,8 +71,9 @@ function RowEditor({ fields, row, onChange, onRemove }) {
 export default function HiraImport({ onImported } = {}) {
   const [step, setStep] = useState(0)
   const [tab, setTab] = useState('doses')
-  const [fileA, setFileA] = useState(null)
-  const [fileB, setFileB] = useState(null)
+  // 올린 PDF 목록. 표 제목으로 투약·진료를 자동 구분하므로 칸 구별 없이 몇 개든 받는다
+  const [files, setFiles] = useState([])
+  const [dragging, setDragging] = useState(false)
   const [birthdate, setBirthdate] = useState('')
   const [doses, setDoses] = useState(null)
   const [visits, setVisits] = useState(null)
@@ -83,6 +83,56 @@ export default function HiraImport({ onImported } = {}) {
   const [consentOpen, setConsentOpen] = useState(false)
   const [consentedVersion, setConsentedVersion] = useState(null)
   const [state, setState] = useState({ error: null, loading: false })
+  // 미리보기 쪽 나누기. 날짜 그룹 기준으로 한 쪽에 5·10·20개 (기본 10)
+  const [groupsPage, setGroupsPage] = useState(1)
+  const [groupsPerPage, setGroupsPerPage] = useState(10)
+  // 목록이 길어 저장 버튼이 화면 밖으로 밀리면 하단에 고정 바를 띄운다
+  const [barVisible, setBarVisible] = useState(false)
+  const sentinelRef = useRef(null)
+  const filePickerRef = useRef(null)
+
+  // 화면 밖(또는 다른 요소)에 PDF를 놓아도 브라우저가 파일로 이동하지 않게 막는다
+  useEffect(() => {
+    const block = (e) => { e.preventDefault() }
+    window.addEventListener('dragover', block)
+    window.addEventListener('drop', block)
+    return () => {
+      window.removeEventListener('dragover', block)
+      window.removeEventListener('drop', block)
+    }
+  }, [])
+
+  // 인라인 저장 버튼이 화면 밖으로 나갔을 때만 고정 바를 보여준다
+  useEffect(() => {
+    if (step !== 1 || !sentinelRef.current) return
+    const el = sentinelRef.current
+    const observer = new IntersectionObserver(([entry]) => setBarVisible(!entry.isIntersecting))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [step, doses, visits, tab])
+
+  // 드래그로 올린 파일 검사·추가 (같은 이름·크기는 건너뛴다)
+  function addFiles(fileList) {
+    const incoming = Array.from(fileList || [])
+    if (!incoming.length) return
+    const next = [...files]
+    for (const file of incoming) {
+      try {
+        checkHiraPdf(file)
+      } catch (error) {
+        setState({ error, loading: false })
+        return
+      }
+      if (next.some((f) => f.name === file.name && f.size === file.size)) continue
+      next.push(file)
+    }
+    setFiles(next)
+    setState({ error: null, loading: false })
+  }
+
+  function removeFile(i) {
+    setFiles(files.filter((_, j) => j !== i))
+  }
 
   // 불러오기를 누르면 동의서 전문 모달이 먼저 뜬다. 동의해야 파싱으로 넘어간다
   async function parse(e) {
@@ -104,12 +154,14 @@ export default function HiraImport({ onImported } = {}) {
     setState({ error: null, loading: true })
     setResult(null)
     try {
-      const data = await hiraPdfToData([fileA, fileB], birthdate)
+      const data = await hiraPdfToData(files, birthdate)
       setPerFile(data.perFile)
       setDoses(data.doses)
       setVisits(data.visits)
       setParseSkipped(data.skipped || 0)
       setTab(data.doses.length ? 'doses' : 'visits')
+      setGroupsPage(1)
+      setBarVisible(false)
       setStep(1)
       setState({ error: null, loading: false })
     } catch (error) {
@@ -128,13 +180,13 @@ export default function HiraImport({ onImported } = {}) {
   async function save() {
     const emptyDoses = doses.map((r, i) => (!r.product_name.trim() ? i + 1 : -1)).filter((i) => i > 0)
     if (emptyDoses.length) {
-      setState({ error: new Error(`투약 ${emptyDoses.join(', ')}행의 약품명을 입력하세요.`), loading: false })
+      setState({ error: new Error(`투약 ${emptyDoses.join(',')}행의 약품명을 입력하세요.`), loading: false })
       return
     }
     // 상병은 진료의 핵심이라 빈 주상병명은 저장 전에 막는다 (파싱 단계에서 상병 없는 표는 이미 걸렀음)
     const emptyVisits = visits.map((r, i) => (!r.disease_name.trim() ? i + 1 : -1)).filter((i) => i > 0)
     if (emptyVisits.length) {
-      setState({ error: new Error(`진료 ${emptyVisits.join(', ')}행의 주상병명을 입력하세요.`), loading: false })
+      setState({ error: new Error(`진료 ${emptyVisits.join(',')}행의 주상병명을 입력하세요.`), loading: false })
       return
     }
     if (!consentedVersion) {
@@ -160,15 +212,25 @@ export default function HiraImport({ onImported } = {}) {
     setVisits(null)
     setPerFile([])
     setResult(null)
-    setFileA(null)
-    setFileB(null)
+    setFiles([])
+    setDragging(false)
     setBirthdate('')
+    setGroupsPage(1)
+    setBarVisible(false)
     setConsentOpen(false)
     setConsentedVersion(null)
     setState({ error: null, loading: false })
   }
 
   const totalRows = (doses?.length || 0) + (visits?.length || 0)
+
+  // 미리보기: 지금 탭의 행을 날짜별로 묶고 쪽 나눈다
+  const groups = step === 1 && doses && visits
+    ? groupBy((tab === 'doses' ? doses : visits).map((r, i) => ({ ...r, _i: i })), tab === 'doses' ? 'dispense_date' : 'visit_date')
+    : []
+  const groupPages = Math.max(1, Math.ceil(groups.length / groupsPerPage))
+  const safeGroupPage = Math.min(Math.max(groupsPage, 1), groupPages)
+  const pageGroups = groups.slice((safeGroupPage - 1) * groupsPerPage, safeGroupPage * groupsPerPage)
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -198,7 +260,7 @@ export default function HiraImport({ onImported } = {}) {
                 {' '}홈페이지에서 ‘내 진료정보 열람’을 엽니다.
               </li>
               <li>본인인증 뒤 진료정보를 상병표시 체크박스 후 기본진료내역, 처방조제정보 각각의 다운로드 버튼을 눌러 파일 2개를 다운 받습니다.</li>
-              <li>내려받은 파일들을 아래에 올리고, 생년월일을 입력합니다.</li>
+              <li>내려받은 파일들을 아래 칸에 놓거나 클릭해서 선택하고, 생년월일을 입력합니다.</li>
             </ol>
             <p className="text-slate-500">
               파일과 생년월일은 이 브라우저에서만 쓰고 서버로 보내지 않습니다. 서버에는 표의 투약·진료 행만 저장됩니다.
@@ -206,31 +268,46 @@ export default function HiraImport({ onImported } = {}) {
           </div>
 
           <form onSubmit={parse} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block rounded-lg border border-dashed border-slate-300 p-3">
-                <span className="text-sm font-semibold">기본진료내역 <span className="font-normal text-slate-500">상병·진료비 표</span></span>
-                <input
-                  type="file"
-                  accept=".pdf"
-                  onChange={(e) => setFileA(e.target.files[0] || null)}
-                  className="mt-1 block text-sm"
-                />
-                <span className="mt-1 block truncate text-xs text-slate-500">{fileA ? fileA.name : '선택된 파일 없음'}</span>
-              </label>
-              <label className="block rounded-lg border border-dashed border-slate-300 p-3">
-                <span className="text-sm font-semibold">처방조제정보 <span className="font-normal text-slate-500">투약 표</span></span>
-                <input
-                  type="file"
-                  accept=".pdf"
-                  onChange={(e) => setFileB(e.target.files[0] || null)}
-                  className="mt-1 block text-sm"
-                />
-                <span className="mt-1 block truncate text-xs text-slate-500">{fileB ? fileB.name : '선택된 파일 없음'}</span>
-              </label>
-            </div>
-            <p className="text-xs text-slate-500">
-              두 칸을 바꿔 올려도 됩니다. 표 제목으로 내용을 직접 구분하니 순서는 상관없고, 한쪽만 올려도 됩니다.
-            </p>
+            {/* 파일 올리기: 클릭 또는 드래그. 표 제목으로 내용을 직접 구분하므로 두 파일을 한 번에 놓아도 됩니다 */}
+            <button
+              type="button"
+              onClick={() => filePickerRef.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+              onDragEnter={(e) => { e.preventDefault(); setDragging(true) }}
+              onDragLeave={(e) => { e.preventDefault(); if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false) }}
+              onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files) }}
+              className={`block w-full rounded-lg border-2 border-dashed p-4 text-center transition-colors ${dragging ? 'border-emerald-500 bg-emerald-50' : 'border-slate-300 hover:border-emerald-400 hover:bg-slate-50'}`}
+            >
+              <span className="text-sm font-semibold">
+                {dragging ? '여기에 놓으세요' : 'PDF 파일을 여기로 끌어다 놓거나 클릭해서 선택'}
+              </span>
+              <span className="mt-1 block text-xs text-slate-500">
+                기본진료내역 · 처방조제정보 두 파일 모두 가능 (순서 무관, 여러 개 한 번에 가능)
+              </span>
+            </button>
+            <input
+              ref={filePickerRef}
+              type="file"
+              accept=".pdf"
+              multiple
+              hidden
+              onChange={(e) => { addFiles(e.target.files); e.target.value = '' }}
+            />
+
+            {files.length > 0 && (
+              <ul className="space-y-1">
+                {files.map((file, i) => (
+                  <li key={`${file.name}-${i}`} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm">
+                    <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                    <span className="shrink-0 text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(1)}MB</span>
+                    <button type="button" aria-label={`${file.name} 제거`} onClick={() => removeFile(i)} className="shrink-0 rounded px-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600">
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
             <input
               className={`${inputClass} w-full`}
               placeholder="파일 비밀번호 (생년월일 8자리)"
@@ -241,7 +318,7 @@ export default function HiraImport({ onImported } = {}) {
               onChange={(e) => setBirthdate(e.target.value)}
             />
             <ErrorMessage error={state.error} />
-            <button className={buttonClass} disabled={(!fileA && !fileB) || state.loading}>불러오기</button>
+            <button className={buttonClass} disabled={files.length === 0 || state.loading}>불러오기</button>
 
             <p className="text-red-600 text-sm">
               기본진료내역, 처방조제정보 등은 개인 민감정보에 해당하므로, 불러오기를 누르면 동의서 전문이 뜹니다. 동의해야 파일을 읽습니다.
@@ -299,7 +376,7 @@ export default function HiraImport({ onImported } = {}) {
             <button
               role="tab"
               aria-selected={tab === 'doses'}
-              onClick={() => setTab('doses')}
+              onClick={() => { setTab('doses'); setGroupsPage(1) }}
               className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === 'doses' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
             >
               투약 {doses.length}건
@@ -307,17 +384,24 @@ export default function HiraImport({ onImported } = {}) {
             <button
               role="tab"
               aria-selected={tab === 'visits'}
-              onClick={() => setTab('visits')}
+              onClick={() => { setTab('visits'); setGroupsPage(1) }}
               className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === 'visits' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
             >
               진료 {visits.length}건
             </button>
           </div>
 
+          {groups.length > 0 && (
+            <div className="space-y-2">
+              <CountSelect perPage={groupsPerPage} onPerPage={(n) => { setGroupsPerPage(n); setGroupsPage(1) }} options={[5, 10, 20]} label="한 쪽에 보여줄 날짜 수" />
+              <PageNav page={safeGroupPage} totalPages={groupPages} onPage={setGroupsPage} />
+            </div>
+          )}
+
           {tab === 'doses' && (
             <div className="space-y-4">
               {doses.length === 0 && <p className="text-sm text-slate-500">투약 표가 이 파일에 없습니다.</p>}
-              {groupBy(doses.map((r, i) => ({ ...r, _i: i })), 'dispense_date').map(([date, rows]) => (
+              {pageGroups.map(([date, rows]) => (
                 <section key={date} className="space-y-2">
                   <h3 className="text-sm font-semibold text-slate-600">{prettyDate(date)} · {rows.length}건</h3>
                   {rows.map((r) => (
@@ -337,7 +421,7 @@ export default function HiraImport({ onImported } = {}) {
           {tab === 'visits' && (
             <div className="space-y-4">
               {visits.length === 0 && <p className="text-sm text-slate-500">진료 표가 이 파일에 없습니다.</p>}
-              {groupBy(visits.map((r, i) => ({ ...r, _i: i })), 'visit_date').map(([date, rows]) => (
+              {pageGroups.map(([date, rows]) => (
                 <section key={date} className="space-y-2">
                   <h3 className="text-sm font-semibold text-slate-600">{prettyDate(date)} · {rows.length}건</h3>
                   {rows.map((r) => (
@@ -358,44 +442,45 @@ export default function HiraImport({ onImported } = {}) {
           <p className="text-xs text-slate-500">
             민감정보 수집·이용 동의 완료 (v{consentedVersion || CONSENT_VERSION})
           </p>
-          <div className="flex gap-2">
+          {/* 저장 버튼 자리. 이 행이 화면 밖으로 나가면 아래 고정 바가 대신 보인다 */}
+          <div ref={sentinelRef}>
+            <div className="flex gap-2">
+              <button className={buttonClass} onClick={save} disabled={state.loading || totalRows === 0}>
+                저장 ({totalRows}행)
+              </button>
+              <button
+                className="rounded px-3 py-2 text-sm text-slate-500 hover:bg-slate-100"
+                onClick={reset}
+              >
+                다시 불러오기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 목록이 길 때 화면 하단에 붙는 저장 바. 인라인 버튼이 보이면 사라진다 */}
+      {step === 1 && barVisible && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 shadow-[0_-2px_6px_rgba(0,0,0,0.08)] backdrop-blur">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 px-4 py-2">
+            <p className="min-w-0 flex-1 truncate text-xs text-slate-500">
+              {state.error ? <span className="font-bold text-red-600">{state.error.message}</span> : `투약 ${doses.length}행 · 진료 ${visits.length}행`}
+            </p>
             <button className={buttonClass} onClick={save} disabled={state.loading || totalRows === 0}>
               저장 ({totalRows}행)
-            </button>
-            <button
-              className="rounded px-3 py-2 text-sm text-slate-500 hover:bg-slate-100"
-              onClick={reset}
-            >
-              다시 불러오기
             </button>
           </div>
         </div>
       )}
 
       {step === 2 && result && (
-        <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
+        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 text-sm">
           <p className="font-semibold">
-            투약 {result.dose_items.length}건 · 진료 {result.visit_items.length}건 등록
+            적용 {result.dose_items.length + result.visit_items.length}건 · 건너뜀{' '}
+            {result.dose_duplicates.length + result.visit_duplicates.length + result.dose_skipped.length + result.visit_skipped.length}건
           </p>
-          {[...result.dose_duplicates, ...result.visit_duplicates].length > 0 && (
-            <>
-              <p className="font-semibold">
-                건너뜀 {result.dose_duplicates.length + result.visit_duplicates.length}건 (이미 있거나 합쳐진 행)
-              </p>
-              <ul className="list-inside list-disc text-slate-600">
-                {[...result.dose_duplicates, ...result.visit_duplicates].map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            </>
-          )}
-          {result.dose_skipped.length + result.visit_skipped.length > 0 && (
-            <p className="text-slate-500">이름이 빈 {result.dose_skipped.length + result.visit_skipped.length}행은 저장하지 않았습니다.</p>
-          )}
-          <div className="flex gap-3 pt-1">
-            <Link to={ROUTES.medications} className="text-emerald-700 underline">내 정보에서 확인하기</Link>
-            <button onClick={reset} className="text-slate-500 underline">다른 파일 가져오기</button>
-          </div>
+          {/* 다른 파일을 올리려면 처음 단계로 돌아간다. 이미 내 정보 안에 있으므로 이동 링크는 필요 없다 */}
+          <button className={buttonClass} onClick={reset}>다른 파일 가져오기</button>
         </div>
       )}
     </div>
