@@ -82,37 +82,35 @@ function activeToday(m, today) {
   return start <= today && today <= end
 }
 
-// 지금 시간대 안내 말풍선
-function TimeTip({ meds }) {
-  const now = new Date()
-  const { slot, isNow } = slotNow(now)
-  const today = todayMidnight()
-  const names = meds
-    .filter((m) => activeToday(m, today) && slotsOf(m).includes(slot))
-    .map((m) => m.product_name || m.drug_name)
-    .filter(Boolean)
+// 지금 시간대 안내 말풍선. 약 이름은 늘어놓지 않고 '약정보' 버튼으로 목록의 그 약들로 보낸다
+function TimeTip({ slot, isNow, count, onShow }) {
   const style = SLOT_STYLE[slot]
+  const when = isNow ? '지금은' : '다음은'
   return (
     <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-4xl" aria-hidden>{style.emoji}</span>
         <div className="min-w-0 flex-1">
-          <p className="text-lg font-bold text-slate-800">{isNow ? `지금은 ${slot} 시간!` : `다음은 ${slot} 시간!`}</p>
-          {names.length > 0 ? (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {names.map((n, i) => (
-                <span key={`${n}-${i}`} title={n}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-bold text-slate-700">
-                  {n}
-                </span>
-              ))}
-            </div>
+          {count > 0 ? (
+            <p className="text-lg font-bold text-slate-800">{when} {slot} 약이 있어요!</p>
           ) : (
-            <p className="mt-1 text-sm font-semibold text-slate-400">
-              이 시간대 약은 없어요 🎉 푹 쉬어요!
-            </p>
+            <>
+              <p className="text-lg font-bold text-slate-800">{when} {slot} 시간!</p>
+              <p className="mt-1 text-sm font-semibold text-slate-400">
+                이 시간대 약은 없어요 🎉 푹 쉬어요!
+              </p>
+            </>
           )}
         </div>
+        {count > 0 && (
+          <button
+            type="button"
+            onClick={onShow}
+            className={`rounded-2xl border px-4 py-2 text-sm font-bold shadow-sm hover:brightness-95 ${style.pill}`}
+          >
+            💊 약정보 ({count}개) →
+          </button>
+        )}
       </div>
     </div>
   )
@@ -245,14 +243,32 @@ export default function Medications() {
   })
   const latestKey = dateCards.find((c) => c.key !== 'direct')?.key ?? null
 
+  // 지금(또는 다음) 복용 칸에 먹을 오늘 약. 안내 카드의 '약정보'가 이 약들로 보낸다
+  const { slot: tipSlot, isNow: tipIsNow } = slotNow(new Date())
+  const today = todayMidnight()
+  const slotMedIds = new Set(
+    items.filter((m) => activeToday(m, today) && slotsOf(m).includes(tipSlot)).map((m) => m.id),
+  )
+  // 그 약이 든 날짜 카드들 (목록 순서). 여러 장이면 누를 때마다 다음 카드로
+  const slotCardKeys = dateCards.filter((c) => c.meds.some((m) => slotMedIds.has(m.id))).map((c) => c.key)
+  const [slotCursor, setSlotCursor] = useState(0)
+  const [highlightIds, setHighlightIds] = useState(null)
+
   // 달력에서 날짜를 누르면 그 카드가 있는 쪽으로 넘기고, 그려진 뒤 카드로 스크롤한다
   const [jump, setJump] = useState(null)
   const [flashKey, setFlashKey] = useState(null)
-  function pickDate(key) {
+  function pickDate(key, meds = null) {
     const idx = dateCards.findIndex((c) => c.key === key)
     if (idx < 0) return
     setPage(Math.floor(idx / perPage) + 1)
-    setJump({ key, at: Date.now() })
+    setJump({ key, meds, at: Date.now() })
+  }
+  // 안내 카드 '약정보': 지금 시간대 약이 있는 카드로 가서 그 약들만 칠한다
+  function showSlotMeds() {
+    if (!slotCardKeys.length) return
+    const i = slotCursor % slotCardKeys.length
+    setSlotCursor(i + 1)
+    pickDate(slotCardKeys[i], slotMedIds)
   }
   useEffect(() => {
     if (!jump) return
@@ -260,8 +276,10 @@ export default function Medications() {
     if (!el) return
     el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     setFlashKey(jump.key)
-    const t = setTimeout(() => setFlashKey(null), 1600)
-    return () => clearTimeout(t)
+    setHighlightIds(jump.meds)
+    const t1 = setTimeout(() => setFlashKey(null), 1600)
+    const t2 = setTimeout(() => setHighlightIds(null), 2600)
+    return () => { clearTimeout(t1); clearTimeout(t2) }
   }, [jump])
 
   return (
@@ -277,7 +295,9 @@ export default function Medications() {
       {/*  내 정보*/}
       {/*</h1>*/}
 
-      {meds.loading || visits.loading ? <Loading /> : <TimeTip meds={items} />}
+      {meds.loading || visits.loading ? <Loading /> : (
+        <TimeTip slot={tipSlot} isNow={tipIsNow} count={slotMedIds.size} onShow={showSlotMeds} />
+      )}
 
       <div className={`flex flex-wrap items-center justify-center gap-2 transition-[margin-bottom] duration-300 ease-out ${addOpen || importOpen ? '' : '-mb-3'}`}>
         <button
@@ -355,6 +375,8 @@ export default function Medications() {
               onDateChanged={() => { meds.reload(); visits.reload(); memos.reload() }}
               deleteMode={deleteMode}
               flash={flashKey === card.key}
+              highlightIds={highlightIds}
+              cardId={`date-card-${card.key}`}
             />
           ))}
           <div className="flex justify-center">
@@ -451,7 +473,7 @@ function DateMemoBox({ memo, dateKey, onChanged }) {
   )
 }
 
-function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode, flash }) {
+function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode, flash, highlightIds, cardId }) {
   const period = maxPeriodLabel(meds)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -473,7 +495,7 @@ function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoCha
   const parts = [`약 ${meds.length}개`, `진찰 ${visits.length}개`]
   if (memo) parts.push('메모')
   return (
-    <article id={dateKey ? `date-card-${dateKey}` : undefined}
+    <article id={cardId}
       className={`scroll-mt-28 space-y-2 rounded-3xl border bg-white p-3 shadow-sm transition-shadow duration-500 ${flash ? 'border-emerald-400 ring-4 ring-emerald-300' : 'border-slate-200'}`}>
       {deleteMode && dateKey && (
         <div className="flex justify-center">
@@ -517,7 +539,7 @@ function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoCha
           </p>
           {meds.length > 0 ? (
             meds.map((m) => (
-              <MedBox key={m.id} med={m} onChanged={onMedsChanged} />
+              <MedBox key={m.id} med={m} onChanged={onMedsChanged} highlight={!!highlightIds?.has(m.id)} />
             ))
           ) : (
             <p className="rounded-2xl border border-dashed border-slate-300 px-2.5 py-4 text-center text-xs font-bold text-slate-400">
@@ -543,7 +565,7 @@ function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoCha
 }
 
 // 약 박스 한 장 (연필·지우개 버튼 포함)
-function MedBox({ med, onChanged }) {
+function MedBox({ med, onChanged, highlight = false }) {
   const [editing, setEditing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -572,7 +594,7 @@ function MedBox({ med, onChanged }) {
   }
 
   return (
-    <div className="flex overflow-hidden rounded-2xl border border-amber-200 bg-amber-50">
+    <div className={`flex overflow-hidden rounded-2xl border bg-amber-50 transition-shadow duration-500 ${highlight ? 'border-emerald-400 ring-4 ring-emerald-300' : 'border-amber-200'}`}>
       <div className="min-w-0 flex-1 p-2.5">
       <p className="truncate text-sm font-bold text-slate-800" title={name}>{name}</p>
       <div className="mt-1.5 flex flex-wrap gap-1">
