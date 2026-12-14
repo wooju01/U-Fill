@@ -1,4 +1,4 @@
-"""DUR 판정 (F08 병용금기, F09 효능군 중복).
+"""DUR 판정 (F08 병용금기, F09 효능군 중복) + 같은 성분 중복.
 
 실제 판정은 식약처 DUR 결과(find_taboo_hits·find_group_duplicates), 규칙 목록(find_contraindications·
 find_efficacy_duplicates)은 mock 예시 데이터용(테스트)이다.
@@ -7,6 +7,7 @@ find_efficacy_duplicates)은 mock 예시 데이터용(테스트)이다.
 FastAPI·DB·Pydantic에 의존하지 않는다 (나중에 Rust로 옮기기 쉽게).
 """
 
+import re
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Literal
@@ -153,3 +154,90 @@ def find_group_duplicates(items: list[MedItem], groups: list[list[str] | None]) 
         for group, names in members.items()
         if len(names) >= 2
     ]
+
+
+# ---------- 같은 성분 중복 (DUR 결과와 상관없이 성분으로 판정) ----------
+
+SAME_INGREDIENT_SOURCE = "성분 비교 (우리 약 데이터·식약처 DUR 품목정보)"
+SAME_INGREDIENT_NOTE = (
+    "같은 성분이 든 약이에요. 함께 먹으면 그 성분을 생각보다 많이 먹게 될 수 있어요. "
+    "같이 먹어야 하는지 의사나 약사에게 꼭 확인하세요."
+)
+
+# 성분 이름 끝의 염·수화물 표기 (긴 것부터 뗀다). '나프록센나트륨' → '나프록센', '카페인무수물' → '카페인'
+_SALT_SUFFIXES = tuple(
+    sorted(
+        (
+            "브롬화수소산염", "타르타르산염", "푸마르산염", "시트르산염", "글루콘산염", "살리실산염",
+            "말레산염", "베실산염", "메실산염", "토실산염", "숙신산염", "아세트산염", "주석산염", "구연산염",
+            "염산염", "황산염", "질산염", "인산염", "락트산염", "젖산염",
+            "나트륨", "칼륨", "칼슘", "마그네슘",
+            "삼수화물", "이수화물", "일수화물", "반수화물", "수화물", "무수물",
+        ),
+        key=len,
+        reverse=True,
+    )
+)
+
+
+def base_ingredient(name: str) -> str:
+    """성분 이름을 비교용 기본 이름으로: 띄어쓰기·괄호 속('(미분화)')·끝의 염·수화물 표기를 뗀다.
+
+    '리바록사반(미분화)' → '리바록사반', '세티리진염산염' → '세티리진', '카페인무수물' → '카페인'.
+    떼고 나서 2글자보다 짧아지면 떼지 않는다 ('나트륨' 자체가 성분인 경우 등).
+    """
+    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", _squash(name))
+    changed = True
+    while changed:
+        changed = False
+        for suffix in _SALT_SUFFIXES:
+            if text.endswith(suffix) and len(text) - len(suffix) >= 2:
+                text = text[: -len(suffix)]
+                changed = True
+                break
+    return text
+
+
+@dataclass(frozen=True)
+class SameIngredientHit:
+    ingredient: str
+    item_names: tuple[str, ...]
+    description: str
+    source: str
+
+
+def find_same_ingredients(items: list[MedItem]) -> list[SameIngredientHit]:
+    """같은 성분(기본 이름이 같음)이 든 약이 2개 이상이면 중복. 복합제도 성분마다 본다 (게보린 + 타이레놀 → 아세트아미노펜).
+
+    성분을 모르는 약(ingredients가 빔)은 비교하지 않는다. 같은 약 이름은 한 번만 센다.
+    """
+    members: dict[str, list[str]] = {}
+    shown: dict[str, str] = {}
+    for item in items:
+        for ingredient in item.ingredients:
+            key = base_ingredient(ingredient)
+            if len(key) < 2:
+                continue
+            shown.setdefault(key, key)
+            names = members.setdefault(key, [])
+            if item.name not in names:
+                names.append(item.name)
+    return [
+        SameIngredientHit(shown[key], tuple(names), SAME_INGREDIENT_NOTE, SAME_INGREDIENT_SOURCE)
+        for key, names in members.items()
+        if len(names) >= 2
+    ]
+
+
+def ingredients_from_name(product_name: str) -> tuple[str, ...]:
+    """제품명 괄호 속 성분: '자렐토정15밀리그램(리바록사반)' → ('리바록사반',). 수출명·영어 괄호는 뺀다.
+
+    성분 칸이 비어 있고 DUR로도 못 얻었을 때만 쓴다 (단일 성분 약만 괄호에 성분을 적는 경우가 많다).
+    """
+    found = []
+    for inner in re.findall(r"\(([^()]*)\)", product_name or ""):
+        inner = inner.strip()
+        if not inner or "수출명" in inner or not re.search(r"[가-힣]", inner) or re.search(r"\d", inner):
+            continue
+        found.extend(p.strip() for p in re.split(r"[,·/]", inner) if p.strip())
+    return tuple(dict.fromkeys(found))

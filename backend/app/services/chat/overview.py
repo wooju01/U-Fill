@@ -48,7 +48,7 @@ _LABEL_HEAD = re.compile(r"^\[(식약처[^\]]*)\] (.+?) \(.*\)$", re.MULTILINE)
 
 def _overview_title(context: str) -> str | None:
     m = _LABEL_HEAD.search(context)
-    return f"{m.group(2)} — {m.group(1)}에 적힌 내용을 정리했어요." if m else None
+    return f"**{m.group(2)}** — {m.group(1)}에 적힌 내용을 정리했어요." if m else None
 
 
 # 항목별 정리 중 화면에 보여 줄 칸 이름 (칸 내용은 규칙이 근거를 확인한 뒤에만 보인다)

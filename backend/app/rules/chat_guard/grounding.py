@@ -3,7 +3,7 @@
 import re
 
 from app.rules.chat_guard.text import _has_batchim, _plain_name
-from app.rules.chat_guard.safety import _SENTENCE_GAP
+from app.rules.chat_guard.safety import _SENTENCE_GAP, _drop_sentences
 
 
 # 나열 항목 근거 검사: 'A, B, C 등'처럼 3개 이상 나열한 문장은 항목마다 근거에 있어야 한다.
@@ -18,7 +18,13 @@ _ITEM_END = re.compile(r"(?:\s*등.*|이에요|예요|에요|입니다|이고|�
 _CLAUSE_END = re.compile(r"(?:면|는데|은데|ㄴ데|지만|니까|라서|어서|아서|해서|하고|이고|으며|에는|때는)$")
 
 
+# 내 약·내 기록 도구가 약 이름 뒤에 붙이는 효능 괄호 ('타론캡슐 (효능: 위장운동조절에 사용합니다.)') — 나열 항목이 아니다
+# (실측 LFM3: 해요체로 바뀐 효능 괄호를 근거에 없는 항목으로 보고 날짜별 약 목록 문장이 통째로 빠짐)
+_EFFICACY_NOTE = re.compile(r"\s*\(효능\s*:[^()]*\)")
+
+
 def _list_items(sentence: str) -> list[str]:
+    sentence = _EFFICACY_NOTE.sub("", sentence)
     parts = [p.strip() for p in re.split(r"[,(]|\)", sentence) if p.strip()]
     if len(parts) < _LIST_MIN_ITEMS:
         return []
@@ -165,3 +171,31 @@ def topics_not_found_reply(topics: list[str], name: str | None = None) -> str:
     particle = "은" if _has_batchim(words[-1][-1]) else "는"
     subject = f"{name}의 {joined}" if name else joined
     return f"{subject}{particle} 찾은 자료에 없어요. 약 포장의 설명서를 보시거나 의사·약사에게 확인해 주세요."
+
+
+# 내 정보(내 약·내 기록)만으로 답할 때, 자료에 없는 주제를 말한 문장은 뺀다.
+# 내 약 결과에는 이름·날짜·일수·효능 한 줄뿐이라 부작용·임신·상호작용·'설명서' 이야기는 근거가 없다.
+# 실측(MedGemma 2 E4B): '내가 먹고 있는 약'에 '주요 부작용으로는 소화기 관련 증상이나 피부 발진…', '임신 중이거나 특정 질환이 있는 분들은…'을
+# 지어냄(나열이 둘뿐이고 숫자가 없어 다른 검사에 안 걸림). LFM3는 '설명서에는 [약 이름]로 적혀 있어요'.
+_RECORD_CONTEXT = re.compile(r"\[(?:지금 먹는 약|지난 약|내 기록 날짜)|\[\d{4}년 \d{1,2}월 \d{1,2}일 \(\d{8}\)\]|날짜를 말하지 않아")
+# (문장에 나오는 주제, 근거에 있으면 그 주제를 말해도 되는 말)
+_RECORD_TOPICS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (re.compile(r"부작용|이상\s*반응"), re.compile(r"부작용|이상반응")),
+    (re.compile(r"임신|임부|수유"), re.compile(r"임신|임부|수유")),
+    (re.compile(r"상호\s*작용|병용"), re.compile(r"상호작용|병용")),
+    (re.compile(r"설명서"), re.compile(r"설명서|식약처")),
+)
+
+
+def record_topic_claim(sentence: str, context: str) -> bool:
+    """내 정보 자료로 답하는데 자료에 없는 주제(부작용·임신·상호작용·설명서)를 말한 문장인지."""
+    if not _RECORD_CONTEXT.search(context):
+        return False
+    return any(said.search(sentence) and not grounded.search(context) for said, grounded in _RECORD_TOPICS)
+
+
+def drop_record_topic_claims(reply: str, context: str) -> tuple[str, bool]:
+    """record_topic_claim인 문장을 뺀다. (남은 답변, 뺀 것이 있는지)."""
+    if not _RECORD_CONTEXT.search(context):
+        return reply, False
+    return _drop_sentences(reply, lambda sentence: record_topic_claim(sentence, context))

@@ -52,7 +52,7 @@ def summarize(
         line = "지금 먹는 약이 2개보다 적어 조합 경고는 확인하지 않았습니다."
     else:
         j = judge(drugs, dur, sorted({m.drug_id for m in current if m.drug_id is not None}), missing_ok=True)
-        warn = len(j.contraindications) + len(j.duplicates)
+        warn = len(j.contraindications) + len(j.duplicates) + len(j.same_ingredients)
         # 약 데이터와 연결되지 않은 약(가져오기에서 못 찾은 약 등)도 확인하지 못한 약으로 센다
         unchecked = len(j.unchecked) + len({m.drug_name for m in current if m.drug_id is None})
         if warn:

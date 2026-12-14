@@ -30,15 +30,18 @@ const LIST_POLL_MS = 3000
 
 const EXAMPLES = [
   { icon: '💊', label: '부작용', q: '타이레놀 부작용 알려줘' },
-  { icon: '⚠️', label: '주의사항', q: '와파린 먹을 때 조심할 거 있어?' },
-  { icon: '📋', label: '내 약', q: '내가 먹고 있는 약 알려줘' },
-  { icon: '🔀', label: '같이 먹기', q: '소염진통정이랑 내 약 같이 먹어도 돼?' },
-  { icon: '🥗', label: '음식', q: '항응고정 먹을 때 피해야 할 음식 있어?' },
-  { icon: '🍺', label: '술', q: '판콜에이 먹고 술 마셔도 돼?' },
+  { icon: '📋', label: '내 약', q: '최근에 먹은 약 알려줘' },
+  { icon: '🔀', label: '같이 먹기', q: '타이레놀이랑 내 약 같이 먹어도 돼?' },
 ]
 
-// 처음 화면: 인사 + 질문 예시
-function Welcome({ onPick }) {
+// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (누르면 사진을 고르고 바로 약 이름을 찾는다)
+function Welcome({ onPick, onPhoto }) {
+  const fileRef = useRef(null)
+  function pickPhoto(e) {
+    const file = e.target.files?.[0]
+    e.target.value = '' // 같은 사진을 다시 고를 수 있게
+    if (file) onPhoto(file)
+  }
   return (
     <div className="flex h-full flex-col items-center justify-center px-4 text-center">
       <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-3xl">💊</div>
@@ -46,7 +49,7 @@ function Welcome({ onPick }) {
       <p className="mt-1 max-w-md text-sm text-slate-500">
         약 이름과 함께 물어보시면 등록된 약 정보 → 식약처 약 설명서 → 백과사전 순서로 찾아보고 답해 드려요.
       </p>
-      <div className="mt-6 grid w-full max-w-xl grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="mt-6 grid w-full max-w-xl grid-cols-2 gap-2">
         {EXAMPLES.map((ex) => (
           <button
             key={ex.q}
@@ -58,6 +61,15 @@ function Welcome({ onPick }) {
             <span className="block text-slate-600">{ex.q}</span>
           </button>
         ))}
+        <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} className="hidden" />
+        <button
+          onClick={() => fileRef.current?.click()}
+          className="rounded-xl border border-slate-200 bg-white p-3 text-left text-sm shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow"
+        >
+          <span className="text-lg">📷</span>
+          <span className="mt-1 block text-xs font-medium text-emerald-700">사진으로 약 찾기</span>
+          <span className="block text-slate-600">약 봉투 사진으로 약 알아보기</span>
+        </button>
       </div>
     </div>
   )
@@ -84,6 +96,7 @@ function responseFields(res) {
     webSources: res?.web_sources,
     emergency: res?.emergency,
     suggestions: res?.suggestions,
+    links: res?.links,
   }
 }
 
@@ -367,16 +380,17 @@ export default function Chat() {
   }
 
   // 사진을 보내면: 서버가 약 이름을 찾아 확인 → 화면에 확인 카드. 답변은 사용자가 이름을 고른 뒤 글자 질문으로 한다
-  async function sendPhoto(text) {
-    if (!image || loading) return
-    const { file, preview } = image
+  // picked: 처음 화면의 사진 카드처럼 입력창을 거치지 않고 바로 보낼 사진
+  async function sendPhoto(text, picked = image) {
+    if (!picked || loading) return
+    const { file, preview } = picked
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: text.trim(), image: preview, local: true },
       { role: 'assistant', content: '', steps: [], status: '사진에서 약 이름을 찾는 중 (글자를 읽고 약 데이터를 찾는 데 1~2분쯤 걸려요)', pending: true, local: true },
     ])
     setInput('')
-    setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다
+    if (picked === image) setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다
     setError(null)
     setLoading(true)
     const { signal } = viewRef.current
@@ -433,7 +447,7 @@ export default function Chat() {
 
       <div className="flex-1 overflow-y-auto px-4 py-5">
         {messages.length === 0 ? (
-          <Welcome onPick={send} />
+          <Welcome onPick={send} onPhoto={(file) => sendPhoto('', { file, preview: URL.createObjectURL(file) })} />
         ) : (
           <div className="mx-auto max-w-3xl space-y-4">
             {messages.map((m, i) => (

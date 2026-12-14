@@ -37,7 +37,8 @@ _OVERVIEW_GROUPS = (
     ("common_side_effects", "serious_side_effects"),
     ("key_points", "interactions", "special"),
 )
-OVERVIEW_LINE = re.compile(r"^(" + "|".join(OVERVIEW_LABELS.values()) + r"): (.+)$", re.MULTILINE)
+# '- **효능**: …'(지금) 과 '효능: …'(예전에 저장된 답) 둘 다 읽는다
+OVERVIEW_LINE = re.compile(r"^(?:- )?(?:\*\*)?(" + "|".join(OVERVIEW_LABELS.values()) + r")(?:\*\*)?: (.+)$", re.MULTILINE)
 # 심한 부작용 뒤 안내. 전문의약품도 같은 말 (쇼크 옆에 '임의로 끊지 말고'는 어색하고, 알리라는 뜻은 같음)
 SERIOUS_NOTE = "이런 증상이 나타나면 바로 의사나 약사에게 알리세요."
 USAGE_NOTE = "실제 복용량은 처방이나 의사·약사 안내를 따르세요."

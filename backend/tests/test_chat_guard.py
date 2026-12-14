@@ -330,12 +330,12 @@ def test_compose_overview_makes_labeled_lines():
     from app.rules.chat_guard import SUMMARY_CONSULT, compose_overview
 
     reply = compose_overview(_frane_fields(), _FRANE, title="프라네어캡슐 정리")
-    assert reply.startswith("프라네어캡슐 정리\n\n효능: 기관지천식, 알레르기비염에 쓰는 약이에요.\n용법: 설명서에는 ")
-    assert "먹으면 안 되는 사람: 이 약 성분에 과민반응이 있는 사람, 갈락토오스 불내성이 있는 사람" in reply
-    assert "흔한 부작용: 발진, 두드러기, 두통, 졸음 등" in reply
-    assert "드물지만 심한 부작용: 쇼크, 간기능장애 등. 이런 증상이 나타나면" in reply
-    assert "꼭 알아 둘 것: 이미 일어나고 있는 천식발작을 멈추는 약이 아니에요." in reply
-    assert "같이 먹을 때 주의: 이트라코나졸" in reply
+    assert reply.startswith("프라네어캡슐 정리\n\n- **효능**: 기관지천식, 알레르기비염에 쓰는 약이에요.\n- **용법**: 설명서에는 ")
+    assert "- **먹으면 안 되는 사람**: 이 약 성분에 과민반응이 있는 사람, 갈락토오스 불내성이 있는 사람" in reply
+    assert "- **흔한 부작용**: 발진, 두드러기, 두통, 졸음 등" in reply
+    assert "- **드물지만 심한 부작용**: 쇼크, 간기능장애 등. 이런 증상이 나타나면" in reply
+    assert "- **꼭 알아 둘 것**: 이미 일어나고 있는 천식발작을 멈추는 약이 아니에요." in reply
+    assert "- **같이 먹을 때 주의**: 이트라코나졸" in reply
     assert reply.endswith(SUMMARY_CONSULT)
     # 묶음 사이는 빈 줄
     assert reply.count("\n\n") == 5
@@ -355,7 +355,7 @@ def test_compose_overview_drops_ungrounded_items():
         ),
         _FRANE,
     )
-    assert "흔한 부작용: 발진 등" in reply and "변비" not in reply
+    assert "- **흔한 부작용**: 발진 등" in reply and "변비" not in reply
     assert "심한 부작용" not in reply and "먹으면 안 되는 사람" not in reply
     assert "용법" not in reply and "꼭 알아 둘 것" not in reply
 
@@ -419,16 +419,16 @@ def test_compose_overview_cleans_copied_label_fragments():
         context,
     )
     # 용법은 첫 문장에서 성분명·'경구투여한다'를 뺀다
-    assert '용법: 설명서에는 "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"라고' in reply
+    assert '- **용법**: 설명서에는 "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"라고' in reply
     # 앞 이유·괄호 영어·'환자'를 다듬고, '신중히 투여' 쪽 황색5호는 먹으면 안 되는 사람에 넣지 않는다
-    assert "먹으면 안 되는 사람: 갈락토오스 불내성이 있는 사람\n" in reply
-    assert "조심할 사람: 황색5호" in reply and "Yellow" not in reply
-    assert "흔한 부작용: 발진 등" in reply
+    assert "- **먹으면 안 되는 사람**: 갈락토오스 불내성이 있는 사람\n" in reply
+    assert "- **조심할 사람**: 황색5호" in reply and "Yellow" not in reply
+    assert "- **흔한 부작용**: 발진 등" in reply
     # 끝맺지 못한 조각은 빼고, '~않다'는 해요체로
-    assert "꼭 알아 둘 것: 이미 시작된 발작을 멈추는 약이 아니에요.\n" in reply
+    assert "- **꼭 알아 둘 것**: 이미 시작된 발작을 멈추는 약이 아니에요.\n" in reply
     assert "안전성은 확립되어 있지 않아요." in reply and "사용경험" not in reply
     # 상호작용 조각뿐이면 설명서 괄호 속 약 이름으로 안내한다
-    assert "같이 먹을 때 주의: 설명서에 이트라코나졸, 에리트로마이신 등과 함께 쓸 때 주의하라고 적혀 있어요." in reply
+    assert "- **같이 먹을 때 주의**: 설명서에 이트라코나졸, 에리트로마이신 등과 함께 쓸 때 주의하라고 적혀 있어요." in reply
 
 
 def test_fixed_replies_use_haeyo():
@@ -461,9 +461,9 @@ def test_compose_overview_splits_cut_terms():
         _E_DRUG,
         consult=False,
     )
-    assert "효능: 감기로 인한 발열 및 동통, 두통, 신경통, 근육통에 쓰는 약이에요." in reply  # 잘린 '근'은 설명서에서 이어 붙임
+    assert "- **효능**: 감기로 인한 발열 및 동통, 두통, 신경통, 근육통에 쓰는 약이에요." in reply  # 잘린 '근'은 설명서에서 이어 붙임
     # 심한 증상(쇽)은 흔한 부작용에 넣지 않고, 조사로 끝난 조각('온몸이')도 뺀다
-    assert "흔한 부작용: 구역, 구토 등" in reply
+    assert "- **흔한 부작용**: 구역, 구토 등" in reply
 
     reply = compose_overview(
         _frane_fields(
@@ -472,8 +472,8 @@ def test_compose_overview_splits_cut_terms():
         ),
         _FRANE,
     )
-    assert "흔한 부작용: 발진 등" in reply
-    assert "드물지만 심한 부작용: 쇼크, 황달 등." in reply
+    assert "- **흔한 부작용**: 발진 등" in reply
+    assert "- **드물지만 심한 부작용**: 쇼크, 황달 등." in reply
 
 
 def test_compose_overview_e_drug_people_by_sentence():
@@ -490,8 +490,8 @@ def test_compose_overview_e_drug_people_by_sentence():
         _E_DRUG,
         consult=False,
     )
-    assert "먹으면 안 되는 사람: 이 약에 과민증이 있는 사람\n" in reply
-    assert "조심할 사람: 매일 세 잔 이상 정기적 음주자" in reply
+    assert "- **먹으면 안 되는 사람**: 이 약에 과민증이 있는 사람\n" in reply
+    assert "- **조심할 사람**: 매일 세 잔 이상 정기적 음주자" in reply
     assert "복용할" not in reply and "위장출혈" not in reply
 
 
@@ -514,7 +514,7 @@ def test_compose_overview_ignores_symptoms_inside_parentheses():
         _E_DRUG + " 혈압강하, 느린 맥, 식은땀, 부기",
         consult=False,
     )
-    assert "흔한 부작용: 구토 등" in reply and "식은땀" not in reply
+    assert "- **흔한 부작용**: 구토 등" in reply and "식은땀" not in reply
 
 
 def test_overview_drops_cut_off_pieces():
@@ -948,3 +948,10 @@ def test_cut_pasted_label_source():
     assert is_fabricated_turn("[식약처 의약품 제품 허가정보] 제일와파린정 (제일약품(주)) 부작용: 3. (2) 출혈성")
     # 출처를 말로 밝히는 문장은 그대로
     assert not is_fabricated_turn("식약처 설명서에는 출혈이 적혀 있어요.")
+
+
+def test_oral_administration_becomes_patient_words():
+    """'경구투여'는 '복용'으로 바꿔 문장을 살린다 (실측 LFM3: 졸피뎀 먹는 때를 말한 문장이 '투여' 때문에 빠짐)."""
+    from app.rules.chat_guard import to_patient_voice
+
+    assert to_patient_voice("취침 바로 직전에 경구투여해야 효과가 빨라요.") == "취침 바로 직전에 복용해야 효과가 빨라요."

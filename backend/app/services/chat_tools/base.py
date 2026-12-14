@@ -75,6 +75,8 @@ class ToolResult:
     # 증상으로 약 찾기: 답 아래에 규칙이 붙일 근거(효능 원문 목록)와 찾은 약 이름 (AI 답에서 목록 밖의 약을 거른다)
     appendix: str = ""
     drug_names: tuple[str, ...] | None = None
+    # 내 약·내 기록: 답 아래에 붙인 약 목록(appendix)의 약 이름. AI가 같은 목록을 또 옮겨 적은 문장은 보내지 않는다
+    record_names: tuple[str, ...] = ()
 
     @property
     def from_web(self) -> bool:

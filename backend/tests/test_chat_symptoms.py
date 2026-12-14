@@ -72,9 +72,9 @@ def test_symptom_evidence_quotes_label_text():
     evidence = symptom_evidence(["졸음"], drugs, "술 마시고 잠 깨는 약", [])
     assert "효능에 '졸음'이 적힌 약" in evidence
     # 근거: 설명서 원문을 바꾸지 않고 그대로 인용한다 (해요체로 바꾸거나 줄이지 않음)
-    assert "졸음정 (예시)\n  효능 원문: “이 약은 졸음에 사용합니다.”" in evidence
+    assert "- **졸음정 (예시)** — 효능 원문: “이 약은 졸음에 사용합니다.”" in evidence
     assert "주의 원문: “음주 후에는 복용하지 마십시오.”" in evidence
-    assert "고른 기준:" in evidence and "약사나 의사에게 꼭 확인하세요" in evidence
+    assert "**고른 기준**" in evidence and "약사나 의사에게 꼭 확인하세요" in evidence
 
 
 def test_drop_unlisted_drugs():
@@ -106,9 +106,9 @@ def test_agent_finds_drugs_for_symptom_and_rules_add_evidence(client):
     assert reply.startswith("졸음방지정은 졸음에 쓰는 약이에요.")
     assert "타이레놀정" not in reply  # 찾은 목록에 없는 약
     assert "효능 원문: “이 약은 졸음, 피로회복에 사용합니다.”" in reply
-    assert "설명서의 술(음주) 주의:" in reply
+    assert "**설명서의 술(음주) 주의**" in reply
     # 술 이야기는 근거 목록보다 먼저
-    assert reply.index("술을 마신 상태라면") < reply.index("[근거]")
+    assert reply.index("술을 마신 상태라면") < reply.index("**근거**")
     cards = [(c["product_name"], c["section_type"], c["quote"]) for c in body["label_sources"]]
     assert cards == [
         ("졸음방지정 (예시)", "효능", "이 약은 졸음, 피로회복에 사용합니다."),
@@ -176,7 +176,7 @@ def test_symptom_evidence_groups_same_alcohol_quotes_and_warns_painkillers():
         SymptomDrug("나정 (예시)", "이 약은 두통, 치통에 사용합니다.", caution.replace("세잔", "세 잔")),
     ]
     evidence = symptom_evidence(["두통"], drugs, "술마시고 머리 아플때 먹는 약", [])
-    assert evidence.count("주의 원문") == 1 and "가정 (예시)·나정 (예시)\n  주의 원문" in evidence
+    assert evidence.count("주의 원문") == 1 and "- **가정 (예시)·나정 (예시)** — 주의 원문" in evidence
     # 해열진통제 증상이면 술과 함께 먹을 때의 위험을 규칙이 먼저 알린다
     assert evidence.startswith(ALCOHOL_PAINKILLER_NOTE)
     # 술 이야기가 없으면 붙이지 않는다

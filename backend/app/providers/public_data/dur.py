@@ -199,6 +199,14 @@ class DurApiClient:
                     rows += page.items
         return rows, first.total_count
 
+    def fetch_ingredients(self, item_seq: str) -> list[str]:
+        """품목기준코드 하나의 성분 이름들 (DUR 품목정보 MATERIAL_NAME). 같은 성분 중복 판정용. 없으면 빈 목록."""
+        page = self.fetch(LIST_OP, 1, 5, item_seq=item_seq)
+        for item in page.items:
+            if _get(item, "ITEM_SEQ") in ("", item_seq):
+                return parse_ingredients(_get(item, "MATERIAL_NAME"))
+        return []
+
     def fetch_efficacy_groups(self, item_seq: str) -> list[str]:
         """품목기준코드 하나의 DUR 효능군 이름들 ('해열진통소염제' 등). 효능군중복 대상이 아니면 빈 목록."""
         page = self.fetch(EFFICACY_DUP_OP, 1, 100, item_seq=item_seq)

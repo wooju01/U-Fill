@@ -180,10 +180,59 @@ def test_agent_checks_interactions_with_rules(client, my_meds):
 
 
 def test_agent_reads_my_meds(client, my_meds):
-    llm = _PlanningLLM("get_my_meds")
+    llm = _PlanningLLM("get_my_records")
     _use_llm(llm)
     body = _ask(client, "내가 뭐 먹고 있지?", my_meds)
-    assert body["tools_used"] == ["내 복약 목록"] and "항응고정 (예시)" in llm.systems[-1]
+    # 약 이름은 답 아래 목록으로 규칙이 붙이므로 AI에게는 가린다 (이름을 옮겨 적은 문장이 모두 빠져 요약이 사라졌음)
+    assert body["tools_used"] == ["내 약·내 기록"] and "항응고정" not in llm.systems[-1]
+    assert "항응고정" in body["reply"]
+
+
+def test_agent_skips_encyclopedia_for_my_records(client, my_meds):
+    """내 정보 질문은 AI가 백과사전을 골라도 찾지 않고 내 정보에서 가져온 것만으로 답한다."""
+    llm = _PlanningLLM("get_my_records", ("search_encyclopedia", "항응고정"))
+    _use_llm(llm)
+    body = _ask(client, "지금 먹는 약은 뭐야?", my_meds)
+    assert body["tools_used"] == ["내 약·내 기록"]
+    assert body["web_sources"] == []
+
+
+def test_agent_record_question_skips_filler_name_search(client, my_meds):
+    """내 정보 질문에 AI가 '최근에'처럼 약 이름이 아닌 말로 약 이름 도구를 고르면 내 정보 도구로 바꾼다."""
+    llm = _PlanningLLM(("search_our_drugs", "최근에"))
+    _use_llm(llm)
+    body = _ask(client, "지금 먹는 약은 뭐야?", my_meds)
+    assert body["tools_used"] == ["내 약·내 기록"]
+
+
+def test_record_follow_up_keeps_record_hints(client, my_meds):
+    """'무슨약이있어?'처럼 약 이름 없이 이어 물으면 앞 질문의 내 정보 힌트를 이어받는다."""
+    llm = _PlanningLLM(("search_our_drugs", "무슨약"))
+    _use_llm(llm)
+    messages = [
+        {"role": "user", "content": "지금 먹는 약은 뭐야?"},
+        {"role": "assistant", "content": "지금 먹는 약은 해열진통정이에요."},
+        {"role": "user", "content": "무슨약이있어?"},
+    ]
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}, headers=my_meds))
+    assert body["tools_used"] == ["내 약·내 기록"]
+    assert body["web_sources"] == []
+
+
+def test_agent_symptom_tool_needs_symptom_words(client):
+    """증상 표현이 없는 질문에 AI가 증상으로 약 찾기를 질문에 없는 낱말로 고르면 약 이름으로 찾는다 (실측: 졸피뎀 → 졸음)."""
+    llm = _PlanningLLM(("find_drugs_by_symptom", "졸음"))
+    _use_llm(llm)
+    body = _ask(client, "졸피뎀은 어떤 약이야?")
+    assert "증상으로 약 찾기" not in body["tools_used"]
+
+
+def test_agent_answers_after_records_without_name_search(client, my_meds):
+    """내 기록을 찾았고 효능·부작용을 묻지 않았으면 약 이름으로 더 찾지 않고 답한다."""
+    llm = _PlanningLLM("get_my_records", ("search_our_drugs", "항응고정"))
+    _use_llm(llm)
+    body = _ask(client, "4월 8일에 받은약은 뭐가있어?", my_meds)
+    assert body["tools_used"] == ["내 약·내 기록"]
 
 
 def test_chat_needs_login(client):
@@ -196,7 +245,7 @@ def test_chat_needs_login(client):
 
 def test_my_meds_empty_when_none_registered(client):
     # 로그인했지만 등록한 약이 없으면 없다고 넘긴다 (예전 demo 프로필의 약이 섞이지 않는다)
-    llm = _PlanningLLM("get_my_meds")
+    llm = _PlanningLLM("get_my_records")
     _use_llm(llm)
     _ask(client, "내가 뭐 먹고 있지?")
     assert "등록된 약이 없습니다" in llm.systems[-1] and "항응고정" not in llm.systems[-1]
@@ -490,8 +539,9 @@ def test_chat_stream_sends_answer_sentence_by_sentence(client):
     _use_llm(_StreamingLLM(pieces, ("search_our_drugs", "와파린")))
     events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
     deltas = [e["text"] for e in events if e["type"] == "delta"]
-    # 문장 단위로, 해요체로 바꿔서, 목록 기호는 떼고 보낸다. 사이 글자는 문장 앞에 붙고, 주제가 바뀌면(주의 → 상담) 문단을 띄운다
-    assert deltas == ["항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n\n상담하세요"]
+    # 문장 단위로, 해요체로 바꿔서, 목록 기호는 떼고 보낸다. 사이 글자는 문장 앞에 붙고, 주제가 바뀌면(주의 → 상담) 문단을 띄운다.
+    # 끝맺지 않은 목록 항목은 마침표로 닫는다 (다음 문장과 한 문장으로 붙지 않게)
+    assert deltas == ["항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n\n상담하세요."]
     assert events[-1]["type"] == "done"
 
 
@@ -852,12 +902,12 @@ def test_overview_question_asks_for_longer_answer(client):
     llm = _PlanningLLM("search_our_drugs")
     _use_llm(llm)
     _ask(client, "해열진통정")
-    assert "5~8문장" in llm.systems[-1] and "2~4문장" not in llm.systems[-1]
+    assert "5~8문장" in llm.systems[-1] and "3~5문장의" not in llm.systems[-1]
 
     llm = _PlanningLLM("search_our_drugs")
     _use_llm(llm)
     _ask(client, "해열진통정 부작용 알려줘")
-    assert "2~4문장" in llm.systems[-1] and "5~8문장" not in llm.systems[-1]
+    assert "3~5문장" in llm.systems[-1] and "5~8문장" not in llm.systems[-1]
 
 
 def test_chat_uses_prompts_of_chat_model():
@@ -925,7 +975,7 @@ def test_overview_question_answers_with_labeled_lines(client):
     _use_llm(llm)
     body = _ask(client, "종합감기정")
     assert llm.overview_calls == 1 and llm.systems == []
-    assert "효능: 감기 증상 완화에 쓰는 약이에요.\n\n흔한 부작용: 졸음, 입마름 등" in body["reply"]
+    assert "- **효능**: 감기 증상 완화에 쓰는 약이에요.\n\n- **흔한 부작용**: 졸음, 입마름 등" in body["reply"]
     assert "변비" not in body["reply"]
 
 
@@ -1112,7 +1162,7 @@ def test_overview_streams_field_names_not_contents(client):
     progress = [e["message"] for e in events if e["type"] == "answering"]
     assert "효능 정리하는 중 (1/9)" in progress and "임부·어린이·고령자 정리하는 중 (9/9)" in progress
     assert not any("변비" in json.dumps(e, ensure_ascii=False) for e in events)
-    assert "흔한 부작용: 졸음, 입마름 등" in events[-1]["response"]["reply"]
+    assert "- **흔한 부작용**: 졸음, 입마름 등" in events[-1]["response"]["reply"]
 
 
 def test_rank_prefers_asked_form_then_tablet():
@@ -1148,3 +1198,22 @@ def test_tidy_reply_drops_copied_tool_result():
         "사리돈에이정: 이 약은 두통, 치통 등에 사용해요. 이브큐레이디연질캡슐: 이 약은 두통, 생"
     )
     assert tidy_reply(raw) == "목이 아프고 열이 날 때 쓰는 약으로 사리돈에이정이 있어요."
+
+
+def test_chat_record_import_request_gets_links(client):
+    """진료정보를 내 정보에 넣고 싶다고 하면 AI 없이 가져오기·내 정보 화면 버튼을 붙인다."""
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "진료정보 내 정보에 넣고 싶어"}]}))
+    assert "내 정보" in body["reply"]
+    assert [link["page"] for link in body["links"]] == ["medications_import", "medications"]
+
+
+def test_record_import_rule_skips_record_questions():
+    """이미 넣은 기록을 묻는 질문은 안내로 돌리지 않는다 (내 기록 도구가 답함)."""
+    from app.rules.symptoms import wants_record_import
+
+    assert wants_record_import("심평원 pdf 올리고 싶은데")
+    assert wants_record_import("처방 내역 저장하고 싶어")
+    assert not wants_record_import("내 정보에 있는 약 알려줘")
+    assert not wants_record_import("내 정보에 등록된 약 뭐야")
+    assert not wants_record_import("진료 기록 가져와서 언제 병원 갔는지 알려줘")
+    assert not wants_record_import("내가 최근에 먹었던 약은 언제 먹었던 약이야?")

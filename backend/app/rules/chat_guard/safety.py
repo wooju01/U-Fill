@@ -125,7 +125,32 @@ def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
     표기만 다른 같은 값("300.0"과 "300", "1,000"과 "1000")은 같은 숫자로 본다.
     """
     allowed = {_number_value(n) for n in _NUMBER.findall(context)}
+    reply = _drop_grounded_dates(reply, context)
     return tuple(n for n in _NUMBER.findall(reply) if _number_value(n) not in allowed)
+
+
+# 답의 날짜 표현 ('26년 6월 13일', '6월 13일'). 근거에 같은 날(YYYYMMDD)이 있으면 숫자 검사에서 뺀다
+# (실측: 내 기록 근거는 '2026년 6월 13일 (20260613)'인데 사용자를 따라 '26년 6월 13일'로 쓰자 '26'이 근거 없는 숫자로 막힘).
+# 날짜는 복용량·횟수가 아니고, 근거에 그 날이 있을 때만 빼므로 지어낸 날짜는 그대로 걸린다
+_REPLY_DATE = re.compile(r"(?<!\d)(?:(\d{4}|\d{2})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+
+
+def _drop_grounded_dates(reply: str, context: str) -> str:
+    days = set(re.findall(r"(?<!\d)(20\d{6})(?!\d)", context))
+    if not days:
+        return reply
+
+    def check(match: re.Match[str]) -> str:
+        year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+        tail = f"{month:02d}{day:02d}"
+        if year:
+            full = int(year) + (2000 if len(year) == 2 else 0)
+            hit = f"{full:04d}{tail}" in days
+        else:
+            hit = any(d.endswith(tail) for d in days)
+        return " " if hit else match.group(0)
+
+    return _REPLY_DATE.sub(check, reply)
 
 
 def has_overconfident_claim(reply: str) -> bool:
@@ -201,16 +226,35 @@ def drop_contradicting_no_info(reply: str, context: str) -> str:
 # 도구 이름표는 떼고, 결과 줄을 옮긴 문장('제품명: 이 약은 …', '…에서 효능에 …이 적힌 약 N개')은 뺀다 — 약 목록과 원문은 규칙이 답 아래에 붙인다
 _TOOL_TAG = re.compile(
     r"^\s*\[(?:우리 약 정보 검색|식약처 약 설명서|백과사전 검색|내 복약 목록|같이 먹어도 되는지 확인|증상으로 약 찾기"
-    r"|식약처 DUR 병용금기|확인한 약|도구 결과)\]\s*"
+    r"|식약처 DUR 병용금기|확인한 약|도구 결과|내 기록 날짜 목록|내 기록 날짜|날짜별 내 기록 조회|지금 먹는 약[^\]\n]*|지난 약[^\]\n]*"
+    # 내 기록 결과의 날짜 머리 ('[2026년 6월 13일 (20260613)]' — 실측 E4B가 답 끝에 옮김)
+    r"|\d{4}년\s*\d{1,2}월\s*\d{1,2}일[^\]\n]*)\]\s*"
 )
 _COPIED_RESULT = re.compile(
     r"^\s*-?\s*[가-힣A-Za-z0-9().·]{2,40}\s*:\s*[\"“]?이\s*약은|e약은요에서\s*효능에\s*.{0,30}적힌\s*약\s*\d+\s*개"
+    # 내 약 도구의 옛 결과 줄 ('…: 조제일 20260613') — 8자리 날짜만 있는 줄은 사람이 쓰는 말이 아님
+    r"|조제일\s*\d{8}"
+    # 내 기록의 진찰·메모 줄 ('진찰: 상병명 (병원 외래)') — 사람 말로 다시 쓰지 않고 옮긴 것
+    # (실측 LFM3: '내 약 목록 진찰 내용 양방: 상세불명 기원의 위장염 및 결장염 (내과원 외래).', '양방: 목구멍의 통증 (.')
+    r"|(?:진찰|메모|상병)(?:\s*내용)?\s*:|(?:양방|한방)\s*:"
 )
+# 내 기록 결과 줄을 옮겨 적은 것('2026년 6월 13일 (20260613) 조제: A / B')은 버리지 않고 사람 말로 고친다
+# (실측 LFM3: 날짜별 약 목록을 결과 줄 그대로 옮겨 줄째 빠지고 '최근에 받은 약은 다음과 같아요.'만 남음)
+_RECORD_DAY_LINE = re.compile(r"(\d{4}년\s*\d{1,2}월\s*\d{1,2}일)\s*\(\d{8}\)\s*(?:조제)?\s*:\s*")
+_EIGHT_DIGIT_DATE = re.compile(r"\s*\(\d{8}\)")
 
 
 def strip_tool_echo(sentence: str) -> str:
-    """도구 이름표('[증상으로 약 찾기] …')를 떼고, 도구 결과를 옮긴 문장이면 빈 문자열."""
+    """도구 이름표('[증상으로 약 찾기] …')를 떼고, 도구 결과를 옮긴 문장이면 빈 문자열.
+
+    내 기록 날짜 줄은 사람 말로 고친다('2026년 6월 13일에 받은 약: A, B').
+    """
     text = _TOOL_TAG.sub("", sentence)
+    if _RECORD_DAY_LINE.search(text):
+        text = _RECORD_DAY_LINE.sub(r"\1에 받은 약: ", text).replace(" / ", ", ")
+    text = _EIGHT_DIGIT_DATE.sub("", text)
+    # 날짜별 기록 줄의 '- 약: 이름'은 이름만 ('약: 대웅바이오에페리손정' — 실측 LFM3가 그대로 옮김)
+    text = re.sub(r"^(\s*-?\s*)약\s*:\s*", r"\1", text)
     return "" if _COPIED_RESULT.search(text) else text
 
 

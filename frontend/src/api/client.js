@@ -64,9 +64,22 @@ export async function request(path, { method = 'GET', params, json, formData } =
       localStorage.removeItem(TOKEN_KEY)
       redirectToLogin()
     }
-    throw new ApiError({ code: body.code ?? 'HTTP_ERROR', message: body.message ?? res.statusText, ...body })
+    throw httpError(res, body)
   }
   return body
+}
+
+// 개발 서버(Vite)가 백엔드에 못 닿을 때 대신 돌려주는 상태 (백엔드가 꺼졌거나 다시 켜지는 중)
+const GATEWAY_STATUSES = new Set([502, 503, 504])
+const BACKEND_DOWN_MESSAGE = '백엔드 서버에 연결할 수 없어요. 다시 켜지는 중이면 잠시 뒤 다시 시도해 주세요.'
+
+// 실패 응답 → ApiError. 백엔드가 보낸 표준 오류(code가 있음)는 그대로 쓰고,
+// code가 없는 게이트웨이 오류('Bad Gateway')만 알아듣기 쉬운 말로 바꾼다
+function httpError(res, body) {
+  if (!body.code && GATEWAY_STATUSES.has(res.status)) {
+    return new ApiError({ code: 'BACKEND_UNAVAILABLE', message: BACKEND_DOWN_MESSAGE, status: res.status })
+  }
+  return new ApiError({ code: body.code ?? 'HTTP_ERROR', message: body.message ?? res.statusText, ...body })
 }
 
 // 한 줄에 JSON 하나씩 오는 스트림(NDJSON)을 받는다. 줄마다 onLine(객체)을 부른다.
@@ -83,7 +96,7 @@ export async function requestStream(path, { json, formData }, onLine) {
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => ({}))
     handleUnauthorized(res.status)
-    throw new ApiError({ code: body.code ?? 'HTTP_ERROR', message: body.message ?? res.statusText, ...body })
+    throw httpError(res, body)
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()

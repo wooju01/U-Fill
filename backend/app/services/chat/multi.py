@@ -32,7 +32,7 @@ _EXTRACT_SCHEMA = {
     "required": ["drugs"],
 }
 # 병용·음식·내 약·날짜별 기록 질문은 여러 약이 나와도 그 도구가 맡는다 ('타이레놀이랑 와파린 같이 먹어도 돼?' → 병용 확인)
-_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_meds", "find_drugs_by_symptom", "list_my_record_dates"}
+_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_records", "find_drugs_by_symptom"}
 _JOINER_END = re.compile(r"(이랑|랑|하고|이나)$")
 
 
@@ -165,8 +165,8 @@ def _multi_drug_events(
         system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web)
         system += prompts.multi_one.format(name=name)
         turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")
-        raw, blocked = yield from _stream_reply(llm, system, [*turns[:-1], turn], context, prescription, (name,))
-        part = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, (name,))
+        text, blocked, flags = yield from _stream_reply(llm, system, [*turns[:-1], turn], context, prescription, (name,))
+        part = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, (name,), flags)
         parts.append(_without_consult(part))
     # 상담 권유는 맨 끝에 한 번만
     yield ChatEvent(type="delta", text="\n\n" + MULTI_CONSULT)

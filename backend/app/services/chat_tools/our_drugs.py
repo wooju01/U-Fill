@@ -6,7 +6,7 @@ from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
 from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL
-from app.services.chat_tools.labels import _section_lines, _topics, asked_topics
+from app.services.chat_tools.labels import _section_lines, _topics, asked_topics, whole_drug_question
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
     """약이 질문에 나왔는지: 질문 낱말이 제품명에 그대로 들어 있거나, 제품명 첫 낱말·성분 이름이 질문에 있다.
@@ -126,7 +126,7 @@ def _our_drug_result(drugs: list[DrugDetail], question: str) -> ToolResult:
         sources_out = [ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type="허가정보", source=sources[0])]
         return ToolResult("\n".join(lines), sources=sources_out)
 
-    asked = asked_topics(question)
+    asked = [] if whole_drug_question(question) else asked_topics(question)
     present = [t for t in _topics(question) if _drug_section(drug, t)]
     if (asked and not present) or (not asked and len(present) < 3):
         return ToolResult("")

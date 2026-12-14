@@ -33,6 +33,7 @@ from app.services.chat.plan import (  # noqa: F401
     FOOD_HINT,
     _KEYWORD_HINTS,
     keyword_hints,
+    record_follow_up_hints,
     _Step,
     _search_key,
     _invented_query,

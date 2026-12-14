@@ -37,8 +37,17 @@ def asked_topics(text: str) -> list[str]:
     return list(dict.fromkeys(section_type for pattern, section_type in _TOPICS if pattern.search(text)))
 
 
+def whole_drug_question(text: str) -> bool:
+    """약을 통째로 묻는지: 항목을 콕 집지 않았거나 효능(효과)만 물었다.
+
+    효능만 물어도 효능·용법·부작용·주의사항을 함께 항목별로 보여 준다 (실측: '졸피뎀 효과는 뭐야?'에
+    허가정보 효능 칸이 한 줄이라 답이 한두 문장으로 끝났고, 사용자는 효능·부작용이 정리돼 나오길 원함)
+    """
+    return asked_topics(text) in ([], ["효능"])
+
+
 def _topics(text: str) -> list[str]:
-    return asked_topics(text) or list(_DEFAULT_TOPICS)
+    return list(_DEFAULT_TOPICS) if whole_drug_question(text) else asked_topics(text)
 
 
 # 도구 결과에 그 항목 내용이 있는지 보는 말 ('이 자료에는 부작용 항목이 없습니다' 줄은 빼고 본다).
@@ -99,7 +108,7 @@ def _section_lines(section_of: Callable[[str], str], question: str) -> tuple[lis
     """질문에 맞는 항목 줄과 실제로 넣은 항목. 물은 항목이 없으면 없다고 적는다 (식약처 설명서·우리 약 정보 공통)."""
     lines: list[str] = []
     shown: list[str] = []
-    overview = not asked_topics(question)
+    overview = whole_drug_question(question)
     for section_type in _topics(question):
         body = section_of(section_type)
         if body:

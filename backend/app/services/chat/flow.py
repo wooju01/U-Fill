@@ -39,13 +39,15 @@ from app.rules.drug_classes import ensure_interaction_caution
 from app.rules.symptoms import (
     CLARIFY_REPLY,
     OFF_TOPIC_REPLY,
+    RECORD_IMPORT_REPLY,
     drop_unlisted_drugs,
     general_health_question,
     off_topic_question,
     symptom_request,
     to_introduction,
+    wants_record_import,
 )
-from app.schemas.chat import AgentStep, ChatEvent, ChatMessage, ChatResponse, NameSuggestion
+from app.schemas.chat import AgentStep, ChatEvent, ChatLink, ChatMessage, ChatResponse, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
     NO_TOOL,
@@ -57,6 +59,7 @@ from app.services.chat_tools import (
     run_tool,
 )
 from app.services.chat.plan import (
+    _RECORD_TOOLS,
     FOOD_HINT,
     MAX_STEPS,
     OFF_TOPIC,
@@ -73,11 +76,58 @@ from app.services.chat.plan import (
     decide,
     is_overview,
     keyword_hints,
+    record_follow_up_hints,
     rewrite_target,
 )
 from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply
 from app.services.chat.overview import _general_health_reply, _overview_reply, _overview_title
 from app.services.chat.multi import _may_ask_several, _multi_drug_events, extract_drug_names
+
+
+def _without_repeated_question(turns: list[ChatTurn]) -> list[ChatTurn]:
+    """같은 질문을 다시 하면 그 앞의 같은 질문과 답 짝은 AI에게 넘기지 않는다.
+
+    다시 묻는 건 앞 답이 마음에 안 들었다는 뜻인데, 앞 답이 대화에 있으면 작은 모델이 그대로 베낀다
+    (실측 4B: '내가 복용했던 약좀'을 다시 물어도 앞 답 '…위장 관련 약이나 감기약…'을 글자 그대로 되풀이.
+    같은 자료를 새로 주면 날짜별 약 이름을 모두 적음).
+    """
+    if not turns:
+        return turns
+    key = re.sub(r"\s+", "", turns[-1].content)
+    kept: list[ChatTurn] = []
+    skip_answer = False
+    for turn in turns[:-1]:
+        if turn.role == "user" and re.sub(r"\s+", "", turn.content) == key:
+            skip_answer = True
+            continue
+        if skip_answer and turn.role == "assistant":
+            skip_answer = False
+            continue
+        skip_answer = False
+        kept.append(turn)
+    return [*kept, turns[-1]]
+
+# 내 약 목록 줄의 효능 ('- **타론캡슐** — 급성 경련성 동통…')
+_LISTED_EFFICACY = re.compile(r"^- \*\*.+?\*\* — (.+)$", re.MULTILINE)
+RECORD_LIST_INTRO = "내 정보에 저장된 약을 받은 날짜별로 정리했어요."
+
+
+def _hide_record_names(context: str, names: Sequence[str], question: str) -> str:
+    """내 약 목록을 코드가 붙일 때 AI에게 넘기는 자료에서는 약 이름을 가린다 (효능·날짜만 남김).
+
+    실측(4B·LFM3 둘 다): '약 이름을 옮겨 적지 않는다'를 어기고 이름을 줄줄이 써서, 이름이 든 문장을 빼는 규칙에
+    모두 걸려 요약 문장이 하나도 남지 않음. 이름이 없으면 효능을 보고 '위장 약·통증 약'처럼 묶어 말한다.
+    질문에 그 약 이름이 있으면('타론캡슐 언제 받았어?') 가리지 않는다. 근거 검사에는 원래 자료를 쓴다.
+    """
+    plain_q = re.sub(r"\s+", "", question)
+    names = [n for n in dict.fromkeys(names) if len(n) >= 2]
+    if not names or any(re.sub(r"\s+", "", n)[:3] in plain_q for n in names):
+        return context
+    for name in sorted(names, key=len, reverse=True):
+        context = re.sub(re.escape(name) + r"\s*\(효능:\s*", "(효능: ", context)
+        context = context.replace(name, "이름은 목록에")
+    return context
+
 
 def chat_events(
     embedder: EmbeddingProvider,
@@ -131,6 +181,16 @@ def _chat_events(
         yield _done(ChatResponse(reply=emergency_reply(question), sources=[], emergency=True))
         return
 
+    # 진료정보·약을 내 정보에 넣고 싶다는 요청은 채팅에서 하지 않고 화면으로 안내한다 (PDF 비밀번호·동의는 브라우저 몫)
+    if wants_record_import(question):
+        step = AgentStep(thought="내 정보 화면으로 안내해요", tool="내 정보에 넣기 안내", query="", found=True, by_rule=True)
+        links = [
+            ChatLink(label="진료정보 가져오기", page="medications_import"),
+            ChatLink(label="내 정보", page="medications"),
+        ]
+        yield _done(ChatResponse(reply=RECORD_IMPORT_REPLY, sources=[], emergency=False, steps=[step], links=links))
+        return
+
     # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
     previous = rewrite_target(messages)
     if previous is not None:
@@ -165,8 +225,10 @@ def _chat_events(
     with error_stage("질문 이해(임베딩)"):
         vector = embedder.embed([search_text])[0]
     base_ctx = replace(ctx_factory(search_text, vector), question=search_text, last_question=question)
-    turns = [ChatTurn(m.role, m.content) for m in messages]
+    turns = _without_repeated_question([ChatTurn(m.role, m.content) for m in messages])
     hints = keyword_hints(question)
+    # '무슨약이있어?'처럼 약 이름 없이 이어 물으면 앞 질문의 내 정보 힌트를 이어받는다
+    hints += [h for h in record_follow_up_hints(question, earlier) if h not in hints]
     if symptom:
         # 증상 질문의 술 이야기는 상황이지 술과 같이 먹어도 되는지 묻는 게 아니다 — 음주 주의는 증상 도구가 설명서 원문으로 붙인다
         hints = [SYMPTOM_ACTION, *[h for h in hints if h not in (SYMPTOM_ACTION, FOOD_HINT)]]
@@ -202,7 +264,7 @@ def _chat_events(
             return
         if action == NO_TOOL:
             yield ChatEvent(type="answering", message="답변을 쓰는 중")
-            raw, blocked = yield from _stream_reply(llm, prompts.small_talk, turns, "")
+            raw, blocked, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "")
             reply = soften_endings(flatten_markdown(raw))
             # 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
             if blocked or ungrounded_numbers(reply, ""):
@@ -282,7 +344,10 @@ def _chat_events(
     reply = None
     # 약을 통째로 물으면 '효능: …'처럼 항목별로 정리한다 (백과사전 자료만 있으면 확인된 정보가 아니라서 글로 답한다)
     symptom_steps = [s for s in done if s.result.drug_names is not None and s.result.observation]
-    if is_overview(question) and not from_web and not symptom_steps:
+    # 내 정보(내 약·내 기록)로 답하면 항목별 정리를 하지 않는다 — 약 여러 개의 기록이라 '효능·용법' 칸에 섞여 들어감
+    # (실측 4B: '최근에 먹은약을 알려줘'에 '효능: 비충혈 완화, 감기, 부비동염', '용법: 타론캡슐 1회 1정…')
+    from_records = any(s.action in _RECORD_TOOLS for s in done)
+    if is_overview(question) and not from_web and not symptom_steps and not from_records:
         yield ChatEvent(type="answering", message="설명서 내용을 항목별로 정리하는 중")
         reply = yield from _overview_reply(llm, prompts, context, prescription, _overview_title(context))
         if reply:
@@ -290,16 +355,31 @@ def _chat_events(
     if reply is None:
         # 질문한 음식(우유 등)이 자료에 없으면 AI에게 먼저 알려 '없어요 → 대신 설명서의 술 주의' 순서로 쓰게 한다
         foods = missing_foods(question, context)
+        record_steps = [s for s in done if s.action in _RECORD_TOOLS and s.result.appendix]
+        record_names = [n for s in record_steps for n in s.result.record_names]
         system = prompts.answer(
-            context,
+            _hide_record_names(context, record_names, question),
             _answer_length(prompts, question),
             from_web,
             symptom=bool(symptom_steps),
             missing_foods=foods,
             label_alcohol=label_mentions_alcohol(context),
+            records=from_records,
         )
-        raw, blocked = yield from _stream_reply(llm, system, turns, context, prescription)
-        reply = _guard_reply(raw, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription)
+        text, blocked, flags = yield from _stream_reply(
+            llm, system, turns, context, prescription, records=from_records, record_names=record_names,
+            record_efficacies=[m.group(1) for s in record_steps for m in _LISTED_EFFICACY.finditer(s.result.appendix)],
+        )
+        # 내 약 목록(괄호 속을 뺀 이름 + 효능, 날짜별)은 모델과 상관없이 규칙이 답 아래에 붙인다
+        listing = "\n\n".join(dict.fromkeys(s.result.appendix for s in record_steps))
+        if listing and not blocked:
+            if not text.strip():
+                # AI 문장이 모두 목록을 옮긴 것이라 빠졌으면 규칙이 한 줄로 이끈다
+                text = RECORD_LIST_INTRO
+                yield ChatEvent(type="delta", text=text)
+            yield ChatEvent(type="delta", text="\n\n" + listing)
+            text = "\n\n".join(x for x in [text.strip(), listing] if x)
+        reply = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, flags=flags)
         # 안전망: AI가 지시를 어기고 음식(콜라 등)을 술 주의로 바꿔 말했거나 '없다'는 말을 빠뜨렸으면 규칙이 고친다
         reply = drop_missing_food_claims(reply, question, context)
         # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
