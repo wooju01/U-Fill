@@ -179,6 +179,19 @@ def test_chat_models_lists_registered_models_default_first(client, auth_headers)
     assert_error(client.get("/api/v1/chat/models"), 401, "UNAUTHORIZED")
 
 
+def test_chat_models_unknown_when_llama_does_not_answer(client, auth_headers, monkeypatch):
+    """llama 서버에 묻지 못하면 '모름'으로 보고 모두 고를 수 있게 둔다. 설정에 없는 모델만 고를 수 없다."""
+    from app.core import config, llm_server
+
+    real = config.Settings.is_mock
+    monkeypatch.setattr(config.Settings, "is_mock", lambda self, part: False if part == "llm" else real(self, part))
+    monkeypatch.setattr(llm_server, "served_models", lambda _url: None)
+    assert all(m["available"] for m in assert_ok(client.get("/api/v1/chat/models", headers=auth_headers))["models"])
+    monkeypatch.setattr(llm_server, "served_models", lambda _url: {"medgemma"})
+    available = {m["id"]: m["available"] for m in assert_ok(client.get("/api/v1/chat/models", headers=auth_headers))["models"]}
+    assert available["medgemma"] and not available["medgemma2"]
+
+
 def test_ws_ask_with_chosen_model(client, auth_headers, token, monkeypatch):
     from app.routers import chat as chat_router
 

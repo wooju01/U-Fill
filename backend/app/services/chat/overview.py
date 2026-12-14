@@ -7,6 +7,7 @@ from app.core.exceptions import error_stage
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
+    drug_link,
     GENERAL_HEALTH_NOTE,
     drop_number_sentences,
     flatten_markdown,
@@ -46,9 +47,12 @@ _OVERVIEW_TOKENS = 800
 _LABEL_HEAD = re.compile(r"^\[(식약처[^\]]*)\] (.+?) \(.*\)$", re.MULTILINE)
 
 
-def _overview_title(context: str) -> str | None:
+def _overview_title(context: str, ids: dict[str, int] | None = None) -> str | None:
+    """항목별 정리 머리줄. 우리 약 데이터의 약이면 이름을 링크로 (화면이 누르면 약 상세 창)."""
     m = _LABEL_HEAD.search(context)
-    return f"**{m.group(2)}** — {m.group(1)}에 적힌 내용을 정리했어요." if m else None
+    if not m:
+        return None
+    return f"**{drug_link(m.group(2), (ids or {}).get(m.group(2)))}** — {m.group(1)}에 적힌 내용을 정리했어요."
 
 
 # 항목별 정리 중 화면에 보여 줄 칸 이름 (칸 내용은 규칙이 근거를 확인한 뒤에만 보인다)

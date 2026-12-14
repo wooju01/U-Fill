@@ -30,3 +30,17 @@ def mentions_name(sentence: str, name: str) -> bool:
         if len(head) >= 3 and head[0] == target[0] and SequenceMatcher(None, head, target).ratio() >= _NAME_SIMILAR:
             return True
     return False
+
+
+# 코드가 만든 목록의 약 이름 링크 '[타론캡슐](drug:12)' — 화면이 누르면 약 상세 창을 띄운다 (사람 약 번호만).
+# AI 글에는 쓰지 않고, AI에게 넘기는 대화 기록에서는 지운다 (번호를 숫자로 옮겨 적으면 숫자 검사에 걸림)
+_DRUG_LINK = re.compile(r"\[([^\[\]\n]+)\]\(drug:\d+\)")
+
+
+def drug_link(name: str, drug_id: int | None) -> str:
+    """약 번호를 알면 링크로, 모르면 이름 그대로."""
+    return f"[{name}](drug:{drug_id})" if drug_id is not None else name
+
+
+def strip_drug_links(text: str) -> str:
+    return _DRUG_LINK.sub(r"\1", text)

@@ -10,6 +10,7 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
+    drug_link,
     NO_SOURCE_REPLY,
     UNGROUNDED_REPLY,
     WEB_NUMBER_REPLY,
@@ -155,8 +156,10 @@ def _multi_drug_events(
         from_web = any(s.result.from_web for s in steps_n)
         prescription = any(s.result.prescription for s in steps_n)
         if is_overview(question) and not from_web:
+            # 머리줄 약 이름: 우리 약 데이터에서 찾은 약이면 번호 링크 (화면이 누르면 약 상세 창)
+            drug_id = next((src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"), None)
             part = yield from _overview_reply(
-                llm, prompts, context, prescription, title=f"[{name}]", consult=False, prefix=f"'{name}' "
+                llm, prompts, context, prescription, title=f"[{drug_link(name, drug_id)}]", consult=False, prefix=f"'{name}' "
             )
             if part:
                 yield from _deltas(part)

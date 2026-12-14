@@ -233,11 +233,13 @@ def chat_models(settings: Settings = Depends(get_settings)) -> ChatModels:
     """채팅에서 고를 수 있는 모델: 프롬프트가 등록된(팀이 시험한) 모델. 기본값(models.jsonc)이 맨 앞.
 
     llama 서버 설정에 없는 모델은 available=false (AI가 mock이면 모두 고를 수 있음).
+    llama 서버에 묻지 못하면(5초 안에 답이 없음) '모름'으로 보고 모두 고를 수 있게 둔다 — 답을 만드는 중에는 라우터가
+    모델을 갈아 끼우느라 늦게 답해, 전부 '설치 안 됨'이 되면 화면이 고른 모델(E4B)을 기본 모델(4B)로 바꿔 버렸다 (실측).
     """
     default = model_defaults()[0]
     served = None if settings.is_mock("llm") else llm_server.served_models(settings.llm_base_url)
     options = [
-        ChatModelOption(id=p.model, label=p.label or p.model, available=settings.is_mock("llm") or bool(served and p.model in served))
+        ChatModelOption(id=p.model, label=p.label or p.model, available=served is None or p.model in served)
         for p in PROMPTS.values()
     ]
     options.sort(key=lambda o: o.id != default)

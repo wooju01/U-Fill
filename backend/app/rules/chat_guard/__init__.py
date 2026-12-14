@@ -12,7 +12,9 @@ from app.rules.chat_guard.text import (  # noqa: F401
     _NAME_WORD,
     _NAME_SIMILAR,
     _plain_name,
+    drug_link,
     mentions_name,
+    strip_drug_links,
 )
 from app.rules.chat_guard.safety import (  # noqa: F401
     EMERGENCY_PATTERNS,
