@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "U-Fill models.jsonc",
+  "description": "채팅·임베딩 모델 묶음. 에디터에서 자동완성·검사용으로 models.jsonc에 연결한다.",
+  "type": "object",
+  "required": ["default_chat", "default_embedding", "models"],
+  "additionalProperties": false,
+  "properties": {
+    "default_chat": {
+      "type": "string",
+      "description": "기본 채팅 모델 (models의 이름)"
+    },
+    "default_embedding": {
+      "type": "string",
+      "description": "기본 임베딩 모델 (models의 이름)"
+    },
+    "models": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9_-]*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string",
+              "description": "화면에 보일 이름"
+            },
+            "chat": {
+              "type": "boolean",
+              "description": "false면 프롬프트 없이 서버 옵션만 둔다 (임베딩 등)"
+            },
+            "preload": {
+              "type": "boolean",
+              "description": "true면 백엔드 실행 전에 미리 받아 둔다"
+            },
+            "plan_observation_limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "server": {
+              "type": "object",
+              "required": ["options"],
+              "additionalProperties": false,
+              "properties": {
+                "note": {
+                  "anyOf": [
+                    { "type": "string" },
+                    { "type": "array", "items": { "type": "string" } }
+                  ],
+                  "description": "ini에 ';' 주석으로 옮겨진다"
+                },
+                "options": {
+                  "type": "object",
+                  "description": "llama-server 프리셋 옵션. 받는 곳은 hf-repo(Hugging Face)와 file-path(로컬 파일) 중 하나만",
+                  "properties": {
+                    "hf-repo": {
+                      "type": "string",
+                      "description": "예: \"ggml-org/model-GGUF:Q4_K_M\""
+                    },
+                    "file-path": {
+                      "type": "string",
+                      "description": "다른 시스템에서 받은 로컬 GGUF 파일 (절대 경로 권장, ~ 가능). ini에는 model로 옮겨진다"
+                    },
+                    "c": { "type": "integer", "description": "문맥 크기" },
+                    "gpu": {
+                      "anyOf": [{ "type": "boolean" }, { "type": "string" }, { "type": "integer" }],
+                      "description": "GPU 올리기: true(전부)·false(CPU만)·레이어 수 직접 지정. ini에는 n-gpu-layers로 옮겨진다"
+                    },
+                    "n-gpu-layers": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "GPU에 올릴 레이어 수 직접 지정 (gpu와 함께 쓰지 않는다)"
+                    },
+                    "jinja": { "type": "boolean" },
+                    "mmproj-auto": { "type": "boolean" },
+                    "reasoning": { "type": "string" },
+                    "embedding": { "type": "boolean" },
+                    "pooling": { "type": "string" },
+                    "b": { "type": "integer" },
+                    "ub": { "type": "integer" }
+                  }
+                }
+              }
+            },
+            "overrides": {
+              "type": "object",
+              "description": "공통(common.py)과 다른 칸만. plan은 문자열 통째로 또는 {\"replace\": {\"old\", \"new\"}} 바꾸기로 둔다",
+              "properties": {
+                "answer_head": { "type": "string" },
+                "answer_tail": { "type": "string" },
+                "length_short": { "type": "string" },
+                "length_overview": { "type": "string" },
+                "length_overview_one": { "type": "string" },
+                "overview": { "type": "string" },
+                "plan": {
+                  "anyOf": [
+                    { "type": "string" },
+                    {
+                      "type": "object",
+                      "required": ["replace"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "replace": {
+                          "type": "object",
+                          "required": ["old", "new"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "old": { "type": "string" },
+                            "new": { "type": "string" }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,9 +1,11 @@
 """환경 설정. 모든 설정값은 .env(또는 환경 변수)에서 읽는다. 코드에 기본 접속 정보를 두지 않는다."""
 
+import sys
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,13 +42,8 @@ class Settings(BaseSettings):
     ocr_timeout_seconds: float = 300
 
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
+    # 쓸 모델(기본 채팅·임베딩·미리 받기)은 models.jsonc(저장소 맨 위)에 있다
     llm_base_url: str
-    # 요청의 "model" 값 = scripts/llm-models.ini의 섹션 이름. 이 값에 따라 라우터가 모델을 교체한다
-    chat_model: str
-    embed_model: str
-    # 백엔드가 켜질 때 기본 2개(EMBED_MODEL·CHAT_MODEL) 말고도 미리 받아 둘 채팅 모델 (쉼표로 여럿, 비우면 안 받음).
-    # 화면에서 처음 고른 모델은 받는 동안(몇 분) 질문이 시간 초과로 실패해서, 팀이 같이 쓰는 모델은 미리 받는다
-    llm_preload_extra: str = "medgemma2"
 
     # 사용자·복약·세션폐기·OCR기록 저장소: true면 메모리, false면 PostgreSQL (약 데이터는 위 MOCK_DRUG_DB)
     use_mock_db: bool = True
@@ -119,5 +116,14 @@ MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr")
 
 @lru_cache
 def get_settings() -> Settings:
-    """설정 객체를 한 번만 만들어 재사용한다."""
-    return Settings()
+    """설정 객체를 한 번만 만들어 재사용한다. .env가 없어 필수값이 비면 복사 방법을 알려주고 그대로 실패한다."""
+    try:
+        return Settings()
+    except ValidationError:
+        if not Path(".env").exists():
+            sys.exit(
+                "종료: backend/.env 파일이 없습니다. "
+                "backend/.env.example을 복사해 backend/.env로 만들고 값을 채우세요 "
+                "(Windows: copy .env.example .env)"
+            )
+        raise

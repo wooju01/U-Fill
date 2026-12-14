@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # llama.cpp llama-server를 라우터 모드로 실행한다 (포트 하나, 모델 교체 방식)
 #
-# - 모델 목록·옵션은 scripts/llm-models.ini에 있다 (medgemma = 채팅, bge-m3 = 임베딩)
+# - 모델 목록·옵션은 models.jsonc(저장소 맨 위)에서 만든다
+#   (바꾸면 python3 scripts/ensure_models.py로 scripts/llm-models.ini를 다시 만든다)
 # - 요청의 "model" 값에 따라 필요한 모델을 자동으로 올린다
 # - LLM_MODELS_MAX=1(기본): 한 번에 하나만 올리고, 다른 모델 요청이 오면 교체한다
 #   느리면 LLM_MODELS_MAX=2로 실행해 두 모델을 모두 올려 둘 수 있다

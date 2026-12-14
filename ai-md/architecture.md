@@ -29,7 +29,7 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 - `services/`와 `rules/`는 **FastAPI와 DB(sqlalchemy)를 import하지 않는다** — 나중에 Rust로 옮기기 쉽게.
 - 판정은 `rules/`가 하고, AI(LLM)는 판정 결과를 설명하는 문장만 만든다.
 - 새 외부 연동은 `providers/<이름>/base.py` + `mock.py`를 먼저 만들고 `providers/factory.py`에 연결한다.
-- 채팅 모델을 바꾸면 `scripts/llm-models.ini`에 섹션을 넣고, `prompts/<모델>.py`에 그 모델로 시험해 공통과 다른 부분만 `build_prompts(...)`로 적은 뒤 `prompts/__init__.py`의 `PROMPTS`에 등록하고 `scripts/chat_eval.py`로 확인한다. 공통 문장을 바꾸면 등록된 모든 모델에 적용된다. 안전 규칙(숫자·단정·복용량 검사 등)은 `rules/`에 있어 모델과 무관하게 그대로 적용된다.
+- 채팅 모델을 바꾸면 `models.jsonc`(저장소 맨 위)의 models에 한 묶음 추가(프롬프트·서버 옵션)하고 `scripts/ensure_models.py`로 `scripts/llm-models.ini`를 다시 만든 뒤 `scripts/chat_eval.py`로 확인한다. 등록은 파일을 읽어 자동이다. 공통 문장을 바꾸면 등록된 모든 모델에 적용된다. 안전 규칙(숫자·단정·복용량 검사 등)은 `rules/`에 있어 모델과 무관하게 그대로 적용된다.
 - 새 저장소는 `repositories/<테이블>.py`에 Protocol + InMemory + Sql을 두고 `dependencies.py`에 연결한다.
 
 새 API 추가 순서: `schemas/` → `rules/`(판정이 있으면) → `services/` → `routers/` → `main.py`의 `ROUTERS` → `tests/test_<이름>.py`

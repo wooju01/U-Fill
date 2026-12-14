@@ -146,13 +146,14 @@ def test_answerer_finishes_in_background_with_mock_providers():
     from app.core.config import get_settings
     from app.dependencies import open_chat_answer_db
     from app.prompts import prompts_for
+    from app.prompts.loader import model_defaults
     from app.providers import factory
     from app.routers.chat import ChatAnswerer
 
     settings = get_settings()
     jobs = ChatJobs()
     answerer = ChatAnswerer(
-        factory.make_embedding(settings), factory.make_llm(settings), prompts_for(settings.chat_model),
+        factory.make_embedding(settings), factory.make_llm(settings), prompts_for(model_defaults()[0]),
         factory.make_web_search(settings), factory.make_drug_label(settings),
         lambda: open_chat_answer_db(settings), jobs, settings,
     )

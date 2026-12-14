@@ -23,22 +23,26 @@ from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.mock import MockWebSearch
 from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
 from app.mcp_servers.encyclopedia import TOOL_NAME as ENCYCLOPEDIA_TOOL
+from app.prompts.loader import model_defaults
 from app.providers.web_search.mcp_client import MCPWebSearch, encyclopedia_server_params
 
 
-def make_llm(settings: Settings) -> LLMProvider:
+def make_llm(settings: Settings, model: str | None = None) -> LLMProvider:
+    """채팅 모델 연결. model을 비우면 models.jsonc의 기본 채팅 모델."""
     if settings.is_mock("llm"):
         return MockLLM()
     return LlamaCppLLM(
-        settings.llm_base_url, settings.chat_model, settings.request_timeout_seconds, settings.chat_max_tokens
+        settings.llm_base_url, model or model_defaults()[0],
+        settings.request_timeout_seconds, settings.chat_max_tokens,
     )
 
 
 def make_embedding(settings: Settings) -> EmbeddingProvider:
+    """임베딩 연결. models.jsonc의 기본 임베딩 모델을 쓴다."""
     if settings.is_mock("embedding"):
         return MockEmbedding(settings.embedding_dim)
     return LlamaCppEmbedding(
-        settings.llm_base_url, settings.embed_model, settings.embedding_dim, settings.request_timeout_seconds
+        settings.llm_base_url, model_defaults()[1], settings.embedding_dim, settings.request_timeout_seconds
     )
 
 

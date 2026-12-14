@@ -742,7 +742,9 @@ def test_label_voice_endings_become_haeyo():
 
 def test_answer_prompt_tells_ai_missing_food_first():
     # 실측: '우유랑 졸피뎀 같이 먹으면 안 돼?'에 자료가 알코올 주의뿐이라 AI가 우유 이야기 없이 설명서 원문을 옮김
-    from app.prompts.medgemma import MEDGEMMA
+    from app.prompts import PROMPTS
+
+    MEDGEMMA = PROMPTS["medgemma"]
 
     plain = MEDGEMMA.answer("자료", "2~4문장의")
     assert "[참고]" not in plain

@@ -1,4 +1,4 @@
-"""llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: MedGemma 4B (CHAT_MODEL)."""
+"""llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: 기본 채팅 모델(models.jsonc의 default_chat)."""
 
 import json
 from collections.abc import Iterator
@@ -24,7 +24,7 @@ class LlamaCppLLM(LLMProvider):
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")  # LLM_BASE_URL (라우터, 포트 하나)
-        self.model = model  # CHAT_MODEL — 라우터가 이 이름으로 모델을 골라 올린다
+        self.model = model  # models.jsonc 이름 — 라우터가 이 이름으로 모델을 골라 올린다
         self.timeout = timeout
         self.max_tokens = max_tokens
         self.transport = transport  # 테스트용 가짜 응답

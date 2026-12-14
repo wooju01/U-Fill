@@ -25,7 +25,7 @@ from app.routers import (
     supplements,
 )
 from app.core import llm_server
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import setup_logging
 from app.schemas.common import DISCLAIMER
@@ -48,14 +48,39 @@ ROUTERS = [
 ]
 
 
+def startup_warnings(settings: Settings) -> list[str]:
+    """시작 때 알려 줄 것 (없으면 빈 목록). 없으면 기능이 조용히 줄어드는 외부 키만 경고한다."""
+    warnings = []
+    if not settings.is_mock("web"):
+        if not settings.data_go_kr_api_key:
+            warnings.append(
+                "DATA_GO_KR_API_KEY이 비어 있어 약 설명서 실시간 조회(e약은요·허가정보)를 건너뛰고 로컬 DB로만 답합니다"
+            )
+        if settings.web_search_provider == "naver":
+            if not settings.naver_api_key_id or not settings.naver_api_key:
+                warnings.append("NAVER_API_KEY_ID/NAVER_API_KEY가 비어 있어 네이버 백과사전 검색이 동작하지 않습니다")
+        elif not settings.wiki_user_agent:
+            warnings.append("WIKI_USER_AGENT이 비어 있어 위키백과 검색을 하지 않습니다")
+    if not settings.is_mock("drug_db"):
+        if not settings.dur_api_url or not settings.dur_api_key:
+            warnings.append("DUR_API_URL/DUR_API_KEY가 비어 있어 DUR(병용금기·효능군) 실시간 조회를 건너뜁니다")
+        if not settings.animal_api_url or not settings.animal_api_path or not settings.animal_api_key:
+            warnings.append("ANIMAL_API_URL/ANIMAL_API_PATH/ANIMAL_API_KEY가 비어 있어 동물의약품 실시간 조회를 건너뜁니다")
+    return warnings
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     setup_logging(settings.log_level)
 
+    for warning in startup_warnings(settings):
+        logging.getLogger(__name__).warning(warning)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        # AI를 실제로 쓰면(MOCK_LLM=false) 꺼져 있는 llama 서버를 띄운다 (백엔드가 꺼져도 llama 서버는 그대로 둠)
-        await asyncio.to_thread(llm_server.autostart, settings)
+        # AI를 실제로 쓰면(MOCK_LLM=false) 꺼져 있는 llama 서버를 띄우고 모델까지 다 올린 뒤 뜬다
+        # (백엔드가 꺼져도 llama 서버는 그대로 둠)
+        await asyncio.to_thread(llm_server.autostart, settings, True)
         # 서버가 다시 켜지면 만들던 채팅 답은 이어 갈 수 없다 → error로 바꿔 '만드는 중'으로 남지 않게
         failed = fail_interrupted_answers(settings)
         if failed:
