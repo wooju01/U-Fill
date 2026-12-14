@@ -103,16 +103,51 @@ def _ready_setup(state, monkeypatch):
 
 
 def test_ensure_skips_tune_and_preload_when_ready(state, monkeypatch):
-    """READY 표시가 맞으면 조절·올리기를 통째로 건너뛴다."""
+    """준비됐으면(표시+실제 로드) 조절·올리기를 통째로 건너뛴다."""
     settings = _ready_setup(state, monkeypatch)
-    (state / ".llm").mkdir(exist_ok=True)
-    (state / ".llm" / "models-ready").write_text(llm_server._ready_key(settings, ["m1"]))
     calls = []
+    monkeypatch.setattr(llm_server, "_ready_ok", lambda *a, **k: True)
     monkeypatch.setattr(llm_server, "tune", lambda *a, **k: calls.append("tune") or "t")
     monkeypatch.setattr(llm_server, "_preload_inner",
                         lambda *a, **k: calls.append("inner") or ("p", []))
     assert llm_server.ensure(settings) == "이미 준비됨"
     assert calls == []
+
+
+def test_ready_ok_needs_loaded_models(router, state):
+    """표시가 맞아도 라우터에 안 올라가 있으면 False."""
+    settings = _settings(mock_llm=False, mock_embedding=False)
+    (state / ".llm").mkdir(exist_ok=True)
+    (state / ".llm" / "models-ready").write_text(llm_server._ready_key(settings, ["m1"]))
+    router({"m1": "unloaded"})
+    assert llm_server._ready_ok(settings, ["m1"]) is False
+    router({"m1": "loaded"})
+    assert llm_server._ready_ok(settings, ["m1"]) is True
+
+
+def test_ready_ok_checks_last_model_only(router, state):
+    """--models-max 1이라 마지막(기본 채팅)만 상주한다. 앞이 비어도 준비됨."""
+    settings = _settings(mock_llm=False, mock_embedding=False)
+    (state / ".llm").mkdir(exist_ok=True)
+    (state / ".llm" / "models-ready").write_text(llm_server._ready_key(settings, ["m1", "m2"]))
+    router({"m1": "unloaded", "m2": "loaded"})
+    assert llm_server._ready_ok(settings, ["m1", "m2"]) is True
+    router({"m1": "loaded", "m2": "unloaded"})
+    assert llm_server._ready_ok(settings, ["m1", "m2"]) is False
+
+
+def test_ensure_reloads_when_router_empty_despite_ready(router, state, monkeypatch):
+    """표시는 맞는데 라우터가 비었으면(재부팅 뒤) 조절·올리기를 돌린다."""
+    settings = _ready_setup(state, monkeypatch)
+    (state / ".llm").mkdir(exist_ok=True)
+    (state / ".llm" / "models-ready").write_text(llm_server._ready_key(settings, ["m1"]))
+    router({"m1": "unloaded"})
+    calls = []
+    monkeypatch.setattr(llm_server, "tune", lambda *a, **k: calls.append("tune") or "t")
+    monkeypatch.setattr(llm_server, "_preload_inner",
+                        lambda *a, **k: calls.append("inner") or ("p", []))
+    assert llm_server.ensure(settings) == "t\np"
+    assert calls == ["tune", "inner"]
 
 
 def test_ensure_tunes_and_preloads_when_not_ready(state, monkeypatch):

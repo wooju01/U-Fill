@@ -447,11 +447,29 @@ def _wanted_models(settings: Settings, order: list[str] | None = None) -> list[s
 
 
 def _ready_ok(settings: Settings, models: list[str]) -> bool:
-    """models-ready 표시가 지금 설정과 맞는지 (맞으면 올리기를 건너뛴다)."""
+    """models-ready 표시가 맞고 마지막 모델이 라우터에 올라가 있을 때만 True.
+
+    한 번에 하나만 올리므로(--models-max 1) 끝난 뒤 남는 건 마지막(기본 채팅) 모델뿐이다.
+    재부팅 등으로 라우터가 비었으면 False를 돌려 다시 올린다.
+    """
     try:
-        return READY_FILE.read_text().strip() == _ready_key(settings, models)
+        if READY_FILE.read_text().strip() != _ready_key(settings, models):
+            return False
     except OSError:
         return False
+    if not is_healthy(settings.llm_base_url):
+        return False
+    try:
+        data = httpx.get(f"{_root_url(settings.llm_base_url)}/models", timeout=10).json().get("data", [])
+    except (httpx.HTTPError, ValueError):
+        return False
+    loaded = set()
+    for item in data:
+        if (item.get("status") or {}).get("value") != "loaded":
+            continue
+        loaded.add(str(item.get("id")))
+        loaded.update(str(a) for a in (item.get("aliases") or []))
+    return models[-1] in loaded
 
 
 def preload(settings: Settings, models: list[str] | None = None) -> str:
