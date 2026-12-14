@@ -1,5 +1,6 @@
 @echo off
 REM llama.cpp server for Surya 2.5 (used by ocr_benchmark.py ENGINE = "surya_llamacpp")
+REM Legacy: OCR now runs on the 8080 router (models.jsonc surya preset). Kept for debugging only.
 REM Download once into %USERPROFILE%\models\surya from https://huggingface.co/datalab-to/surya-ocr-2.5-gguf
 REM   surya-2.5-Q8_0.gguf + surya-2.5-mmproj.gguf
 REM --special is required (Surya returns layout labels as special tokens).

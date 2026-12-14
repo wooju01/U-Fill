@@ -111,6 +111,19 @@ def test_chat_photo_ocr_uses_surya_like_envelope():
     assert isinstance(factory.make_envelope_ocr(settings), SuryaOCR)
 
 
+def test_envelope_ocr_falls_back_to_router_without_base_url():
+    """OCR_BASE_URL을 비우면 8080 라우터(LLM_BASE_URL)의 Surya를 쓴다. 단독 서버 주소를 적으면 그곳을 쓴다."""
+    from app.core.config import get_settings
+    from app.providers import factory
+    from app.providers.ocr.surya import SuryaOCR
+
+    ocr = factory.make_envelope_ocr(get_settings().model_copy(update={"mock_ocr": False, "ocr_base_url": ""}))
+    assert isinstance(ocr, SuryaOCR) and ocr.base_url == "http://localhost:8080/v1"  # conftest의 LLM_BASE_URL
+    ocr = factory.make_envelope_ocr(
+        get_settings().model_copy(update={"mock_ocr": False, "ocr_base_url": "http://127.0.0.1:8112/v1"}))
+    assert isinstance(ocr, SuryaOCR) and ocr.base_url == "http://127.0.0.1:8112/v1"
+
+
 def test_photo_uses_envelope_analysis_result():
     """약 봉투 분석(F05) 결과를 채팅 확인 카드로: 확인됨·제안·흐린 글자·잘린 이름."""
     from app.schemas.ocr import EnvelopeDrug, OcrEnvelopeResponse

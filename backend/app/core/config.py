@@ -31,12 +31,13 @@ class Settings(BaseSettings):
     mock_drug_db: bool = False  # 약 데이터(F02·F03·F06, 채팅·조합 경고의 약)를 DB에서 읽을지
     # 채팅 외부 보충 조회(식약처 약 설명서 + 백과사전 MCP 서버)
     mock_web: bool = Field(default=False, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
-    # 사진 OCR(약 봉투 분석 F05·채팅 사진 첨부). false면 Surya 2.5 서버(llama.cpp, OCR_BASE_URL)로 읽는다
+    # 사진 OCR(약 봉투 분석 F05·채팅 사진 첨부). false면 8080 라우터의 Surya 2.5로 읽는다
     mock_ocr: bool = False
 
-    # Surya 2.5 llama.cpp 서버 주소 (scripts/ocr_bench/start_surya_server.sh·.bat, 예: http://127.0.0.1:8112/v1)
+    # Surya 2.5 주소. 비우면 라우터(LLM_BASE_URL)를 쓴다 (Surya가 8080에 함께 있음).
+    # 따로 띄운 단독 서버(예전 8112 방식, scripts/ocr_bench/start_surya_server.sh·.bat)를 쓸 때만 적는다
     ocr_base_url: str = ""
-    # 서버를 띄울 때 준 --alias 값
+    # 라우터 프리셋의 alias 값 (models.jsonc의 surya 묶음과 같아야 백엔드가 받아들임)
     ocr_model: str = "datalab-to/surya-ocr-2.5"
     # 사진 한 장 최대 대기 시간(초). CPU에서 한 장에 1분 안팎 걸린다
     ocr_timeout_seconds: float = 300
