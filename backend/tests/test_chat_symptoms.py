@@ -101,7 +101,7 @@ def test_agent_finds_drugs_for_symptom_and_rules_add_evidence(client):
     _use_llm(llm)
     body = _ask(client, "술마시고 잠깨는약 뭐잇어?")
     assert body["tools_used"] == [SYMPTOM_TOOL]
-    assert "[증상으로 약 찾기]" in llm.systems[0] and "8. [증상으로 약 찾기]" in llm.systems[0]
+    assert "[증상으로 약 찾기]" in llm.systems[0] and "8. The [증상으로 약 찾기]" in llm.systems[0]
     reply = body["reply"]
     assert reply.startswith("졸음방지정은 졸음에 쓰는 약이에요.")
     assert "타이레놀정" not in reply  # 찾은 목록에 없는 약
@@ -223,7 +223,7 @@ def test_general_health_answer_when_no_source(client):
     assert "물을 자주 마시고" in reply and "피가 섞여 나오면" in reply
     assert "3주" not in reply and "기침약정" not in reply
     assert reply.endswith(GENERAL_HEALTH_NOTE)
-    assert any("일반적인 건강 정보" in x for x in llm.systems)
+    assert any("general health information" in x for x in llm.systems)
 
 
 def test_drug_question_without_source_still_does_not_use_ai_knowledge(client):

@@ -20,6 +20,7 @@ class MedicationsRepository(Protocol):
     def update(self, med: Medication) -> Medication: ...
     def delete(self, user_id: str, med_id: int) -> bool: ...
     def delete_by_date(self, user_id: str, dispense_date: str) -> int: ...
+    def delete_all(self, user_id: str) -> int: ...
     def next_id(self) -> int: ...
 
 
@@ -59,6 +60,12 @@ class InMemoryMedicationsRepository:
     def delete_by_date(self, user_id: str, dispense_date: str) -> int:
         kept = [m for m in self._items
                 if not (m.user_id == user_id and m.dispense_date == dispense_date)]
+        removed = len(self._items) - len(kept)
+        self._items[:] = kept
+        return removed
+
+    def delete_all(self, user_id: str) -> int:
+        kept = [m for m in self._items if m.user_id != user_id]
         removed = len(self._items) - len(kept)
         self._items[:] = kept
         return removed
@@ -175,6 +182,13 @@ class SqlMedicationsRepository:
                 DbMedication.user_id == user_id,
                 DbMedication.dispense_date == dispense_date,
             )
+        )
+        self.session.commit()
+        return res.rowcount or 0
+
+    def delete_all(self, user_id: str) -> int:
+        res = self.session.execute(
+            sql_delete(DbMedication).where(DbMedication.user_id == user_id)
         )
         self.session.commit()
         return res.rowcount or 0

@@ -20,6 +20,7 @@ class CareVisitsRepository(Protocol):
     def update(self, visit: CareVisit) -> CareVisit: ...
     def delete(self, user_id: str, visit_id: int) -> bool: ...
     def delete_by_date(self, user_id: str, visit_date: str) -> int: ...
+    def delete_all(self, user_id: str) -> int: ...
     def next_id(self) -> int: ...
 
 
@@ -59,6 +60,12 @@ class InMemoryCareVisitsRepository:
     def delete_by_date(self, user_id: str, visit_date: str) -> int:
         kept = [v for v in self._items
                 if not (v.user_id == user_id and v.visit_date == visit_date)]
+        removed = len(self._items) - len(kept)
+        self._items[:] = kept
+        return removed
+
+    def delete_all(self, user_id: str) -> int:
+        kept = [v for v in self._items if v.user_id != user_id]
         removed = len(self._items) - len(kept)
         self._items[:] = kept
         return removed
@@ -166,6 +173,13 @@ class SqlCareVisitsRepository:
                 DbCareVisit.user_id == user_id,
                 DbCareVisit.visit_date == visit_date,
             )
+        )
+        self.session.commit()
+        return res.rowcount or 0
+
+    def delete_all(self, user_id: str) -> int:
+        res = self.session.execute(
+            sql_delete(DbCareVisit).where(DbCareVisit.user_id == user_id)
         )
         self.session.commit()
         return res.rowcount or 0

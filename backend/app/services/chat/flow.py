@@ -59,6 +59,7 @@ from app.services.chat_tools import (
     missing_topics,
     run_tool,
 )
+from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_note
 from app.services.chat.plan import (
     _RECORD_TOOLS,
     FOOD_HINT,
@@ -294,6 +295,24 @@ def _chat_events(
             message=f"{label}: {'찾음' if found else '결과 없음'}",
             step=step.model_copy(update={"query": query, "found": found}),
         )
+        # 이름 찾기가 다 비었으면 오타 교정으로 한 번만 다시 찾는다 (예: '타이네놀' → '타이레놀')
+        if not found and correction_due(done):
+            candidates = correction_candidates(base_ctx, search_text)
+            if candidates:
+                yield ChatEvent(type="status", message="약 이름을 고쳐 다시 찾는 중")
+            for action, query, thought, result in correction_attempts(base_ctx, candidates):
+                label = TOOLS[action].label
+                step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=True)
+                yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
+                done.append(_Step(action, query, query, thought, True, result))
+                found = bool(result.observation)
+                yield ChatEvent(
+                    type="tool_done",
+                    message=f"{label}: {'찾음' if found else '결과 없음'}",
+                    step=step.model_copy(update={"found": found}),
+                )
+                if found:
+                    break
 
     steps = [
         AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule)
@@ -340,6 +359,10 @@ def _chat_events(
         )
         return
     yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
+    # 오타 교정으로 찾았으면 무엇을 기준으로 답하는지 맨 먼저 밝힌다 (스트리밍 첫 조각으로 내보낸다)
+    fixed = corrected_name(done)
+    if fixed:
+        yield ChatEvent(type="delta", text=correction_note(fixed))
     from_web = any(s.result.from_web for s in done)
     # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
     # 전문의약품이면 '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다
@@ -407,6 +430,8 @@ def _chat_events(
     elif symptom:
         # 증상 질문을 다른 자료(백과사전 등)로 답했으면 그 자료에 없는 제품명을 말한 문장은 뺀다 (지어낸 약 권유 방지)
         reply = drop_unlisted_drugs(reply, [context])
+    if fixed:
+        reply = f"{correction_note(fixed)}\n\n{reply}"
 
     used = [s for s in done if s.result.observation]
     yield _done(

@@ -2,10 +2,12 @@
 
 from fastapi import APIRouter, Depends
 
-from app.dependencies import consents_repo_dep, current_user_dep
+from app.dependencies import care_visits_repo_dep, consents_repo_dep, current_user_dep, medications_repo_dep
+from app.repositories.care_visits import CareVisitsRepository
 from app.repositories.consents import ConsentsRepository
+from app.repositories.medications import MedicationsRepository
 from app.schemas.auth import UserPublic
-from app.schemas.consents import ConsentAgreeRequest, ConsentStatus
+from app.schemas.consents import ConsentAgreeRequest, ConsentStatus, ConsentWithdrawResponse
 from app.services import consents as service
 
 router = APIRouter(prefix="/api/v1/consents", tags=["민감정보 동의"])
@@ -39,3 +41,16 @@ def agree(
     """동의 기록을 남긴다 (이미 있으면 그대로). 보여 준 버전이 지금 버전과 다르면 422."""
     service.require_consent(repo, str(user.id), key, body.version.strip())
     return _status(repo, str(user.id), key)
+
+
+@router.delete("/{key}", response_model=ConsentWithdrawResponse)
+def withdraw(
+    key: str,
+    repo: ConsentsRepository = Depends(consents_repo_dep),
+    meds_repo: MedicationsRepository = Depends(medications_repo_dep),
+    visits_repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> ConsentWithdrawResponse:
+    """동의 철회: 동의 기록과 저장된 진료·투약 정보를 함께 지운다. 복구할 수 없다."""
+    counts = service.withdraw_consent(repo, meds_repo, visits_repo, str(user.id), key)
+    return ConsentWithdrawResponse(key=key, agreed=False, **counts)

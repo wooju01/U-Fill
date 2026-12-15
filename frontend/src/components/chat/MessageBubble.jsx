@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { ROUTES } from '../../constants/routes.js'
 import { useTypewriter } from '../../hooks/useTypewriter.js'
 import DrugNameLink from '../drug/DrugNameLink.jsx'
-import AgentTrace from './AgentTrace.jsx'
+import { TraceFooter, ToolGroup, groupSteps } from './AgentTrace.jsx'
 import PhotoConfirm from './PhotoConfirm.jsx'
 import SourceList from './SourceList.jsx'
 
@@ -134,6 +134,51 @@ function PageLinks({ items }) {
   )
 }
 
+// 도구 묶음과 답 토막을 온 순서대로 번갈아 보여 준다 (말풍선은 하나).
+// 각 묶음의 at = 그 묶음을 부르기 시작할 때 와 있던 답 길이. 답보다 먼저 온 묶음(at=0)은 위에,
+// 답 중간에 부른 묶음은 그 자리에 끼운다. 커서는 맨 끝 답 토막에만 붙인다
+function TraceSegments({ message, shown, typing, working }) {
+  const live = message.pending
+  const groups = groupSteps(message.steps ?? [])
+  const text = shown ?? ''
+  const cursor = (typing || message.pending) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />
+  const out = []
+  let pos = 0
+  groups.forEach((group, i) => {
+    const at = Math.min(group.at, text.length)
+    if (at > pos) {
+      out.push(
+        <div key={`t${i}`}>
+          <ReplyText text={text.slice(pos, at)} />
+        </div>,
+      )
+    }
+    out.push(<ToolGroup key={`g${i}`} group={group} live={live} />)
+    pos = Math.max(pos, at)
+  })
+  const rest = text.slice(pos)
+  if (rest) {
+    out.push(
+      <div key="tlast">
+        <ReplyText text={rest} cursor={cursor} />
+      </div>,
+    )
+  }
+  return (
+    <>
+      {out}
+      {live && (
+        <TraceFooter
+          steps={message.steps ?? []}
+          status={working ? message.status : '답변 쓰는 중'}
+          thought={message.liveThought}
+          answering={message.answering || !working}
+        />
+      )}
+    </>
+  )
+}
+
 function Suggestions({ items, onPick }) {
   return (
     <div className="mt-3 flex flex-wrap gap-1.5">
@@ -189,15 +234,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
         {message.failed && <p className="mb-1 text-xs font-semibold text-amber-700">⚠️ 답변을 만들지 못했어요 — 다시 물어봐 주세요</p>}
-        <AgentTrace steps={message.steps ?? []} live={message.pending} status={working ? message.status : '답변 쓰는 중'} thought={message.liveThought} answering={message.answering || !working} />
-        {shown && (
-          <div>
-            <ReplyText
-              text={shown}
-              cursor={(typing || message.pending) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />}
-            />
-          </div>
-        )}
+        <TraceSegments message={message} shown={shown} typing={typing} working={working} />
         {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} onAdded={onAddedPhoto} />}
         {finished && message.links?.length > 0 && <PageLinks items={message.links} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}

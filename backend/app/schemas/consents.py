@@ -29,3 +29,12 @@ class ConsentStatus(ApiResponse):
 class ConsentAgreeRequest(BaseModel):
     # 화면이 보여 준 동의서 버전. 그사이 동의서가 바뀌었으면 422
     version: str = Field(min_length=1, max_length=20)
+
+
+class ConsentWithdrawResponse(ApiResponse):
+    """동의 철회 결과. 동의 기록과 저장된 진료·투약 정보를 함께 지운다."""
+
+    key: str
+    agreed: bool = False
+    deleted_medications: int = 0
+    deleted_visits: int = 0

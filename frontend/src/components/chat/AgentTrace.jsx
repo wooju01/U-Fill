@@ -1,8 +1,9 @@
 import { useState } from 'react'
 
-// 에이전트가 단계마다 생각하고 부른 도구를 보여 준다.
-// 일하는 중(live)에는 호출마다 한 행씩 + 맨 아래 지금 하는 일을 보여 주고,
-// 끝나면 "N단계 · 성공 M · 결과 없음 K (· 실패 F) · 우리 약 3 · 식약처 1" (도구별 부른 횟수, 처음 부른 순서) 요약으로 접는다 (눌러서 단계별 생각을 펼칠 수 있음).
+// 에이전트가 단계마다 부른 도구를 답 흐름 그 자리에 묶어 보여 준다.
+// 말풍선은 하나 — 도구 묶음과 답 토막이 위에서 아래로 번갈아 나온다.
+// rounds: 답이 오기 전에 부른 묶음(at=0)이 위에, 답 중간에 다시 부른 묶음이 그 자리에.
+// 기록으로 다시 연 답(서버 extra.steps)에는 위치 기록(at)이 없어 전부 위에 한 묶음으로 나온다.
 function StepIcon({ step }) {
   if (step.pending) return <span className="mt-0.5 h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
   if (step.found) return <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-[8px] text-white">✓</span>
@@ -36,53 +37,39 @@ function StepRow({ step }) {
   )
 }
 
-// 일하는 중: 호출마다 한 행씩 + 맨 아래 지금 하는 일. 넘치면 말줄임
-// 계획 중에는 AI가 쓰고 있는 생각(thought)을 받는 대로 커서와 함께 보여 준다
-function LiveLine({ steps, status, thought, answering }) {
-  const last = steps[steps.length - 1]
-  const current = last?.pending ? last : null
-  const planning = !current && thought
-  return (
-    <div className="mb-2 min-w-0 text-xs">
-      {steps.length > 0 && (
-        <ol className="space-y-1.5 border-l-2 border-emerald-100 pl-3">
-          {steps.map((st, i) => (
-            <li key={i} className="flex gap-2" title={st.thought}>
-              <StepIcon step={st} />
-              <StepRow step={st} />
-            </li>
-          ))}
-        </ol>
-      )}
-      <div className="mt-1.5 flex min-w-0 items-center gap-2" title={current?.thought || thought}>
-        <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-        {/* 도구를 쓰는 중이면 그 단계, 생각하는 중이면 다음 단계 번호, 답을 쓰는 중이면 '답변' */}
-        <span className="shrink-0 rounded bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700">
-          {current ? `${steps.length}단계` : answering ? '답변' : `${steps.length + 1}단계`}
-        </span>
-        <span className="truncate font-medium text-emerald-700">
-          {current ? `${current.tool} 도구 호출 중` : planning ? '생각하는 중' : status}
-        </span>
-      </div>
-      {planning && (
-        <p className="mt-0.5 truncate pl-5 text-slate-500">
-          {thought}
-          <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-slate-400 align-middle" />
-        </p>
-      )}
-    </div>
-  )
+// 답이 얼마나 와 있을 때 도구를 부르기 시작했는지(at) 기준으로 묶는다.
+// at이 같은 연속 호출 = 한 묶음 (기록으로 연 답은 at이 없어 전부 0 → 위에 한 묶음)
+export function groupSteps(steps) {
+  const groups = []
+  for (const step of steps) {
+    const at = step.at ?? 0
+    const last = groups[groups.length - 1]
+    if (last && last.at === at) last.steps.push(step)
+    else groups.push({ at, steps: [step] })
+  }
+  return groups
 }
 
-export default function AgentTrace({ steps, live = false, status, thought, answering = false }) {
+// 도구 한 묶음. 일하는 중에는 펼친 채로, 끝나면 요약으로 접는다 (눌러서 펼침)
+export function ToolGroup({ group, live }) {
   const [open, setOpen] = useState(false)
-  if (live) return status || steps.length ? <LiveLine steps={steps} status={status} thought={thought} answering={answering} /> : null
-  if (!steps.length) return null
-
+  const { steps } = group
+  if (live) {
+    return (
+      <ol className="mb-2 space-y-1.5 border-l-2 border-emerald-100 pl-3 text-xs">
+        {steps.map((st, i) => (
+          <li key={i} className="flex gap-2" title={st.thought}>
+            <StepIcon step={st} />
+            <StepRow step={st} />
+          </li>
+        ))}
+      </ol>
+    )
+  }
   const ok = steps.filter((s) => !s.pending && s.found).length
   const empty = steps.filter((s) => !s.pending && !s.found && !s.failed).length
   const fail = steps.filter((s) => !s.pending && !s.found && s.failed).length
-  // 같은 도구를 여러 번 부르면 이름을 되풀이하지 않고 횟수로 센다
+  // 같은 도구를 여러 번 부르면 이름을 되풀이하지 않고 도구별 횟수로 센다
   const counts = new Map()
   for (const s of steps) {
     const name = s.tool.replace(' 정보 검색', '').replace(' 약 설명서', '')
@@ -92,11 +79,11 @@ export default function AgentTrace({ steps, live = false, status, thought, answe
   return (
     <div className="mb-2 text-xs">
       <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-slate-500 hover:bg-slate-200">
-          <span>🔎</span>
-          <span>
-            {steps.length}단계 · 성공 {ok} · 결과 없음 {empty}{fail ? ` · 실패 ${fail}` : ''} · {tools}
-          </span>
-          <span className="text-slate-400">{open ? '▲' : '▼'}</span>
+        <span>🔎</span>
+        <span>
+          {steps.length}단계 · 성공 {ok} · 결과 없음 {empty}{fail ? ` · 실패 ${fail}` : ''} · {tools}
+        </span>
+        <span className="text-slate-400">{open ? '▲' : '▼'}</span>
       </button>
       {open && (
         <ol className="mt-2 space-y-2 border-l-2 border-slate-100 pl-3">
@@ -107,6 +94,32 @@ export default function AgentTrace({ steps, live = false, status, thought, answe
             </li>
           ))}
         </ol>
+      )}
+    </div>
+  )
+}
+
+// 일하는 중 맨 아래 한 줄: 지금 하는 일 (도구 묶음 사이 답 토막 뒤에 붙는다)
+// 계획을 세우는 중에는 AI가 쓰고 있는 생각(thought)을 받는 대로 커서와 함께 보여 준다
+export function TraceFooter({ steps, status, thought, answering }) {
+  const last = steps[steps.length - 1]
+  const current = last?.pending ? last : null
+  const planning = !current && thought
+  return (
+    <div className="mb-2 flex min-w-0 items-center gap-2 text-xs" title={current?.thought || thought}>
+      <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+      {/* 도구를 쓰는 중이면 그 단계, 답을 쓰는 중이면 '답변', 생각하는 중이면 다음 단계 번호 */}
+      <span className="shrink-0 rounded bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700">
+        {current ? `${steps.length}단계` : answering ? '답변' : `${steps.length + 1}단계`}
+      </span>
+      <span className="truncate font-medium text-emerald-700">
+        {current ? `${current.tool} 도구 호출 중` : planning ? '생각하는 중' : status}
+      </span>
+      {planning && (
+        <span className="truncate text-slate-500">
+          {thought}
+          <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-slate-400 align-middle" />
+        </span>
       )}
     </div>
   )

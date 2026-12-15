@@ -264,7 +264,7 @@ def test_agent_gets_keyword_hint_but_decides_itself(client):
     _use_llm(llm)
     body = _ask(client, "항응고정이랑 같이 먹으면 안 되는 음식 있어?")
     # 음식 질문의 힌트는 식약처 설명서(상호작용·주의사항). 음식 주의 도구는 없다 (음식 데이터는 넣지 않기로 함)
-    assert "[힌트]" in llm.plans[0] and "lookup_drug_label" in llm.plans[0] and "get_food_cautions" not in llm.plans[0]
+    assert "[Hint]" in llm.plans[0] and "lookup_drug_label" in llm.plans[0] and "get_food_cautions" not in llm.plans[0]
     assert body["tools_used"] == ["백과사전 검색"]
 
 
@@ -767,9 +767,14 @@ def test_chat_multiple_drugs_searches_each_and_answers_each(client):
         ("소염진퉁정", "백과사전 검색", False),
     ]
     paragraphs = body["reply"].split("\n\n")
-    assert paragraphs[0].startswith("해열진통정은") and paragraphs[1].startswith("항응고정은")
-    assert paragraphs[2] == "소염진퉁정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
+    # 글로 답해도 어느 약 이야기인지 머리줄이 붙는다 (AI가 이름으로 시작하지 않을 때가 있어서)
+    assert paragraphs[0].startswith("[[해열진통정]") and paragraphs[2].startswith("[[항응고정]")
+    assert paragraphs[1].startswith("해열진통정은") and paragraphs[3].startswith("항응고정은")
+    assert paragraphs[4] == "소염진퉁정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
     assert paragraphs[-1] == "자세한 건 의사나 약사와 상담하세요."  # 상담 권유는 맨 끝에 한 번만
+    # 약마다 AI가 쓴 상담 권유('의사·약사와 상담하세요.')는 빠진다
+    assert "의사·약사와 상담하세요." not in body["reply"]
+    assert body["reply"].count("자세한 건 의사나 약사와 상담하세요.") == 1
     assert {s["product_name"] for s in body["sources"]} == {"해열진통정 500mg (예시)", "항응고정 (예시)"}
 
 
@@ -857,6 +862,21 @@ def test_without_consult_keeps_other_sentences():
     assert _without_consult(part) == "가약은 두통에 써요."
     # 증상과 함께 알리라는 문장은 남긴다
     assert _without_consult("발진이 나타나면 바로 의사나 약사에게 알리세요.") == "발진이 나타나면 바로 의사나 약사에게 알리세요."
+    # 앞에 말이 붙은 상담 권유도 뺀다 (실측 중복 안내)
+    assert _without_consult("약을 복용하기 전에는 반드시 의사나 약사와 상담해 주세요.") == ""
+    assert _without_consult("약물 상호작용에 대해 궁금한 점은 의사나 약사에게 문의해 주세요.") == ""
+    assert _without_consult("가약은 두통에 써요. 의사나 약사와 상담해 주세요.") == "가약은 두통에 써요."
+
+
+def test_without_part_notes_dedupes_shared_notes():
+    from app.rules.chat_guard import UNVERIFIED_NOTE
+    from app.services.chat import _without_part_notes
+
+    part, notes = _without_part_notes(f"가약은 두통에 써요.\n\n{UNVERIFIED_NOTE}")
+    assert part == "가약은 두통에 써요."
+    assert notes == [UNVERIFIED_NOTE]
+    part, notes = _without_part_notes("근거만으로 쓴 답이에요.")
+    assert part == "근거만으로 쓴 답이에요." and notes == []
 
 
 class _SummaryOnlyWeb(WebSearchProvider):
@@ -902,12 +922,12 @@ def test_overview_question_asks_for_longer_answer(client):
     llm = _PlanningLLM("search_our_drugs")
     _use_llm(llm)
     _ask(client, "해열진통정")
-    assert "5~8문장" in llm.systems[-1] and "3~5문장의" not in llm.systems[-1]
+    assert "5-8 sentences" in llm.systems[-1] and "3-5 sentences" not in llm.systems[-1]
 
     llm = _PlanningLLM("search_our_drugs")
     _use_llm(llm)
     _ask(client, "해열진통정 부작용 알려줘")
-    assert "3~5문장" in llm.systems[-1] and "5~8문장" not in llm.systems[-1]
+    assert "3-5 sentences" in llm.systems[-1] and "5-8 sentences" not in llm.systems[-1]
 
 
 def test_chat_uses_prompts_of_chat_model():

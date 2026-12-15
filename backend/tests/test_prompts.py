@@ -29,7 +29,7 @@ def test_registered_models_have_labels():
     assert all(p.label for p in PROMPTS.values())
     assert PROMPTS["medgemma"].label == "MedGemma 4B"
     # MedGemma 4B는 끝 지시를 쓴다 (작은 모델은 끝의 지시를 더 잘 따름)
-    assert "[답하기 전에]" in PROMPTS["medgemma"].answer_tail
+    assert "[Before answering]" in PROMPTS["medgemma"].answer_tail
     # 임베딩(bge-m3)·OCR(surya)은 채팅 묶음에 없다
     assert "bge-m3" not in PROMPTS
     assert "surya" not in PROMPTS

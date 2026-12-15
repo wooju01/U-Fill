@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApi } from '../hooks/useApi.js'
 import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
-import { addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, listCareVisits, listDateMemos, listMedications, updateCareVisit, updateMedication, upsertDateMemo } from '../api'
+import { HEALTH_INFO_CONSENT, addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, getConsent, listCareVisits, listDateMemos, listMedications, updateCareVisit, updateMedication, upsertDateMemo, withdrawAccount, withdrawConsent } from '../api'
+import { TOKEN_KEY } from '../api/client.js'
+import { clearEnvelopeAnalysis } from '../hooks/envelopeAnalysis.js'
+import { ROUTES } from '../constants/routes.js'
 import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
 import { inputClass } from '../styles/classes.js'
+import { useDialog } from '../components/envelope/dialog.jsx'
 import HiraImport from './HiraImport.jsx'
 import MedCalendar from '../components/medication/MedCalendar.jsx'
 
@@ -175,12 +179,70 @@ export default function Medications() {
     const p = (n) => String(n).padStart(2, '0')
     return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`
   }
+  const [settingsOpen, setSettingsOpen] = useState(true)
   const [addOpen, setAddOpen] = useState(false)
   const [sharedDate, setSharedDate] = useState(todayStr())
   // 채팅 등 다른 화면에서 ?import=1로 오면 가져오기 패널을 펼친 채 시작한다
   const [searchParams] = useSearchParams()
   const [importOpen, setImportOpen] = useState(searchParams.get('import') === '1')
   const [deleteMode, setDeleteMode] = useState(false)
+  const [ask, dialog] = useDialog()
+  const navigate = useNavigate()
+  const [consentAgreed, setConsentAgreed] = useState(null)
+  const [dangerOpen, setDangerOpen] = useState(false)
+  const [withdrawBusy, setWithdrawBusy] = useState(false)
+  const [withdrawMsg, setWithdrawMsg] = useState('')
+  const [leaveBusy, setLeaveBusy] = useState(false)
+  const [leaveMsg, setLeaveMsg] = useState('')
+  useEffect(() => {
+    getConsent(HEALTH_INFO_CONSENT).then((c) => setConsentAgreed(c.agreed)).catch(() => setConsentAgreed(null))
+  }, [])
+  async function askWithdraw() {
+    setWithdrawMsg('')
+    const picked = await ask(
+      '민감정보 동의를 철회하면 저장된 진료·투약 정보가 모두 지워지고 복구할 수 없어요. 정말 철회할까요?',
+      [
+        { label: '취소', tone: 'plain', value: false },
+        { label: '철회하기', tone: 'danger', value: true },
+      ],
+    )
+    if (!picked) return
+    setWithdrawBusy(true)
+    try {
+      await withdrawConsent(HEALTH_INFO_CONSENT)
+      setConsentAgreed(false)
+      setWithdrawMsg('동의를 철회했고 저장된 진료·투약 정보를 지웠어요.')
+      meds.reload()
+      visits.reload()
+      memos.reload()
+    } catch (e) {
+      setWithdrawMsg(e.message ?? '철회에 실패했어요. 다시 시도해 주세요.')
+    } finally {
+      setWithdrawBusy(false)
+    }
+  }
+  async function askLeave() {
+    setLeaveMsg('')
+    const picked = await ask(
+      '탈퇴하면 계정과 저장된 모든 정보(복약·진찰·메모·동의·대화)가 모두 지워지고 복구할 수 없어요. 정말 탈퇴할까요?',
+      [
+        { label: '취소', tone: 'plain', value: false },
+        { label: '탈퇴하기', tone: 'danger', value: true },
+      ],
+    )
+    if (!picked) return
+    setLeaveBusy(true)
+    try {
+      await withdrawAccount()
+      // 서버에서 세션까지 폐기했으니 토큰만 버리고 로그인 화면으로 (서버 로그아웃 호출은 401 자동 이동과 겹쳐서 안 함)
+      localStorage.removeItem(TOKEN_KEY)
+      clearEnvelopeAnalysis()
+      navigate(ROUTES.login)
+    } catch (e) {
+      setLeaveMsg(e.message ?? '탈퇴에 실패했어요. 다시 시도해 주세요.')
+      setLeaveBusy(false)
+    }
+  }
   // 세로 목록 쪽 나누기. 한 쪽 날짜 카드 수 1·3·5·10개 중 고름
   const [page, setPage] = useState(1)
   const [perPage, setPerPage] = useState(3)
@@ -283,18 +345,94 @@ export default function Medications() {
   }, [jump])
 
   return (
-    <div className="space-y-5">
-      {/* 달력: 화면 오른쪽 위에 늘 떠 있다 (헤더 바로 아래, 스크롤해도 그대로) */}
-      {!meds.loading && !visits.loading && !meds.error && !visits.error && (
-        <aside className="fixed top-24 right-3 z-10">
+    <div className="relative left-1/2 w-screen -translate-x-1/2">
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-3 px-3 xl:flex-row xl:items-start xl:justify-between">
+      {/* 설정: 왼쪽 격리 배치 (달력과 마주 본다). 달력과 같은 카드 모양. 흐름에 붙어 스크롤해도 어긋나지 않는다 */}
+      <aside className="order-2 shrink-0 xl:order-1 xl:sticky xl:top-28 xl:w-60">
+        <div className="w-full rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:w-60">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((o) => !o)}
+            aria-expanded={settingsOpen}
+            aria-label={settingsOpen ? '설정 접기' : '설정 펴기'}
+            className="flex w-full items-center gap-1 text-slate-500 hover:text-slate-800"
+          >
+            <span className="px-1 text-sm" aria-hidden>⚙</span>
+            <span className="flex-1 text-center text-sm font-bold">설정</span>
+            <svg viewBox="0 0 12 12" aria-hidden
+              className={`mx-1 h-3 w-3 shrink-0 origin-center transition-transform duration-300 ${settingsOpen ? '' : 'rotate-180'}`}>
+              <path d="M2 7.5 6 3.5 10 7.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          {settingsOpen && (
+            <div className="mt-1.5 border-t border-slate-100 pt-2">
+              <CountSelect perPage={perPage} onPerPage={choosePerPage} split label="한쪽에 볼 카드 수" />
+              <button
+                type="button"
+                onClick={() => setDangerOpen((o) => !o)}
+                aria-expanded={dangerOpen}
+                aria-label={dangerOpen ? '위험 구역 접기' : '위험 구역 펴기'}
+                className="mt-2 flex w-full items-center gap-1 border-t border-slate-100 pt-2 text-red-500 hover:text-red-700"
+              >
+                <span className="flex-1 text-left text-sm font-bold">위험 구역</span>
+                <svg viewBox="0 0 12 12" aria-hidden
+                  className={`h-3 w-3 shrink-0 origin-center transition-transform duration-300 ${dangerOpen ? '' : 'rotate-180'}`}>
+                  <path d="M2 7.5 6 3.5 10 7.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              {dangerOpen && (
+                <div className="mt-1 rounded-2xl border border-red-200 bg-red-50 p-2">
+                  <p className="text-sm font-bold text-slate-700">민감정보(건강정보) 동의</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {consentAgreed == null
+                      ? '동의 상태를 불러오는 중이에요.'
+                      : consentAgreed
+                        ? '지금 동의 중이에요. 철회하면 저장된 진료·투약 정보가 모두 지워지고 복구할 수 없어요.'
+                        : '지금은 동의하지 않았어요.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={askWithdraw}
+                    disabled={withdrawBusy || consentAgreed === false}
+                    className="mt-2 w-full rounded-2xl bg-white px-4 py-2 text-sm font-bold text-red-600 shadow-sm ring-1 ring-slate-200 hover:bg-red-50 disabled:opacity-40"
+                  >
+                    {withdrawBusy ? '철회하는 중…' : '동의 철회하기'}
+                  </button>
+                  {withdrawMsg && <p className="mt-1 text-xs font-semibold text-slate-600">{withdrawMsg}</p>}
+                  <p className="mt-2 border-t border-red-200 pt-2 text-sm font-bold text-slate-700">회원탈퇴</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    탈퇴하면 계정과 저장된 모든 정보(복약·진찰·메모·동의·대화)가 모두 지워지고 복구할 수 없어요.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={askLeave}
+                    disabled={leaveBusy}
+                    className="mt-2 w-full rounded-2xl bg-red-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-red-500 disabled:opacity-40"
+                  >
+                    {leaveBusy ? '탈퇴하는 중…' : '회원탈퇴'}
+                  </button>
+                  {leaveMsg && <p className="mt-1 text-xs font-semibold text-slate-600">{leaveMsg}</p>}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+      {/* 달력: 오른쪽 격리 배치. 설정과 같은 카드 모양. 흐름에 붙어 스크롤해도 어긋나지 않는다 */}
+      {!meds.loading && !visits.loading && !meds.error && !visits.error ? (
+        <aside className="order-3 shrink-0 xl:sticky xl:top-28 xl:w-60">
           <MedCalendar marks={calendarMarks} takingDays={takingDays} initialKey={latestKey}
             selectedKey={jump?.key} onPick={pickDate} />
         </aside>
+      ) : (
+        <aside className="order-3 shrink-0 xl:sticky xl:top-28 xl:w-60">
+          <div className="flex w-full items-center justify-center rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:w-60">
+            <p className="text-xs font-semibold text-slate-400">달력을 불러오는 중이에요.</p>
+          </div>
+        </aside>
       )}
-      {/*<h1 className="rounded-2xl bg-white px-4 py-2 text-xl font-bold text-slate-800 shadow-sm ring-1 ring-slate-200">*/}
-      {/*  내 정보*/}
-      {/*</h1>*/}
 
+      <div className="order-1 min-w-0 flex-1 space-y-5 xl:order-2 xl:max-w-4xl">
       {meds.loading || visits.loading ? <Loading /> : (
         <TimeTip slot={tipSlot} isNow={tipIsNow} count={slotMedIds.size} onShow={showSlotMeds} />
       )}
@@ -358,10 +496,7 @@ export default function Medications() {
       {/* 날짜 카드 목록: 세로 쌓기 + 쪽 나누기. 날짜 하나로 묶고, 안에 왼쪽 약·오른쪽 진찰기록으로 나눈다 */}
       {!meds.loading && !visits.loading && !meds.error && !visits.error && dateCards.length > 0 && (
         <div className="space-y-3">
-          <div className="space-y-2">
-            <CountSelect perPage={perPage} onPerPage={choosePerPage} />
-            <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
-          </div>
+          <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
           {pageCards.map((card) => (
             <DateCard
               key={card.key}
@@ -391,6 +526,10 @@ export default function Medications() {
           <p className="mt-1 text-sm font-semibold text-slate-400">위 버튼으로 직접 등록하거나 가져오기에서 불러오세요.</p>
         </div>
       )}
+
+      </div>
+      {dialog}
+      </div>
     </div>
   )
 }

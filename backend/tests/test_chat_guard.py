@@ -750,9 +750,9 @@ def test_answer_prompt_tells_ai_missing_food_first():
     assert "[참고]" not in plain
     text = MEDGEMMA.answer("자료", "2~4문장의", missing_foods=["우유"], label_alcohol=True)
     # 작은 모델이 잘 따르도록 맨 끝에 붙는다. 따라 적기 쉬운 따옴표 예시 문장은 넣지 않는다
-    assert text.rstrip().endswith("1~2문장 쓴다.")
-    assert "우유는 위 결과에 나오지 않는다" in text and "술(알코올) 주의만" in text
-    assert "술(알코올)" not in MEDGEMMA.answer("자료", "2~4문장의", missing_foods=["자몽"])
+    assert text.rstrip().endswith("in 1-2 sentences.")
+    assert "우유" in text and "does not appear" in text and "alcohol caution" in text
+    assert "alcohol caution" not in MEDGEMMA.answer("자료", "2~4문장의", missing_foods=["자몽"])
 
 
 def test_instruction_echo_is_dropped():

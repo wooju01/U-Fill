@@ -319,8 +319,8 @@ def test_record_answers_list_every_drug():
     from app.services.chat.reply import _stream_reply
 
     for prompts in load_prompts().values():
-        assert "날짜별로 따로 붙는다" in prompts.answer("자료", "3~5문장의", records=True)
-        assert "날짜별로 따로 붙는다" not in prompts.answer("자료", "3~5문장의")
+        assert "grouped by date" in prompts.answer("자료", "3~5문장의", records=True)
+        assert "grouped by date" not in prompts.answer("자료", "3~5문장의")
 
     names = ["타론캡슐", "무코레바정", "포타겔현탁액", "바실리포미스캡슐", "테라펜세미정", "모사린정", "덱시네정"]
 

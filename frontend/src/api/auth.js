@@ -29,3 +29,5 @@ export async function login(data) {
 }
 
 export const fetchMe = () => request(ENDPOINTS.auth.me)
+
+export const withdrawAccount = () => request(ENDPOINTS.auth.me, { method: 'DELETE' })

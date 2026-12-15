@@ -16,7 +16,27 @@ export function pageWindow(page, total) {
 }
 
 // 한 쪽에 몇 장씩 볼지 (기본 1·3·5·10). 번호 버튼보다 위에 둔다
-export function CountSelect({ perPage, onPerPage, options = [1, 3, 5, 10], label = '한 쪽에 보여줄 개수' }) {
+// split이면 좁은 칸용: 숫자 줄과 '개' 줄을 위아래로 나눈 격자로 보여 준다
+export function CountSelect({ perPage, onPerPage, options = [1, 3, 5, 10], label = '한 쪽에 보여줄 개수', split = false }) {
+  if (split) {
+    return (
+      <div>
+        <span className="text-sm font-bold text-slate-700">{label}</span>
+        <div className="mt-1 grid gap-1" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} role="group" aria-label={label}>
+          {options.map((n) => (
+            <button
+              key={n} type="button" onClick={() => onPerPage(n)} aria-pressed={perPage === n}
+              aria-label={`${n}개`}
+              className={`flex flex-col items-center rounded-xl px-2 py-1 shadow-sm ring-1 ring-slate-200 ${perPage === n ? 'bg-emerald-500 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+            >
+              <span className="text-base font-extrabold leading-tight">{n}</span>
+              <span className="text-[11px] font-bold leading-tight">개</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="flex items-center justify-center gap-2">
       <span className="text-xs font-bold text-slate-500">한 쪽에</span>
@@ -24,7 +44,7 @@ export function CountSelect({ perPage, onPerPage, options = [1, 3, 5, 10], label
         {options.map((n) => (
           <button
             key={n} type="button" onClick={() => onPerPage(n)} aria-pressed={perPage === n}
-            className={`rounded-xl px-3 py-1.5 text-sm font-bold ${perPage === n ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-sm font-bold ${perPage === n ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
           >
             {n}개
           </button>

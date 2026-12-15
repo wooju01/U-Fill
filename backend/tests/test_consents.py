@@ -2,9 +2,11 @@
 
 import pytest
 
-from app.dependencies import consents_repo_dep, users_repo_dep
+from app.dependencies import care_visits_repo_dep, consents_repo_dep, medications_repo_dep, users_repo_dep
 from app.main import app
+from app.repositories.care_visits import InMemoryCareVisitsRepository
 from app.repositories.consents import InMemoryConsentsRepository
+from app.repositories.medications import InMemoryMedicationsRepository
 from app.repositories.users import InMemoryUsersRepository
 from app.services.consents import FORMS, HEALTH_INFO_KEY
 from tests.conftest import assert_error, assert_ok
@@ -47,3 +49,43 @@ def test_old_version_and_unknown_consent_are_rejected(isolated):
     assert_error(isolated.post(URL, json={"version": "2026-12-10"}, headers=me), 422, "INVALID_REQUEST")
     assert assert_ok(isolated.get(URL, headers=me))["agreed"] is False
     assert_error(isolated.get("/api/v1/consents/nope", headers=me), 404, "NOT_FOUND")
+
+
+def test_withdraw_consent_deletes_meds_and_visits(client):
+    users = InMemoryUsersRepository()
+    consents = InMemoryConsentsRepository()
+    meds = InMemoryMedicationsRepository()
+    visits = InMemoryCareVisitsRepository()
+    app.dependency_overrides[users_repo_dep] = lambda: users
+    app.dependency_overrides[consents_repo_dep] = lambda: consents
+    app.dependency_overrides[medications_repo_dep] = lambda: meds
+    app.dependency_overrides[care_visits_repo_dep] = lambda: visits
+    try:
+        assert_ok(client.post("/api/v1/auth/signup", json={"login_id": "consent-wd", "password": "hongpass-2026"}), 201)
+        body = assert_ok(client.post("/api/v1/auth/login", json={"login_id": "consent-wd", "password": "hongpass-2026"}))
+        headers = {"Authorization": f"Bearer {body['access_token']}"}
+        version = assert_ok(client.get(URL, headers=headers))["version"]
+        assert_ok(client.post(URL, json={"version": version}, headers=headers))
+        assert_ok(client.post("/api/v1/medications", json={"drug_id": 4, "time_slots": ["점심"]}, headers=headers), 201)
+        assert_ok(
+            client.post(
+                "/api/v1/medications/visits",
+                json={"visit_date": "2026-12-01", "institution": "의원", "disease_name": "감기"},
+                headers=headers,
+            ),
+            201,
+        )
+        withdrawn = assert_ok(client.delete(URL, headers=headers))
+        assert withdrawn["agreed"] is False
+        assert withdrawn["deleted_medications"] >= 1
+        assert withdrawn["deleted_visits"] >= 1
+        assert assert_ok(client.get(URL, headers=headers))["agreed"] is False
+        assert assert_ok(client.get("/api/v1/medications", headers=headers))["items"] == []
+        assert assert_ok(client.get("/api/v1/medications/visits", headers=headers))["items"] == []
+        # 다시 철회해도 그대로 성공한다
+        assert_ok(client.delete(URL, headers=headers))
+    finally:
+        app.dependency_overrides.pop(users_repo_dep, None)
+        app.dependency_overrides.pop(consents_repo_dep, None)
+        app.dependency_overrides.pop(medications_repo_dep, None)
+        app.dependency_overrides.pop(care_visits_repo_dep, None)

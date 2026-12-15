@@ -25,7 +25,7 @@
       },
       "overrides": {
         // 작은 모델은 프롬프트 끝의 지시를 더 잘 따라서, 도구 결과 뒤에 핵심만 한 번 더 적는다
-        "answer_tail": "\n\n[답하기 전에] 위 결과에서 질문에 맞는 내용만 고른다. 증상·주의사항이 여러 개면 중요한 것 5개까지만 쓰고 '등'으로 줄인다. 해요체로 {length} 글로 쓰고, 목록 없이, 결과에 없는 내용은 쓰지 않는다."
+        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. When there are many symptoms or cautions, keep the 5 most important and shorten with '등'. Write {length} in polite Korean (해요체), with no lists, and write nothing not in the results."
       }
     },
     "medgemma2": {
@@ -57,8 +57,8 @@
         }
       },
       "overrides": {
-        "length_short": "3~5문장의",
-        "answer_tail": "\n\n[답하기 전에] 위 결과에서 질문에 맞는 내용만 고른다. 부작용은 분류(혈액·소화기·간·피부 등)마다 한 문장씩 나눠 쓰고, 문장마다 결과에 적힌 증상 이름 1~3개를 넣는다. 분류 이름만 쓰고 증상을 빼지 않는다. 결과에 치명적·쇼크·중대한이라고 적힌 부작용이 있으면 그것을 첫 문장에 쓴다. 해요체로 {length} 글로 쓰고, 목록 없이, 결과에 없는 내용은 쓰지 않는다. 결과를 그대로 붙여 넣지 말고 쉬운 말로 줄여 쓴다. 약 목록과 원문은 답 아래에 따로 붙는다."
+        "length_short": "3-5 sentences",
+        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. Split side effects into one sentence per group (blood, digestive, liver, skin, etc.), putting 1-3 symptom names from the results in each sentence. Write the group names and do not drop symptoms. When the results mark a side effect as fatal, shock, or serious, put it in the first sentence. Write {length} in polite Korean (해요체), with no lists, and write nothing not in the results. Do not paste the results; rephrase them in easy words. The drug list and quotes are attached separately below the answer."
       }
     },
     "lfm3": {
@@ -91,14 +91,14 @@
       "overrides": {
         // 공통 문장이 바뀌면 old가 없어져 읽을 때 바로 오류가 난다 (바뀐 공통에 맞게 여기도 고친다)
         "plan": {"replace": {
-          "old": "이때 query에는 증상을 약 설명서 효능에 쓰는 낱말 하나로 적는다",
-          "new": "이때 query에는 사용자가 말한 증상을 빼먹지 말고 효능에 쓰는 낱말로 적는다 (예: 목 아프고 열나 → 인후통 발열). 말하지 않은 증상(두통 등)은 적지 않는다"
+          "old": "For query, write a single symptom word as used in drug label efficacy sections",
+          "new": "For query, write every symptom the user mentioned as efficacy terms without omitting any (e.g. sore throat with fever → 인후통 발열). Do not add unmentioned symptoms (like headache)"
         }},
         // (2026-12-14) 답이 너무 짧음(실측: '타이레놀 먹고 술마셔도돼?' → '상호작용이 있어 주의해야 해요. 확인해 주세요.' 두 문장,
         // 설명서의 '매일 세 잔 이상 마시는 사람은 상의'·간 손상은 빠짐). 하지 말라는 말이 많으면 가장 짧은 말만 쓰므로
         // 금지는 규칙(rules/)이 막는 것(단정·골라 주기·모순 문장)은 빼고, 무엇을 쓸지(조건·이유·할 일)를 적고 길이를 늘림
         // (길이 3~5문장은 같은 날 공통으로 옮김 — 모든 모델이 이 길이로)
-        "answer_tail": "\n\n[답하기 전에] 위 결과에서 질문에 맞는 내용을 골라 해요체로 {length} 글로 한 번만 답한다. 결과에 있는 조건(어떤 사람·어떤 경우), 이유(왜 조심해야 하는지), 할 일(누구와 상의할지)을 빠뜨리지 말고 구체적으로 쓴다. 사용자의 말이나 새 질문은 지어 쓰지 않는다. 영어 낱말을 섞지 않는다."
+        "answer_tail": "\n\n[Before answering] Pick what fits the question from the results above and answer once in polite Korean (해요체), {length}. Cover the conditions (which people, which cases), reasons (why to be careful), and actions (who to consult) found in the results — concretely, without omitting any. Do not invent user messages or new questions. Do not mix in English words."
       }
     },
     "bge-m3": {
@@ -177,14 +177,14 @@
   //   },
   //   "overrides": {
   //     // 공통(common.py)과 다른 칸만 적는다. 없는 칸 이름은 읽을 때 바로 오류가 난다
-  //     "length_short": "3~5문장의",
-  //     "answer_tail": "\n\n[답하기 전에] ... {length} ...",
+  //     "length_short": "3-5 sentences",
+  //     "answer_tail": "\n\n[Before answering] ... {length} ...",
   //     // "answer_head": "...", "overview": "...", "small_talk": "...", "extract": "...",
   //     // "general_health": "...", "hint": "...", "length_overview": "...", "length_overview_one": "...",
   //     // "missing_food_alcohol": "...", "missing_food_rule": "...", "multi_one": "...",
   //     // "summary": "...", "symptom_rule": "...", "web_rule": "...",
   //     // plan은 통째로 바꾸거나("plan": "..."), 일부만 바꾼다({"replace": {"old": "...", "new": "..."}})
-  //     // "plan": {"replace": {"old": "바꿀 공통 문장", "new": "이 모델용 문장"}}
+  //     // "plan": {"replace": {"old": "common sentence to change", "new": "this model's sentence"}}
   //   }
   // }
 }

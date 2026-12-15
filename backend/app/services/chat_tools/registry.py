@@ -21,26 +21,27 @@ class Tool:
 TOOLS: dict[str, Tool] = {
     t.name: t
     for t in (
-        Tool("search_our_drugs", "우리 약 정보 검색", "우리 서비스에 등록된 약 정보(효능·사용법·주의사항·부작용). 약 질문이면 가장 먼저 쓴다", search_our_drugs),
+        Tool("search_our_drugs", "우리 약 정보 검색", "Drug information registered in our service (efficacy, usage, cautions, side effects). Use first for questions about a drug.", search_our_drugs),
         Tool(
             "lookup_drug_label",
             "식약처 약 설명서",
-            "식약처 공식 약 설명서(e약은요·허가정보). 부작용·상호작용·주의사항(술·음식 주의 포함)이 있다. 우리 약 정보에 없거나 술·음식과 같이 먹어도 되는지 물을 때",
+            "Official Korean drug labels (e약은요 and permit data). Includes side effects, interactions, and cautions (including alcohol and food). Use when our drug data lacks the answer or when asked about taking with alcohol or food.",
             lookup_drug_label,
         ),
-        Tool("search_encyclopedia", "백과사전 검색", "네이버 지식백과·위키백과 요약(확인되지 않은 정보). 식약처 약 설명서에도 없을 때만 쓴다", search_encyclopedia),
+        Tool("search_encyclopedia", "백과사전 검색", "Naver encyclopedia and Wikipedia summaries (unverified information). Use only when the official labels have nothing.", search_encyclopedia),
         Tool(
             "get_my_records",
             "내 약·내 기록",
-            "사용자 자신의 약·기록을 물을 때: '내 약', '최근에 먹은 약', '내가 받은 약', '지금 먹는 약', 날짜를 말한 기록, 진찰·메모. "
-            "약 이름이 없어도 이 도구. 날짜가 있으면 검색어에 적는다",
+            "The user's own drugs and records: 'my drugs', 'drugs I took recently', 'drugs I was prescribed', "
+            "'drugs I take now', dated records, checkups, memos. Use this even without a drug name. "
+            "Put dates in the query when given.",
             get_my_records,
         ),
-        Tool("check_interactions", "같이 먹어도 되는지 확인", "여러 약을 같이 먹어도 되는지, 겹치는 약이 있는지 (규칙으로 판정)", check_interactions),
+        Tool("check_interactions", "같이 먹어도 되는지 확인", "Whether several drugs may be taken together and whether any overlap (decided by rules, not by the model).", check_interactions),
         Tool(
             "find_drugs_by_symptom",
             "증상으로 약 찾기",
-            "약 이름 없이 증상(두통·졸음·속쓰림 등)을 말하며 쓸 약을 찾을 때. 식약처 설명서 효능에 그 증상이 적힌 약",
+            "When symptoms (headache, sleepiness, heartburn, etc.) are described without a drug name and the user looks for a drug to take. Drugs whose label efficacy mentions the symptom.",
             find_drugs_by_symptom,
         ),
     )

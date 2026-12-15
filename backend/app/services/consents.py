@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from app.core.exceptions import AppError, NotFoundError
+from app.repositories.care_visits import CareVisitsRepository
 from app.repositories.consents import ConsentsRepository
+from app.repositories.medications import MedicationsRepository
 from app.schemas.consents import PrivacyConsent
 
 
@@ -93,3 +95,19 @@ def require_consent(
                 created_at=now,
             )
         )
+
+
+def withdraw_consent(
+    repo: ConsentsRepository,
+    meds_repo: MedicationsRepository,
+    visits_repo: CareVisitsRepository,
+    user_id: str,
+    consent_key: str,
+) -> dict:
+    """동의 철회: 약속대로 저장된 진료·투약 정보를 함께 지운다. 없으면 0건으로 성공한다."""
+    get_form(consent_key)  # 없는 동의서면 404
+    with _add_lock:
+        deleted_meds = meds_repo.delete_all(user_id)
+        deleted_visits = visits_repo.delete_all(user_id)
+        repo.delete(user_id, consent_key)
+    return {"deleted_medications": deleted_meds, "deleted_visits": deleted_visits}

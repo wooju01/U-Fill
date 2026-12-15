@@ -1,8 +1,20 @@
 import pytest
 
 from app.core import rate_limit as rate_limit_module
-from app.dependencies import users_repo_dep
+from app.dependencies import (
+    care_visits_repo_dep,
+    chat_history_repo_dep,
+    consents_repo_dep,
+    date_memos_repo_dep,
+    medications_repo_dep,
+    users_repo_dep,
+)
 from app.main import app
+from app.repositories.care_visits import InMemoryCareVisitsRepository
+from app.repositories.chat_history import InMemoryChatHistoryRepository
+from app.repositories.consents import InMemoryConsentsRepository
+from app.repositories.date_memos import InMemoryDateMemosRepository
+from app.repositories.medications import InMemoryMedicationsRepository
 from app.repositories.users import InMemoryUsersRepository
 from tests.conftest import assert_error, assert_ok
 
@@ -139,3 +151,59 @@ def test_signup_rate_limited(client, fresh_users, monkeypatch):
 def test_me_with_bad_token(client, fresh_users):
     res = client.get("/api/v1/auth/me", headers={"Authorization": "Bearer broken.token.here"})
     assert_error(res, 401, "INVALID_TOKEN")
+
+
+def test_withdraw_account_deletes_everything(client):
+    """회원탈퇴: 계정과 복약·진찰·메모·동의·대화를 함께 지우고 토큰도 무효가 된다."""
+    users = InMemoryUsersRepository()
+    meds = InMemoryMedicationsRepository()
+    visits = InMemoryCareVisitsRepository()
+    memos = InMemoryDateMemosRepository()
+    consents = InMemoryConsentsRepository()
+    history = InMemoryChatHistoryRepository()
+    app.dependency_overrides[users_repo_dep] = lambda: users
+    app.dependency_overrides[medications_repo_dep] = lambda: meds
+    app.dependency_overrides[care_visits_repo_dep] = lambda: visits
+    app.dependency_overrides[date_memos_repo_dep] = lambda: memos
+    app.dependency_overrides[consents_repo_dep] = lambda: consents
+    app.dependency_overrides[chat_history_repo_dep] = lambda: history
+    try:
+        uid = assert_ok(_signup(client, login_id="bye"), 201)["user"]["id"]
+        body = assert_ok(client.post("/api/v1/auth/login", json={"login_id": "bye", "password": GOOD_PASSWORD}))
+        headers = {"Authorization": f"Bearer {body['access_token']}"}
+        version = assert_ok(client.get("/api/v1/consents/health_info", headers=headers))["version"]
+        assert_ok(client.post("/api/v1/consents/health_info", json={"version": version}, headers=headers))
+        assert_ok(client.post("/api/v1/medications", json={"drug_id": 4, "time_slots": ["점심"]}, headers=headers), 201)
+        assert_ok(
+            client.post(
+                "/api/v1/medications/visits",
+                json={"visit_date": "2026-12-01", "institution": "의원", "disease_name": "감기"},
+                headers=headers,
+            ),
+            201,
+        )
+        assert_ok(client.put("/api/v1/medications/date-memos/20261201", json={"text": "메모"}, headers=headers))
+        history.create_conversation(uid, "대화")
+        withdrawn = assert_ok(client.delete("/api/v1/auth/me", headers=headers))
+        assert withdrawn["deleted_medications"] >= 1
+        assert withdrawn["deleted_visits"] >= 1
+        assert withdrawn["deleted_memos"] >= 1
+        assert withdrawn["deleted_consents"] >= 1
+        assert withdrawn["deleted_conversations"] >= 1
+        # 계정이 없어졌으니 내 정보도 로그인도 안 된다
+        assert_error(client.get("/api/v1/auth/me", headers=headers), 401, "INVALID_TOKEN")
+        assert_error(
+            client.post("/api/v1/auth/login", json={"login_id": "bye", "password": GOOD_PASSWORD}),
+            401,
+            "INVALID_CREDENTIALS",
+        )
+        assert meds.list(str(uid)) == []
+        assert visits.list(str(uid)) == []
+        assert history.list_conversations(uid) == []
+    finally:
+        app.dependency_overrides.pop(users_repo_dep, None)
+        app.dependency_overrides.pop(medications_repo_dep, None)
+        app.dependency_overrides.pop(care_visits_repo_dep, None)
+        app.dependency_overrides.pop(date_memos_repo_dep, None)
+        app.dependency_overrides.pop(consents_repo_dep, None)
+        app.dependency_overrides.pop(chat_history_repo_dep, None)

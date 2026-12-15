@@ -36,12 +36,15 @@ export default function MedCalendar({ marks, takingDays, initialKey, selectedKey
 
   const arrow = 'px-1 text-xs text-slate-400 hover:text-slate-700'
   return (
-    <div className="w-60 rounded-lg border border-slate-200 bg-white px-2 pt-1.5 pb-2 shadow-lg">
+    <div className="w-full rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:w-60">
       <div className="flex items-center gap-1">
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
           aria-label={open ? '달력 접기' : '달력 펴기'} title={open ? '접기' : '펴기'}
           className="px-1 text-slate-400 hover:text-slate-700">
-          <span className={`inline-block text-xs transition-transform ${open ? '' : 'rotate-180'}`}>︿</span>
+          <svg viewBox="0 0 12 12" aria-hidden
+            className={`h-3 w-3 shrink-0 origin-center transition-transform duration-300 ${open ? '' : 'rotate-180'}`}>
+            <path d="M2 7.5 6 3.5 10 7.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
         <div className="flex flex-1 items-center justify-center gap-1">
           <button type="button" className={arrow} aria-label={yearMode ? '이전 해' : '이전 달'} onClick={() => move(-1)}>◀</button>

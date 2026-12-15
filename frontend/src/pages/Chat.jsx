@@ -128,7 +128,8 @@ function failPendingSteps(steps) {
 function applyEvent(msg, event) {
   // 계획 중인 AI의 생각: 받은 데까지의 전체 글이 오므로 그대로 바꿔 끼운다 (도구를 부르면 지움)
   if (event.type === 'thought') return { ...msg, liveThought: event.text }
-  if (event.type === 'tool') return { ...msg, steps: [...msg.steps, { ...event.step, pending: true }], status: event.message, liveThought: '' }
+  // 도구를 부르기 시작할 때 와 있던 답 길이(at)를 남긴다 — 답 중간에 부른 묶음을 그 자리에 끼운다
+  if (event.type === 'tool') return { ...msg, steps: [...msg.steps, { ...event.step, pending: true, at: msg.content.length }], status: event.message, liveThought: '' }
   if (event.type === 'tool_done') {
     if (!msg.steps.length) return { ...msg, status: event.message }
     const steps = [...msg.steps]

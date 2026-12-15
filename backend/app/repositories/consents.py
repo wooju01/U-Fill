@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from typing import Protocol
 
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,6 +16,8 @@ class ConsentsRepository(Protocol):
 
     def get(self, user_id: str, consent_key: str, version: str) -> PrivacyConsent | None: ...
     def add(self, consent: PrivacyConsent) -> PrivacyConsent: ...
+    def delete(self, user_id: str, consent_key: str) -> int: ...
+    def delete_user(self, user_id: str) -> int: ...
     def next_id(self) -> int: ...
 
 
@@ -37,6 +40,19 @@ class InMemoryConsentsRepository:
     def add(self, consent: PrivacyConsent) -> PrivacyConsent:
         self._items.append(consent)
         return consent
+
+    def delete(self, user_id: str, consent_key: str) -> int:
+        kept = [c for c in self._items
+                if not (c.user_id == user_id and c.consent_key == consent_key)]
+        removed = len(self._items) - len(kept)
+        self._items[:] = kept
+        return removed
+
+    def delete_user(self, user_id: str) -> int:
+        kept = [c for c in self._items if c.user_id != user_id]
+        removed = len(self._items) - len(kept)
+        self._items[:] = kept
+        return removed
 
     def next_id(self) -> int:
         return max((c.id for c in self._items), default=0) + 1
@@ -87,6 +103,23 @@ class SqlConsentsRepository:
             agreed_at=row.agreed_at,
             created_at=row.created_at,
         )
+
+    def delete(self, user_id: str, consent_key: str) -> int:
+        res = self.session.execute(
+            sql_delete(DbPrivacyConsent).where(
+                DbPrivacyConsent.user_id == user_id,
+                DbPrivacyConsent.consent_key == consent_key,
+            )
+        )
+        self.session.commit()
+        return res.rowcount or 0
+
+    def delete_user(self, user_id: str) -> int:
+        res = self.session.execute(
+            sql_delete(DbPrivacyConsent).where(DbPrivacyConsent.user_id == user_id)
+        )
+        self.session.commit()
+        return res.rowcount or 0
 
     def next_id(self) -> int:
         # SQL 추가는 DB 자동 번호를 쓰므로 이 값은 자리표시자다.

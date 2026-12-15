@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from typing import Protocol
 
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +18,7 @@ class DateMemosRepository(Protocol):
     def get(self, user_id: str, memo_date: str) -> DateMemo | None: ...
     def upsert(self, memo: DateMemo) -> DateMemo: ...
     def delete(self, user_id: str, memo_date: str) -> bool: ...
+    def delete_all(self, user_id: str) -> int: ...
 
 
 class InMemoryDateMemosRepository:
@@ -48,6 +50,12 @@ class InMemoryDateMemosRepository:
                 del self._items[i]
                 return True
         return False
+
+    def delete_all(self, user_id: str) -> int:
+        kept = [m for m in self._items if m.user_id != user_id]
+        removed = len(self._items) - len(kept)
+        self._items[:] = kept
+        return removed
 
 
 def _to_schema(row: DbDateMemo) -> DateMemo:
@@ -102,3 +110,10 @@ class SqlDateMemosRepository:
         self.session.delete(row)
         self.session.commit()
         return True
+
+    def delete_all(self, user_id: str) -> int:
+        res = self.session.execute(
+            sql_delete(DbDateMemo).where(DbDateMemo.user_id == user_id)
+        )
+        self.session.commit()
+        return res.rowcount or 0

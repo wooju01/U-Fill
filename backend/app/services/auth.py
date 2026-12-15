@@ -4,8 +4,13 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, NotFoundError
 from app.core.security import create_access_token, hash_password, verify_against_dummy, verify_password
+from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.chat_history import ChatHistoryRepository
+from app.repositories.consents import ConsentsRepository
+from app.repositories.date_memos import DateMemosRepository
+from app.repositories.medications import MedicationsRepository
 from app.repositories.sessions import SessionsRepository
 from app.repositories.users import UsersRepository
 from app.schemas.auth import User, UserPublic
@@ -61,3 +66,37 @@ def login(
 def logout(sessions: SessionsRepository, sid: str) -> None:
     """로그아웃. 해당 세션(sid)으로 발급된 토큰을 모두 폐기한다."""
     sessions.revoke(sid)
+
+
+_withdraw_lock = threading.Lock()
+
+
+def withdraw_account(
+    users: UsersRepository,
+    meds_repo: MedicationsRepository,
+    visits_repo: CareVisitsRepository,
+    memos_repo: DateMemosRepository,
+    consents_repo: ConsentsRepository,
+    history_repo: ChatHistoryRepository,
+    sessions: SessionsRepository,
+    user_id: int,
+    sid: str,
+) -> dict:
+    """회원탈퇴: 계정과 저장된 모든 사용자 정보(복약·진찰·메모·동의·대화)를 함께 지운다. 복구할 수 없다."""
+    if users.get_by_id(user_id) is None:
+        raise NotFoundError("없는 계정이에요.")
+    with _withdraw_lock:
+        deleted_meds = meds_repo.delete_all(str(user_id))
+        deleted_visits = visits_repo.delete_all(str(user_id))
+        deleted_memos = memos_repo.delete_all(str(user_id))
+        deleted_consents = consents_repo.delete_user(str(user_id))
+        deleted_conversations = history_repo.delete_all_user(user_id)
+        sessions.revoke(sid)
+        users.delete(user_id)
+    return {
+        "deleted_medications": deleted_meds,
+        "deleted_visits": deleted_visits,
+        "deleted_memos": deleted_memos,
+        "deleted_consents": deleted_consents,
+        "deleted_conversations": deleted_conversations,
+    }

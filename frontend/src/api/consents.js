@@ -6,3 +6,4 @@ import { request } from './client.js'
 export const HEALTH_INFO_CONSENT = 'health_info'
 export const getConsent = (key) => request(ENDPOINTS.consent(key))
 export const agreeConsent = (key, version) => request(ENDPOINTS.consent(key), { method: 'POST', json: { version } })
+export const withdrawConsent = (key) => request(ENDPOINTS.consent(key), { method: 'DELETE' })

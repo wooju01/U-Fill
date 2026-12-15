@@ -15,6 +15,7 @@ class UsersRepository(Protocol):
     def get_by_id(self, user_id: int) -> User | None: ...
     def get_by_login_id(self, login_id: str) -> User | None: ...
     def add(self, user: User) -> User: ...
+    def delete(self, user_id: int) -> bool: ...
     def next_id(self) -> int: ...
 
 
@@ -33,6 +34,13 @@ class InMemoryUsersRepository:
     def add(self, user: User) -> User:
         self._items.append(user)
         return user
+
+    def delete(self, user_id: int) -> bool:
+        for i, u in enumerate(self._items):
+            if u.id == user_id:
+                del self._items[i]
+                return True
+        return False
 
     def next_id(self) -> int:
         return max((u.id for u in self._items), default=0) + 1
@@ -69,6 +77,14 @@ class SqlUsersRepository:
         self.session.commit()
         self.session.refresh(row)
         return _to_schema(row)
+
+    def delete(self, user_id: int) -> bool:
+        row = self.session.get(DbUser, user_id)
+        if row is None:
+            return False
+        self.session.delete(row)
+        self.session.commit()
+        return True
 
     def next_id(self) -> int:
         # SQL 추가는 DB 자동 번호를 쓰므로 이 값은 자리표시자다 (서비스가 id를 미리 붙이게 돼 있음).

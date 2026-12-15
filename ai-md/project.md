@@ -35,8 +35,8 @@
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
 | F12 | 복용 상태 2~3줄 요약. 조합 경고는 F08·F09와 같은 판정, **오늘 먹는 약**(조제일부터 복용일수 동안, 조제일자 없는 직접 등록은 늘)끼리만 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
-| 동의 | 민감정보(건강정보) 저장 동의서 하나(`health_info`): 심평원 PDF 가져오기·약 봉투 사진. 전문·버전은 서버가 주고 동의 여부를 기록 | `GET/POST /api/v1/consents/{key}` | 로그인 필수 (사용자별) |
-| 인증 | 회원가입·로그인·내 정보·로그아웃 | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout` | 메모리 저장 (JWT, 세션별 폐기) |
+| 동의 | 민감정보(건강정보) 저장 동의서 하나(`health_info`): 심평원 PDF 가져오기·약 봉투 사진. 전문·버전은 서버가 주고 동의 여부를 기록. `DELETE /api/v1/consents/{key}`로 철회하면 동의 기록과 저장된 진료·투약 정보(내 약·진찰 기록)를 함께 지운다 (복구 불가). 내 정보 화면 왼쪽 '⚙ 설정'을 펼치면 '한쪽에 볼 카드 수'와 따로 접었다 펼 수 있는 '위험 구역' (동의 철회하기·회원탈퇴, 두 번 묻고 경고) | `GET/POST/DELETE /api/v1/consents/{key}` | 로그인 필수 (사용자별) |
+| 인증 | 회원가입·로그인·내 정보·로그아웃·회원탈퇴 (`DELETE /api/v1/auth/me`가 계정과 저장된 모든 사용자 정보를 함께 지움, 복구 불가) | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout`·`DELETE /api/v1/auth/me` | 메모리 저장 (JWT, 세션별 폐기) |
 
 ## 실행
 

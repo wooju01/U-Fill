@@ -57,8 +57,8 @@ def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = Fals
 # 계획 프롬프트의 {tools} 자리: 도구 목록 + answer·none
 _TOOL_LINES = (
     "".join(f"- {t.name}: {t.description}\n" for t in TOOLS.values())
-    + f"- {ANSWER}: [지금까지 한 일]의 결과로 질문에 답할 수 있을 때\n"
-    f"- {NO_TOOL}: 인사·감사·잡담처럼 약 정보가 필요 없는 말 (첫 단계에서만)\n"
+    + f"- {ANSWER}: When the results under [What has been done so far] can answer the question\n"
+    f"- {NO_TOOL}: Small talk like greetings or thanks that needs no drug information (first step only)\n"
 )
 
 # '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
@@ -213,6 +213,7 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
 
     결과가 하나라도 있으면 답하기. 첫 단계면 힌트(없으면 우리 약 검색).
     결과가 없으면 약 정보 순서(우리 데이터 → 식약처 → 백과사전)에서 아직 안 쓴 것.
+    약 정보 순서로도 못 찾았으면 힌트의 특별 도구(병용·내 기록·증상) 중 안 쓴 것을 태운다.
     """
     if _has_result(done):
         return ANSWER
@@ -224,7 +225,12 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
     # 병용 규칙에서 못 찾았으면 식약처 설명서의 상호작용·주의사항을 먼저 본다 (우리 약 검색엔 병용 정보가 없음)
     if "check_interactions" in used and "lookup_drug_label" not in used:
         return "lookup_drug_label"
-    return next((tool for tool in SEARCH_CHAIN if tool not in used), ANSWER)
+    nxt = next((tool for tool in SEARCH_CHAIN if tool not in used), None)
+    if nxt is not None:
+        return nxt
+    # 약 정보 순서로도 못 찾았으면 힌트에 있던 특별 도구를 태운다 (실측: '양주랑 타이네놀 같이 먹을려고'에
+    # AI 계획이 깨지자 약 정보만 돌고 '같이' 힌트의 병용 확인을 한 번도 안 씀)
+    return next((t for t in hints if t in _SPECIAL_TOOLS and t not in used), ANSWER)
 
 
 # 생각(thought)은 검사 없이 화면에 바로 보이므로 결론처럼 보이는 말은 내보내지 않는다
@@ -262,7 +268,7 @@ def _hint_text(prompts: ChatPrompts, hints: list[str]) -> str:
 
 def _done_text(done: list[_Step], limit: int) -> str:
     if not done:
-        return "(아직 없음)\n"
+        return "(nothing yet)\n"
     lines = []
     for i, s in enumerate(done, 1):
         obs = s.result.observation[:limit] or "결과 없음"
@@ -324,6 +330,21 @@ def _staged(pieces: Iterable[_T], stage: str) -> Iterator[_T]:
         yield from pieces
 
 
+def _repair_suffix() -> str:
+    """계획 JSON이 깨졌을 때 고쳐 묻는 덧붙임. 작은 모델도 지키게 세 칸과 행동 목록을 자세히 적는다."""
+    actions = ", ".join([*TOOLS, ANSWER, NO_TOOL])
+    return (
+        "\n[Fix the format] Your previous plan had the wrong format, so it could not be used. "
+        "Answer again with a single JSON object filling the three fields below. Do not write any other characters.\n"
+        "- thought: what you are looking for and why, within 30 characters "
+        "(예: 타이레놀 부작용을 찾으려고). "
+        "Do not write conclusions like '없다', '안전하다', or '먹어도 된다'.\n"
+        f"- action: copy exactly one of the following ({actions}). Do not add explanations after it.\n"
+        "- query: copy the drug name exactly as it appears in the last question (empty string when there is none). "
+        "Do not change or add anything."
+    )
+
+
 def decide(
     llm: LLMProvider,
     prompts: ChatPrompts,
@@ -364,23 +385,31 @@ def decide(
         .replace("{hint}", _hint_text(prompts, hints))
         .replace("{done}", _done_text(done, prompts.plan_observation_limit))
     )
-    raw, shown, stopped = "", "", False
-    for piece in _staged(llm.chat_json_stream(system, turns, _PLAN_SCHEMA), f"{len(done) + 1}단계 계획"):
-        raw += piece
-        if stopped:
-            continue
-        partial = _partial_thought(raw)
-        if partial is None:
-            continue
-        visible = _visible_thought(*partial)
-        if visible is None:
-            stopped = True  # 결론 말이 나왔으면 그 뒤 생각은 보이지 않는다 (도구 단계에서 다듬은 생각으로 바뀜)
-            continue
-        if visible != shown:
-            shown = visible
-            yield ChatEvent(type="thought", text=visible)
-    decision = _plan_json(raw)
-    action = decision.get("action")
+    # 계획 JSON이 깨지면 자세한 형식 지시와 함께 한 번만 고쳐 묻는다 (작은 모델은 형식을 자주 틀림).
+    # 그래도 틀리면 아래 reason에서 규칙으로 진행한다.
+    decision: dict = {}
+    action = None
+    for attempt in range(2):
+        sys = system if attempt == 0 else system + _repair_suffix()
+        raw, shown, stopped = "", "", False
+        for piece in _staged(llm.chat_json_stream(sys, turns, _PLAN_SCHEMA), f"{len(done) + 1}단계 계획"):
+            raw += piece
+            if stopped:
+                continue
+            partial = _partial_thought(raw)
+            if partial is None:
+                continue
+            visible = _visible_thought(*partial)
+            if visible is None:
+                stopped = True  # 결론 말이 나왔으면 그 뒤 생각은 보이지 않는다 (도구 단계에서 다듬은 생각으로 바뀜)
+                continue
+            if visible != shown:
+                shown = visible
+                yield ChatEvent(type="thought", text=visible)
+        decision = _plan_json(raw)
+        action = decision.get("action")
+        if action in TOOLS or action in (ANSWER, NO_TOOL):
+            break
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
     query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
@@ -464,3 +493,5 @@ _ONCE_TOOLS = frozenset({"check_interactions", RECORDS_BY_DATE, "find_drugs_by_s
 SYMPTOM_ACTION = "find_drugs_by_symptom"
 # 약 이름으로 찾는 도구
 _NAME_TOOLS = frozenset({"search_our_drugs", "lookup_drug_label", "search_encyclopedia"})
+# 약 정보 순서(SEARCH_CHAIN) 바깥의 특별 도구 — 힌트에만 있을 때 폴백 끝에서 태운다
+_SPECIAL_TOOLS = ("check_interactions", RECORDS_BY_DATE, SYMPTOM_ACTION)

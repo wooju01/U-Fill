@@ -16,6 +16,9 @@ from app.rules.chat_guard import (
     WEB_NUMBER_REPLY,
     SUGGEST_REPLY,
     CLINICIAN_NOTE,
+    DOSE_NOTE,
+    SAFETY_NOTE,
+    UNVERIFIED_NOTE,
     missing_drug_note,
     topics_not_found_reply,
 )
@@ -62,8 +65,10 @@ def extract_drug_names(llm: LLMProvider, prompts: ChatPrompts, question: str) ->
 # ---------- 여러 약 질문 (사진에서 고른 약 이름들) ----------
 
 MULTI_CONSULT = "자세한 건 의사나 약사와 상담하세요."
-# 약마다 답할 때 붙은 상담 안내는 빼고 맨 끝에 한 번만 붙인다
-_CONSULT_ONLY = re.compile(r"^(?:자세한\s*(?:건|것은|내용은)\s*)?(?:의사|약사)[^.]*(?:상담|상의|안내)[^.]*(?:하세요|따르세요)\.?$")
+# 약마다 답할 때 붙은 상담 안내는 빼고 맨 끝에 한 번만 붙인다.
+# AI가 앞에 말을 덧붙여도 ('약을 복용하기 전에는 반드시 …') 잡히게, 의사·약사 + 상담·상의·문의가 든
+# 권유 문장(…주세요/…하세요)은 위치와 상관없이 뺀다. '…에게 알리세요'처럼 알리라는 말은 남긴다
+_CONSULT_ONLY = re.compile(r"^(?=[^.]*?(?:의사|약사))(?=[^.]*?(?:상담|상의|문의)).*?(?:주세요|하세요|드립니다|바랍니다|따르세요)\.?$")
 
 
 def _without_consult(part: str) -> str:
@@ -74,6 +79,22 @@ def _without_consult(part: str) -> str:
         if sentences:
             out.append(" ".join(sentences))
     return "\n\n".join(out)
+
+
+# 약마다 _guard_reply가 붙이는 안내 (SAFETY·복용량·확인 문구). 약마다 붙이면 같은 말이 되풀이되니
+# 빼 두었다가 맨 끝에 한 번만 붙인다. 순서는 한 약 답과 같다
+_PART_NOTES = (SAFETY_NOTE, UNVERIFIED_NOTE, DOSE_NOTE)
+
+
+def _without_part_notes(part: str) -> tuple[str, list[str]]:
+    """안내 문구를 뺀 본문과 뺀 안내 목록. 안내가 문단 전체가 아니어도 지운다."""
+    found = []
+    for note in _PART_NOTES:
+        if note in part:
+            part = part.replace(note, "")
+            found.append(note)
+    part = "\n\n".join(p.strip() for p in part.split("\n\n") if p.strip())
+    return part, found
 
 # 동시에 찾을 약 수 (식약처 조회가 느려서 동시에 찾는다)
 _MULTI_WORKERS = 4
@@ -134,6 +155,7 @@ def _multi_drug_events(
     # 따로 물으면 약 하나 질문처럼 충분히 쓰고, 다른 약의 자료가 보이지 않아 섞이지도 않는다
     used = [s for n in names for s in found[n]]
     parts: list[str] = []
+    shared_notes: list[str] = []
     for i, name in enumerate(names):
         if i:
             yield ChatEvent(type="delta", text="\n\n")
@@ -155,25 +177,34 @@ def _multi_drug_events(
         yield ChatEvent(type="answering", message=f"'{name}' 답변을 쓰는 중 ({i + 1}/{len(names)})")
         from_web = any(s.result.from_web for s in steps_n)
         prescription = any(s.result.prescription for s in steps_n)
+        # 머리줄 약 이름: 우리 약 데이터에서 찾은 약이면 번호 링크 (화면이 누르면 약 상세 창)
+        drug_id = next((src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"), None)
+        title = f"[{drug_link(name, drug_id)}]"
         if is_overview(question) and not from_web:
-            # 머리줄 약 이름: 우리 약 데이터에서 찾은 약이면 번호 링크 (화면이 누르면 약 상세 창)
-            drug_id = next((src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"), None)
             part = yield from _overview_reply(
-                llm, prompts, context, prescription, title=f"[{drug_link(name, drug_id)}]", consult=False, prefix=f"'{name}' "
+                llm, prompts, context, prescription, title=title, consult=False, prefix=f"'{name}' "
             )
             if part:
                 yield from _deltas(part)
                 parts.append(part)
                 continue
+        # 글로 답하는 경우도 어느 약 이야기인지 머리줄을 붙인다 (AI가 이름으로 시작하지 않을 때가 있어서)
+        yield ChatEvent(type="delta", text=f"{title}\n\n")
         system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web)
         system += prompts.multi_one.format(name=name)
         turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")
         text, blocked, flags = yield from _stream_reply(llm, system, [*turns[:-1], turn], context, prescription, (name,))
         part = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, (name,), flags)
-        parts.append(_without_consult(part))
-    # 상담 권유는 맨 끝에 한 번만
-    yield ChatEvent(type="delta", text="\n\n" + MULTI_CONSULT)
-    reply = "\n\n".join([*parts, MULTI_CONSULT])
+        part, notes = _without_part_notes(part)
+        for note in notes:
+            if note not in shared_notes:
+                shared_notes.append(note)
+        cleaned = _without_consult(part)
+        parts.append(f"{title}\n\n{cleaned}" if cleaned else cleaned)
+    # 안내·상담 권유는 맨 끝에 한 번만
+    tail = "\n\n".join([*shared_notes, MULTI_CONSULT])
+    yield ChatEvent(type="delta", text="\n\n" + tail)
+    reply = "\n\n".join([*parts, tail])
     yield _done(
         ChatResponse(
             reply=reply,

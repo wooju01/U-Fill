@@ -98,3 +98,13 @@ class MeResponse(ApiResponse):
 
 class LogoutResponse(ApiResponse):
     message: str = "로그아웃했습니다."
+
+
+class WithdrawAccountResponse(ApiResponse):
+    """회원탈퇴 결과. 계정과 저장된 모든 사용자 정보를 함께 지운다."""
+
+    deleted_medications: int = 0
+    deleted_visits: int = 0
+    deleted_memos: int = 0
+    deleted_consents: int = 0
+    deleted_conversations: int = 0

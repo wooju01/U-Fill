@@ -33,6 +33,7 @@ class ChatHistoryRepository(Protocol):
     def list_conversations(self, user_id: int, limit: int = LIST_LIMIT) -> list[Conversation]: ...
     def get_conversation(self, user_id: int, conversation_id: int) -> Conversation | None: ...
     def delete_conversation(self, user_id: int, conversation_id: int) -> bool: ...
+    def delete_all_user(self, user_id: int) -> int: ...
     def rename_conversation(self, user_id: int, conversation_id: int, title: str) -> Conversation | None: ...
     def add_message(
         self, conversation_id: int, role: ChatRole, content: str, status: ChatStatus = "done",
@@ -84,6 +85,15 @@ class InMemoryChatHistoryRepository:
             for mid in [m.id for m in self._messages.values() if m.conversation_id == conversation_id]:
                 del self._messages[mid]
             return True
+
+    def delete_all_user(self, user_id: int) -> int:
+        with self._lock:
+            gone = {c.id for c in self._conversations.values() if c.user_id == user_id}
+            for cid in gone:
+                del self._conversations[cid]
+            for mid in [m.id for m in self._messages.values() if m.conversation_id in gone]:
+                del self._messages[mid]
+            return len(gone)
 
     def rename_conversation(self, user_id: int, conversation_id: int, title: str) -> Conversation | None:
         # 이름만 바꾼 것은 새 대화가 아니라서 목록 순서(updated_at)는 그대로 둔다
@@ -176,6 +186,14 @@ class SqlChatHistoryRepository:
         )
         self.session.commit()
         return result.rowcount > 0
+
+    def delete_all_user(self, user_id: int) -> int:
+        # 말은 FK ON DELETE CASCADE로 함께 지워진다
+        result = self.session.execute(
+            delete(DbConversation).where(DbConversation.user_id == user_id)
+        )
+        self.session.commit()
+        return result.rowcount or 0
 
     def rename_conversation(self, user_id: int, conversation_id: int, title: str) -> Conversation | None:
         # 이름만 바꾼 것은 새 대화가 아니라서 목록 순서(updated_at)는 그대로 둔다
