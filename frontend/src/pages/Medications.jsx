@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApi } from '../hooks/useApi.js'
 import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
-import { HEALTH_INFO_CONSENT, addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, getConsent, listCareVisits, listDateMemos, listMedications, updateCareVisit, updateMedication, upsertDateMemo, withdrawAccount, withdrawConsent } from '../api'
+import { HEALTH_INFO_CONSENT, addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, getConsent, listCareVisits, listDateMemos, listMedications, resolveHumanDrug, updateCareVisit, updateMedication, upsertDateMemo, withdrawAccount, withdrawConsent } from '../api'
 import { TOKEN_KEY } from '../api/client.js'
 import { clearEnvelopeAnalysis } from '../hooks/envelopeAnalysis.js'
 import { ROUTES } from '../constants/routes.js'
@@ -12,6 +12,7 @@ import { inputClass } from '../styles/classes.js'
 import { useDialog } from '../components/envelope/dialog.jsx'
 import HiraImport from './HiraImport.jsx'
 import MedCalendar from '../components/medication/MedCalendar.jsx'
+import DrugDetailModal from '../components/drug/DrugDetailModal.jsx'
 
 const DAY_MS = 86400000
 const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토']
@@ -735,7 +736,7 @@ function MedBox({ med, onChanged, highlight = false }) {
   return (
     <div className={`flex overflow-hidden rounded-2xl border bg-amber-50 transition-shadow duration-500 ${highlight ? 'border-emerald-400 ring-4 ring-emerald-300' : 'border-amber-200'}`}>
       <div className="min-w-0 flex-1 p-2.5">
-      <p className="truncate text-sm font-bold text-slate-800" title={name}>{name}</p>
+      <MedNameLink med={med} name={name} />
       <div className="mt-1.5 flex flex-wrap gap-1">
         {slotsOf(med).map((slot) => (
           <span key={slot} className={`rounded-full border px-1.5 py-px text-[11px] font-bold ${SLOT_STYLE[slot].pill}`}>
@@ -787,6 +788,50 @@ function MedBox({ med, onChanged, highlight = false }) {
         </button>
       </div>
     </div>
+  )
+}
+
+// 약 이름: 누르면 약 상세 정보를 가운데 창(팝업)으로 띄운다 (사용자 결정). 약 번호(drug_id)가 있으면 바로,
+// 없으면 서버가 우리 약 데이터 → 공공 API(찾으면 저장) 순서로 번호를 찾는다
+function MedNameLink({ med, name }) {
+  const [openId, setOpenId] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState(null)
+
+  async function open() {
+    if (busy) return
+    if (med.drug_id != null) {
+      setOpenId(med.drug_id)
+      return
+    }
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await resolveHumanDrug(name)
+      if (res.id != null) setOpenId(res.id)
+      else setNotice('약 정보를 찾지 못했어요.')
+    } catch (err) {
+      setNotice(`약 정보를 불러오지 못했어요: ${err.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={open}
+        disabled={busy}
+        title={`${name} 상세 정보 보기`}
+        className="block w-full truncate text-left text-sm font-bold text-slate-800 hover:text-emerald-700 hover:underline disabled:cursor-wait"
+      >
+        {name}
+      </button>
+      {busy && <p className="mt-0.5 text-[11px] font-bold text-emerald-600">약 정보를 찾는 중…</p>}
+      {notice && <p className="mt-0.5 text-[11px] font-bold text-slate-500">{notice}</p>}
+      {openId != null && <DrugDetailModal id={openId} onClose={() => setOpenId(null)} fullLink={false} />}
+    </>
   )
 }
 

@@ -2,9 +2,9 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from app.dependencies import combo_taboo_dep, drugs_repo_dep
+from app.dependencies import combo_taboo_dep, drugs_repo_dep, envelope_lookup_dep
 from app.repositories.drugs import DrugsRepository
-from app.schemas.drugs import ComboTabooResponse, DrugDetailResponse, DrugIdsRequest, DrugIdsResponse, DrugListResponse
+from app.schemas.drugs import ComboTabooResponse, DrugDetailResponse, DrugIdsRequest, DrugIdsResponse, DrugListResponse, DrugResolveRequest, DrugResolveResponse
 from app.services import drugs as service
 
 router = APIRouter(prefix="/api/v1/drugs/human", tags=["F02 사람 약"])
@@ -22,6 +22,17 @@ def search(
 def ids(body: DrugIdsRequest, client: DrugsRepository = Depends(drugs_repo_dep)) -> DrugIdsResponse:
     """약 이름 → 약 번호. 약 봉투 화면에서 약 이름을 누르면 상세 화면을 새 탭으로 연다."""
     return service.find_drug_ids(client, "human", body.names)
+
+
+@router.post("/resolve", response_model=DrugResolveResponse)
+def resolve(
+    body: DrugResolveRequest,
+    client: DrugsRepository = Depends(drugs_repo_dep),
+    lookup=Depends(envelope_lookup_dep),
+) -> DrugResolveResponse:
+    """약 이름 하나 → 약 번호. 내 정보 화면에서 이름을 누르면 상세 화면으로 간다.
+    우리 약 데이터에 없으면 공공 API에서 찾아 저장한 뒤 번호를 준다 (최대 10초, 못 찾으면 id 없음)."""
+    return service.resolve_drug_id(client, body.name, lookup)
 
 
 @router.get("/{drug_id}", response_model=DrugDetailResponse)

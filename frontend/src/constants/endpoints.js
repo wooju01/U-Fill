@@ -21,6 +21,7 @@ export const ENDPOINTS = {
   medicationsImportPdf: '/api/v1/medications/import-pdf', // F01 심평원 내 진료정보 열람(PDF) 가져오기
   consent: (key) => `/api/v1/consents/${key}`, // 민감정보 동의서 보기·동의하기 (PDF 가져오기·약 봉투 사진)
   drugHumanIds: '/api/v1/drugs/human/ids', // F02 약 이름 → 약 번호 (약 봉투 화면에서 상세 화면 열기)
+  drugHumanResolve: '/api/v1/drugs/human/resolve', // F02 약 이름 하나 → 약 번호, 없으면 공공 API에서 찾아 저장 (내 정보 화면)
   drugs: {
     human: '/api/v1/drugs/human', // F02
     animal: '/api/v1/drugs/animal', // F03

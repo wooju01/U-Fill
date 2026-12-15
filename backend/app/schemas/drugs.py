@@ -75,3 +75,16 @@ class DrugIdsRequest(BaseModel):
 class DrugIdsResponse(ApiResponse):
     # 찾은 이름만 들어 있다 (못 찾은 이름은 빠짐)
     ids: dict[str, int]
+
+
+class DrugResolveRequest(BaseModel):
+    """약 이름 하나 → 약 번호 (내 정보 화면에서 이름을 누르면 상세 화면으로 가려고). 없으면 공공 API에서 찾아 저장."""
+
+    name: str = Field(min_length=1, max_length=300)
+
+
+class DrugResolveResponse(ApiResponse):
+    # 못 찾으면 None
+    id: int | None = None
+    # 우리 약 데이터에 없어서 공공 API를 불렀는지
+    fetched: bool = False

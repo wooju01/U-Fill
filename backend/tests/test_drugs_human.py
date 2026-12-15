@@ -45,3 +45,38 @@ def test_drug_ids_by_name(client, auth_headers):
     # 똑같은 이름, 괄호·띄어쓰기만 다른 이름은 찾고, 없는 약·동물용 약은 빠진다
     assert ids == {"해열진통정 500mg (예시)": 1, "해열진통정500mg": 1}
     assert_error(client.post(url, json={"names": []}, headers=auth_headers), 422, "VALIDATION_ERROR")
+
+
+def test_resolve_drug_by_name(client, auth_headers):
+    """내 정보 화면에서 이름을 누르면: 우리 약 데이터에서 찾고, 없으면 공공 API 조회 뒤 다시 찾는다."""
+    url = "/api/v1/drugs/human/resolve"
+    body = assert_ok(client.post(url, json={"name": "해열진통정 500mg (예시)"}, headers=auth_headers))
+    assert body["id"] == 1 and body["fetched"] is False
+    # mock 설정에서는 공공 API를 부르지 않는다 → 못 찾음
+    body = assert_ok(client.post(url, json={"name": "없는약정"}, headers=auth_headers))
+    assert body["id"] is None
+    assert_error(client.post(url, json={"name": ""}, headers=auth_headers), 422, "VALIDATION_ERROR")
+
+
+def test_resolve_drug_fetches_then_finds():
+    from app.services.drugs import base_drug_name, resolve_drug_id
+
+    assert base_drug_name("무코스타정(레바미피드)_(0.1g/1정)") == "무코스타정"
+
+    class Repo:
+        saved: dict[str, int] = {}
+
+        def ids_by_names(self, kind, names):
+            return {n: self.saved[n] for n in names if n in self.saved}
+
+    repo = Repo()
+    asked = []
+
+    def lookup(terms):
+        asked.append(terms)
+        repo.saved["무코스타정"] = 7  # 공공 API에서 찾아 저장했다고 침
+
+    res = resolve_drug_id(repo, "무코스타정(레바미피드)_(0.1g/1정)", lookup)
+    assert (res.id, res.fetched, asked) == (7, True, [["무코스타정"]])
+    # 이미 있으면 다시 부르지 않는다
+    assert resolve_drug_id(repo, "무코스타정", lookup).fetched is False and len(asked) == 1
