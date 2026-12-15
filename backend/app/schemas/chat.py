@@ -107,10 +107,29 @@ class AgentStep(BaseModel):
     found: bool  # 도구가 결과를 찾았는지
     by_rule: bool = False  # AI 대신 규칙이 정한 단계인지 (AI 형식 오류·결과 없이 멈춤 등)
     failed: bool = False  # 오류로 호출이 끝나지 못함 (found=False와 구분: 그건 호출은 됐는데 결과 없음)
+    anchor: str | None = None  # 답에서 이 단계가 속한 약 머리줄 이름 (여러 약 답의 위치 고정용, AI 검색어와 다를 수 있음)
+
+
+class ChatBlock(BaseModel):
+    """답을 이루는 블록 하나 (순서대로 붙여서 보여 준다, 매칭 없음).
+
+    tool: 그 자리에서 부른 도구 호출, answer: 그 자리에서 쓴 답 토막.
+    같은 답의 블록은 같은 chat_id를 갖고 seq 1, 2, 3... 순서대로 붙인다.
+    """
+
+    kind: Literal["tool", "answer"]
+    chat_id: str = ""  # 이 답의 조립 키 (uuidv7 32자리 hex)
+    seq: int = 0  # 답 안의 순서 (1부터)
+    step: AgentStep | None = None  # tool 블록의 도구 호출
+    text: str = ""  # answer 블록의 답 글자
 
 
 class ChatResponse(ApiResponse):
     reply: str
+    # 답 블록 조립 순서 (tool 호출과 답 토막이 나온 순서 그대로). 없으면 예전처럼 reply + steps로 보여 준다
+    blocks: list[ChatBlock] = []
+    # 이 답의 조립 키 (uuidv7 32자리 hex, blocks의 chat_id와 같음)
+    chat_id: str = ""
     sources: list[ChatSource]
     # 우리 약 데이터에 근거가 없어 식약처 약 설명서로 답했을 때만 채워진다
     label_sources: list[LabelSource] = []

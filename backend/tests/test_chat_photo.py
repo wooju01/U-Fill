@@ -10,7 +10,8 @@ import pytest
 from app.dependencies import consents_repo_dep
 from app.main import app
 from app.repositories.consents import InMemoryConsentsRepository
-from app.services.consents import FORMS, HEALTH_INFO_KEY
+from app.repositories.consents import InMemoryConsentFormsRepository
+from app.services.consents import HEALTH_INFO_KEY
 from tests.conftest import assert_error, assert_ok
 
 IMAGE = {"image": ("envelope.jpg", b"fake-image", "image/jpeg")}
@@ -28,7 +29,7 @@ def consents(client):
 @pytest.fixture
 def agreed(client, auth_headers, consents):
     """건강정보 동의를 마친 사용자의 헤더 (사진 분석은 동의가 있어야 한다)."""
-    version = FORMS[HEALTH_INFO_KEY].version
+    version = InMemoryConsentFormsRepository().get(HEALTH_INFO_KEY).version
     assert_ok(client.post(f"/api/v1/consents/{HEALTH_INFO_KEY}", json={"version": version}, headers=auth_headers))
     return auth_headers
 

@@ -10,6 +10,7 @@ from app.core.exceptions import error_stage
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import soften_endings
+from app.rules.symptoms import capability_question, usage_question
 from app.providers.web_search.text import clean_query, keywords
 from app.schemas.chat import ChatEvent, ChatMessage
 from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
@@ -130,6 +131,13 @@ _KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
     # '4월에 받은 약'·'처방받은 약' (실측: 힌트가 없어 우리 약·식약처·백과사전을 찾고 '찾지 못했어요')
     (r"(?:받은|받았던|받았는|처방\s*받|조제\s*받)\s*약|\d{1,2}\s*월\s*(?:에|달|쯤)", RECORDS_BY_DATE),
     (r"^\s*(안녕|고마워|고맙|감사|반가|ㅎㅇ|하이|수고|잘\s*가|ㅋㅋ|ㅎㅎ)|누구(야|세요|니)\s*\??\s*$", NO_TOOL),
+    # 일상 잡담 ('오늘 너 뭐했어?'를 약 이름으로 찾지 않게. '아니, 이 약 이름이 뭐야?'처럼
+    # 약 질문에 딸려 오는 말과 구분되도록 둘째·셋째 묶음은 너/오늘로 시작하거나 단독 낱말만 본다)
+    (r"(^|[\s.,?!])(너|넌|니|당신|자네)[\s.,?!].*(뭐해|뭐했|뭐하|뭐야|뭐니|누구야|누구니|몇\s*살)"
+     r"|^(오늘|지금|요즘)\s*(너|니|당신)?\s*(뭐해|뭐했|뭐하)"
+     r"|심심|날씨\s*어때|배고파|배고프|졸려($|[\s?.!])|놀자", NO_TOOL),
+    # 놀이 ('끝말잇기 ㄱ?'가 약 검색 3개를 돌고 빈손으로 끝남 — 모델 판단 없이 잡담으로 답한다)
+    (r"끝말잇기|가위바위보|묵찌빠", NO_TOOL),
 )
 
 
@@ -436,8 +444,14 @@ def decide(
     elif action == NO_TOOL and NO_TOOL not in hints and off_topic is not None and off_topic():
         # AI도 관련 없다고 보고, 규칙도 약·건강 낱말이 없고 우리 약 DB에 그 이름이 없다고 봄 → 찾지 않고 안내
         return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
-    elif action == NO_TOOL and NO_TOOL not in hints:
+    elif (
+        action == NO_TOOL
+        and NO_TOOL not in hints
+        and not capability_question(turns[-1].content if turns else "")
+        and not usage_question(turns[-1].content if turns else "")
+    ):
         # 인사·감사 표현이 없는데 잡담으로 보면 근거 없이 답하게 된다 (실측: '타이레놀 하루에 몇 개?'를 잡담으로 봄)
+        # 할 수 있는 일·사용법을 묻는 말('뭘 할수있다고?'·'어떻게 등록해?')은 잡담으로 두어 약 검색으로 가지 않게 한다
         reason = "인사·감사 표현이 없어 잡담 대신 약 정보를 찾음"
     elif action == ANSWER and not _has_result(done):
         reason = "아직 찾은 자료가 없어 다음 자료를 찾음"

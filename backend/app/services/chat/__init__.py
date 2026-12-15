@@ -98,7 +98,7 @@ from app.services.chat.multi import (  # noqa: F401
     _without_consult,
     _PART_NOTES,
     _without_part_notes,
-    _MULTI_WORKERS,
+    _DRUG_MAX_STEPS,
     _search_one_drug,
     _multi_drug_events,
 )

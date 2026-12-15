@@ -16,13 +16,28 @@ class PrivacyConsent(BaseModel):
     created_at: datetime
 
 
+class ConsentForm(BaseModel):
+    """동의서 전문 한 버전. DB(consent_forms)가 출처이며 버전별로 행을 쌓는다."""
+
+    key: str
+    version: str = Field(default="", max_length=20)
+    title: str = Field(default="", max_length=200)
+    intro: str = Field(default="")  # 전문 위에 크게 띄우는 한 줄 요약
+    text: str = Field(default="")  # 접어서 보여주는 본문 전문
+    caution_key: str = Field(default="")  # 빨간 강조 주의점 제목
+    caution_text: str = Field(default="")  # 빨간 강조 주의점 내용
+
+
 class ConsentStatus(ApiResponse):
-    """동의서 하나: 지금 버전·제목·전문과 이 사용자가 지금 버전에 동의했는지."""
+    """동의서 하나: 지금 버전·제목·요약·전문·주의점과 이 사용자가 지금 버전에 동의했는지."""
 
     key: str
     version: str
     title: str
-    text: str
+    intro: str = ""
+    text: str = ""
+    caution_key: str = ""
+    caution_text: str = ""
     agreed: bool
 
 

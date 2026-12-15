@@ -3,8 +3,10 @@
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from typing import Literal
 
 from app.core.exceptions import error_stage
+from app.core.uuid7 import uuid7hex
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
@@ -38,8 +40,11 @@ from app.rules.chat_guard import (
 from app.providers.web_search.text import keywords
 from app.rules.drug_classes import ensure_interaction_caution
 from app.rules.symptoms import (
+    CAPABILITY_REPLY,
     CLARIFY_REPLY,
     OFF_TOPIC_REPLY,
+    capability_question,
+    usage_question,
     RECORD_IMPORT_REPLY,
     drop_unlisted_drugs,
     general_health_question,
@@ -48,7 +53,7 @@ from app.rules.symptoms import (
     to_introduction,
     wants_record_import,
 )
-from app.schemas.chat import AgentStep, ChatEvent, ChatLink, ChatMessage, ChatResponse, NameSuggestion
+from app.schemas.chat import AgentStep, ChatBlock, ChatEvent, ChatLink, ChatMessage, ChatResponse, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
     NO_TOOL,
@@ -148,6 +153,15 @@ def chat_events(
     # 앞 답의 약 이름 링크('[타론캡슐](drug:12)')는 AI에게 넘기지 않는다 (번호를 옮겨 적으면 숫자 검사에 걸림)
     messages = [m.model_copy(update={"content": strip_drug_links(m.content)}) for m in messages]
     by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
+    # 답 블록 조립 순서: tool 호출과 답 토막이 나온 순서 그대로 쌓는다 (위치·이름 매칭 없음).
+    # 같은 답의 블록은 같은 chat_id(uuidv7 32자리 hex)를 갖고 seq 1, 2, 3... 순서대로 붙인다.
+    # 변환(동물 말투) 뒤에 쌓아 화면에 보이는 글자와 같게 한다
+    chat_id = uuid7hex()
+    blocks: list[ChatBlock] = []
+
+    def _next_block(kind: Literal["tool", "answer"], step=None, text: str = "") -> None:
+        blocks.append(ChatBlock(kind=kind, chat_id=chat_id, seq=len(blocks) + 1, step=step, text=text))
+
     for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
         if event.type == "delta" and by_question and event.text:
             event = event.model_copy(update={"text": to_vet_voice(event.text)})
@@ -156,6 +170,21 @@ def chat_events(
             if by_question or any(src.kind == "animal" for src in event.response.sources):
                 response = event.response.model_copy(update={"reply": to_vet_voice(event.response.reply)})
                 event = event.model_copy(update={"response": response})
+        if event.type == "tool" and event.step is not None:
+            _next_block("tool", step=event.step)
+        elif event.type == "tool_done" and event.step is not None:
+            if blocks and blocks[-1].kind == "tool":
+                blocks[-1].step = event.step
+            else:
+                _next_block("tool", step=event.step)
+        elif event.type == "delta" and event.text:
+            if blocks and blocks[-1].kind == "answer":
+                blocks[-1].text += event.text
+            else:
+                _next_block("answer", text=event.text)
+        elif event.type == "done" and event.response is not None:
+            response = event.response.model_copy(update={"blocks": blocks, "chat_id": chat_id})
+            event = event.model_copy(update={"response": response})
         yield event
 
 
@@ -237,6 +266,43 @@ def _chat_events(
         # 증상 질문의 술 이야기는 상황이지 술과 같이 먹어도 되는지 묻는 게 아니다 — 음주 주의는 증상 도구가 설명서 원문으로 붙인다
         hints = [SYMPTOM_ACTION, *[h for h in hints if h not in (SYMPTOM_ACTION, FOOD_HINT)]]
 
+    # 인사·잡담 답 (도구 없음). 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
+    def _small_talk() -> Iterator[ChatEvent]:
+        yield ChatEvent(type="answering", message="답변을 쓰는 중")
+        raw, blocked, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "")
+        reply = soften_endings(flatten_markdown(raw))
+        if blocked or ungrounded_numbers(reply, ""):
+            reply = UNGROUNDED_REPLY
+        yield _done(ChatResponse(reply=paragraphize(reply), sources=[], emergency=False))
+
+    # 할 수 있는 일을 물으면 AI가 기능 소개로 답한다 (도구 없음). 답이 비거나 막히면 정해진 안내로 대신 답한다
+    def _capability_talk(links: Sequence[ChatLink] | None = None) -> Iterator[ChatEvent]:
+        yield ChatEvent(type="answering", message="답변을 쓰는 중")
+        raw, blocked, _ = yield from _stream_reply(llm, prompts.capability, turns, "")
+        reply = soften_endings(flatten_markdown(raw))
+        if not reply.strip() or blocked or ungrounded_numbers(reply, ""):
+            reply = CAPABILITY_REPLY
+        yield _done(ChatResponse(reply=paragraphize(reply), sources=[], emergency=False, links=list(links or [])))
+
+    # 약 이름이 있으면 약 질문으로 본다
+    if capability_question(question) and not has_our_drug(replace(base_ctx, search_text=question)):
+        yield from _capability_talk()
+        return
+
+    # 앱 사용법을 물으면 AI가 쓰는 법 안내로 답한다 (약 이름이 있어도 사용법이 답이다)
+    if usage_question(question):
+        want_link = bool(re.search(r"등록|내 약|추가|넣|올리|add|register|save|upload|enroll", question, re.IGNORECASE))
+        links = [ChatLink(label="내 정보", page="medications")] if want_link else []
+        yield from _capability_talk(links=links)
+        return
+
+    # 잡담 신호만 있으면 도구 없이 바로 답한다. 약 이름은 '지금 질문'으로만 본다 —
+    # 앞 질문을 합친 검색 문장으로 보면 약 대화 뒤의 잡담('흠, 심심한데')이 앞 약을 끌어와 찾는다 (실측).
+    # 약 이름·다른 힌트가 있으면 이쪽으로 오지 않으므로 오타 교정('타이네놀 뭐야?')·이어 묻기는 그대로 간다
+    if hints == [NO_TOOL] and not has_our_drug(replace(base_ctx, search_text=question)):
+        yield from _small_talk()
+        return
+
     # 여러 약을 물으면 약마다 따로 찾는다 (한 문장으로 찾으면 첫 약만 찾고 나머지는 AI가 지어냄 — 실측).
     # 사진에서 고른 약은 이름이 오고, 글자로 친 질문은 약 이름 같은 낱말이 2개 이상일 때만 AI에게 약 이름을 뽑게 한다
     names = list(dict.fromkeys(n.strip() for n in drug_names if n.strip()))
@@ -248,7 +314,7 @@ def _chat_events(
         yield ChatEvent(type="status", message="질문에서 약 이름을 찾는 중")
         names = extract_drug_names(llm, prompts, name_text)
     if len(names) >= 2:
-        yield from _multi_drug_events(embedder, llm, prompts, base_ctx, turns, question, names)
+        yield from _multi_drug_events(embedder, llm, prompts, base_ctx, turns, question, names, hints)
         return
 
     # 3) 생각 → 도구 → 결과 보기를 반복한다
@@ -267,15 +333,17 @@ def _chat_events(
             yield _done(ChatResponse(reply=OFF_TOPIC_REPLY, sources=[], emergency=False, steps=[step]))
             return
         if action == NO_TOOL:
-            yield ChatEvent(type="answering", message="답변을 쓰는 중")
-            raw, blocked, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "")
-            reply = soften_endings(flatten_markdown(raw))
-            # 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
-            if blocked or ungrounded_numbers(reply, ""):
-                reply = UNGROUNDED_REPLY
-            reply = paragraphize(reply)
-            yield _done(ChatResponse(reply=reply, sources=[], emergency=False))
+            last_q = turns[-1].content if turns else ""
+            if capability_question(last_q) or usage_question(last_q):
+                want_link = usage_question(last_q) and bool(
+                    re.search(r"등록|내 약|추가|넣|올리|add|register|save|upload|enroll", last_q, re.IGNORECASE)
+                )
+                links = [ChatLink(label="내 정보", page="medications")] if want_link else []
+                yield from _capability_talk(links=links)
+            else:
+                yield from _small_talk()
             return
+
 
         label = TOOLS[action].label
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule)

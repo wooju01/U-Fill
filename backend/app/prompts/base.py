@@ -44,6 +44,8 @@ class ChatPrompts:
 
     # 인사·잡담, 앞 답변 요약(칸 채우기), 질문에서 약 이름 뽑기
     small_talk: str
+    # 할 수 있는 일을 물을 때 AI가 기능 소개로 답한다 (답이 비거나 막히면 정해진 안내로 대신)
+    capability: str
     # 자료를 못 찾은 몸 상태·증상 질문: 모델 자신의 의학 지식으로 일반 건강 정보 (약 이름·숫자 없이)
     general_health: str
     summary: str

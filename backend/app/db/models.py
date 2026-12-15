@@ -173,6 +173,25 @@ class PrivacyConsent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ConsentForm(Base):
+    """민감정보 동의서 전문. 버전별로 행을 쌓고 새 버전은 행을 추가한다 (코드를 고치지 않음)."""
+
+    __tablename__ = "consent_forms"
+    __table_args__ = (
+        UniqueConstraint("consent_key", "version", name="uq_consent_forms_key_version"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    consent_key: Mapped[str] = mapped_column(String(50), index=True)
+    version: Mapped[str] = mapped_column(String(20))  # 동의서 시행일 (예: 2026-12-14)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    intro: Mapped[str] = mapped_column(Text, default="")  # 전문 위에 크게 띄우는 한 줄 요약
+    text: Mapped[str] = mapped_column(Text, default="")  # 전문 (접어서 보여주는 본문)
+    caution_key: Mapped[str] = mapped_column(String(50), default="")  # 빨간 강조 주의점의 제목
+    caution_text: Mapped[str] = mapped_column(Text, default="")  # 빨간 강조 주의점 내용
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class CareVisit(Base):
     """심평원 내 진료정보 열람(PDF 기본진료정보) 1건. 사용자별 row_hash로 중복을 막는다."""
 

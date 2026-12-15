@@ -134,10 +134,50 @@ function PageLinks({ items }) {
   )
 }
 
+// 블록 조립 렌더: blocks를 seq 1, 2, 3... 순서대로 tool 묶음과 답 토막을 붙여서 보여 준다 (말풍선은 하나).
+// 붙어 있는 tool 블록은 하나의 묶음으로 접어 보여 준다. 커서는 맨 끝 답 토막에만 붙인다.
+// blocks가 없는 옛날 답은 아래 TraceSegments(문자 위치)로 보여 준다
+function BlockSegments({ message, typing, working }) {
+  const live = message.pending
+  const cursor = (typing || live) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-emerald-500" />
+  const ordered = [...(message.blocks ?? [])].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  const items = []
+  for (const b of ordered) {
+    const last = items[items.length - 1]
+    if (b.kind === 'tool' && last?.kind === 'tools') last.steps.push(b.step)
+    else if (b.kind === 'tool') items.push({ kind: 'tools', steps: [b.step] })
+    else items.push({ kind: 'answer', text: b.text })
+  }
+  const steps = (message.blocks ?? []).filter((b) => b.kind === 'tool').map((b) => b.step)
+  return (
+    <>
+      {items.map((it, i) =>
+        it.kind === 'tools' ? (
+          <ToolGroup key={`g${i}`} group={{ steps: it.steps }} live={live} />
+        ) : (
+          <div key={`t${i}`}>
+            <ReplyText text={it.text} cursor={i === items.length - 1 ? cursor : null} />
+          </div>
+        ),
+      )}
+      {live && (
+        <TraceFooter
+          steps={steps}
+          status={working ? message.status : '답변 쓰는 중'}
+          thought={message.liveThought}
+          answering={message.answering || !working}
+        />
+      )}
+    </>
+  )
+}
+
 // 도구 묶음과 답 토막을 온 순서대로 번갈아 보여 준다 (말풍선은 하나).
-// 각 묶음의 at = 그 묶음을 부르기 시작할 때 와 있던 답 길이. 답보다 먼저 온 묶음(at=0)은 위에,
-// 답 중간에 부른 묶음은 그 자리에 끼운다. 커서는 맨 끝 답 토막에만 붙인다
+// blocks가 없는 옛날 답 전용. 각 묶음의 at = 그 묶음을 부르기 시작할 때 와 있던 답 길이
 function TraceSegments({ message, shown, typing, working }) {
+  if ((message.blocks ?? []).length > 0) {
+    return <BlockSegments message={message} typing={typing} working={working} />
+  }
   const live = message.pending
   const groups = groupSteps(message.steps ?? [])
   const text = shown ?? ''
@@ -145,7 +185,7 @@ function TraceSegments({ message, shown, typing, working }) {
   const out = []
   let pos = 0
   groups.forEach((group, i) => {
-    const at = Math.min(group.at, text.length)
+    const at = Math.min(group.at ?? 0, text.length)
     if (at > pos) {
       out.push(
         <div key={`t${i}`}>

@@ -3,10 +3,10 @@
 from fastapi import APIRouter, Depends
 
 from app.core.rate_limit import auth_rate_limit
-from app.dependencies import care_visits_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drugs_repo_dep, medications_repo_dep
+from app.dependencies import care_visits_repo_dep, consent_forms_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drugs_repo_dep, medications_repo_dep
 from app.repositories.care_visits import CareVisitsRepository
 from app.repositories.date_memos import DateMemosRepository
-from app.repositories.consents import ConsentsRepository
+from app.repositories.consents import ConsentFormsRepository, ConsentsRepository
 from app.repositories.drugs import DrugsRepository
 from app.schemas.auth import UserPublic
 from app.schemas.medications import (
@@ -172,6 +172,7 @@ def import_medications_pdf(
     repo: MedicationsRepository = Depends(medications_repo_dep),
     visits_repo: CareVisitsRepository = Depends(care_visits_repo_dep),
     consents_repo: ConsentsRepository = Depends(consents_repo_dep),
+    forms_repo: ConsentFormsRepository = Depends(consent_forms_repo_dep),
     # 약 카탈로그: MOCK_DRUG_DB=false면 DB(약 검색 데이터) — medications.drug_id 외래키와 같은 번호
     client: DrugsRepository = Depends(drugs_repo_dep),
     user: UserPublic = Depends(current_user_dep),
@@ -180,7 +181,7 @@ def import_medications_pdf(
     # 동의 버전이 다르면 여기서 422로 막고 행은 하나도 저장하지 않는다
     user_id = str(user.id)
     consent_service.require_consent(
-        consents_repo, user_id, consent_service.HEALTH_INFO_KEY, body.consent_version.strip()
+        forms_repo, consents_repo, user_id, consent_service.HEALTH_INFO_KEY, body.consent_version.strip()
     )
     # 요청 검사가 빈 목록을 막으므로 doses·visits 중 하나는 반드시 있다 (둘 다 비면 422)
     if body.doses:

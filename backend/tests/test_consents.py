@@ -8,7 +8,8 @@ from app.repositories.care_visits import InMemoryCareVisitsRepository
 from app.repositories.consents import InMemoryConsentsRepository
 from app.repositories.medications import InMemoryMedicationsRepository
 from app.repositories.users import InMemoryUsersRepository
-from app.services.consents import FORMS, HEALTH_INFO_KEY
+from app.repositories.consents import InMemoryConsentFormsRepository
+from app.services.consents import HEALTH_INFO_KEY
 from tests.conftest import assert_error, assert_ok
 
 URL = f"/api/v1/consents/{HEALTH_INFO_KEY}"
@@ -34,7 +35,7 @@ def test_health_info_consent_covers_pdf_and_envelope_and_is_per_user(isolated):
     me, other = _headers(isolated, "consent1"), _headers(isolated, "consent2")
     body = assert_ok(isolated.get(URL, headers=me))
     # 하나의 동의서가 심평원 가져오기와 약 봉투 사진을 함께 다룬다
-    assert body["agreed"] is False and body["version"] == FORMS[HEALTH_INFO_KEY].version
+    assert body["agreed"] is False and body["version"] == InMemoryConsentFormsRepository().get(HEALTH_INFO_KEY).version
     assert "심평원" in body["text"] and "약 봉투 사진" in body["text"]
 
     assert assert_ok(isolated.post(URL, json={"version": body["version"]}, headers=me))["agreed"] is True
@@ -42,6 +43,17 @@ def test_health_info_consent_covers_pdf_and_envelope_and_is_per_user(isolated):
     # 두 번 동의해도 그대로, 다른 사용자는 아직 동의 전
     assert assert_ok(isolated.post(URL, json={"version": body["version"]}, headers=me))["agreed"] is True
     assert assert_ok(isolated.get(URL, headers=other))["agreed"] is False
+
+
+def test_consent_form_splits_intro_text_and_caution(isolated):
+    me = _headers(isolated, "consent4")
+    body = assert_ok(isolated.get(URL, headers=me))
+    # 화면 구성: intro는 크게 띄우는 요약, text는 접는 본문, 주의점은 따로(빨간 강조)
+    assert "계속 유효" in body["intro"] and "철회하기 전까지" in body["intro"]
+    assert "1. 수집·이용 목적" in body["text"] and "4. 보유·이용 기간" in body["text"]
+    # 5번(동의 거부 및 철회)은 전문 본문에도 있고 주의점에도 따로 둔다
+    assert "5. 동의 거부 및 철회" in body["text"]
+    assert body["caution_key"] == "동의 거부 및 철회" and "철회할 수 있습니다" in body["caution_text"]
 
 
 def test_old_version_and_unknown_consent_are_rejected(isolated):

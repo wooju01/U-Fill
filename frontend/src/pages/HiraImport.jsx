@@ -81,6 +81,7 @@ export default function HiraImport({ onImported } = {}) {
   const [parseSkipped, setParseSkipped] = useState(0)
   const [result, setResult] = useState(null)
   const [consentOpen, setConsentOpen] = useState(false)
+  const [textOpen, setTextOpen] = useState(false) // 동의서 '전체 전문 보기' 접힘 상태
   const [consentedVersion, setConsentedVersion] = useState(null)
   // 서버의 동의서(제목·전문·버전·동의 여부). 이미 지금 버전에 동의했으면 동의서 창을 건너뛴다
   const [consent, setConsent] = useState(null)
@@ -355,24 +356,64 @@ export default function HiraImport({ onImported } = {}) {
             <button className={buttonClass} disabled={files.length === 0 || state.loading}>불러오기</button>
 
             <p className="text-red-600 text-sm">
-              기본진료내역, 처방조제정보 등은 개인 민감정보에 해당하므로, 불러오기를 누르면 동의서 전문이 뜹니다. 동의해야 파일을 읽습니다.
+              기본진료내역, 처방조제정보 등은 개인 민감정보에 해당합니다. 동의는 철회하기 전까지 계속 유효해요.
             </p>
           </form>
 
           {consentOpen && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={consent?.title}>
-              <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5">
-                <h2 className="text-base font-bold">{consent?.title}</h2>
-                <p className="mt-3 whitespace-pre-line text-sm text-slate-700">{consent?.text}</p>
-                <div className="mt-4 flex gap-2">
-                  <button className={buttonClass} onClick={agreeAndParse}>동의하고 불러오기</button>
+              <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-xl">
+                {/* 상단: 제목 + 크게 띄우는 요약 */}
+                <header className="border-b border-slate-100 px-6 py-4">
+                  <h2 className="text-lg font-bold text-slate-800">{consent?.title}</h2>
+                  {consent?.intro && (
+                    <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm leading-relaxed font-medium text-emerald-900">
+                      {consent.intro}
+                    </p>
+                  )}
+                </header>
+
+                {/* 본문: 접는 전문 + 빨간 주의점 */}
+                <div className="flex-1 overflow-y-auto px-6 py-4">
                   <button
-                    className="rounded px-3 py-2 text-sm text-slate-500 hover:bg-slate-100"
+                    type="button"
+                    onClick={() => setTextOpen((v) => !v)}
+                    aria-expanded={textOpen}
+                    className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <span>전체 전문 보기</span>
+                    <svg viewBox="0 0 20 20" className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${textOpen ? 'rotate-180' : ''}`} aria-hidden="true">
+                      <path fill="currentColor" d="M5.23 7.05a.75.75 0 0 1 1.06 0L10 9.3l3.7-2.25a.75.75 0 1 1 1.06 1.06l-4.23 2.87a.75.75 0 0 1-.78 0L4.94 8.11a.75.75 0 0 1 0-1.06Z" transform="translate(0 -2)" />
+                    </svg>
+                  </button>
+                  {textOpen && (
+                    <div className="mt-3 whitespace-pre-line rounded-lg border border-slate-100 bg-white px-4 py-3 text-sm leading-relaxed text-slate-700">
+                      {consent?.text}
+                    </div>
+                  )}
+
+                  {(consent?.caution_key || consent?.caution_text) && (
+                    <section className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3" aria-label={consent?.caution_key || '주의점'}>
+                      {consent?.caution_key && <h3 className="text-sm font-bold text-red-700">⚠️ {consent.caution_key}</h3>}
+                      {consent?.caution_text && (
+                        <p className="mt-1 whitespace-pre-line text-sm leading-relaxed font-semibold text-red-600">{consent.caution_text}</p>
+                      )}
+                    </section>
+                  )}
+
+                  <p className="mt-3 text-xs text-slate-400">시행일: 2026년 12월 14일 / U-Fill (수업 프로젝트)</p>
+                </div>
+
+                {/* 하단 고정 버튼 */}
+                <footer className="border-t border-slate-100 px-6 py-4">
+                  <button className={buttonClass} onClick={agreeAndParse}>동의하고 계속하기</button>
+                  <button
+                    className="mt-2 w-full rounded-lg py-1.5 text-sm font-medium text-slate-500 hover:bg-slate-100"
                     onClick={() => setConsentOpen(false)}
                   >
                     닫기
                   </button>
-                </div>
+                </footer>
               </div>
             </div>
           )}

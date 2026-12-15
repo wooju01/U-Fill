@@ -45,6 +45,41 @@ def test_start_answer_rejects_others_or_busy_conversation():
     assert err.value.status == 409
 
 
+def test_run_answer_saves_blocks_with_chat_id_and_seq():
+    # 블록(chat_id + seq 1, 2, 3...)은 extra에 그대로 저장돼 다시 열어도 순서대로 조립된다
+    from app.schemas.chat import ChatBlock
+
+    history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
+    started = start_answer(history, jobs, 1, None, "타이레놀 뭐야?")
+    job = ChatJob(message_id=started.answer.id, user_id=1, conversation_id=started.conversation.id)
+    step = AgentStep(thought="", tool="우리 약 정보 검색", query="타이레놀", found=True)
+
+    def events():
+        yield ChatEvent(type="tool", message="찾는 중", step=step)
+        yield ChatEvent(type="tool_done", message="찾음", step=step)
+        yield ChatEvent(type="delta", message="", text="해열진통제예요.")
+        yield ChatEvent(
+            type="done",
+            message="완료",
+            response=ChatResponse(
+                reply="해열진통제예요.",
+                sources=[],
+                emergency=False,
+                chat_id="c" * 32,
+                blocks=[
+                    ChatBlock(kind="tool", chat_id="c" * 32, seq=1, step=step),
+                    ChatBlock(kind="answer", chat_id="c" * 32, seq=2, text="해열진통제예요."),
+                ],
+            ),
+        )
+
+    run_answer(job, events(), history)
+    saved = history.get_message(started.answer.id)
+    assert [(b["kind"], b["seq"]) for b in saved.extra["blocks"]] == [("tool", 1), ("answer", 2)]
+    assert saved.extra["chat_id"] == "c" * 32
+    assert all(b["chat_id"] == saved.extra["chat_id"] for b in saved.extra["blocks"])
+
+
 def test_run_answer_buffers_events_and_saves_final_answer():
     history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
     started = start_answer(history, jobs, 1, None, "타이레놀 뭐야?")

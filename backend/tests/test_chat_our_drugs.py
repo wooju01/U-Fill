@@ -127,8 +127,6 @@ def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():
     from concurrent.futures import ThreadPoolExecutor
     from dataclasses import replace
 
-    from app.services.chat import _search_one_drug
-
     state = {"inside": 0, "max": 0}
     guard = threading.Lock()
 
@@ -142,12 +140,14 @@ def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():
                 state["inside"] -= 1
             return super().search_by_name(query, kind, top_k)
 
+    from app.services.chat_tools import run_tool
+
     base = replace(_ctx("타이레놀"), retriever=SlowRetriever())
     with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda n: _search_one_drug(base, n, [], n), ["타이레놀", "우먼스타이레놀", "타이레놀콜드"]))
+        results = list(pool.map(lambda n: run_tool("search_our_drugs", replace(base, search_text=n)), ["타이레놀", "우먼스타이레놀", "타이레놀콜드"]))
 
     assert state["max"] == 1
-    assert all(steps and steps[0].result.observation for steps in results)
+    assert all(r.observation for r in results)
 
 
 def test_animal_answer_says_vet(monkeypatch):

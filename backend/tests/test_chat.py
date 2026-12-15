@@ -36,7 +36,7 @@ def test_chat_without_any_sources_skips_ai(client):
     from app.main import app
 
     app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
-    messages = [{"role": "user", "content": "오늘 날씨 어때?"}]
+    messages = [{"role": "user", "content": "가나다라마약 뭐야?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"] == [] and not body["reply"].startswith("[mock")
     # AI(mock)가 계획을 못 내면 규칙이 우리 데이터 → 식약처 → 백과사전 순서로 찾는다. 0건이어도 사용한 도구에 보인다
@@ -258,6 +258,45 @@ def test_agent_small_talk_uses_no_tool(client):
     assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
 
 
+def test_agent_chitchat_without_drug_skips_tools(client):
+    # '오늘 너 뭐했어?'처럼 약 이름도 힌트도 없으면 AI 계획·도구 없이 바로 잡담으로 답한다
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    body = _ask(client, "오늘 너 뭐했어?")
+    assert body["tools_used"] == [] and body["steps"] == [] and llm.plans == []
+    assert body["reply"] == "확인해 드릴게요."
+
+
+def test_agent_typo_drug_still_searches(client):
+    # 오타 약 이름('타이네놀 뭐야?')은 잡담으로 보지 않고 검색으로 간다 (교정 흐름이 살음)
+    llm = _PlanningLLM(("search_our_drugs", "타이네놀"))
+    _use_llm(llm)
+    body = _ask(client, "타이네놀 뭐야?")
+    assert body["tools_used"][0] == "우리 약 정보 검색"  # 못 찾으면 다음 도구로 이어진다 (교정 흐름)
+
+
+def test_agent_game_chitchat_skips_tools(client):
+    # '끝말잇기 ㄱ?'처럼 놀이는 AI 계획·도구 없이 바로 잡담으로 답한다 (모델이 검색을 고르면 빈손으로 끝남)
+    llm = _PlanningLLM(("search_our_drugs", "끝말잇기"))
+    _use_llm(llm)
+    body = _ask(client, "끝말잇기 ㄱ?")
+    assert body["tools_used"] == [] and body["steps"] == [] and llm.plans == []
+    assert body["reply"] == "확인해 드릴게요."
+
+
+def test_agent_followup_chitchat_ignores_history_drug(client):
+    # 약 대화 뒤의 잡담('흠, 심심한데')은 앞 질문의 약을 끌어와 찾지 않고 바로 답한다
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": [
+        {"role": "user", "content": "엑손SR정 뭐야?"},
+        {"role": "assistant", "content": "엑손SR정은 근육 연축을 완화해요."},
+        {"role": "user", "content": "흠, 심심한데"},
+    ]}))
+    assert body["tools_used"] == [] and body["steps"] == [] and llm.plans == []
+    assert body["reply"] == "확인해 드릴게요."
+
+
 def test_agent_gets_keyword_hint_but_decides_itself(client):
     # 키워드 규칙은 힌트로만 들어가고, AI가 고른 도구를 따른다
     llm = _PlanningLLM("search_encyclopedia")
@@ -477,10 +516,105 @@ def test_off_topic_question_rule():
     assert not off_topic_question("내일 날씨 어때?", first=False)
 
 
-def _stream(client, text):
+def test_capability_question_rule():
+    from app.rules.symptoms import capability_question
+
+    for text in ("뭘 할수있다고?", "뭘 할 수 있어?", "도와줘", "기능이 뭐야?", "어떤 기능이 있어?", "넌 뭐하는 거야?", "U-Fill이 뭐야?",
+                 "what can you do?"):
+        assert capability_question(text), text
+    # 약·증상 질문, 대명사로 잇는 약 질문, 관련 없는 질문은 아니다
+    for text in (
+        "너 뭐해?",
+        "너 뭐야?",
+        "타이레놀 뭐야?",
+        "항응고정 부작용 알려줘 도와줘",
+        "이 약 기능 알려줘",
+        "판콜 기능이 뭐야?",
+        "머리 아픈데 도와줘",
+        "어떤 약이 있어?",
+        "어떻게 먹어?",
+        "이번 대통령 선거 누구 뽑아야 돼?",
+    ):
+        assert not capability_question(text), text
+
+
+def test_agent_answers_capability_question_without_search(client):
+    # '뭘 할수있다고?'는 약 검색으로 가지 않고 AI가 기능 소개로 답한다 (계획·도구 호출 없음)
+    llm = _PlanningLLM("search_our_drugs")
+    _use_llm(llm)
+    body = _ask(client, "뭘 할수있다고?")
+    assert body["reply"] == "확인해 드릴게요." and body["tools_used"] == []
+    assert body["steps"] == [] and llm.plans == [] and llm.systems != []
+
+
+def test_agent_capability_falls_back_to_fixed_reply(client):
+    # AI 답이 비면 정해진 안내로 대신 답한다
+    from app.providers.llm.mock import MockLLM
+    from app.rules.chat_guard import paragraphize
+    from app.rules.symptoms import CAPABILITY_REPLY
+
+    class EmptyLLM(MockLLM):
+        def chat(self, system, turns):
+            return ""
+
+    _use_llm(EmptyLLM())
+    body = _ask(client, "뭘 할수있다고?")
+    assert body["reply"] == paragraphize(CAPABILITY_REPLY) and body["tools_used"] == []
+    assert body["steps"] == []
+
+
+def test_agent_capability_with_drug_name_still_searches(client):
+    # 약 이름이 있으면 약 질문으로 본다 ('도와줘'가 붙어도 검색한다)
+    llm = _PlanningLLM(("search_our_drugs", "항응고정"))
+    _use_llm(llm)
+    body = _ask(client, "항응고정 부작용 알려줘 도와줘")
+    assert body["tools_used"][0] == "우리 약 정보 검색"
+
+
+def test_agent_corrects_short_typo_below_trigram_gate(client):
+    # trigram에 안 걸리는 짧은 오타('항응구정')도 같은 두 글자 제품명에서 교정한다
+    from app.dependencies import web_search_dep
+    from app.main import app
+
+    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
+    try:
+        _use_llm(_PlanningLLM(("search_our_drugs", "항응구정에 관하여")))
+        body = _ask(client, "항응구정에 관하여")
+    finally:
+        app.dependency_overrides.pop(web_search_dep, None)
+    assert body["tools_used"].count("우리 약 정보 검색") == 2
+    assert any("오타 교정" in s["thought"] for s in body["steps"])
+    assert "항응고정" in body["steps"][-1]["query"]
+
+
+def test_usage_question_rule():
+    from app.rules.symptoms import usage_question
+
+    for text in ("어떻게 등록해?", "내 약 어떻게 등록해?", "타이레놀 어떻게 등록해?", "등록 방법이 뭐야?", "처방전 어디서 올려?",
+                 "how to add my pill?", "where do I register?"):
+        assert usage_question(text), text
+    for text in ("내 약 목록도?", "어떻게 먹어?", "이 약 추가해줘", "타이레놀 추가해줘", "내 약 목록 보여줘",
+                 "how to take my pill?"):
+        assert not usage_question(text), text
+
+
+def test_agent_answers_usage_question_with_guide_and_link(client):
+    # '어떻게 등록해?'는 약 검색으로 가지 않고 AI가 쓰는 법 안내로 답한다 (내 정보 버튼 포함)
+    llm = _PlanningLLM("search_our_drugs")
+    _use_llm(llm)
+    body = _ask(client, "어떻게 등록해?")
+    assert body["reply"] == "확인해 드릴게요." and body["tools_used"] == []
+    assert body["steps"] == [] and llm.plans == []
+    assert [link["page"] for link in body["links"]] == ["medications"]
+
+
+def _stream(client, text, drug_names=None):
     import json
 
-    res = client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": text}]})
+    body = {"messages": [{"role": "user", "content": text}]}
+    if drug_names:
+        body["drug_names"] = drug_names
+    res = client.post("/api/v1/chat/stream", json=body)
     assert res.status_code == 200 and res.headers["content-type"].startswith("application/x-ndjson")
     return [json.loads(line) for line in res.text.splitlines() if line]
 
@@ -756,7 +890,7 @@ def test_chat_multiple_drugs_searches_each_and_answers_each(client):
             json={"messages": [{"role": "user", "content": "해열진통정, 항응고정, 소염진퉁정 각각 어떤 약이야?"}], "drug_names": names},
         )
     )
-    assert llm.plans == []  # 약마다 AI에게 계획을 묻지 않는다
+    assert len(llm.plans) == 7  # 약마다 AI가 계획을 낸다 (찾은 약 2회씩 + 못 찾은 약 3회, 최대 단계에서 멈춤)
     assert llm.answer_calls == ["해열진통정", "항응고정"]  # 자료가 없는 약은 답하게 하지 않는다
     # 약마다 찾은 단계: 찾은 약은 우리 약에서 멈추고, 못 찾은 약은 세 자료를 모두 본다
     assert [(s["query"], s["tool"], s["found"]) for s in body["steps"]] == [
@@ -767,10 +901,9 @@ def test_chat_multiple_drugs_searches_each_and_answers_each(client):
         ("소염진퉁정", "백과사전 검색", False),
     ]
     paragraphs = body["reply"].split("\n\n")
-    # 글로 답해도 어느 약 이야기인지 머리줄이 붙는다 (AI가 이름으로 시작하지 않을 때가 있어서)
-    assert paragraphs[0].startswith("[[해열진통정]") and paragraphs[2].startswith("[[항응고정]")
-    assert paragraphs[1].startswith("해열진통정은") and paragraphs[3].startswith("항응고정은")
-    assert paragraphs[4] == "소염진퉁정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
+    # 머리줄 없이 AI 답 그대로 (어느 약인지는 답 흐름·순서로, 이름은 AI가 씀)
+    assert paragraphs[0].startswith("해열진통정은") and paragraphs[1].startswith("항응고정은")
+    assert paragraphs[2] == "소염진퉁정은 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."
     assert paragraphs[-1] == "자세한 건 의사나 약사와 상담하세요."  # 상담 권유는 맨 끝에 한 번만
     # 약마다 AI가 쓴 상담 권유('의사·약사와 상담하세요.')는 빠진다
     assert "의사·약사와 상담하세요." not in body["reply"]
@@ -805,10 +938,46 @@ def test_typed_question_with_several_drugs_searches_each(client):
     llm = _NamesLLM(["해열진통정", "항응고정이랑", "지어낸약정"], ["해열진통정은 해열진통정 500mg (예시)의 효능 설명 자리예요."])
     _use_llm(llm)
     body = _ask(client, "해열진통정이랑 항응고정 각각 무슨 약이야?")
-    assert llm.extract_calls == 1 and llm.plans == []
+    assert llm.extract_calls == 1 and len(llm.plans) == 4  # 약마다 AI가 계획을 낸다 (찾은 약이라 2회씩)
     assert [s["query"] for s in body["steps"]] == ["해열진통정", "항응고정"]
+    assert [s["anchor"] for s in body["steps"]] == ["해열진통정", "항응고정"]  # 화면 위치 고정용 약 이름
     # AI가 말하지 않은 약도 찾은 자료가 있으면 근거에 들어간다
     assert {s["product_name"] for s in body["sources"]} == {"해열진통정 500mg (예시)", "항응고정 (예시)"}
+
+
+def test_multiple_drugs_search_and_answer_stepwise_in_stream(client):
+    # 약마다 찾기→답을 반복한다: 약1 도구 → 약1 답 → 약2 도구 → 약2 답 (묶음 한꺼번에 찾지 않는다)
+    llm = _PerDrugLLM()
+    _use_llm(llm)
+    events = _stream(client, "해열진통정이랑 항응고정 각각 부작용 알려줘", drug_names=["해열진통정", "항응고정"])
+    assert len(llm.plans) == 4  # 약마다 AI가 계획을 낸다 (찾은 약이라 2회씩)
+    tools1 = [i for i, e in enumerate(events) if e["type"] in ("tool", "tool_done") and e["step"]["query"] == "해열진통정"]
+    tools2 = [i for i, e in enumerate(events) if e["type"] in ("tool", "tool_done") and e["step"]["query"] == "항응고정"]
+    delta1 = next(i for i, e in enumerate(events) if e["type"] == "delta" and "해열진통정은" in (e.get("text") or ""))
+    delta2 = next(i for i, e in enumerate(events) if e["type"] == "delta" and "항응고정은" in (e.get("text") or ""))
+    assert tools1 and tools2
+    assert max(tools1) < delta1 < min(tools2) < delta2
+    assert events[-1]["type"] == "done"
+    # done 응답은 블록 조립 순서(도구→답→도구→답)를 그대로 담는다
+    blocks = events[-1]["response"]["blocks"]
+    assert [b["kind"] for b in blocks] == ["tool", "answer", "tool", "answer"]
+    # 같은 답의 블록은 같은 chat_id(uuidv7 32자리 hex)를 갖고 seq 1, 2, 3... 순서다
+    chat_id = events[-1]["response"]["chat_id"]
+    assert len(chat_id) == 32 and all(b["chat_id"] == chat_id for b in blocks)
+    assert [b["seq"] for b in blocks] == [1, 2, 3, 4]
+
+
+def test_multiple_drugs_answer_without_forced_title(client):
+    # 머리줄을 붙이지 않는다: [약이름] 없이 AI 답 그대로 (어느 약인지는 답 흐름·순서로, 이름은 AI가 씀)
+    llm = _PerDrugLLM()
+    _use_llm(llm)
+    body = assert_ok(client.post("/api/v1/chat", json={
+        "messages": [{"role": "user", "content": "해열진통정이랑 항응고정 각각 부작용 알려줘"}],
+        "drug_names": ["해열진통정", "항응고정"],
+    }))
+    assert "[[" not in body["reply"]
+    assert "해열진통정은" in body["reply"] and "항응고정은" in body["reply"]
+    assert [s["anchor"] for s in body["steps"]] == ["해열진통정", "항응고정"]
 
 
 def test_single_drug_question_does_not_extract_names(client):

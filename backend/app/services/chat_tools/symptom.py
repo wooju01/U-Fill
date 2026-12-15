@@ -28,7 +28,15 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
     terms = [t for t in terms if t not in CONSULT_ONLY]
     found: dict[str, list[DrugLabel]] = {}
     phrase = symptom_phrase(ctx.search_text)
-    if phrase and phrase not in terms and phrase not in CONSULT_ONLY and (labels := ctx.label.find_by_efficacy(phrase)):
+    # AI 구절은 사전 낱말을 품을 때만 쓴다 ('눈의 피로'는 피로를 품음. '아픔'처럼 질문의 증상과
+    # 동떨어진 구절은 사전 낱말로 찾는다 — 실측 E4B가 '아픔'으로 찾아 치질 연고를 소개함)
+    if (
+        phrase
+        and phrase not in terms
+        and phrase not in CONSULT_ONLY
+        and (not terms or any(t in phrase for t in terms))
+        and (labels := ctx.label.find_by_efficacy(phrase))
+    ):
         found = {phrase: labels}
     else:
         found = {term: ctx.label.find_by_efficacy(term) for term in terms}

@@ -26,6 +26,7 @@ from app.dependencies import (
     ChatAnswerDbOpener,
     chat_answer_db_dep,
     care_visits_repo_dep,
+    consent_forms_repo_dep,
     consents_repo_dep,
     chat_history_repo_dep,
     chat_jobs_dep,
@@ -59,7 +60,7 @@ from app.providers.public_data.mock import MockPublicDataClient
 from app.providers.web_search.base import WebSearchProvider
 from app.rag.retriever import Retriever
 from app.repositories.care_visits import CareVisitsRepository
-from app.repositories.consents import ConsentsRepository
+from app.repositories.consents import ConsentFormsRepository, ConsentsRepository
 from app.repositories.date_memos import DateMemosRepository
 from app.repositories.drugs import DrugsRepository
 from app.repositories.chat_history import ChatHistoryRepository
@@ -327,10 +328,11 @@ def chat_photo_drugs(
     jobs: OcrJobsRepository = Depends(ocr_jobs_repo_dep),
     lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
     consents: ConsentsRepository = Depends(consents_repo_dep),
+    forms: ConsentFormsRepository = Depends(consent_forms_repo_dep),
     user: UserPublic = Depends(current_user_dep),
 ) -> ChatPhotoResponse:
     # 사진에는 이름·병원·병명 같은 민감정보가 있어 건강정보 동의 없이는 읽지 않는다 (OCR 전에 막음, 화면이 먼저 동의서를 띄움)
-    if not consent_service.has_consent(consents, str(user.id), consent_service.HEALTH_INFO_KEY):
+    if not consent_service.has_consent(forms, consents, str(user.id), consent_service.HEALTH_INFO_KEY):
         raise AppError("CONSENT_REQUIRED", "사진을 분석하려면 민감정보(건강정보) 수집·이용에 동의해야 해요.", 403)
     # OCR·식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))

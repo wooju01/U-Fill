@@ -96,6 +96,7 @@ function photoQuestion(names, text) {
 function responseFields(res) {
   return {
     steps: res?.steps ?? [],
+    blocks: res?.blocks ?? [],
     sources: res?.sources,
     labelSources: res?.label_sources,
     webSources: res?.web_sources,
@@ -114,32 +115,47 @@ function photoFromCard(card, messageId) {
 function fromStored(m) {
   // 사진 원본은 저장하지 않아 '사진' 표시만 다시 그린다
   if (m.role === 'user') return { id: m.id, role: 'user', content: m.content, photoSent: !!m.extra?.photo }
-  if (m.extra?.photo_card) return { id: m.id, role: 'assistant', content: '', steps: [], photo: photoFromCard(m.extra.photo_card, m.id) }
-  if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], status: '이어서 받는 중', pending: true }
+  if (m.extra?.photo_card) return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], photo: photoFromCard(m.extra.photo_card, m.id) }
+  if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], status: '이어서 받는 중', pending: true }
   return { id: m.id, role: 'assistant', content: m.content, failed: m.status === 'error', model: m.extra?.model, ...responseFields(m.extra) }
 }
 
 // 진행 상황 이벤트를 답변 자리(마지막 메시지)에 반영한다
 // 아직 끝나지 않은 도구 호출(pending)은 실패로 확정한다 — error로 끊기면 tool_done이 오지 않기 때문
-function failPendingSteps(steps) {
-  return steps.map((s) => (s.pending ? { ...s, pending: false, found: false, failed: true } : s))
+// 블록 조립: tool 호출과 답 토막이 온 순서대로 쌓는다 (서버 done의 blocks와 같은 순서, 위치·이름 매칭 없음).
+// seq는 1, 2, 3... (서버가 chat_id와 함께 붙이는 번호와 같은 규칙, live는 끝난 뒤 서버 blocks로 바뀐다)
+function pushBlock(blocks, block) {
+  const next = [...blocks]
+  const last = next[next.length - 1]
+  if (block.kind === 'answer' && last?.kind === 'answer') next[next.length - 1] = { ...last, text: last.text + block.text }
+  else next.push({ ...block, seq: (last?.seq ?? 0) + 1 })
+  return next
+}
+
+function failPendingBlocks(blocks) {
+  return blocks.map((b) =>
+    b.kind === 'tool' && b.step?.pending ? { ...b, step: { ...b.step, pending: false, found: false, failed: true } } : b,
+  )
 }
 
 function applyEvent(msg, event) {
   // 계획 중인 AI의 생각: 받은 데까지의 전체 글이 오므로 그대로 바꿔 끼운다 (도구를 부르면 지움)
   if (event.type === 'thought') return { ...msg, liveThought: event.text }
-  // 도구를 부르기 시작할 때 와 있던 답 길이(at)를 남긴다 — 답 중간에 부른 묶음을 그 자리에 끼운다
-  if (event.type === 'tool') return { ...msg, steps: [...msg.steps, { ...event.step, pending: true, at: msg.content.length }], status: event.message, liveThought: '' }
+  if (event.type === 'tool') {
+    return { ...msg, blocks: pushBlock(msg.blocks, { kind: 'tool', step: { ...event.step, pending: true } }), status: event.message, liveThought: '' }
+  }
   if (event.type === 'tool_done') {
-    if (!msg.steps.length) return { ...msg, status: event.message }
-    const steps = [...msg.steps]
-    steps[steps.length - 1] = { ...event.step, pending: false }
-    return { ...msg, steps, status: event.message }
+    const step = { ...event.step, pending: false }
+    const blocks = [...msg.blocks]
+    const last = blocks[blocks.length - 1]
+    if (last?.kind === 'tool') blocks[blocks.length - 1] = { ...last, step }
+    else blocks.push({ kind: 'tool', step })
+    return { ...msg, blocks, status: event.message }
   }
   // (죽은 코드) api/chat.js의 runSocket이 error 이벤트를 받으면 reject로 처리하므로 여기까지 오지 않는다.
-  // 실제 오류 처리는 send()/follow()의 catch에서 failPendingSteps로 한다 — 남아 있는 이유는 방어용
-  if (event.type === 'error') return { ...msg, steps: failPendingSteps(msg.steps), status: '도구 호출 실패', liveThought: '' }
-  if (event.type === 'delta') return { ...msg, content: msg.content + event.text }
+  // 실제 오류 처리는 send()/follow()의 catch에서 failPendingBlocks로 한다 — 남아 있는 이유는 방어용
+  if (event.type === 'error') return { ...msg, blocks: failPendingBlocks(msg.blocks), status: '도구 호출 실패', liveThought: '' }
+  if (event.type === 'delta') return { ...msg, blocks: pushBlock(msg.blocks, { kind: 'answer', text: event.text }), content: msg.content + event.text }
   // 답을 쓰는 단계(answering)에는 단계 번호 대신 '답변'을 보인다. 다시 생각하면(thinking) 단계로 돌아간다
   if (event.type === 'answering') return { ...msg, status: event.message, liveThought: '', answering: true }
   if (event.type === 'thinking') return { ...msg, status: event.message, liveThought: '', answering: false }
@@ -242,6 +258,7 @@ export default function Chat() {
   }
 
   // 답이 끝났을 때: 최종 답(response) 또는 대화 기록에서 읽은 답(stored)으로 확정한다
+  // 블록은 서버가 온 순서대로 쌓아 보내므로(live 조립과 같은 순서) 그대로 쓴다
   function settle(result) {
     if (result.stored) updateLast(() => fromStored(result.stored))
     else updateLast((msg) => ({ ...msg, pending: false, content: result.response.reply, ...responseFields(result.response) }))
@@ -264,12 +281,17 @@ export default function Chat() {
         return follow(tries - 1)
       }
       if (err.code === SOCKET_CLOSED) {
-        // 서버에 닿지 못함 — 답은 서버에서 계속 만들어지고 있을 수 있어 실패로 적지 않는다
-        updateLast((msg) => ({ ...msg, pending: false }))
+        // 서버에 닿지 못함 — 답은 서버에서 계속 만들어지고 있을 수 있어 실패로 적지 않는다.
+        // 받은 글자가 하나도 없으면 빈 말풍선으로 두지 않고 끊김을 알린다
+        updateLast((msg) => ({
+          ...msg,
+          pending: false,
+          content: msg.content || '연결이 끊겼어요. 대화방을 다시 열면 완성된 답을 볼 수 있어요.',
+        }))
         setError(err)
       } else {
         // 답을 만들다 실패(AI 서버 오류 등): 서버 대화 기록에도 실패로 남아 있다
-        updateLast((msg) => ({ ...msg, steps: failPendingSteps(msg.steps), pending: false, failed: true, content: err.message }))
+        updateLast((msg) => ({ ...msg, blocks: failPendingBlocks(msg.blocks), pending: false, failed: true, content: err.message }))
       }
     } finally {
       if (!signal.aborted) setLoading(false)
@@ -321,7 +343,7 @@ export default function Chat() {
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: question },
-      { role: 'assistant', content: '', steps: [], status: '보내는 중', pending: true, animate: true },
+      { role: 'assistant', content: '', steps: [], blocks: [], status: '보내는 중', pending: true, animate: true },
     ])
     setInput('')
     draftsRef.current.delete(currentId ?? 'new') // 보낸 글은 다시 채우지 않는다
@@ -346,7 +368,7 @@ export default function Chat() {
       }
       if (pendingRef.current.messageId) {
         // 답을 만들다 실패: 서버 대화 기록에도 실패로 남는다
-        updateLast((msg) => ({ ...msg, steps: failPendingSteps(msg.steps), pending: false, failed: true, content: err.message }))
+        updateLast((msg) => ({ ...msg, blocks: failPendingBlocks(msg.blocks), pending: false, failed: true, content: err.message }))
       } else {
         setMessages((prev) => prev.slice(0, -2)) // 질문이 저장되지 않았으면 방금 넣은 두 말풍선을 지운다
         setInput(question)

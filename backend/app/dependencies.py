@@ -40,7 +40,14 @@ from app.repositories.care_visits import (
     SqlCareVisitsRepository,
 )
 from app.repositories.chat_history import ChatHistoryRepository, InMemoryChatHistoryRepository, SqlChatHistoryRepository
-from app.repositories.consents import ConsentsRepository, InMemoryConsentsRepository, SqlConsentsRepository
+from app.repositories.consents import (
+    ConsentFormsRepository,
+    ConsentsRepository,
+    InMemoryConsentFormsRepository,
+    InMemoryConsentsRepository,
+    SqlConsentFormsRepository,
+    SqlConsentsRepository,
+)
 from app.repositories.date_memos import (
     DateMemosRepository,
     InMemoryDateMemosRepository,
@@ -60,6 +67,7 @@ from app.services.interactions import DurLookups
 # mock 저장소 (서버 재시작 시 초기화)
 _care_visits_memory = InMemoryCareVisitsRepository()
 _consents_memory = InMemoryConsentsRepository()
+_consent_forms_memory = InMemoryConsentFormsRepository()
 _date_memos_memory = InMemoryDateMemosRepository()
 _medications_memory = InMemoryMedicationsRepository()
 _ocr_jobs_memory = InMemoryOcrJobsRepository()
@@ -528,6 +536,13 @@ def consents_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[Co
         yield _consents_memory
     else:
         yield from (SqlConsentsRepository(s) for s in db_session_dep())
+
+
+def consent_forms_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[ConsentFormsRepository]:
+    if settings.use_mock_db:
+        yield _consent_forms_memory
+    else:
+        yield from (SqlConsentFormsRepository(s) for s in db_session_dep())
 
 
 def ocr_jobs_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[OcrJobsRepository]:

@@ -32,7 +32,6 @@ function StepRow({ step }) {
         {step.query && <span className="font-normal text-slate-400"> · {step.query.slice(0, 20)}</span>}
         <span className={`ml-1 font-normal ${statusColor(step)}`}>{stepStatus(step)}</span>
       </p>
-      {step.thought && <p className="text-slate-400">{step.thought}</p>}
     </div>
   )
 }
@@ -50,22 +49,12 @@ export function groupSteps(steps) {
   return groups
 }
 
-// 도구 한 묶음. 일하는 중에는 펼친 채로, 끝나면 요약으로 접는다 (눌러서 펼침)
+// 도구 한 묶음. 기본은 접어 두고 눌러서 펼친다 (일하는 중에도)
 export function ToolGroup({ group, live }) {
-  const [open, setOpen] = useState(false)
   const { steps } = group
-  if (live) {
-    return (
-      <ol className="mb-2 space-y-1.5 border-l-2 border-emerald-100 pl-3 text-xs">
-        {steps.map((st, i) => (
-          <li key={i} className="flex gap-2" title={st.thought}>
-            <StepIcon step={st} />
-            <StepRow step={st} />
-          </li>
-        ))}
-      </ol>
-    )
-  }
+  const [open, setOpen] = useState(false)
+  const pending = steps.filter((s) => s.pending).length
+  const current = [...steps].reverse().find((s) => s.pending)
   const ok = steps.filter((s) => !s.pending && s.found).length
   const empty = steps.filter((s) => !s.pending && !s.found && !s.failed).length
   const fail = steps.filter((s) => !s.pending && !s.found && s.failed).length
@@ -79,10 +68,15 @@ export function ToolGroup({ group, live }) {
   return (
     <div className="mb-2 text-xs">
       <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-slate-500 hover:bg-slate-200">
-        <span>🔎</span>
+        {current ? (
+          <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+        ) : (
+          <span>🔎</span>
+        )}
         <span>
-          {steps.length}단계 · 성공 {ok} · 결과 없음 {empty}{fail ? ` · 실패 ${fail}` : ''} · {tools}
+          {steps.length}단계{pending ? ` · 진행 중 ${pending}` : ''} · 성공 {ok} · 결과 없음 {empty}{fail ? ` · 실패 ${fail}` : ''} · {tools}
         </span>
+        {current && <span className="font-medium text-emerald-700">{current.tool} 호출 중</span>}
         <span className="text-slate-400">{open ? '▲' : '▼'}</span>
       </button>
       {open && (

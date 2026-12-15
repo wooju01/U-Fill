@@ -140,6 +140,19 @@ COMMON: dict[str, str] = dict(
     "Do not give medical information such as drug efficacy, doses, or side effects. "
     "Ask them to ask again with a drug name if they have a question about drugs."
     ),
+    capability=(
+    PERSONA
+    + "Now the user asks what you can do or how to use a feature. Keep it short: at most 4 sentences, "
+    "one clause per feature, no repetition. Briefly introduce what you help with: "
+    "looking up a drug's efficacy, usage, side effects and cautions from official labels; "
+    "checking whether drugs may be taken together; the user's own drugs and records; "
+    "finding drugs from envelope photos; finding drugs by symptoms. "
+    "When they ask how to use a feature, explain briefly where: own drugs are added on the '내 정보' screen, "
+    "and envelope photos can be attached in the chat input. "
+    "For animal drugs, say to consult a veterinarian. "
+    "Do not give medical information such as drug efficacy, doses, or side effects. "
+    "End by asking them to ask again with a drug name."
+    ),
     general_health=(
     PERSONA
     + "Now, with no drug materials found, give general health information about the user's body condition "

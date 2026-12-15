@@ -2,7 +2,6 @@
 
 import re
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 
 from app.core.exceptions import error_stage
@@ -10,7 +9,6 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
-    drug_link,
     NO_SOURCE_REPLY,
     UNGROUNDED_REPLY,
     WEB_NUMBER_REPLY,
@@ -22,9 +20,9 @@ from app.rules.chat_guard import (
     missing_drug_note,
     topics_not_found_reply,
 )
-from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, NameSuggestion
-from app.services.chat_tools import SEARCH_CHAIN, TOOLS, ToolContext, missing_topics, run_tool
-from app.services.chat.plan import _Step, _answer_length, is_overview
+from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
+from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
+from app.services.chat.plan import OFF_TOPIC, _Step, _answer_length, decide, is_overview
 from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply
 from app.services.chat.overview import _overview_reply
 
@@ -96,21 +94,50 @@ def _without_part_notes(part: str) -> tuple[str, list[str]]:
     part = "\n\n".join(p.strip() for p in part.split("\n\n") if p.strip())
     return part, found
 
-# 동시에 찾을 약 수 (식약처 조회가 느려서 동시에 찾는다)
-_MULTI_WORKERS = 4
+# 약 하나를 찾을 때 AI가 내는 최대 계획 수 (고정 순서가 아니라 AI가 다음 행동을 정한다)
+_DRUG_MAX_STEPS = 3
 
 
-def _search_one_drug(base_ctx: ToolContext, name: str, vector: list[float], question: str) -> list[_Step]:
-    """약 하나를 정해진 순서(우리 약 → 식약처 → 백과사전)로 찾는다. 찾으면 멈춘다 (약마다 AI에게 계획을 묻지 않는다 — 느려서)."""
-    steps: list[_Step] = []
+def _drug_turns(turns: list[ChatTurn], question: str, name: str) -> list[ChatTurn]:
+    """이 약에만 대한 질문으로 바꿔 AI가 다른 약으로 새지 않게 한다."""
+    return [*turns[:-1], ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")]
+
+
+def _search_one_drug(
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    base_ctx: ToolContext,
+    turns: list[ChatTurn],
+    question: str,
+    name: str,
+    vector: list[float],
+    hints: list[str],
+) -> Iterator[ChatEvent]:
+    """약 하나 찾기: AI가 매 단계 다음 행동을 정한다 (찾으면 바로 답해도 되고, 더 찾아도 된다).
+
+    고정 순서(우리 약 → 식약처 → 백과사전)가 아니라 AI가 고르고, 규칙은 AI가 막혔을 때만 나선다
+    (decide 안의 rule_next — 한 약 질문과 같은 방식). 끝난 약의 단계 목록을 돌려준다.
+    """
     ctx = replace(base_ctx, search_text=name, query_vector=vector, question=name, last_question=question)
-    for action in SEARCH_CHAIN:
-        # 약마다 스레드에서 돈다 — 우리 DB 검색은 잠금으로 하나씩, 식약처·백과사전 조회는 동시에
-        result = run_tool(action, ctx)
-        steps.append(_Step(action, name, name, f"'{name}' 정보를 찾아요", True, result))
-        if result.observation:
+    drug_turns = _drug_turns(turns, question, name)
+    done: list[_Step] = []
+    for _ in range(_DRUG_MAX_STEPS):
+        yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
+        action, query, thought, by_rule = yield from decide(llm, prompts, drug_turns, done, hints, name)
+        if action == ANSWER or action == OFF_TOPIC:
             break
-    return steps
+        label = TOOLS[action].label
+        step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule, anchor=name)
+        yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
+        result = run_tool(action, replace(ctx, search_text=query))
+        done.append(_Step(action, query, query, thought, by_rule, result))
+        found = bool(result.observation)
+        yield ChatEvent(
+            type="tool_done",
+            message=f"{label}: {'찾음' if found else '결과 없음'}",
+            step=step.model_copy(update={"query": query, "found": found}),
+        )
+    return done
 
 
 def _multi_drug_events(
@@ -121,51 +148,42 @@ def _multi_drug_events(
     turns: list[ChatTurn],
     question: str,
     names: list[str],
+    hints: list[str],
 ) -> Iterator[ChatEvent]:
+    # 약마다 하나씩 찾고 바로 그 약 답을 쓴다. 찾기는 AI가 매 단계 정한다 (묶음 한꺼번에 찾기는 없앰).
+    # 답은 약마다 따로 쓴다 (한 번에 쓰면 짧아지거나 다른 약 자료가 섞임 — 실측).
+    # 약 이름이 아닌 질문(잡담·증상·내 정보 등)은 여기 오기 전에 걸러진다
     yield ChatEvent(type="status", message=f"약 {len(names)}개를 하나씩 찾는 중")
     with error_stage("약 이름 이해(임베딩)"):
         vectors = embedder.embed(names)
-    by_name: dict[str, list[_Step]] = {}
-    with ThreadPoolExecutor(max_workers=min(_MULTI_WORKERS, len(names))) as pool:
-        futures = {pool.submit(_search_one_drug, base_ctx, n, v, question): n for n, v in zip(names, vectors)}
-        # 먼저 끝난 약부터 화면에 단계로 보여 준다
-        for future in as_completed(futures):
-            name = futures[future]
-            by_name[name] = future.result()
-            for s in by_name[name]:
-                step = AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=name, found=bool(s.result.observation), by_rule=True)
-                yield ChatEvent(type="tool", message=f"{step.tool}: {name}", step=step.model_copy(update={"found": False}))
-                yield ChatEvent(type="tool_done", message=f"{step.tool}: {name} {'찾음' if step.found else '결과 없음'}", step=step)
-
-    done = [s for n in names for s in by_name[n]]
-    steps = [AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=True) for s in done]
-    tools_used = [TOOLS[s.action].label for s in done]
-    found = {n: [s for s in by_name[n] if s.result.observation] for n in names}
-    missing = [n for n in names if not found[n]]
-
-    if len(missing) == len(names):
-        yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
-        suggestions = [NameSuggestion(original=x.original, name=x.name) for n in names for x in base_ctx.web.suggest(n, 1)]
-        reply = SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY
-        yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps, suggestions=suggestions))
-        return
-
-    # 답변도 약마다 따로 쓴다: 그 약의 자료만 주고 한 번씩 묻는다.
-    # 실측: 여러 약을 한 번에 쓰게 하면 4B가 지시('약마다 2~3문장')를 어기고 약마다 한 문장으로 줄였다.
-    # 따로 물으면 약 하나 질문처럼 충분히 쓰고, 다른 약의 자료가 보이지 않아 섞이지도 않는다
-    used = [s for n in names for s in found[n]]
+    steps: list[AgentStep] = []
+    tools_used: list[str] = []
+    sources: list[ChatSource] = []
+    label_sources: list[LabelSource] = []
+    web_sources: list[WebSource] = []
     parts: list[str] = []
     shared_notes: list[str] = []
+    any_found = False
     for i, name in enumerate(names):
         if i:
             yield ChatEvent(type="delta", text="\n\n")
-        if name in missing:
+        yield ChatEvent(type="status", message=f"'{name}' 찾는 중 ({i + 1}/{len(names)})")
+        done: list[_Step] = yield from _search_one_drug(llm, prompts, base_ctx, turns, question, name, vectors[i], hints)
+        for s in done:
+            steps.append(AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule, anchor=name))
+            tools_used.append(TOOLS[s.action].label)
+            sources.extend(s.result.sources)
+            label_sources.extend(s.result.label_sources)
+            web_sources.extend(s.result.web_sources)
+        steps_n = [s for s in done if s.result.observation]
+        if steps_n:
+            any_found = True
+        else:
             # 자료가 없는 약은 AI를 부르지 않는다
             note = missing_drug_note(name)
             yield ChatEvent(type="delta", text=note)
             parts.append(note)
             continue
-        steps_n = found[name]
         context = "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in steps_n)
         # 물은 항목(부작용 등)이 그 약 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
         lacking = missing_topics(question, context)
@@ -177,30 +195,40 @@ def _multi_drug_events(
         yield ChatEvent(type="answering", message=f"'{name}' 답변을 쓰는 중 ({i + 1}/{len(names)})")
         from_web = any(s.result.from_web for s in steps_n)
         prescription = any(s.result.prescription for s in steps_n)
-        # 머리줄 약 이름: 우리 약 데이터에서 찾은 약이면 번호 링크 (화면이 누르면 약 상세 창)
-        drug_id = next((src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"), None)
-        title = f"[{drug_link(name, drug_id)}]"
+        # 머리줄을 붙이지 않는다 — 어느 약 이야긴지는 답 흐름·순서로 보이고, 이름은 AI가 알아서 쓴다
         if is_overview(question) and not from_web:
             part = yield from _overview_reply(
-                llm, prompts, context, prescription, title=title, consult=False, prefix=f"'{name}' "
+                llm, prompts, context, prescription, title=None, consult=False, prefix=f"'{name}' "
             )
             if part:
                 yield from _deltas(part)
                 parts.append(part)
                 continue
-        # 글로 답하는 경우도 어느 약 이야기인지 머리줄을 붙인다 (AI가 이름으로 시작하지 않을 때가 있어서)
-        yield ChatEvent(type="delta", text=f"{title}\n\n")
         system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web)
         system += prompts.multi_one.format(name=name)
         turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")
-        text, blocked, flags = yield from _stream_reply(llm, system, [*turns[:-1], turn], context, prescription, (name,))
+        text, blocked, flags = yield from _stream_reply(
+            llm, system, [*turns[:-1], turn], context, prescription, (name,),
+        )
         part = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, (name,), flags)
         part, notes = _without_part_notes(part)
         for note in notes:
             if note not in shared_notes:
                 shared_notes.append(note)
         cleaned = _without_consult(part)
-        parts.append(f"{title}\n\n{cleaned}" if cleaned else cleaned)
+        parts.append(cleaned)
+    if not any_found:
+        # 어느 약도 못 찾으면 비슷한 이름을 제안한다 (약마다 missing 안내 뒤에 붙는다)
+        yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
+        suggestions = [NameSuggestion(original=x.original, name=x.name) for n in names for x in base_ctx.web.suggest(n, 1)]
+        reply = SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY
+        yield ChatEvent(type="delta", text="\n\n" + reply)
+        parts.append(reply)
+        yield _done(ChatResponse(
+            reply="\n\n".join(parts), sources=[], emergency=False,
+            tools_used=tools_used, steps=steps, suggestions=suggestions,
+        ))
+        return
     # 안내·상담 권유는 맨 끝에 한 번만
     tail = "\n\n".join([*shared_notes, MULTI_CONSULT])
     yield ChatEvent(type="delta", text="\n\n" + tail)
@@ -208,9 +236,9 @@ def _multi_drug_events(
     yield _done(
         ChatResponse(
             reply=reply,
-            sources=[src for s in used for src in s.result.sources],
-            label_sources=[src for s in used for src in s.result.label_sources],
-            web_sources=[src for s in used for src in s.result.web_sources],
+            sources=sources,
+            label_sources=label_sources,
+            web_sources=web_sources,
             emergency=False,
             tools_used=tools_used,
             steps=steps,
