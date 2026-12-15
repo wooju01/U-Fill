@@ -78,7 +78,7 @@ def _to_schema(row: DbMedication) -> Medication:
     """DB 행을 서비스용 모델로 바꾼다."""
     return Medication(
         id=row.id,
-        user_id=row.user_id,
+        user_id=str(row.user_id),
         drug_id=row.drug_id,
         origin=row.origin or "",
         drug_name=row.drug_name or "",
@@ -101,20 +101,23 @@ def _to_schema(row: DbMedication) -> Medication:
 
 
 class SqlMedicationsRepository:
-    """medications 테이블 저장소. id는 DB 자동 번호를 쓰고, 서비스가 준 id는 무시한다."""
+    """medications 테이블 저장소. id는 DB 자동 번호를 쓰고, 서비스가 준 id는 무시한다.
+
+    user_id는 DB에서 숫자(users.id와 같은 형식), 서비스에서는 글자라 여기서 바꾼다.
+    """
 
     def __init__(self, session: Session) -> None:
         self.session = session
 
     def list(self, user_id: str) -> list[Medication]:
         rows = self.session.scalars(
-            select(DbMedication).where(DbMedication.user_id == user_id).order_by(DbMedication.id)
+            select(DbMedication).where(DbMedication.user_id == int(user_id)).order_by(DbMedication.id)
         ).all()
         return [_to_schema(r) for r in rows]
 
     def add(self, med: Medication) -> Medication:
         row = DbMedication(
-            user_id=med.user_id,
+            user_id=int(med.user_id),
             drug_id=med.drug_id,
             origin=med.origin or "",
             drug_name=med.drug_name or "",
@@ -146,7 +149,7 @@ class SqlMedicationsRepository:
     def _row(self, user_id: str, med_id: int) -> DbMedication | None:
         return self.session.scalars(
             select(DbMedication).where(
-                DbMedication.user_id == user_id, DbMedication.id == med_id
+                DbMedication.user_id == int(user_id), DbMedication.id == med_id
             )
         ).first()
 
@@ -179,7 +182,7 @@ class SqlMedicationsRepository:
     def delete_by_date(self, user_id: str, dispense_date: str) -> int:
         res = self.session.execute(
             sql_delete(DbMedication).where(
-                DbMedication.user_id == user_id,
+                DbMedication.user_id == int(user_id),
                 DbMedication.dispense_date == dispense_date,
             )
         )
@@ -188,7 +191,7 @@ class SqlMedicationsRepository:
 
     def delete_all(self, user_id: str) -> int:
         res = self.session.execute(
-            sql_delete(DbMedication).where(DbMedication.user_id == user_id)
+            sql_delete(DbMedication).where(DbMedication.user_id == int(user_id))
         )
         self.session.commit()
         return res.rowcount or 0

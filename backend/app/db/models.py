@@ -113,6 +113,7 @@ class User(Base):
     """로그인 계정. 비밀번호는 해시만 저장한다."""
 
     __tablename__ = "users"
+    __table_args__ = (CheckConstraint("id > 0", name="ck_users_id_positive"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     login_id: Mapped[str] = mapped_column(String(50), unique=True, index=True)
@@ -127,10 +128,11 @@ class Medication(Base):
     __tablename__ = "medications"
     __table_args__ = (
         UniqueConstraint("user_id", "row_hash", name="uq_medications_profile_hash"),
+        CheckConstraint("user_id > 0", name="ck_medications_user_id_positive"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # users.id
     drug_id: Mapped[int | None] = mapped_column(ForeignKey("drugs.id", ondelete="RESTRICT"), default=None)
     # 표시용 이름 스냅샷 (카탈로그명이 바뀌어도 가져온 기록은 그대로 둔다)
     drug_name: Mapped[str] = mapped_column(String(300), default="")
@@ -160,10 +162,11 @@ class PrivacyConsent(Base):
     __tablename__ = "privacy_consents"
     __table_args__ = (
         UniqueConstraint("user_id", "consent_key", "version", name="uq_consents_profile_key_version"),
+        CheckConstraint("user_id > 0", name="ck_privacy_consents_user_id_positive"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # users.id
     consent_key: Mapped[str] = mapped_column(String(50), default="")  # 예: hira_pdf_import
     version: Mapped[str] = mapped_column(String(20), default="")  # 동의서 시행일 (예: 2026-12-10)
     agreed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -176,10 +179,11 @@ class CareVisit(Base):
     __tablename__ = "care_visits"
     __table_args__ = (
         UniqueConstraint("user_id", "row_hash", name="uq_care_visits_profile_hash"),
+        CheckConstraint("user_id > 0", name="ck_care_visits_user_id_positive"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # users.id
     visit_date: Mapped[str] = mapped_column(String(20), default="")
     institution: Mapped[str] = mapped_column(String(200), default="")
     department: Mapped[str] = mapped_column(String(100), default="")
@@ -200,10 +204,11 @@ class DateMemo(Base):
     __tablename__ = "date_memos"
     __table_args__ = (
         UniqueConstraint("user_id", "memo_date", name="uq_date_memos_profile_date"),
+        CheckConstraint("user_id > 0", name="ck_date_memos_user_id_positive"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # users.id
     memo_date: Mapped[str] = mapped_column(String(8), default="")
     text: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

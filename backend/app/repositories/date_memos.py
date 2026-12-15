@@ -62,7 +62,7 @@ def _to_schema(row: DbDateMemo) -> DateMemo:
     """DB 행을 서비스용 모델로 바꾼다."""
     return DateMemo(
         id=row.id,
-        user_id=row.user_id,
+        user_id=str(row.user_id),
         memo_date=row.memo_date or "",
         text=row.text or "",
         created_at=row.created_at,
@@ -70,7 +70,10 @@ def _to_schema(row: DbDateMemo) -> DateMemo:
 
 
 class SqlDateMemosRepository:
-    """date_memos 테이블 저장소. id는 DB 자동 번호를 쓴다."""
+    """date_memos 테이블 저장소. id는 DB 자동 번호를 쓴다.
+
+    user_id는 DB에서 숫자(users.id와 같은 형식), 서비스에서는 글자라 여기서 바꾼다.
+    """
 
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -78,13 +81,13 @@ class SqlDateMemosRepository:
     def _row(self, user_id: str, memo_date: str) -> DbDateMemo | None:
         return self.session.scalars(
             select(DbDateMemo).where(
-                DbDateMemo.user_id == user_id, DbDateMemo.memo_date == memo_date
+                DbDateMemo.user_id == int(user_id), DbDateMemo.memo_date == memo_date
             )
         ).first()
 
     def list(self, user_id: str) -> list[DateMemo]:
         rows = self.session.scalars(
-            select(DbDateMemo).where(DbDateMemo.user_id == user_id).order_by(DbDateMemo.memo_date)
+            select(DbDateMemo).where(DbDateMemo.user_id == int(user_id)).order_by(DbDateMemo.memo_date)
         ).all()
         return [_to_schema(r) for r in rows]
 
@@ -95,7 +98,7 @@ class SqlDateMemosRepository:
     def upsert(self, memo: DateMemo) -> DateMemo:
         row = self._row(memo.user_id, memo.memo_date)
         if row is None:
-            row = DbDateMemo(user_id=memo.user_id, memo_date=memo.memo_date, text=memo.text)
+            row = DbDateMemo(user_id=int(memo.user_id), memo_date=memo.memo_date, text=memo.text)
             self.session.add(row)
         else:
             row.text = memo.text
@@ -113,7 +116,7 @@ class SqlDateMemosRepository:
 
     def delete_all(self, user_id: str) -> int:
         res = self.session.execute(
-            sql_delete(DbDateMemo).where(DbDateMemo.user_id == user_id)
+            sql_delete(DbDateMemo).where(DbDateMemo.user_id == int(user_id))
         )
         self.session.commit()
         return res.rowcount or 0
