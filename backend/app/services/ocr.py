@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable
 
 from app.providers.ocr.base import OcrProgress, OcrReading, OCRProvider
-from app.repositories.drugs import DrugsRepository
+from app.repositories.drugs import DrugsRepository, match_name
 from app.repositories.ocr_jobs import OcrJobRecord, OcrJobsRepository
 from app.schemas.ocr import EnvelopeDrug, EnvelopeNameCheckResponse, OcrEnvelopeResponse
 
@@ -497,26 +497,40 @@ def _compact(name: str) -> str:
     return re.sub(r"\s+", "", _PAREN.sub("", name))
 
 
-# OCR이 '캡슐'을 틀리게 읽은 글자 ('타론캡술', '타론캡슬', '타론캡 술'). 약 데이터와 견줄 때는 '캡슐'로 본다 (사용자 결정)
-_CAPSULE_MISREAD = re.compile(r"캡\s*[술슬]")
+# OCR이 '캡슐'을 틀리게 읽은 글자 ('타론캡술', '타론캡슬', '타론캡 술', '유테란캡셀'). 공공 API 검색어에서는 '캡슐'로 바꾼다.
+# '캅셀'은 실제 제품명에도 있어('아세락캅셀') 검색어에서는 그대로 두고, 견줄 때만 같은 글자로 본다(match_name)
+_CAPSULE_MISREAD = re.compile(r"캡\s*[술슬셀]")
+
+
+def _match_key(name: str) -> str:
+    """같은 약인지 볼 때: match_name에서 띄어쓰기까지 뺀다."""
+    return re.sub(r"\s+", "", match_name(name))
+
+
+def _official_name(read: str, product: str) -> str:
+    """읽은 이름을 약 데이터의 이름으로 고친다. 읽은 이름 뒤의 괄호('(진통제)')는 남긴다."""
+    tail = re.search(r"\s*\(.*$", read)
+    return _PAREN.sub("", product).strip() + (tail.group() if tail else "")
 
 
 def check_names(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
     """읽은 이름을 우리 약 데이터와 견준다: 똑같으면 확인됨, 아니면 비슷한 제품명 제안 (이름은 그대로).
 
-    '캡술·캡슬'은 '캡슐'로 바꿔 견주고, 그렇게 해서 확인되면 이름도 '캡슐'로 고쳐 보여 준다 (사용자 결정).
+    '캡술·캡셀/캡슐', '그람/그램'만 다르면 같은 약으로 보고, 이름도 약 데이터의 이름으로 고쳐 보여 준다 (사용자 결정).
     """
     checked = []
     for d in drugs:
         if not d.name:
             checked.append(d)
             continue
-        query = _CAPSULE_MISREAD.sub("캡슐", _PAREN.sub("", d.name).strip())
+        query = match_name(d.name)
         found = catalog.similar_names("human", query, SUGGEST_LIMIT + 1)
-        if any(_compact(n) == _compact(query) for n in found):
+        same = [n for n in found if _match_key(n) == _match_key(query)]
+        if same:
             update: dict = {"verified": True}
-            if _CAPSULE_MISREAD.search(d.name):
-                update["name"] = _CAPSULE_MISREAD.sub("캡슐", d.name)
+            # 글자까지 똑같은 약이 있으면 읽은 이름 그대로
+            if not any(_compact(n) == _compact(d.name) for n in same):
+                update["name"] = _official_name(d.name, same[0])
             checked.append(d.model_copy(update=update))
         else:
             checked.append(d.model_copy(update={"suggestions": found[:SUGGEST_LIMIT]}))
@@ -587,6 +601,7 @@ def search_term(reading: OcrReading, name: str) -> str | None:
             best = max(best, run, key=len)
         else:
             run = ""
+    best = _CAPSULE_MISREAD.sub("캡슐", best)
     return best if len(best) >= 2 else None
 
 
@@ -800,17 +815,26 @@ def name_variants(term: str) -> list[str]:
     return [v for v in dict.fromkeys((term[1:], term[:-1])) if len(v) >= 2]
 
 
+def _needs_retry(d: EnvelopeDrug, term: str) -> bool:
+    """앞·뒤 한 글자를 뺀 검색어로 더 찾아볼지: 확인되지 않았고, 잘 읽은 부분이 들어간 제안이 하나도 없을 때 (사용자 결정).
+
+    함량·제형만 닮은 엉뚱한 제안이 있다고 멈추지 않게 (실측: '유테란…'에 '아세락·유닉심·알텐정'이 나와 '테란'으로 찾지 않음).
+    """
+    key = _match_key(term)
+    return not d.verified and not any(key in _match_key(n) for n in d.suggestions)
+
+
 def retry_with_variants(
     drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository, lookup: Callable[[list[str]], None]
 ) -> list[EnvelopeDrug]:
-    """읽은 이름으로 찾아 확인됨도 제안도 없는 약은 앞·뒤 한 글자를 뺀 검색어로 공공 API에서 한 번 더 찾는다 (사용자 결정).
+    """읽은 이름으로 찾아 확인되지 않고 맞는 제안도 없는 약(_needs_retry)은 앞·뒤 한 글자를 뺀 검색어로 공공 API에서 한 번 더 찾는다 (사용자 결정).
 
     그 검색어가 제품명에 들어간 약이 3개 이하면 '혹시 이 약인가요?'에 넣는다 (잘 읽은 부분 규칙과 같은 기준).
     이름은 바꾸지 않고 사용자가 고른다.
     """
     variants: dict[int, list[str]] = {}
     for i, d in enumerate(drugs):
-        if d.name and not d.verified and not d.suggestions and (term := search_term(reading, d.name)):
+        if d.name and (term := search_term(reading, d.name)) and _needs_retry(d, term):
             if found := name_variants(term):
                 variants[i] = found
     if not variants:
@@ -863,7 +887,7 @@ def check_edited_name(
     """
     name = name.strip()
     d = check_names([EnvelopeDrug(name=name)], catalog)[0]
-    compact = re.sub(r"\s+", "", _base_name(name))
+    compact = _CAPSULE_MISREAD.sub("캡슐", re.sub(r"\s+", "", _base_name(name)))
     term = compact if len(compact) >= 2 else None
     if lookup and term and not d.verified:
         lookup([term])
@@ -872,7 +896,7 @@ def check_edited_name(
         parts = _part_matches(catalog, [term])
         both = [n for n in d.suggestions if n in parts]
         d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
-    if lookup and term and not d.verified and not d.suggestions and (variants := name_variants(term)):
+    if lookup and term and _needs_retry(d, term) and (variants := name_variants(term)):
         lookup(variants)
         d = check_names([d], catalog)[0]
         if not d.verified:

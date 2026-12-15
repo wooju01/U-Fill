@@ -265,6 +265,40 @@ def test_capsule_misread_is_verified_as_capsule():
     ]
 
 
+def test_match_name_treats_spellings_as_same():
+    from app.repositories.drugs import match_name
+
+    # '캡셀·캅셀/캡슐', 함량의 '그람/그램'은 같은 글자로 본다. 숫자 뒤 단위가 아닌 '그람'은 그대로
+    assert match_name("가나캡셀200밀리그람 (예시)") == match_name("가나캡슐200밀리그램") == "가나캡슐200밀리그램"
+    assert match_name("가나캅셀") == "가나캡슐"
+    assert match_name("그람정") == "그람정"
+
+
+def test_spelling_difference_is_verified_with_official_name():
+    # 글자 표기만 다르면 확인됨 + 약 데이터의 이름 (사용자 결정)
+    catalog = _Catalog({"가나캡슐200밀리그램": ["가나캡슐200밀리그램(예시성분)"], "다라캡슐": ["다라캅셀"]})
+    checked = check_names([EnvelopeDrug(name="가나캡셀200밀리그람"), EnvelopeDrug(name="다라캅셀")], catalog)
+    assert [(d.name, d.verified) for d in checked] == [("가나캡슐200밀리그램", True), ("다라캅셀", True)]
+
+
+def test_wrong_suggestions_do_not_stop_variant_search():
+    # 함량만 닮은 엉뚱한 제안이 있어도 앞·뒤 한 글자를 뺀 검색어로 더 찾는다 (실측 모양, 이름은 예시)
+    lines = ["약품명 | 복용법", "유가나캡셀200밀리그람 | 1캡슐씩3회3일분"]
+    tokens = (("<td>", 1.0), ("유가나캡셀200밀리그람", 0.99), ("</td><td>1캡슐씩3회3일분</td>", 1.0))
+    catalog = _Catalog({"유가나캡슐200밀리그램": ["다라캅셀200밀리그람"]})
+    asked: list[list[str]] = []
+
+    def lookup(terms):
+        asked.append(terms)
+        if "가나캡슐" in terms:
+            catalog.products.append("뮤가나캡슐200밀리그램")
+
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=lines, tokens=tokens)), _Jobs(), catalog, b"", lookup)
+    # 검색어의 '캡셀'은 '캡슐'로 바꿔 찾는다
+    assert asked == [["유가나캡슐"], ["가나캡슐", "유가나캡"]]
+    assert res.drugs[0].suggestions == ["뮤가나캡슐200밀리그램", "다라캅셀200밀리그람"]
+
+
 def test_receipt_public_lines_start_at_table():
     lines = public_lines(RECEIPT_LINES)
     assert lines[0] == "투약량 | 횟수 | 일수"

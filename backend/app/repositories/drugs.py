@@ -48,6 +48,19 @@ def compact_name(name: str) -> str:
     return re.sub(r"\s+", "", re.sub(r"\([^)]*\)", "", name))
 
 
+# 같은 말인데 다르게 적히는 글자 (약 봉투 이름 비교용, 사용자 결정). 파이썬·PostgreSQL 정규식이 같은 뜻이어야 한다
+# - 캡슐: OCR이 '캡술·캡슬·캡셀'로 읽고, 제품명에도 '캅셀'로 적힌 약이 있음
+# - 함량: 제품명마다 '밀리그람'·'밀리그램'이 섞여 있음. 숫자 뒤의 단위일 때만 바꾼다
+_CAPSULE_SPELLING = r"캡\s*[술슬셀]|캅\s*셀"
+_GRAM_SPELLING = r"([0-9][가-힣\s]{0,5})그람"
+
+
+def match_name(name: str) -> str:
+    """비슷한 이름을 견줄 때 쓰는 글자: 괄호 속을 빼고 '캡셀·캅셀' → '캡슐', '그람' → '그램'. 화면에 보여 주는 이름이 아니다."""
+    bare = re.sub(_CAPSULE_SPELLING, "캡슐", re.sub(r"\([^)]*\)", "", name))
+    return re.sub(_GRAM_SPELLING, r"\1그램", bare).strip()
+
+
 def pick_ids(names: list[str], rows: list[tuple[int, str]]) -> dict[str, int]:
     """이름마다 약 번호 하나: 제품명이 똑같은 약 먼저, 없으면 괄호·띄어쓰기를 뺀 이름이 같은 약 중 이름이 짧은 것."""
     exact = {}
@@ -131,12 +144,16 @@ class SqlDrugsRepository:
 
         글자 전체 비슷함(similarity)이 기준 이상이거나, 읽은 이름이 제품명 앞부분과 거의 같으면(word_similarity) 찾는다.
         실측: 한 글자 틀린 이름의 similarity는 0.37~0.57.
+        '캡셀/캡슐', '그람/그램'은 같은 글자로 보고 견준다 (match_name, 실측: '유테란캡셀200밀리그람'과
+        '뮤테란캡슐200밀리그램'이 0.24라 빠지고 '…200밀리그람'으로 끝나는 다른 약만 나옴 → 0.63).
         """
-        q = name.strip()
+        q = match_name(name)
         if not q:
             return []
         # 괄호 속 성분·수출명은 빼고 견준다 (실측: '세브론캡슐(아세틸시스테인)'은 괄호 때문에 '세브론랩솔'과 0.18)
         bare = func.regexp_replace(Drug.product_name, r"\([^)]*\)", "", "g")
+        bare = func.regexp_replace(bare, _CAPSULE_SPELLING, "캡슐", "g")
+        bare = func.regexp_replace(bare, _GRAM_SPELLING, r"\1그램", "g")
         sim = func.similarity(q, bare)
         word_sim = func.word_similarity(q, bare)
         # 글자 전체가 비슷한 것부터 (실측: 앞부분만 보면 '삼진디아제팜주'와 '…팜정2밀리그람'이 같은 점수).
@@ -151,7 +168,7 @@ class SqlDrugsRepository:
         rows = list(self.session.execute(stmt))
         # 점수가 같으면 글자를 하나하나 견줘 더 닮은 이름부터 (실측: '…판정2일리그람'에 '…팜정5밀리그람'과 '…팜정2밀리그람'이 같은 점수)
         def closeness(row) -> tuple:
-            plain = re.sub(r"\([^)]*\)", "", row.product_name)
+            plain = match_name(row.product_name)
             return (-round(row.sim, 3), -round(row.word_sim, 3), -SequenceMatcher(None, q, plain).ratio(), len(plain))
         return [row.product_name for row in sorted(rows, key=closeness)[:limit]]
 
