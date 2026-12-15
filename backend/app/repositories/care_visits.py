@@ -78,7 +78,7 @@ def _to_schema(row: DbCareVisit) -> CareVisit:
     """DB 행을 서비스용 모델로 바꾼다."""
     return CareVisit(
         id=row.id,
-        user_id=row.user_id,
+        user_id=str(row.user_id),
         visit_date=row.visit_date or "",
         institution=row.institution or "",
         department=row.department or "",
@@ -95,20 +95,23 @@ def _to_schema(row: DbCareVisit) -> CareVisit:
 
 
 class SqlCareVisitsRepository:
-    """care_visits 테이블 저장소. id는 DB 자동 번호를 쓰고, 서비스가 준 id는 무시한다."""
+    """care_visits 테이블 저장소. id는 DB 자동 번호를 쓰고, 서비스가 준 id는 무시한다.
+
+    user_id는 DB에서 숫자(users.id와 같은 형식), 서비스에서는 글자라 여기서 바꾼다.
+    """
 
     def __init__(self, session: Session) -> None:
         self.session = session
 
     def list(self, user_id: str) -> list[CareVisit]:
         rows = self.session.scalars(
-            select(DbCareVisit).where(DbCareVisit.user_id == user_id).order_by(DbCareVisit.id)
+            select(DbCareVisit).where(DbCareVisit.user_id == int(user_id)).order_by(DbCareVisit.id)
         ).all()
         return [_to_schema(r) for r in rows]
 
     def add(self, visit: CareVisit) -> CareVisit:
         row = DbCareVisit(
-            user_id=visit.user_id,
+            user_id=int(visit.user_id),
             visit_date=visit.visit_date,
             institution=visit.institution,
             department=visit.department,
@@ -134,7 +137,7 @@ class SqlCareVisitsRepository:
     def _row(self, user_id: str, visit_id: int) -> DbCareVisit | None:
         return self.session.scalars(
             select(DbCareVisit).where(
-                DbCareVisit.user_id == user_id, DbCareVisit.id == visit_id
+                DbCareVisit.user_id == int(user_id), DbCareVisit.id == visit_id
             )
         ).first()
 
@@ -170,7 +173,7 @@ class SqlCareVisitsRepository:
     def delete_by_date(self, user_id: str, visit_date: str) -> int:
         res = self.session.execute(
             sql_delete(DbCareVisit).where(
-                DbCareVisit.user_id == user_id,
+                DbCareVisit.user_id == int(user_id),
                 DbCareVisit.visit_date == visit_date,
             )
         )
@@ -179,7 +182,7 @@ class SqlCareVisitsRepository:
 
     def delete_all(self, user_id: str) -> int:
         res = self.session.execute(
-            sql_delete(DbCareVisit).where(DbCareVisit.user_id == user_id)
+            sql_delete(DbCareVisit).where(DbCareVisit.user_id == int(user_id))
         )
         self.session.commit()
         return res.rowcount or 0

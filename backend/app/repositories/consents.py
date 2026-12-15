@@ -59,7 +59,10 @@ class InMemoryConsentsRepository:
 
 
 class SqlConsentsRepository:
-    """privacy_consents 테이블 저장소. id는 DB 자동 번호를 쓴다."""
+    """privacy_consents 테이블 저장소. id는 DB 자동 번호를 쓴다.
+
+    user_id는 DB에서 숫자(users.id와 같은 형식), 서비스에서는 다른 저장소처럼 글자라 여기서 바꾼다.
+    """
 
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -67,7 +70,7 @@ class SqlConsentsRepository:
     def get(self, user_id: str, consent_key: str, version: str) -> PrivacyConsent | None:
         row = self.session.scalars(
             select(DbPrivacyConsent).where(
-                DbPrivacyConsent.user_id == user_id,
+                DbPrivacyConsent.user_id == int(user_id),
                 DbPrivacyConsent.consent_key == consent_key,
                 DbPrivacyConsent.version == version,
             )
@@ -76,7 +79,7 @@ class SqlConsentsRepository:
             return None
         return PrivacyConsent(
             id=row.id,
-            user_id=row.user_id,
+            user_id=str(row.user_id),
             consent_key=row.consent_key,
             version=row.version,
             agreed_at=row.agreed_at,
@@ -86,7 +89,7 @@ class SqlConsentsRepository:
     def add(self, consent: PrivacyConsent) -> PrivacyConsent:
         now = datetime.now(timezone.utc)
         row = DbPrivacyConsent(
-            user_id=consent.user_id,
+            user_id=int(consent.user_id),
             consent_key=consent.consent_key,
             version=consent.version,
             agreed_at=now,
@@ -97,7 +100,7 @@ class SqlConsentsRepository:
         self.session.refresh(row)
         return PrivacyConsent(
             id=row.id,
-            user_id=row.user_id,
+            user_id=str(row.user_id),
             consent_key=row.consent_key,
             version=row.version,
             agreed_at=row.agreed_at,
@@ -107,7 +110,7 @@ class SqlConsentsRepository:
     def delete(self, user_id: str, consent_key: str) -> int:
         res = self.session.execute(
             sql_delete(DbPrivacyConsent).where(
-                DbPrivacyConsent.user_id == user_id,
+                DbPrivacyConsent.user_id == int(user_id),
                 DbPrivacyConsent.consent_key == consent_key,
             )
         )
@@ -116,7 +119,7 @@ class SqlConsentsRepository:
 
     def delete_user(self, user_id: str) -> int:
         res = self.session.execute(
-            sql_delete(DbPrivacyConsent).where(DbPrivacyConsent.user_id == user_id)
+            sql_delete(DbPrivacyConsent).where(DbPrivacyConsent.user_id == int(user_id))
         )
         self.session.commit()
         return res.rowcount or 0

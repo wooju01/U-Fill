@@ -343,7 +343,7 @@ cd backend && uv run alembic upgrade head
 | `chat_messages` | 질문·답 한 줄씩. 답 상태 pending(만드는 중)/done/error, 근거·단계는 `extra`(JSONB). 사진·OCR 원문은 저장하지 않음 |
 
 - 병용금기(5-6절)도 같은 날 0008을 만들어서 `0009_merge_combo_chat`이 두 갈래를 합칩니다. 어느 쪽 0008까지 올린 DB든 `alembic upgrade head` 한 번이면 0009까지 올라갑니다.
-- 확인: `uv run alembic current` → `0012_date_memos (head)`. 테이블은 `psql -d ufill -c '\dt chat_*'`.
+- 확인: `uv run alembic current` → `0014_user_id_int (head)`. 테이블은 `psql -d ufill -c '\dt chat_*'`.
 - 테이블이 없으면 채팅 화면의 대화 목록이 비어 있고 질문할 때 오류가 납니다. 업그레이드 뒤 백엔드를 다시 켜세요.
 - 백엔드를 다시 켜면 만들던 답은 error로 바뀝니다("답변을 만들지 못했어요 — 다시 물어봐 주세요").
 
@@ -478,10 +478,51 @@ docs/                    사람이 읽는 문서 (기획 등)
 | `drugs` | 약 기본 정보 (종류 human/animal/supplement/plant, 제품명, 업체명, 품목기준코드, 사진, 성분, 약효 분류, 전문/일반·용도, 허가 상태, 출처, 수정일) |
 | `drug_sections` | 약 정보 항목 (효능/사용법/주의사항/상호작용/부작용/보관법/허가정보), 출처별로 저장 |
 | `drug_chunks` | 검색용 청크 + `embedding vector(EMBEDDING_DIM)` |
-| `medications` | 사용자 복약 목록 (시연용 가짜 프로필 `demo`) |
+| `users` | 로그인 계정 (번호 `id`는 양수만, 아이디, 비밀번호 해시, 별명) |
+| `revoked_sessions` | 로그아웃·탈퇴로 폐기된 세션 (같은 세션의 토큰을 모두 막음) |
+| `medications` | 사용자별 복약 목록 (`user_id`는 `users.id`와 같은 숫자(양수만), 다른 사용자별 테이블도 같음). 직접 등록 + 심평원 가져오기 원본(조제일자·기관·용량·일수 등), `row_hash`로 중복 방지 |
+| `care_visits` | 사용자별 진찰 기록 (진료일자·기관·진료과·상병·진료비 등), `row_hash`로 중복 방지 |
+| `date_memos` | 사용자별 날짜 메모 (날짜당 하나) |
+| `privacy_consents` | 민감정보 동의 기록 (`user_id`, `consent_key`=`health_info`, `version`, `agreed_at`). 행이 있으면 동의, 철회하면 행을 지움 |
 | `drug_combo_taboos` | 병용금기 — 상세 화면에서 조회한 약의 상대 성분·사유·제품 (DUR, 30일마다 갱신) |
 | `drug_combo_taboo_fetches` | 병용금기 조회 기록 (약마다 조회 시각·건수, 0건도 기록) |
 | `chat_conversations` | AI 채팅 대화방 (사용자별, 제목은 첫 질문) |
-| `chat_messages` | AI 채팅 말 (질문·답, 답 상태 pending/done/error, 근거·단계는 `extra` JSONB). 사진·OCR 원문은 저장하지 않음 |
+| `chat_messages` | AI 채팅 말 (질문·답, 답 상태 pending/done/error, 근거·단계·사진 확인 카드는 `extra` JSONB). 사진 원본·OCR 원문은 저장하지 않음 |
 | `interaction_rules` | DUR 규칙 (병용금기 / 효능군중복) |
 | `ocr_jobs` | 봉투 사진 분석 기록 (원본 사진은 저장하지 않음) |
+
+### 사용자 번호 변경 적용하기 (0014, 2026-12-15)
+
+`medications`·`care_visits`·`privacy_consents`·`date_memos`의 `user_id`가 글자(VARCHAR)에서 **숫자(INTEGER, 양수만)**로 바뀌었고, `users.id`도 양수만 받습니다. 저장된 데이터는 그대로입니다. 최신 코드를 받은 뒤 한 번만 하면 됩니다.
+
+1. 켜져 있는 백엔드를 끈다 (예전 코드는 바뀐 DB에서 오류가 난다).
+2. 마이그레이션을 적용한다.
+
+```bash
+cd backend
+uv run alembic upgrade head
+uv run alembic current    # 0014_user_id_int (head) 이면 완료
+```
+
+3. 백엔드를 다시 켠다.
+
+`invalid input syntax for type integer`나 `ck_..._user_id_positive` 오류로 멈추면 예전 시연용 값(`demo` 등)이 남아 있는 것입니다. 이때 DB는 바뀌지 않습니다. 아래처럼 남은 값을 찾습니다.
+
+```bash
+uv run alembic upgrade 0013_profile_to_user_id    # 칸 이름을 먼저 user_id로 맞춘다
+```
+
+```sql
+SELECT 'medications' AS tbl, user_id, count(*) FROM medications WHERE user_id::text !~ '^[1-9][0-9]*$' GROUP BY user_id
+UNION ALL SELECT 'care_visits', user_id, count(*) FROM care_visits WHERE user_id::text !~ '^[1-9][0-9]*$' GROUP BY user_id
+UNION ALL SELECT 'privacy_consents', user_id, count(*) FROM privacy_consents WHERE user_id::text !~ '^[1-9][0-9]*$' GROUP BY user_id
+UNION ALL SELECT 'date_memos', user_id, count(*) FROM date_memos WHERE user_id::text !~ '^[1-9][0-9]*$' GROUP BY user_id;
+```
+
+필요 없는 행이면 지우고(예: `DELETE FROM medications WHERE user_id = 'demo';`), 내 데이터면 `users.id` 번호로 고친 뒤 `uv run alembic upgrade head`를 다시 실행합니다.
+
+이제 형 변환 없이 바로 JOIN할 수 있습니다.
+
+```sql
+SELECT u.login_id, p.* FROM privacy_consents p JOIN users u ON u.id = p.user_id;
+```
