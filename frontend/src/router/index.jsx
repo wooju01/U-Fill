@@ -11,6 +11,7 @@ import EnvelopeUpload from '../pages/EnvelopeUpload.jsx'
 import Interactions from '../pages/Interactions.jsx'
 import Schedule from '../pages/Schedule.jsx'
 import Chat from '../pages/Chat.jsx'
+import Pharmacies from '../pages/Pharmacies.jsx'
 
 // 화면 라우팅. 경로 문자열은 constants/routes.js와 맞춘다.
 // login·signup을 뺀 모든 화면은 로그인이 필요하다.
@@ -29,6 +30,7 @@ export default function AppRouter() {
           <Route path="interactions" element={<Interactions />} />
           <Route path="schedule" element={<Schedule />} />
           <Route path="chat" element={<Chat />} />
+          <Route path="pharmacies" element={<Pharmacies />} />
         </Route>
       </Route>
     </Routes>

@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     mock_web: bool = Field(default=False, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
     # 사진 OCR(약 봉투 분석 F05·채팅 사진 첨부). false면 8080 라우터의 Surya 2.5로 읽는다
     mock_ocr: bool = False
+    # 약국검색(F13). true면 늘 예시 약국. false여도 키가 없거나 활용신청 전이면 예시 약국으로 대신한다
+    mock_pharmacy: bool = False
 
     # Surya 2.5 주소. 비우면 라우터(LLM_BASE_URL)를 쓴다 (Surya가 8080에 함께 있음).
     # 따로 띄운 단독 서버(예전 8112 방식, scripts/ocr_bench/start_surya_server.sh·.bat)를 쓸 때만 적는다
@@ -77,6 +79,11 @@ class Settings(BaseSettings):
     animal_api_path: str = ""
     animal_api_key: str = ""
 
+    # 국립중앙의료원 전국 약국 정보 (공공데이터포털 15000576) — 약국 MCP 서버가 쓴다. 키를 비우면 DATA_GO_KR_API_KEY를 쓴다
+    pharmacy_api_key: str = ""
+    pharmacy_api_url: str = "https://apis.data.go.kr/B552657/ErmctInsttInfoInqireService"
+    pharmacy_timeout_seconds: float = 20.0
+
     # 로그인 토큰(JWT) 서명 키. 실제 비밀값이므로 기본값을 두지 않는다
     jwt_secret_key: str
 
@@ -97,7 +104,7 @@ class Settings(BaseSettings):
     enable_plant: bool = False
 
     def is_mock(self, part: str) -> bool:
-        """part("llm", "embedding", "drug_db", "web", "ocr")의 mock 여부. 적지 않으면 실제(False).
+        """part("llm", "embedding", "drug_db", "web", "ocr", "pharmacy")의 mock 여부. 적지 않으면 실제(False).
 
         임베딩은 따로 정하지 않았으면 MOCK_LLM을 따른다 (채팅과 같은 llama.cpp 라우터).
         """
@@ -112,7 +119,7 @@ class Settings(BaseSettings):
 
 
 # 부분별 mock 전환이 있는 부분 (MOCK_<이름>)
-MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr")
+MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr", "pharmacy")
 
 
 @lru_cache
