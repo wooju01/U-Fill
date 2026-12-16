@@ -19,4 +19,4 @@ def check(
     dur: DurLookups = Depends(dur_lookups_dep),
     llm: LLMProvider = Depends(llm_dep),
 ) -> InteractionResponse:
-    return service.check_interactions(drugs, dur, llm, body.drug_ids)
+    return service.check_interactions(drugs, dur, llm, body.drug_ids, body.explain)

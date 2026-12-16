@@ -5,6 +5,7 @@ import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
 import { HEALTH_INFO_CONSENT, addCareVisit, clearChatPhotoCache, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, getConsent, listCareVisits, listDateMemos, listMedications, resolveHumanDrug, updateCareVisit, updateMedication, upsertDateMemo, withdrawAccount, withdrawConsent } from '../api'
 import { TOKEN_KEY } from '../api/client.js'
+import { clearComboList } from '../hooks/comboList.js'
 import { clearEnvelopeAnalysis } from '../hooks/envelopeAnalysis.js'
 import { ROUTES } from '../constants/routes.js'
 import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
@@ -239,6 +240,7 @@ export default function Medications() {
       // 서버에서 세션까지 폐기했으니 토큰만 버리고 로그인 화면으로 (서버 로그아웃 호출은 401 자동 이동과 겹쳐서 안 함)
       localStorage.removeItem(TOKEN_KEY)
       clearEnvelopeAnalysis()
+      clearComboList()
       clearChatPhotoCache()
       navigate(ROUTES.login)
     } catch (e) {

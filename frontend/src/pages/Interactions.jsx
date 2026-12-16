@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useApi } from '../hooks/useApi.js'
-import WarningBadge from '../components/common/WarningBadge.jsx'
+import InteractionWarnings from '../components/drug/InteractionWarnings.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import { checkInteractions, searchDrugs } from '../api'
 import { buttonClass } from '../styles/classes.js'
@@ -42,27 +42,7 @@ export default function Interactions() {
       <ErrorMessage error={state.error} />
       {result && (
         <div className="space-y-3">
-          {result.contraindications.map((c, i) => (
-            <div key={`c${i}`} className="rounded-lg border border-red-200 bg-white p-4 text-sm">
-              <WarningBadge level="danger">병용금기</WarningBadge>
-              <p className="mt-1 font-semibold">{c.drug_a} + {c.drug_b}</p>
-              <p>{c.ingredient_a} · {c.ingredient_b} — {c.description}</p>
-            </div>
-          ))}
-          {(result.same_ingredients ?? []).map((s, i) => (
-            <div key={`s${i}`} className="rounded-lg border border-red-200 bg-white p-4 text-sm">
-              <WarningBadge level="danger">같은 성분 중복 · {s.ingredient}</WarningBadge>
-              <p className="mt-1 font-semibold">{s.drugs.join(', ')}</p>
-              <p>{s.description}</p>
-            </div>
-          ))}
-          {result.duplicates.map((d, i) => (
-            <div key={`d${i}`} className="rounded-lg border border-amber-200 bg-white p-4 text-sm">
-              <WarningBadge>효능군 중복 · {d.efficacy_group}</WarningBadge>
-              <p className="mt-1 font-semibold">{d.drugs.join(', ')}</p>
-              <p>{d.description}</p>
-            </div>
-          ))}
+          <InteractionWarnings result={result} />
           <p className="rounded bg-slate-100 p-3 text-sm">{result.explanation}</p>
         </div>
       )}

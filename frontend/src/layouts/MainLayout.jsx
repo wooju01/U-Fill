@@ -11,8 +11,8 @@ export default function MainLayout() {
   const navigate = useNavigate()
   const [me, setMe] = useState(null)
   const fullScreen = location.pathname === ROUTES.chat
-  // 약 봉투 화면과 약국검색(지도 + 목록)은 나란히 두어서 넓게
-  const wide = [ROUTES.envelope, ROUTES.pharmacies].includes(location.pathname)
+  // 약 봉투·약국검색(지도 + 목록)·약 검색(결과 + 조합확인 목록)은 나란히 두어서 넓게
+  const wide = [ROUTES.envelope, ROUTES.pharmacies, ROUTES.search].includes(location.pathname)
 
   // 화면이 바뀔 때마다 로그인 상태를 다시 확인한다
   useEffect(() => {

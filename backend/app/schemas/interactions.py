@@ -7,6 +7,8 @@ from app.schemas.common import ApiResponse
 
 class InteractionRequest(BaseModel):
     drug_ids: list[int] = Field(min_length=2, max_length=20)
+    # false면 AI 설명 문장 없이 판정 결과만 바로 준다 (약 검색 화면의 조합확인 목록)
+    explain: bool = True
 
 
 class ContraindicationWarning(BaseModel):

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import ComboPanel, { ComboAddButton } from '../components/drug/ComboPanel.jsx'
 import DrugCard from '../components/drug/DrugCard.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import Pagination from '../components/common/Pagination.jsx'
@@ -141,91 +142,95 @@ export default function Search() {
   }, [])
 
   return (
-    <div>
-      <PageTitle>약 검색</PageTitle>
-      <div className="mb-3 flex gap-1 border-b border-slate-200">
-        {TABS.map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => switchTab(key)}
-            className={`px-3 py-2 text-sm ${tab === key ? 'border-b-2 border-emerald-600 font-semibold' : 'text-slate-500'}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === 'all' && (
-        <div className="mb-2 flex gap-4 text-sm" role="radiogroup" aria-label="검색 대상">
-          {SCOPES.map(([key, label]) => (
-            <label key={key} className="flex cursor-pointer items-center gap-1">
-              <input type="radio" name="scope" value={key} checked={scope === key}
-                onChange={() => { setScope(key); saveTabCache('all', { scope: key }) }} />
+    <div className="md:grid md:grid-cols-[minmax(0,1fr)_20rem] md:items-start md:gap-6">
+      <div className="min-w-0">
+        <PageTitle>약 검색</PageTitle>
+        <div className="mb-3 flex gap-1 border-b border-slate-200">
+          {TABS.map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => switchTab(key)}
+              className={`px-3 py-2 text-sm ${tab === key ? 'border-b-2 border-emerald-600 font-semibold' : 'text-slate-500'}`}
+            >
               {label}
-            </label>
-          ))}
-        </div>
-      )}
-      <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
-        <div className="relative flex-1">
-          <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
-          {/* 검색어 지우기: 입력란만 비우고 결과·검색은 그대로 (검색은 엔터·버튼에서만) */}
-          {q && (
-            <button type="button" aria-label="검색어 지우기" title="검색어 지우기"
-              onClick={() => { setQ(''); inputRef.current?.focus() }}
-              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600">
-              ✕
             </button>
-          )}
-        </div>
-        <button className={buttonClass}>검색</button>
-      </form>
-      {tab === 'all' && !state.data && !state.loading && (
-        <p className="text-sm text-slate-500">
-          {scope === 'animal'
-            ? '제품명은 농림축산검역본부 허가 현황 API에서 실시간으로 찾고, 성분·허가 정보에서 의미가 가까운 약도 함께 보여줍니다.'
-            : '제품명은 식약처 의약품 제품 허가정보·e약은요·DUR API에서 실시간으로 찾고, 효능·주의사항 문장에서 의미가 가까운 내용도 함께 보여줍니다. 검색어를 문장으로 써도 됩니다.'}
-        </p>
-      )}
-
-      {tab !== 'all' && !state.data && !state.loading && !state.error && (
-        <p className="text-sm text-slate-500">제품명을 넣고 검색하세요. 비우고 검색하면 전체 목록을 보여줍니다.</p>
-      )}
-
-      {state.loading && <Loading />}
-      <ErrorMessage error={state.error} />
-      {state.data && tab !== 'all' && (
-        <div className="space-y-2">
-          <p className="text-sm text-slate-500">{state.data.total}건</p>
-          {pageOf(state.data.items, state.page).map((d) => <DrugCard key={d.id} drug={d} />)}
-          <Pagination page={state.page ?? 1} total={state.data.items.length} pageSize={PAGE_SIZE} onChange={goPage} />
-        </div>
-      )}
-      {state.data && tab === 'all' && (
-        <div className="space-y-2">
-          {state.data.answer && <p className="rounded bg-slate-100 p-3 text-sm">{state.data.answer}</p>}
-          {state.data.pending && (
-            <p className="text-sm text-emerald-700">
-              공공 API에서 더 찾는 중…{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
-            </p>
-          )}
-          {state.data.warning && <p className="text-sm text-amber-700">{state.data.warning}</p>}
-          {!state.data.pending && state.data.hits.length === 0 && <p className="text-sm text-slate-500">검색 결과가 없습니다.</p>}
-          {state.data.hits.length > 0 && <p className="text-sm text-slate-500">{state.data.hits.length}건</p>}
-          {pageOf(state.data.hits, state.page).map((h) => (
-            <DrugCard key={`${h.drug_id}-${h.section_type}`} drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name, permit_status: h.permit_status }}>
-              <p className="mt-2 text-sm">
-                <span className="mr-1 rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-emerald-700">{h.section_type}</span>
-                {h.snippet}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                {h.match === 'name' ? '제품명 일치' : `내용 유사도 ${Math.round(h.score * 100)}%`} · 출처 {h.source}
-              </p>
-            </DrugCard>
           ))}
-          <Pagination page={state.page ?? 1} total={state.data.hits.length} pageSize={PAGE_SIZE} onChange={goPage} />
         </div>
-      )}
+        {tab === 'all' && (
+          <div className="mb-2 flex gap-4 text-sm" role="radiogroup" aria-label="검색 대상">
+            {SCOPES.map(([key, label]) => (
+              <label key={key} className="flex cursor-pointer items-center gap-1">
+                <input type="radio" name="scope" value={key} checked={scope === key}
+                  onChange={() => { setScope(key); saveTabCache('all', { scope: key }) }} />
+                {label}
+              </label>
+            ))}
+          </div>
+        )}
+        <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
+          <div className="relative flex-1">
+            <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setQ(e.target.value)}
+              placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
+            {/* 검색어 지우기: 입력란만 비우고 결과·검색은 그대로 (검색은 엔터·버튼에서만) */}
+            {q && (
+              <button type="button" aria-label="검색어 지우기" title="검색어 지우기"
+                onClick={() => { setQ(''); inputRef.current?.focus() }}
+                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+                ✕
+              </button>
+            )}
+          </div>
+          <button className={buttonClass}>검색</button>
+        </form>
+        {tab === 'all' && !state.data && !state.loading && (
+          <p className="text-sm text-slate-500">
+            {scope === 'animal'
+              ? '제품명은 농림축산검역본부 허가 현황 API에서 실시간으로 찾고, 성분·허가 정보에서 의미가 가까운 약도 함께 보여줍니다.'
+              : '제품명은 식약처 의약품 제품 허가정보·e약은요·DUR API에서 실시간으로 찾고, 효능·주의사항 문장에서 의미가 가까운 내용도 함께 보여줍니다. 검색어를 문장으로 써도 됩니다.'}
+          </p>
+        )}
+
+        {tab !== 'all' && !state.data && !state.loading && !state.error && (
+          <p className="text-sm text-slate-500">제품명을 넣고 검색하세요. 비우고 검색하면 전체 목록을 보여줍니다.</p>
+        )}
+
+        {state.loading && <Loading />}
+        <ErrorMessage error={state.error} />
+        {state.data && tab !== 'all' && (
+          <div className="space-y-2">
+            <p className="text-sm text-slate-500">{state.data.total}건</p>
+            {pageOf(state.data.items, state.page).map((d) => <DrugCard key={d.id} drug={d} action={<ComboAddButton drug={d} />} />)}
+            <Pagination page={state.page ?? 1} total={state.data.items.length} pageSize={PAGE_SIZE} onChange={goPage} />
+          </div>
+        )}
+        {state.data && tab === 'all' && (
+          <div className="space-y-2">
+            {state.data.answer && <p className="rounded bg-slate-100 p-3 text-sm">{state.data.answer}</p>}
+            {state.data.pending && (
+              <p className="text-sm text-emerald-700">
+                공공 API에서 더 찾는 중…{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
+              </p>
+            )}
+            {state.data.warning && <p className="text-sm text-amber-700">{state.data.warning}</p>}
+            {!state.data.pending && state.data.hits.length === 0 && <p className="text-sm text-slate-500">검색 결과가 없습니다.</p>}
+            {state.data.hits.length > 0 && <p className="text-sm text-slate-500">{state.data.hits.length}건</p>}
+            {pageOf(state.data.hits, state.page).map((h) => (
+              <DrugCard key={`${h.drug_id}-${h.section_type}`} drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name, permit_status: h.permit_status }}
+                action={<ComboAddButton drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name }} />}>
+                <p className="mt-2 text-sm">
+                  <span className="mr-1 rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-emerald-700">{h.section_type}</span>
+                  {h.snippet}
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  {h.match === 'name' ? '제품명 일치' : `내용 유사도 ${Math.round(h.score * 100)}%`} · 출처 {h.source}
+                </p>
+              </DrugCard>
+            ))}
+            <Pagination page={state.page ?? 1} total={state.data.hits.length} pageSize={PAGE_SIZE} onChange={goPage} />
+          </div>
+        )}
+      </div>
+      <ComboPanel />
     </div>
   )
 }

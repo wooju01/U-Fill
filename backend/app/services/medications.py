@@ -4,7 +4,7 @@ import hashlib
 import re
 import threading
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from app.core.exceptions import AppError, NotFoundError
 from app.providers.public_data.base import PublicDataClient
@@ -23,6 +23,7 @@ from app.schemas.medications import (
     MedicationListResponse,
     MedicationResponse,
 )
+from app.services.summary import is_current
 
 # id 발급→저장을 한 번에 묶는다 (메모리 저장소용. 실DB는 시퀀스·제약이 담당).
 _add_lock = threading.Lock()
@@ -30,6 +31,14 @@ _add_lock = threading.Lock()
 
 def list_medications(repo: MedicationsRepository, user_id: str) -> MedicationListResponse:
     return MedicationListResponse(user_id=user_id, items=repo.list(user_id))
+
+
+def list_current_medications(
+    repo: MedicationsRepository, user_id: str, today: date | None = None
+) -> MedicationListResponse:
+    """오늘 먹는 약만: 조제일부터 복용일수 동안, 조제일자 없는 직접 등록은 늘 (복용 요약과 같은 `is_current`)."""
+    day = today or date.today()
+    return MedicationListResponse(user_id=user_id, items=[m for m in repo.list(user_id) if is_current(m, day)])
 
 
 def add_medication(repo: MedicationsRepository, client: PublicDataClient, user_id: str, data: MedicationCreate) -> MedicationResponse:

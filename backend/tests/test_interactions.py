@@ -17,3 +17,23 @@ def test_interactions_validation_error(client, auth_headers):
     assert_error(
         client.post("/api/v1/interactions", json={"drug_ids": [1]}, headers=auth_headers), 422, "VALIDATION_ERROR"
     )
+
+
+def test_interactions_without_ai_explanation(client, auth_headers):
+    """explain=false면 AI를 부르지 않고 판정과 정해진 문장만 준다."""
+    from app.dependencies import llm_dep
+    from app.main import app
+
+    class BrokenLLM:
+        def generate(self, system, user):
+            raise AssertionError("AI를 부르면 안 된다")
+
+    app.dependency_overrides[llm_dep] = lambda: BrokenLLM()
+    try:
+        body = assert_ok(
+            client.post("/api/v1/interactions", json={"drug_ids": [1, 2, 3, 4], "explain": False}, headers=auth_headers)
+        )
+    finally:
+        app.dependency_overrides.pop(llm_dep, None)
+    assert len(body["contraindications"]) == 1
+    assert "상의" in body["explanation"]

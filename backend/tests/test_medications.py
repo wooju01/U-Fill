@@ -166,3 +166,23 @@ def test_token_refreshed_on_access(isolated_users):
     # 갱신된 토큰으로도 들어가지면 된다
     renewed = {"Authorization": f"Bearer {res.headers['X-Access-Token']}"}
     assert_ok(isolated_users.get("/api/v1/medications", headers=renewed))
+
+
+def test_current_medications_only_today(isolated_users):
+    """오늘 먹는 약만: 복용 기간이 지난 약·아직 시작 전인 약은 빼고, 조제일자 없는 직접 등록은 넣는다."""
+    from datetime import date, timedelta
+
+    assert_error(isolated_users.get("/api/v1/medications/current"), 401, "UNAUTHORIZED")
+    headers = _auth_headers(isolated_users, "current-meds")
+    today = date.today()
+
+    def add(name, start=None, days=""):
+        body = {"product_name": name, "time_slots": ["아침"], "days_total": days,
+                "dispense_date": f"{start:%Y%m%d}" if start else ""}
+        return assert_ok(isolated_users.post("/api/v1/medications", json=body, headers=headers), 201)["item"]["id"]
+
+    now = {add("먹는 중인 약", today - timedelta(days=2), "7"), add("날짜 없는 약")}
+    others = {add("지난 약", today - timedelta(days=30), "3"), add("아직 안 먹는 약", today + timedelta(days=3), "3")}
+    ids = {m["id"] for m in assert_ok(isolated_users.get("/api/v1/medications/current", headers=headers))["items"]}
+    assert now <= ids
+    assert not others & ids
