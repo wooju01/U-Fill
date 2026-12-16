@@ -80,6 +80,21 @@ class ChatJobs:
         # 답은 서버 전체에서 한 번에 하나씩 만든다: llama 서버는 모델을 하나만 올려 두는데, 두 답이 겹치면
         # 질문 임베딩(bge-m3)과 답(MedGemma)을 번갈아 올리느라 둘 다 시간 초과로 실패했음
         self._turn = threading.Lock()
+        # 사진을 분석하는 중인 대화방 (끝날 때까지 그 방에서는 새 질문·사진을 받지 않음, 다른 방은 그대로)
+        self._photos: set[int] = set()
+
+    def photo_started(self, conversation_id: int) -> None:
+        with self._lock:
+            self._photos.add(conversation_id)
+
+    def photo_finished(self, conversation_id: int) -> None:
+        with self._lock:
+            self._photos.discard(conversation_id)
+
+    def photo_in(self, conversation_id: int) -> bool:
+        """이 대화방에서 사진을 분석하는 중인지."""
+        with self._lock:
+            return conversation_id in self._photos
 
     @contextmanager
     def turn(self, job: ChatJob) -> Iterator[None]:
@@ -147,8 +162,8 @@ def history_messages(history: ChatHistoryRepository, conversation_id: int) -> li
         answer = messages[i + 1] if i + 1 < len(messages) and messages[i + 1].role == "assistant" else None
         if answer is not None and answer.status == "done" and answer.content.strip():
             turns += [ChatMessage(role="user", content=m.content[:2000]), ChatMessage(role="assistant", content=answer.content[:2000])]
-        elif i == len(messages) - 2 and answer is not None and answer.status == "pending":
-            # 지금 답을 만드는 질문 (맨 끝)
+        elif i == len(messages) - 2 and answer is not None and answer.status == "pending" and not (answer.extra or {}).get("photo_card"):
+            # 지금 답을 만드는 질문 (맨 끝). 사진 '분석 중' 카드는 답이 아니라서 뺀다
             turns.append(ChatMessage(role="user", content=m.content[:2000]))
     turns = turns[-HISTORY_LIMIT:]
     # 자르고 나서 AI 답으로 시작하면 뺀다 (사용자 말로 시작해야 번갈아 온다)
@@ -184,6 +199,8 @@ def start_answer(
             raise AppError("NOT_FOUND", "대화를 찾을 수 없어요.", 404)
         if jobs.running_in(found.id):
             raise AppError("CHAT_BUSY", "이 대화에서 아직 답변을 만드는 중이에요. 끝난 뒤에 다시 물어봐 주세요.", 409)
+        if jobs.photo_in(found.id):
+            raise AppError("CHAT_BUSY", PHOTO_BUSY, 409)
         conversation = found
     asked = history.add_message(conversation.id, "user", question)
     answer = history.add_message(conversation.id, "assistant", "", status="pending", extra=_model_extra(model))
@@ -191,22 +208,30 @@ def start_answer(
 
 
 PHOTO_TITLE = "사진으로 약 찾기"
+PHOTO_BUSY = "이 대화에서 사진을 분석하는 중이에요. 끝난 뒤에 다시 물어봐 주세요."
 
 
-def save_photo_card(
+def _empty_card(question: str) -> dict[str, Any]:
+    return {"drugs": [], "dispense_date": None, "question": question.strip(), "used": False, "added": False}
+
+
+def start_photo_card(
     history: ChatHistoryRepository,
     jobs: ChatJobs,
     user_id: int,
     conversation_id: int | None,
     question: str,
-    card: dict[str, Any],
+    photo: bytes | None = None,
 ) -> StartedAnswer:
-    """채팅 사진의 확인 카드를 대화 기록에 남긴다 (다른 대화로 갔다 와도·다른 기기에서도 보이게).
+    """사진을 받자마자 대화 기록에 먼저 남긴다 — 분석(1~3분) 중에 다른 곳에 갔다 와도 그 대화에 사진과 '분석 중' 카드가 보이게.
 
-    사용자 말은 사진 표시(extra.photo)와 함께 적은 글자만, 답 자리는 카드(extra.photo_card: 찾은 약 이름·확인 상태·제안·
-    복용방법·조제일자). 사진 원본과 읽은 글자 전체는 저장하지 않는다 (건강정보 동의서의 저장 항목과 같음).
+    사용자 말은 사진 표시(extra.photo)와 함께 적은 글자, 답 자리는 '분석 중' 카드(status pending, extra.photo_card.analyzing).
+    사진은 보기용으로 줄인 것(photo)만 사용자 말에 붙여 남기고(extra.photo_stored),
+    원본과 읽은 글자 전체는 저장하지 않는다 (건강정보 동의서 2026-12-16 버전의 저장 항목과 같음).
+    분석이 끝나면 finish_photo_card / fail_photo_card로 카드를 채운다. 그때까지 이 방에서는 새 질문·사진을 받지 않는다(409).
+    서버가 분석 중에 다시 켜지면 '분석 중' 카드는 fail_pending이 error로 바꾼다.
     카드는 답 글자가 비어 있어 AI에게 넘기는 대화 기록(history_messages)에는 들어가지 않는다.
-    대화방이 없으면 만든다(제목은 적은 글자, 없으면 '사진으로 약 찾기'). 남의 대화방은 404, 답을 만드는 중이면 409
+    대화방이 없으면 만든다(제목은 적은 글자, 없으면 '사진으로 약 찾기'). 남의 대화방은 404, 답·분석 중이면 409
     (질문과 답 사이에 끼면 AI에게 넘기는 기록이 어긋난다).
     """
     if conversation_id is None:
@@ -217,10 +242,53 @@ def save_photo_card(
             raise AppError("NOT_FOUND", "대화를 찾을 수 없어요.", 404)
         if jobs.running_in(found.id):
             raise AppError("CHAT_BUSY", "이 대화에서 아직 답변을 만드는 중이에요. 끝난 뒤에 다시 올려 주세요.", 409)
+        if jobs.photo_in(found.id):
+            raise AppError("CHAT_BUSY", PHOTO_BUSY, 409)
         conversation = found
-    asked = history.add_message(conversation.id, "user", question.strip(), extra={"photo": True})
-    shown = history.add_message(conversation.id, "assistant", "", extra={"photo_card": {**card, "used": False, "added": False}})
+    jobs.photo_started(conversation.id)
+    try:
+        asked = history.add_message(conversation.id, "user", question.strip(), extra={"photo": True, "photo_stored": photo is not None})
+        if photo is not None:
+            history.save_photo(asked.id, photo)
+        shown = history.add_message(
+            conversation.id, "assistant", "", status="pending", extra={"photo_card": {**_empty_card(question), "analyzing": True}}
+        )
+    except Exception:
+        jobs.photo_finished(conversation.id)
+        raise
     return StartedAnswer(conversation, asked, shown)
+
+
+def finish_photo_card(history: ChatHistoryRepository, jobs: ChatJobs, started: StartedAnswer, card: dict[str, Any]) -> None:
+    """분석 결과(찾은 약 이름·확인 상태·제안·복용방법·조제일자)로 '분석 중' 카드를 채운다."""
+    try:
+        history.finish_message(started.answer.id, "", "done", {"photo_card": {**card, "used": False, "added": False}})
+    finally:
+        jobs.photo_finished(started.conversation.id)
+
+
+def fail_photo_card(history: ChatHistoryRepository, jobs: ChatJobs, started: StartedAnswer, message: str) -> None:
+    """분석이 실패하면 카드를 실패로 바꾼다 (다른 곳에 갔다 와도 왜 카드가 없는지 보이게)."""
+    try:
+        card = {**_empty_card(started.question.content), "failed": message}
+        history.finish_message(started.answer.id, "", "error", {"photo_card": card})
+    finally:
+        jobs.photo_finished(started.conversation.id)
+
+
+def save_photo_card(
+    history: ChatHistoryRepository,
+    jobs: ChatJobs,
+    user_id: int,
+    conversation_id: int | None,
+    question: str,
+    card: dict[str, Any],
+    photo: bytes | None = None,
+) -> StartedAnswer:
+    """분석이 이미 끝난 카드를 한 번에 남긴다 (start_photo_card + finish_photo_card)."""
+    started = start_photo_card(history, jobs, user_id, conversation_id, question, photo)
+    finish_photo_card(history, jobs, started, card)
+    return started
 
 
 def mark_photo_card(

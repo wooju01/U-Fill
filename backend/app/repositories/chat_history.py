@@ -3,6 +3,7 @@
 답은 만드는 동안 pending으로 먼저 넣고, 끝나면 finish_message로 내용·근거를 채운다.
 서버가 다시 켜지면 만들던 답은 이어 갈 수 없으므로 fail_pending으로 error로 바꾼다.
 대화방은 사용자 것만 보이게, 모든 조회·삭제에 user_id를 함께 받는다.
+채팅에 올린 사진(보기용으로 줄인 JPEG)은 사진을 보낸 사용자 말 하나에 한 장, 대화방을 지우면 함께 지워진다.
 """
 
 import threading
@@ -13,6 +14,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models import ChatConversation as DbConversation
+from app.db.models import ChatPhoto as DbPhoto
 from app.db.models import ChatMessage as DbMessage
 from app.schemas.chat_history import TITLE_MAX, ChatRole, ChatStatus, Conversation, StoredMessage
 
@@ -43,6 +45,9 @@ class ChatHistoryRepository(Protocol):
     def get_message(self, message_id: int) -> StoredMessage | None: ...
     def finish_message(self, message_id: int, content: str, status: ChatStatus, extra: dict[str, Any] | None) -> None: ...
     def fail_pending(self) -> int: ...
+    def save_photo(self, message_id: int, data: bytes, mime: str = "image/jpeg") -> None: ...
+    def get_photo(self, user_id: int, message_id: int) -> tuple[bytes, str] | None: ...
+    def delete_user_photos(self, user_id: int) -> int: ...
 
 
 def _now() -> datetime:
@@ -56,6 +61,8 @@ class InMemoryChatHistoryRepository:
         self._lock = threading.Lock()
         self._conversations: dict[int, Conversation] = {}
         self._messages: dict[int, StoredMessage] = {}
+        # 사용자 말 번호 → (사진, 형식). 말이 지워지면 함께 버린다
+        self._photos: dict[int, tuple[bytes, str]] = {}
 
     def create_conversation(self, user_id: int, title: str) -> Conversation:
         with self._lock:
@@ -84,6 +91,7 @@ class InMemoryChatHistoryRepository:
             del self._conversations[conversation_id]
             for mid in [m.id for m in self._messages.values() if m.conversation_id == conversation_id]:
                 del self._messages[mid]
+                self._photos.pop(mid, None)
             return True
 
     def delete_all_user(self, user_id: int) -> int:
@@ -93,6 +101,7 @@ class InMemoryChatHistoryRepository:
                 del self._conversations[cid]
             for mid in [m.id for m in self._messages.values() if m.conversation_id in gone]:
                 del self._messages[mid]
+                self._photos.pop(mid, None)
             return len(gone)
 
     def rename_conversation(self, user_id: int, conversation_id: int, title: str) -> Conversation | None:
@@ -140,6 +149,25 @@ class InMemoryChatHistoryRepository:
             for m in pending:
                 self._messages[m.id] = m.model_copy(update={"content": INTERRUPTED_REPLY, "status": "error"})
             return len(pending)
+
+    def save_photo(self, message_id: int, data: bytes, mime: str = "image/jpeg") -> None:
+        with self._lock:
+            if message_id in self._messages:
+                self._photos[message_id] = (data, mime)
+
+    def get_photo(self, user_id: int, message_id: int) -> tuple[bytes, str] | None:
+        msg = self._messages.get(message_id)
+        if msg is None or self.get_conversation(user_id, msg.conversation_id) is None:
+            return None
+        return self._photos.get(message_id)
+
+    def delete_user_photos(self, user_id: int) -> int:
+        with self._lock:
+            mine = {c.id for c in self._conversations.values() if c.user_id == user_id}
+            gone = [mid for mid in self._photos if self._messages[mid].conversation_id in mine]
+            for mid in gone:
+                del self._photos[mid]
+            return len(gone)
 
 
 def _conversation(row: DbConversation) -> Conversation:
@@ -242,3 +270,28 @@ class SqlChatHistoryRepository:
         )
         self.session.commit()
         return result.rowcount
+
+    def save_photo(self, message_id: int, data: bytes, mime: str = "image/jpeg") -> None:
+        self.session.add(DbPhoto(message_id=message_id, data=data, mime=mime))
+        self.session.commit()
+
+    def get_photo(self, user_id: int, message_id: int) -> tuple[bytes, str] | None:
+        # 사진을 보낸 말이 이 사용자의 대화방에 있을 때만 (남의 사진은 없는 것처럼)
+        row = self.session.execute(
+            select(DbPhoto.data, DbPhoto.mime)
+            .join(DbMessage, DbMessage.id == DbPhoto.message_id)
+            .join(DbConversation, DbConversation.id == DbMessage.conversation_id)
+            .where(DbPhoto.message_id == message_id, DbConversation.user_id == user_id)
+        ).first()
+        return (row.data, row.mime) if row else None
+
+    def delete_user_photos(self, user_id: int) -> int:
+        # 동의 철회: 대화는 남기고 사진만 지운다 (대화방·회원 삭제는 FK CASCADE로 사진도 함께 지워진다)
+        mine = (
+            select(DbMessage.id)
+            .join(DbConversation, DbConversation.id == DbMessage.conversation_id)
+            .where(DbConversation.user_id == user_id)
+        )
+        result = self.session.execute(delete(DbPhoto).where(DbPhoto.message_id.in_(mine)))
+        self.session.commit()
+        return result.rowcount or 0

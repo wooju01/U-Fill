@@ -2,6 +2,7 @@
 
 from app.dependencies import care_visits_repo_dep, consents_repo_dep, medications_repo_dep, users_repo_dep
 from app.main import app
+from app.repositories.consents import InMemoryConsentFormsRepository
 from app.repositories.care_visits import InMemoryCareVisitsRepository
 from app.repositories.consents import InMemoryConsentsRepository
 from app.repositories.medications import InMemoryMedicationsRepository
@@ -73,7 +74,8 @@ def _auth_headers(c, login_id):
     return {"Authorization": f"Bearer {body['access_token']}"}
 
 
-CONSENT = "2026-12-14"
+# 지금 동의서 버전 (새 버전이 생겨도 테스트를 고치지 않게 씨앗에서 읽음)
+CONSENT = InMemoryConsentFormsRepository().get("health_info").version
 
 
 def _import(c, payload, headers):

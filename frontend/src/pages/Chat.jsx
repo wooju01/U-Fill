@@ -8,6 +8,7 @@ import {
   deleteConversation,
   renameConversation,
   findPhotoDrugs,
+  forgetChatPhotos,
   markPhotoCard,
   getConsent,
   getConversation,
@@ -112,11 +113,26 @@ function photoFromCard(card, messageId) {
   return { drugs: card.drugs ?? [], dispense_date: card.dispense_date ?? null, question: card.question ?? '', used: !!card.used, added: !!card.added, messageId }
 }
 
+// 사진 분석 중 안내 (방금 올렸을 때·다른 곳에 갔다 와서 다시 열었을 때 같은 문구)
+const PHOTO_ANALYZING = '사진에서 약 이름을 찾는 중 (글자를 읽고 약 데이터를 찾는 데 1~3분쯤 걸려요)'
+// 분석 중에 서버가 다시 켜져 카드를 채우지 못했을 때
+const PHOTO_INTERRUPTED = '사진 분석이 중단됐어요. 사진을 다시 올려 주세요.'
+// 다른 곳에 갔다 와서 분석 중인 카드를 다시 열면 이 간격으로 끝났는지 묻는다 (사진 분석은 중간 글자가 없어 WebSocket 대신)
+const PHOTO_POLL_MS = 3000
+
 function fromStored(m) {
-  // 사진 원본은 저장하지 않아 '사진' 표시만 다시 그린다
-  if (m.role === 'user') return { id: m.id, role: 'user', content: m.content, photoSent: !!m.extra?.photo }
-  if (m.extra?.photo_card) return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], photo: photoFromCard(m.extra.photo_card, m.id) }
-  if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], status: '이어서 받는 중', pending: true }
+  // 사진은 보기용으로 줄인 것을 서버에서 다시 받는다 (photoStored). 예전 대화·읽지 못한 사진은 '사진' 표시만
+  // conversationId: 대화를 지울 때 그 대화의 사진을 메모리 캐시에서도 지우려고
+  if (m.role === 'user') return { id: m.id, role: 'user', content: m.content, photoSent: !!m.extra?.photo, photoStored: !!m.extra?.photo_stored, conversationId: m.conversation_id }
+  if (m.extra?.photo_card) {
+    const card = m.extra.photo_card
+    // 서버는 사진을 받자마자 '분석 중' 카드를 먼저 남기고, 끝나면 채운다 (실패·중단이면 안내 글)
+    if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], status: PHOTO_ANALYZING, pending: true, photoAnalyzing: true }
+    if (m.status === 'error') return { id: m.id, role: 'assistant', content: card.failed || PHOTO_INTERRUPTED, failed: true }
+    return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], photo: photoFromCard(card, m.id) }
+  }
+  // 만드는 중인 답도 모델을 읽는다 (안 읽으면 답하는 중에 다른 대화에 갔다 오면 모델 칸이 기본 모델로 바뀜)
+  if (m.status === 'pending') return { id: m.id, role: 'assistant', content: '', steps: [], blocks: [], status: '이어서 받는 중', pending: true, model: m.extra?.model }
   return { id: m.id, role: 'assistant', content: m.content, failed: m.status === 'error', model: m.extra?.model, ...responseFields(m.extra) }
 }
 
@@ -194,6 +210,14 @@ export default function Chat() {
   const viewRef = useRef(new AbortController())
   // 대화마다 쓰다 만 입력 (다른 대화로 옮겨도 글이 따라가지 않고, 돌아오면 다시 채운다). 새 대화는 'new'
   const draftsRef = useRef(new Map())
+  // 채팅 화면이 떠 있는지 (다른 메뉴로 가면 사진 분석 확인을 멈춘다. StrictMode의 두 번 마운트에도 맞게 effect 안에서 켬)
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -330,7 +354,11 @@ export default function Chat() {
       usedModelRef.current = [...loaded].reverse().find((m) => m.model)?.model ?? ''
       applyModel()
       const last = loaded[loaded.length - 1]
-      if (last?.pending) {
+      if (last?.photoAnalyzing) {
+        // 사진을 분석하는 중 (다른 곳에 갔다 옴): 끝날 때까지 몇 초마다 다시 받아 카드로 바꾼다. 그동안 이 방은 입력을 막음
+        setLoading(true)
+        waitPhoto(id, last.id, signal)
+      } else if (last?.pending) {
         // 처음(0)부터 다시 받아 생각 과정·문장을 다시 그린다
         pendingRef.current = { messageId: last.id, seq: 0 }
         follow()
@@ -339,6 +367,27 @@ export default function Chat() {
       if (signal.aborted) return
       if (err.status === 404) newChat() // 지운 대화거나 다른 계정의 대화
       else setError(err)
+    }
+  }
+
+  // 사진 분석이 끝날 때까지 PHOTO_POLL_MS마다 대화 내용을 다시 받는다. 다른 대화로 가거나 화면을 떠나면(signal) 멈춘다
+  async function waitPhoto(id, messageId, signal) {
+    while (!signal.aborted && aliveRef.current) {
+      await new Promise((resolve) => setTimeout(resolve, PHOTO_POLL_MS))
+      if (signal.aborted || !aliveRef.current) return
+      let res
+      try {
+        res = await getConversation(id)
+      } catch {
+        continue // 잠깐 끊겼으면 다음에 다시
+      }
+      if (signal.aborted) return
+      const loaded = res.messages.map(fromStored)
+      if (loaded.some((m) => m.id === messageId && m.photoAnalyzing)) continue
+      setMessages(loaded)
+      setLoading(false)
+      refreshList()
+      return
     }
   }
 
@@ -410,6 +459,7 @@ export default function Chat() {
     if (!window.confirm('이 대화를 지울까요? 지운 대화는 되돌릴 수 없어요.')) return
     try {
       await deleteConversation(id)
+      forgetChatPhotos(id) // 그 대화의 사진도 메모리 캐시에서 지운다
       if (id === currentId) newChat()
       refreshList()
     } catch (err) {
@@ -465,7 +515,7 @@ export default function Chat() {
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: text.trim(), image: preview, local: true },
-      { role: 'assistant', content: '', steps: [], status: '사진에서 약 이름을 찾는 중 (글자를 읽고 약 데이터를 찾는 데 1~3분쯤 걸려요)', pending: true, local: true },
+      { role: 'assistant', content: '', steps: [], status: PHOTO_ANALYZING, pending: true, local: true },
     ])
     setInput('')
     if (picked === image) setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다
@@ -484,6 +534,7 @@ export default function Chat() {
         photo: { drugs: res.drugs, dispense_date: res.dispense_date ?? null, question: text.trim(), used: false, added: false, messageId: res.message_id },
       }))
     } catch (err) {
+      refreshList() // 실패 카드도 대화 기록에 남았다 (사진을 받은 뒤 실패했으면)
       if (signal.aborted) return
       setMessages((prev) => prev.slice(0, -1))
       setError(err)

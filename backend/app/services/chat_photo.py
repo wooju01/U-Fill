@@ -2,14 +2,19 @@
 
 사진은 약 이름을 찾는 데만 쓴다. 답변은 사용자가 화면에서 이름을 확인한 뒤 글자 질문으로 한다
 (OCR이 잘못 읽은 이름으로 비슷한 다른 약 정보를 답하지 않도록).
-사진과 OCR 원문은 저장하지도, 로그에 남기지도 않는다 (처방전에는 이름·병원 같은 개인정보가 있다).
+OCR 원문은 저장하지도, 로그에 남기지도 않는다 (처방전에는 이름·병원 같은 개인정보가 있다).
+사진은 원본이 아니라 보기용으로 줄인 JPEG(shrink_photo)만 대화와 함께 남긴다 — 다시 열었을 때 어떤 사진으로 물었는지 보이게
+(건강정보 동의서 2026-12-16 버전).
 OCR 모델과는 무관하다 — OCRProvider.extract_lines만 쓴다 (실제로는 약 봉투 분석과 같은 Surya 2.5 서버).
 """
 
+import io
 import re
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+
+from PIL import Image, ImageOps
 
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.ocr.base import OCRProvider
@@ -25,6 +30,24 @@ MAX_CANDIDATES = 6
 _WORKERS = 4
 
 OUR_DATA_SOURCE = "우리 약 정보"
+
+# 대화에 남기는 사진: 긴 쪽 1600px JPEG (보통 200~500KB, 원본은 남기지 않음)
+PHOTO_KEEP_SIDE = 1600
+PHOTO_KEEP_QUALITY = 80
+
+
+def shrink_photo(data: bytes) -> bytes | None:
+    """대화에 남길 보기용 사진을 만든다 (돌아간 사진은 바로 세우고, 긴 쪽 1600px JPEG). 읽지 못하면 None — 사진 없이 카드만 남긴다."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((PHOTO_KEEP_SIDE, PHOTO_KEEP_SIDE))
+            out = io.BytesIO()
+            # 위치·기기 같은 EXIF 정보는 새로 저장하면서 빠진다
+            img.save(out, format="JPEG", quality=PHOTO_KEEP_QUALITY, optimize=True)
+            return out.getvalue()
+    except Exception:
+        return None
 
 _PAREN = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 # 약 이름 뒤에 오는 용량·횟수·복용 시간 ('해열진통정 500mg 1일 3회' → '해열진통정')

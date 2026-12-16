@@ -1,6 +1,7 @@
 """GET/POST /api/v1/medications/visits — 진찰 기록 조회·직접 등록."""
 
 from app.main import app
+from app.repositories.consents import InMemoryConsentFormsRepository
 from app.dependencies import users_repo_dep
 from app.repositories.users import InMemoryUsersRepository
 from tests.conftest import assert_error, assert_ok
@@ -18,7 +19,8 @@ def isolated_visits(client):
     app.dependency_overrides.pop(users_repo_dep, None)
 
 
-CONSENT = "2026-12-14"
+# 지금 동의서 버전 (새 버전이 생겨도 테스트를 고치지 않게 씨앗에서 읽음)
+CONSENT = InMemoryConsentFormsRepository().get("health_info").version
 
 VISIT = {
     "visit_date": "2026-07-25",

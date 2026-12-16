@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { fetchChatPhoto } from '../../api/index.js'
 import { ROUTES } from '../../constants/routes.js'
 import { useTypewriter } from '../../hooks/useTypewriter.js'
 import DrugNameLink from '../drug/DrugNameLink.jsx'
@@ -268,6 +269,30 @@ function Suggestions({ items, onPick }) {
   )
 }
 
+const PHOTO_IMG = 'max-h-48 rounded-2xl border border-slate-200 object-cover shadow-sm'
+const PHOTO_MARK = 'rounded-2xl rounded-br-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500'
+
+// 대화에 남긴 사진 (다시 열었을 때). 받지 못하면(지운 사진·동의 철회) '사진' 표시만
+// 받은 사진은 api/chat.js의 메모리 캐시가 기억해 대화를 오갈 때 다시 받지 않는다 (주소도 캐시가 지움)
+function StoredPhoto({ messageId, conversationId }) {
+  const [src, setSrc] = useState(null)
+  const [missing, setMissing] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetchChatPhoto(messageId, conversationId).then((got) => {
+      if (!alive) return
+      if (got) setSrc(got)
+      else setMissing(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [messageId, conversationId])
+  if (missing) return <div className={PHOTO_MARK}>📷 사진 (지워졌어요)</div>
+  if (!src) return <div className={PHOTO_MARK}>📷 사진 불러오는 중…</div>
+  return <img src={src} alt="첨부한 사진" className={PHOTO_IMG} />
+}
+
 export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedPhoto }) {
   const { shown, typing } = useTypewriter(message.content ?? '', Boolean(message.animate))
 
@@ -275,11 +300,10 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
     return (
       <div className="flex justify-end">
         <div className="flex max-w-[80%] flex-col items-end gap-1.5">
-          {/* 첨부한 사진은 이 화면에서만 보인다 (서버에 저장하지 않음). 다시 열면 '사진' 표시만 */}
-          {message.image && <img src={message.image} alt="첨부한 사진" className="max-h-48 rounded-2xl border border-slate-200 object-cover shadow-sm" />}
-          {!message.image && message.photoSent && (
-            <div className="rounded-2xl rounded-br-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500">📷 사진 (원본은 저장하지 않아요)</div>
-          )}
+          {/* 방금 올린 사진은 이 화면의 미리보기, 다시 열면 서버에 남긴 줄인 사진 (예전 대화는 '사진' 표시만) */}
+          {message.image && <img src={message.image} alt="첨부한 사진" className={PHOTO_IMG} />}
+          {!message.image && message.photoStored && <StoredPhoto messageId={message.id} conversationId={message.conversationId} />}
+          {!message.image && message.photoSent && !message.photoStored && <div className={PHOTO_MARK}>📷 사진</div>}
           {message.content && (
             <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 text-sm leading-6 text-white shadow-sm">
               {message.content}

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -287,7 +288,7 @@ class ChatConversation(Base):
 class ChatMessage(Base):
     """대화방의 말 하나. 답은 만드는 동안 pending으로 먼저 넣고, 끝나면 내용·근거를 채운다.
 
-    사진 약 이름 확인 카드는 저장하지 않는다 (사진에 처방전 개인정보가 있을 수 있음).
+    사진 약 이름 확인 카드는 extra.photo_card에, 사진은 chat_photos에 따로 둔다.
     """
 
     __tablename__ = "chat_messages"
@@ -304,4 +305,20 @@ class ChatMessage(Base):
     status: Mapped[str] = mapped_column(String(20), default="done")
     # 화면에 다시 그릴 것: 근거 카드·단계·이름 제안·응급 여부 (ChatResponse에서 reply를 뺀 나머지)
     extra: Mapped[dict | None] = mapped_column(JSONB, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatPhoto(Base):
+    """채팅에 올린 사진 (보기용으로 줄인 JPEG, 원본은 저장하지 않음). 사진을 보낸 사용자 말 하나에 한 장.
+
+    대화방을 지우면 말과 함께 지워진다 (chat_messages → chat_photos 모두 ON DELETE CASCADE).
+    사진에 이름·병원·약국이 찍혀 있을 수 있어 건강정보 동의(2026-12-16 버전)가 있을 때만 저장한다.
+    """
+
+    __tablename__ = "chat_photos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("chat_messages.id", ondelete="CASCADE"), unique=True)
+    mime: Mapped[str] = mapped_column(String(30), default="image/jpeg")
+    data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

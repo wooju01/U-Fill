@@ -419,14 +419,16 @@ def test_chat_web_answer_blocks_number_not_in_source(client):
     assert "보여 드리지 않아요" in body["reply"]
 
 
-def test_chat_adds_note_when_ai_says_no_side_effects(client):
+def test_chat_no_side_effect_note_removed(client):
+    # 2026-12-16 답 검사 규칙을 10개로 줄이면서 '부작용이 없다는 뜻은 아니에요' 안내는 뺐다 (말투만 해요체로)
     class NoEffectLLM(_PlanningLLM):
         def chat(self, system, turns):
             return "등록된 정보에서는 확인된 부작용이 없습니다."
 
     _use_llm(NoEffectLLM("search_our_drugs"))
     body = _ask(client, "와파린 부작용 있어?")
-    assert "부작용이 없다는 뜻은 아니에요" in body["reply"]
+    assert "등록된 정보에서는 확인된 부작용이 없어요." in body["reply"]
+    assert "부작용이 없다는 뜻은 아니에요" not in body["reply"]
 
 
 def test_chat_answers_from_drug_label_before_web(client):

@@ -4,12 +4,14 @@ from fastapi import APIRouter, Depends
 
 from app.dependencies import (
     care_visits_repo_dep,
+    chat_history_repo_dep,
     consent_forms_repo_dep,
     consents_repo_dep,
     current_user_dep,
     medications_repo_dep,
 )
 from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.chat_history import ChatHistoryRepository
 from app.repositories.consents import ConsentFormsRepository, ConsentsRepository
 from app.repositories.medications import MedicationsRepository
 from app.schemas.auth import UserPublic
@@ -59,8 +61,9 @@ def withdraw(
     repo: ConsentsRepository = Depends(consents_repo_dep),
     meds_repo: MedicationsRepository = Depends(medications_repo_dep),
     visits_repo: CareVisitsRepository = Depends(care_visits_repo_dep),
+    chat_history: ChatHistoryRepository = Depends(chat_history_repo_dep),
     user: UserPublic = Depends(current_user_dep),
 ) -> ConsentWithdrawResponse:
-    """동의 철회: 동의 기록과 저장된 진료·투약 정보를 함께 지운다. 복구할 수 없다."""
-    counts = service.withdraw_consent(forms, repo, meds_repo, visits_repo, str(user.id), key)
+    """동의 철회: 동의 기록과 저장된 진료·투약 정보, 채팅에 올린 사진을 함께 지운다. 복구할 수 없다."""
+    counts = service.withdraw_consent(forms, repo, meds_repo, visits_repo, str(user.id), key, chat_history)
     return ConsentWithdrawResponse(key=key, agreed=False, **counts)

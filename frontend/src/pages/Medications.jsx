@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApi } from '../hooks/useApi.js'
 import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading } from '../components/common/Status.jsx'
-import { HEALTH_INFO_CONSENT, addCareVisit, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, getConsent, listCareVisits, listDateMemos, listMedications, resolveHumanDrug, updateCareVisit, updateMedication, upsertDateMemo, withdrawAccount, withdrawConsent } from '../api'
+import { HEALTH_INFO_CONSENT, addCareVisit, clearChatPhotoCache, addMedication, deleteCareVisit, deleteMedication, deleteMedicationDate, getConsent, listCareVisits, listDateMemos, listMedications, resolveHumanDrug, updateCareVisit, updateMedication, upsertDateMemo, withdrawAccount, withdrawConsent } from '../api'
 import { TOKEN_KEY } from '../api/client.js'
 import { clearEnvelopeAnalysis } from '../hooks/envelopeAnalysis.js'
 import { ROUTES } from '../constants/routes.js'
@@ -201,7 +201,7 @@ export default function Medications() {
   async function askWithdraw() {
     setWithdrawMsg('')
     const picked = await ask(
-      '민감정보 동의를 철회하면 저장된 진료·투약 정보가 모두 지워지고 복구할 수 없어요. 정말 철회할까요?',
+      '민감정보 동의를 철회하면 저장된 진료·투약 정보와 채팅에 올린 사진이 모두 지워지고 복구할 수 없어요. 정말 철회할까요?',
       [
         { label: '취소', tone: 'plain', value: false },
         { label: '철회하기', tone: 'danger', value: true },
@@ -211,8 +211,9 @@ export default function Medications() {
     setWithdrawBusy(true)
     try {
       await withdrawConsent(HEALTH_INFO_CONSENT)
+      clearChatPhotoCache() // 서버에서 지운 채팅 사진이 메모리에 남아 보이지 않게
       setConsentAgreed(false)
-      setWithdrawMsg('동의를 철회했고 저장된 진료·투약 정보를 지웠어요.')
+      setWithdrawMsg('동의를 철회했고 저장된 진료·투약 정보와 채팅 사진을 지웠어요.')
       meds.reload()
       visits.reload()
       memos.reload()
@@ -238,6 +239,7 @@ export default function Medications() {
       // 서버에서 세션까지 폐기했으니 토큰만 버리고 로그인 화면으로 (서버 로그아웃 호출은 401 자동 이동과 겹쳐서 안 함)
       localStorage.removeItem(TOKEN_KEY)
       clearEnvelopeAnalysis()
+      clearChatPhotoCache()
       navigate(ROUTES.login)
     } catch (e) {
       setLeaveMsg(e.message ?? '탈퇴에 실패했어요. 다시 시도해 주세요.')
@@ -388,7 +390,7 @@ export default function Medications() {
                     {consentAgreed == null
                       ? '동의 상태를 불러오는 중이에요.'
                       : consentAgreed
-                        ? '지금 동의 중이에요. 철회하면 저장된 진료·투약 정보가 모두 지워지고 복구할 수 없어요.'
+                        ? '지금 동의 중이에요. 철회하면 저장된 진료·투약 정보와 채팅에 올린 사진이 모두 지워지고 복구할 수 없어요.'
                         : '지금은 동의하지 않았어요.'}
                   </p>
                   <button

@@ -35,6 +35,7 @@ export const ENDPOINTS = {
   chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)
   chatPhoto: '/api/v1/chat/photo', // F07 (사진에서 약 이름 찾기, 확인 카드는 대화 기록에 남김)
   chatPhotoCard: (id) => `/api/v1/chat/photo-cards/${id}`, // F07 사진 카드에서 질문함·내 정보에 추가함 남기기
+  chatPhotoImage: (messageId) => `/api/v1/chat/photos/${messageId}`, // F07 대화에 남긴 사진 (보기용으로 줄인 것, 내 것만)
   chatWs: '/api/v1/chat/ws', // F07 WebSocket (질문·이어받기, 답은 서버가 끝까지 만들어 저장)
   chatConversations: '/api/v1/chat/conversations', // F07 내 대화 목록·내용·제목 바꾸기·지우기
   chatModels: '/api/v1/chat/models', // F07 고를 수 있는 채팅 모델

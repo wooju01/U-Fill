@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
@@ -99,9 +99,11 @@ from app.services.chat_jobs import (
     ChatJob,
     ChatJobs,
     history_messages,
+    fail_photo_card,
+    finish_photo_card,
     mark_photo_card,
     run_answer,
-    save_photo_card,
+    start_photo_card,
     start_answer,
     start_in_background,
 )
@@ -316,7 +318,7 @@ def chat_stream(
 
 @router.post("/photo", response_model=ChatPhotoResponse)
 def chat_photo_drugs(
-    image: UploadFile = File(..., description="약 봉투·처방전·약 상자 사진 (저장하지 않음)"),
+    image: UploadFile = File(..., description="약 봉투·처방전·약 상자 사진 (원본은 저장하지 않고 보기용으로 줄인 사진만 대화에 남김)"),
     question: str = Form("", max_length=2000, description="사진과 함께 적은 글자"),
     conversation_id: int | None = Form(None, description="카드를 남길 대화방 (없으면 새로 만듦)"),
     history: ChatHistoryRepository = Depends(chat_history_repo_dep),
@@ -337,6 +339,10 @@ def chat_photo_drugs(
     # OCR·식약처 조회가 느려서 동기 함수로 둔다 (스레드에서 돌아 서버를 막지 않는다)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
 
+    # 사진을 받자마자 대화 기록에 먼저 남긴다 (분석 1~3분 중에 다른 곳에 갔다 와도 사진과 '분석 중' 카드가 보이게).
+    # 다시 열었을 때 어떤 사진으로 물었는지 보이게 줄인 사진을 함께 남긴다 (원본은 남기지 않음)
+    started = start_photo_card(history, chat_jobs, user.id, conversation_id, question, chat_photo.shrink_photo(data))
+
     # 약 봉투 분석(F05, 소휘님 코드)을 그대로 부른다 — 흐린 글자 가리기·우리 약 데이터 확인·공공 API 조회·제안이 같다
     # 사진에서 읽은 조제일자도 넘긴다 (확인 카드의 '내 정보에 추가'가 쓴다)
     read: dict[str, str | None] = {}
@@ -346,13 +352,21 @@ def chat_photo_drugs(
         read["dispense_date"] = result.dispense_date
         return result
 
-    found = chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze)
-    # 확인 카드를 대화 기록에 남긴다 (사진 원본·읽은 글자 전체는 남기지 않음)
+    # 화면이 떠나 연결이 끊겨도 이 함수는 끝까지 돌아 카드를 채운다 (동기 함수라 스레드에서 끝까지 실행됨)
+    try:
+        found = chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze)
+    except AppError as exc:
+        fail_photo_card(history, chat_jobs, started, exc.message)
+        raise
+    except Exception:
+        fail_photo_card(history, chat_jobs, started, "사진을 분석하지 못했어요. 다시 올려 주세요.")
+        raise
+    # 확인 카드를 채운다 (읽은 글자 전체는 남기지 않음)
     card = {"drugs": [d.model_dump(mode="json") for d in found], "dispense_date": read.get("dispense_date"), "question": question.strip()}
-    saved = save_photo_card(history, chat_jobs, user.id, conversation_id, question, card)
+    finish_photo_card(history, chat_jobs, started, card)
     return ChatPhotoResponse(
         drugs=found, dispense_date=read.get("dispense_date"),
-        conversation_id=saved.conversation.id, message_id=saved.answer.id,
+        conversation_id=started.conversation.id, message_id=started.answer.id,
     )
 
 
@@ -365,6 +379,21 @@ def mark_photo(
 ) -> PhotoCardMarked:
     """사진 카드에서 질문했는지·내 정보에 추가했는지 남긴다 (다시 열어도 같은 버튼 상태). 남의 카드는 404."""
     return PhotoCardMarked(card=mark_photo_card(history, user.id, message_id, body.used, body.added))
+
+
+@router.get("/photos/{message_id}", response_class=Response, responses={200: {"content": {"image/jpeg": {}}}})
+def get_photo(
+    message_id: int,
+    user: UserPublic = Depends(current_user_dep),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+) -> Response:
+    """채팅에 올린 사진 (보기용으로 줄인 것). 내 대화의 사진만, 없거나 남의 사진이면 404."""
+    found = history.get_photo(user.id, message_id)
+    if found is None:
+        raise NotFoundError("사진을 찾을 수 없어요.")
+    data, mime = found
+    # 민감정보라 브라우저 공용 캐시·프록시에 남기지 않는다
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, no-store"})
 
 
 # ---------- 대화 기록 (다른 기기에서 로그인해도 같은 대화) ----------
@@ -381,7 +410,9 @@ def list_conversations(
     for c in history.list_conversations(user.id):
         job = jobs.running_in(c.id)
         waiting = job is not None and job.waiting
-        items.append(c.model_copy(update={"answering": job is not None and not waiting, "waiting": waiting}))
+        # 사진을 분석하는 중인 방도 '답변 중'으로 보인다
+        answering = (job is not None and not waiting) or jobs.photo_in(c.id)
+        items.append(c.model_copy(update={"answering": answering, "waiting": waiting}))
     return ConversationList(items=items)
 
 

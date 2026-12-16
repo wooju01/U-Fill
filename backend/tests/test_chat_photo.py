@@ -208,7 +208,7 @@ def test_chat_photo_card_is_saved_in_conversation_but_not_given_to_ai(client, ag
     cid, mid = body["conversation_id"], body["message_id"]
     detail = assert_ok(client.get(f"/api/v1/chat/conversations/{cid}", headers=agreed))
     asked, card = detail["messages"]
-    assert (asked["role"], asked["content"], asked["extra"]) == ("user", "이 약 뭐야?", {"photo": True})
+    assert (asked["role"], asked["content"]) == ("user", "이 약 뭐야?") and asked["extra"]["photo"] is True
     saved = card["extra"]["photo_card"]
     assert card["id"] == mid and saved["used"] is False and saved["added"] is False
     assert [d["name"] for d in saved["drugs"]] == [d["name"] for d in body["drugs"]]
@@ -234,3 +234,129 @@ def test_photo_cards_stay_out_of_ai_history():
     history.finish_message(first.answer.id, "해열진통제예요.", "done", None)
     save_photo_card(history, jobs, 1, first.conversation.id, "이 약은?", {"drugs": [], "dispense_date": None, "question": "이 약은?"})
     assert [m.content for m in history_messages(history, first.conversation.id)] == ["타이레놀 뭐야?", "해열진통제예요."]
+
+
+def _big_photo() -> dict:
+    """진짜 사진 파일 (긴 쪽 3000px) — 줄인 사진을 남기는지 보려고."""
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (3000, 2000), "white").save(buf, format="JPEG")
+    return {"image": ("envelope.jpg", buf.getvalue(), "image/jpeg")}
+
+
+def _photo_message(client, headers, cid: int) -> dict:
+    detail = assert_ok(client.get(f"/api/v1/chat/conversations/{cid}", headers=headers))
+    return next(m for m in detail["messages"] if m["role"] == "user" and (m["extra"] or {}).get("photo"))
+
+
+def test_chat_photo_keeps_shrunk_photo_for_owner_only(client, agreed):
+    import io
+
+    from PIL import Image
+
+    body = assert_ok(client.post("/api/v1/chat/photo", files=_big_photo(), headers=agreed))
+    asked = _photo_message(client, agreed, body["conversation_id"])
+    assert asked["extra"]["photo_stored"] is True
+    res = client.get(f"/api/v1/chat/photos/{asked['id']}", headers=agreed)
+    assert res.status_code == 200 and res.headers["content-type"] == "image/jpeg"
+    assert "no-store" in res.headers["cache-control"]
+    # 원본(3000px)이 아니라 긴 쪽 1600px로 줄인 사진
+    assert max(Image.open(io.BytesIO(res.content)).size) == 1600
+
+    # 다른 사용자는 볼 수 없다 (없는 사진처럼 404)
+    assert client.post("/api/v1/auth/signup", json={"login_id": "photo2", "password": "hongpass-2026"}).status_code == 201
+    token = client.post("/api/v1/auth/login", json={"login_id": "photo2", "password": "hongpass-2026"}).json()["access_token"]
+    assert_error(client.get(f"/api/v1/chat/photos/{asked['id']}", headers={"Authorization": f"Bearer {token}"}), 404, "NOT_FOUND")
+
+
+def test_chat_photo_unreadable_image_keeps_card_without_photo(client, agreed):
+    # 그림으로 읽지 못하는 파일이면 카드만 남기고 사진은 남기지 않는다
+    body = assert_ok(client.post("/api/v1/chat/photo", files=IMAGE, headers=agreed))
+    asked = _photo_message(client, agreed, body["conversation_id"])
+    assert asked["extra"]["photo_stored"] is False
+    assert_error(client.get(f"/api/v1/chat/photos/{asked['id']}", headers=agreed), 404, "NOT_FOUND")
+
+
+def test_chat_photo_is_deleted_with_conversation(client, agreed):
+    body = assert_ok(client.post("/api/v1/chat/photo", files=_big_photo(), headers=agreed))
+    asked = _photo_message(client, agreed, body["conversation_id"])
+    assert_ok(client.delete(f"/api/v1/chat/conversations/{body['conversation_id']}", headers=agreed))
+    assert_error(client.get(f"/api/v1/chat/photos/{asked['id']}", headers=agreed), 404, "NOT_FOUND")
+
+
+def test_consent_withdrawal_deletes_chat_photos_but_keeps_conversation(client, agreed):
+    body = assert_ok(client.post("/api/v1/chat/photo", files=_big_photo(), headers=agreed))
+    asked = _photo_message(client, agreed, body["conversation_id"])
+    withdrawn = assert_ok(client.delete(f"/api/v1/consents/{HEALTH_INFO_KEY}", headers=agreed))
+    # 메모리 대화 기록은 테스트끼리 같이 써서 앞 테스트의 사진도 함께 지워질 수 있다
+    assert withdrawn["deleted_chat_photos"] >= 1
+    assert_error(client.get(f"/api/v1/chat/photos/{asked['id']}", headers=agreed), 404, "NOT_FOUND")
+    # 대화(글·카드)는 남는다
+    assert_ok(client.get(f"/api/v1/chat/conversations/{body['conversation_id']}", headers=agreed))
+
+
+def test_photo_card_is_saved_first_and_blocks_only_its_room_until_filled():
+    # 사진을 받자마자 '분석 중' 카드를 먼저 남긴다 (분석 중에 다른 곳에 갔다 와도 보이게)
+    from app.core.exceptions import AppError
+    from app.repositories.chat_history import InMemoryChatHistoryRepository
+    from app.services.chat_jobs import ChatJobs, finish_photo_card, history_messages, start_answer, start_photo_card
+
+    history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
+    other = start_answer(history, jobs, 1, None, "타이레놀 뭐야?")
+    history.finish_message(other.answer.id, "해열진통제예요.", "done", None)
+    room = history.create_conversation(1, "사진 방")
+    started = start_photo_card(history, jobs, 1, room.id, "이 약은?", b"jpg")
+    asked, card = history.list_messages(room.id)
+    assert asked.extra == {"photo": True, "photo_stored": True} and history.get_photo(1, asked.id) == (b"jpg", "image/jpeg")
+    assert card.status == "pending" and card.extra["photo_card"]["analyzing"] is True
+    assert history_messages(history, room.id) == []  # 분석 중 카드는 AI에게 넘기지 않는다
+
+    # 분석 중에는 그 방에서만 새 질문·사진을 막는다 (다른 방은 그대로)
+    with pytest.raises(AppError) as busy:
+        start_answer(history, jobs, 1, room.id, "부작용은?")
+    assert busy.value.status == 409
+    with pytest.raises(AppError):
+        start_photo_card(history, jobs, 1, room.id, "또 사진")
+    start_answer(history, jobs, 1, other.conversation.id, "부작용은?")
+
+    finish_photo_card(history, jobs, started, {"drugs": [], "dispense_date": None, "question": "이 약은?"})
+    filled = history.get_message(started.answer.id)
+    assert filled.status == "done" and "analyzing" not in filled.extra["photo_card"]
+    assert filled.extra["photo_card"]["used"] is False
+    start_answer(history, jobs, 1, room.id, "부작용은?")  # 끝나면 다시 물을 수 있다
+
+
+def test_failed_or_interrupted_photo_card_is_kept_as_error():
+    from app.repositories.chat_history import InMemoryChatHistoryRepository
+    from app.services.chat_jobs import ChatJobs, fail_photo_card, start_photo_card
+
+    history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
+    failed = start_photo_card(history, jobs, 1, None, "이 약은?")
+    fail_photo_card(history, jobs, failed, "OCR 서버에 연결할 수 없어요.")
+    msg = history.get_message(failed.answer.id)
+    assert msg.status == "error" and msg.extra["photo_card"]["failed"] == "OCR 서버에 연결할 수 없어요."
+    assert not jobs.photo_in(failed.conversation.id)
+
+    # 분석 중에 서버가 다시 켜지면 '분석 중' 카드는 error가 된다 (화면은 '분석이 중단됐어요')
+    stuck = start_photo_card(history, jobs, 1, None, "이 약은?")
+    assert history.fail_pending() == 1
+    assert history.get_message(stuck.answer.id).status == "error"
+
+
+def test_chat_photo_analysis_error_leaves_failed_card(client, agreed, monkeypatch):
+    from app.core.exceptions import AppError
+    from app.routers import chat as chat_router
+
+    def broken(*_args, **_kwargs):
+        raise AppError("OCR_ERROR", "OCR 서버에 연결할 수 없어요.", 502)
+
+    monkeypatch.setattr(chat_router.chat_photo, "find_photo_drugs", broken)
+    assert_error(client.post("/api/v1/chat/photo", files=_big_photo(), headers=agreed), 502, "OCR_ERROR")
+    # 사진과 실패 카드는 남아 다른 곳에 갔다 와도 왜 카드가 없는지 보인다
+    newest = assert_ok(client.get("/api/v1/chat/conversations", headers=agreed))["items"][0]
+    asked, card = assert_ok(client.get(f"/api/v1/chat/conversations/{newest['id']}", headers=agreed))["messages"]
+    assert asked["extra"]["photo_stored"] is True
+    assert card["status"] == "error" and card["extra"]["photo_card"]["failed"] == "OCR 서버에 연결할 수 없어요."
