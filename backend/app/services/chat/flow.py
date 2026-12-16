@@ -12,6 +12,7 @@ from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
+    SUMMARY_CONSULT,
     strip_drug_links,
     ANIMAL_WORDS,
     to_vet_voice,
@@ -44,7 +45,6 @@ from app.rules.symptoms import (
     RECORD_IMPORT_REPLY,
     drop_unlisted_drugs,
     general_health_question,
-    off_topic_question,
     symptom_request,
     to_introduction,
     wants_record_import,
@@ -271,13 +271,12 @@ def _chat_events(
         # 증상 질문의 술 이야기는 상황이지 술과 같이 먹어도 되는지 묻는 게 아니다 — 음주 주의는 증상 도구가 설명서 원문으로 붙인다
         hints = [SYMPTOM_ACTION, *[h for h in hints if h not in (SYMPTOM_ACTION, FOOD_HINT)]]
 
-    # 인사·잡담 답 (도구 없음). 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
+    # 인사·잡담 답 (도구 없음). (2026-12-16) 잡담은 자유롭게 — 숫자도 막지 않는다('2기는 2020년에…').
+    # 약 효능·복용량은 잡담 지시문(small_talk)이 말하지 말라고 하고, 약 이름이 든 질문은 약 정보 찾기로 간다
     def _small_talk() -> Iterator[ChatEvent]:
         yield ChatEvent(type="answering", message="답변을 쓰는 중")
-        raw, blocked, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "", think=False)
+        raw, _, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "", think=False, check_numbers=False)
         reply = soften_endings(flatten_markdown(raw))
-        if blocked or ungrounded_numbers(reply, ""):
-            reply = UNGROUNDED_REPLY
         yield _done(ChatResponse(reply=paragraphize(reply), sources=[], emergency=False))
 
     # 할 수 있는 일을 물으면 AI가 기능 소개로 답한다 (도구 없음). 답이 비거나 막히면 정해진 안내로 대신 답한다
@@ -324,9 +323,10 @@ def _chat_events(
 
     # 3) 생각 → 도구 → 결과 보기를 반복한다
     done: list[_Step] = []
-    # 관련 없는 질문인지: 규칙 낱말 확인을 먼저 하고, 맞을 때만 우리 약 DB를 본다 (AI가 잡담을 골랐을 때만 부름)
+    # 질문(앞 질문 포함)에 우리 약 이름이 없는지 (AI가 잡담을 골랐을 때만 부름).
+    # (2026-12-16) 건강 낱말 규칙(off_topic_question)은 쓰지 않는다 — '뭐 먹지'의 '먹'처럼 일상 말에 걸려 잡담이 약 검색으로 갔음
     def off_topic() -> bool:
-        return off_topic_question(question, first=not earlier) and not has_our_drug(base_ctx)
+        return not has_our_drug(base_ctx)
 
     for _ in range(MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
@@ -477,6 +477,11 @@ def _chat_events(
             yield ChatEvent(type="delta", text="\n\n" + listing)
             text = "\n\n".join(x for x in [text.strip(), listing] if x)
         reply = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, flags=flags)
+        # (2026-12-16) 상담 권유는 AI에게 시키지 않고(코드 안내와 겹쳐 서너 번 나왔음), 답에 의사·약사 이야기가 없을 때만 한 줄 붙인다
+        # 화면은 delta로 쌓은 블록을 그리므로 붙인 줄도 delta로 보낸다
+        if not blocked and reply and not re.search(r"의사|약사", reply):
+            reply = f"{reply}\n\n{SUMMARY_CONSULT}"
+            yield ChatEvent(type="delta", text="\n\n" + SUMMARY_CONSULT)
         # (2026-12-16) 자료에 없는 음식 문장 고치기(drop_missing_food_claims)는 뺐다 — 규칙 줄이기
         # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
         if "부작용" in asked_topics(question):

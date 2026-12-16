@@ -101,7 +101,7 @@ def test_agent_finds_drugs_for_symptom_and_rules_add_evidence(client):
     _use_llm(llm)
     body = _ask(client, "술마시고 잠깨는약 뭐잇어?")
     assert body["tools_used"] == [SYMPTOM_TOOL]
-    assert "[증상으로 약 찾기]" in llm.systems[0] and "8. The [증상으로 약 찾기]" in llm.systems[0]
+    assert "[증상으로 약 찾기]" in llm.systems[0] and "6. The [증상으로 약 찾기]" in llm.systems[0]
     reply = body["reply"]
     assert reply.startswith("졸음방지정은 졸음에 쓰는 약이에요.")
     assert "타이레놀정" not in reply  # 찾은 목록에 없는 약

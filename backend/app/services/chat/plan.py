@@ -59,7 +59,8 @@ def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = Fals
 _TOOL_LINES = (
     "".join(f"- {t.name}: {t.description}\n" for t in TOOLS.values())
     + f"- {ANSWER}: When the results under [What has been done so far] can answer the question\n"
-    f"- {NO_TOOL}: Small talk like greetings or thanks that needs no drug information (first step only)\n"
+    f"- {NO_TOOL}: Small talk or anything not about drugs or health (greetings, thanks, anime, food, weather, hobbies...) "
+    "that needs no drug information (first step only)\n"
 )
 
 # '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
@@ -353,6 +354,11 @@ def _repair_suffix() -> str:
     )
 
 
+def _tool_hints(hints: list[str]) -> bool:
+    """규칙 힌트 중 도구 힌트(증상·내 정보·병용·음식 등)가 있는지 (잡담 힌트는 뺌)."""
+    return any(h != NO_TOOL for h in hints)
+
+
 def decide(
     llm: LLMProvider,
     prompts: ChatPrompts,
@@ -364,7 +370,9 @@ def decide(
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
 
-    off_topic: AI가 잡담(none)을 골랐을 때 약·건강과 관련 없는 질문인지 규칙으로 확인 (맞으면 OFF_TOPIC).
+    off_topic: 질문에 우리 약 이름이 없는지 (AI가 잡담(none)을 골랐을 때·지어낸 약 이름을 적었을 때만 부름).
+    (2026-12-16) 약·건강과 관련 없는 질문도 정해진 안내 대신 AI가 잡담으로 답한다 — 무엇이 잡담인지는 AI가 정하고,
+    규칙은 질문에 약 이름이나 규칙 힌트(증상·내 정보 등)가 있을 때만 약 정보 찾기로 되돌린다.
 
     계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
     """
@@ -429,9 +437,9 @@ def decide(
         if record is not None:
             return record, _rule_query(done, default_query), "(규칙) 약 이름이 없는 내 정보 질문이라 내 정보에서 찾기", True
     if action in _NAME_TOOLS and _invented_query(query, turns):
-        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
-        if not done and off_topic is not None and off_topic():
-            return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
+        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 약 이름·힌트가 없는 질문이면 잡담으로, 아니면 원래 질문으로 찾음
+        if not done and not _tool_hints(hints) and off_topic is not None and off_topic():
+            return NO_TOOL, "", "(규칙) 질문에 약 이름이 없어 찾지 않고 잡담으로 답함", True
         query = default_query
     # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
@@ -441,12 +449,11 @@ def decide(
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
     elif action == NO_TOOL and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
-    elif action == NO_TOOL and NO_TOOL not in hints and off_topic is not None and off_topic():
-        # AI도 관련 없다고 보고, 규칙도 약·건강 낱말이 없고 우리 약 DB에 그 이름이 없다고 봄 → 찾지 않고 안내
-        return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
     elif (
         action == NO_TOOL
         and NO_TOOL not in hints
+        # 질문에 약 이름이나 규칙 힌트가 있을 때만 되돌린다 — 없으면 AI의 잡담 판단을 그대로 따른다 ('애니 추천해줘'·'저녁 뭐 먹지?')
+        and (_tool_hints(hints) or off_topic is None or not off_topic())
         and not capability_question(turns[-1].content if turns else "")
         and not usage_question(turns[-1].content if turns else "")
     ):

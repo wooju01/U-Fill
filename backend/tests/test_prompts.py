@@ -13,8 +13,8 @@ def test_detail_prompt_overrides_only_what_it_sets():
     assert detail.answer_head == "새 모델용 답변 지시\n"
     assert detail.plan == COMMON["plan"] and detail.overview == COMMON["overview"]
     assert detail.plan_observation_limit == 800 and detail.label == "새 모델"
-    # 작은 모델용 끝 지시는 공통에 없다 — 필요한 모델만 세부에 둔다
-    assert detail.answer_tail == ""
+    # (2026-12-16) 끝 지시는 공통 한 줄을 쓴다 — 세부에서 정하지 않으면 공통 그대로
+    assert detail.answer_tail == COMMON["answer_tail"]
 
 
 def test_unknown_field_name_is_an_error():
@@ -28,8 +28,8 @@ def test_registered_models_have_labels():
     assert set(PROMPTS) == {"medgemma", "medgemma2", "lfm3"}
     assert all(p.label for p in PROMPTS.values())
     assert PROMPTS["medgemma"].label == "MedGemma 4B"
-    # MedGemma 4B는 끝 지시를 쓴다 (작은 모델은 끝의 지시를 더 잘 따름)
-    assert "[Before answering]" in PROMPTS["medgemma"].answer_tail
+    # 모든 모델이 공통 끝 지시 한 줄을 쓴다 (작은 모델은 끝의 지시를 더 잘 따름, 2026-12-16 모델별 긴 끝 지시는 뺌)
+    assert all(p.answer_tail == COMMON["answer_tail"] for p in PROMPTS.values())
     # 임베딩(bge-m3)·OCR(surya)은 채팅 묶음에 없다
     assert "bge-m3" not in PROMPTS
     assert "surya" not in PROMPTS

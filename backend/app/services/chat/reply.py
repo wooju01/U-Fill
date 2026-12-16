@@ -12,7 +12,6 @@ from app.rules.chat_guard import (
     SAFETY_NOTE,
     soften_endings,
     DOSE_NOTE,
-    is_dose_advice,
     has_overconfident_claim,
     CLINICIAN_NOTE,
     ParagraphBreaker,
@@ -125,6 +124,7 @@ def _stream_reply(
     record_names: Sequence[str] = (),
     record_efficacies: Sequence[str] = (),
     think: bool = True,
+    check_numbers: bool = True,
 ) -> Generator[ChatEvent, None, tuple[str, bool]]:
     """AI 답변을 만들어지는 대로 받아 문장 단위로 검사하고, 통과한 문장만 delta로 내보낸다.
 
@@ -135,7 +135,7 @@ def _stream_reply(
     돌려주는 값: (화면에 보낸 글, 숫자 검사로 막혔는지, 보내지 않은 문장의 이유). 보낸 글이 그대로 최종 답이 된다 —
     예전엔 끝난 뒤 원문 전체를 다시 검사했는데, 문장을 다르게 나눠 검사하면 화면에 보인 문장이 끝에서 사라졌다
     (실측: 목록 줄은 하나씩 통과했는데 끝에서 한 문장으로 붙어 나열 검사에 통째로 빠짐 — '말하다가 잘림').
-    숫자 검사에 막히면 첫 값은 AI 원문이다.
+    숫자 검사에 막히면 첫 값은 AI 원문이다. check_numbers=False면 숫자 검사를 하지 않는다(잡담 답, 2026-12-16).
     """
     efficacy_keys = _efficacy_keys(record_efficacies)
     raw = buffer = ""
@@ -208,10 +208,12 @@ def _stream_reply(
                     continue
                 item, pending_item = item or pending_item, False
                 # 근거에 없는 숫자가 있으면 그 문장부터 멈추고 답 전체를 막는다 (권유 문장이어도 먼저 본다)
-                if ungrounded_numbers(text, context):
+                if check_numbers and ungrounded_numbers(text, context):
                     return raw, True, flags
-                if has_overconfident_claim(text) or is_dose_advice(text):
-                    flags.add("safety" if has_overconfident_claim(text) else "dose")
+                # (2026-12-16 규칙 줄이기) 복용량 권유 문장 빼기(is_dose_advice)는 부르지 않는다 —
+                # 설명서에 적힌 복용량('성인 1일 권장량은 10mg')은 그대로 보여 준다. 근거에 없는 숫자는 위에서 막힌다
+                if has_overconfident_claim(text):
+                    flags.add("safety")
                     skipped = True
                     continue
                 # 근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 보내지 않는다 (안내 문장이 붙는다)

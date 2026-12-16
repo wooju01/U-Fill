@@ -23,10 +23,8 @@
           "jinja": true
         }
       },
-      "overrides": {
-        // 작은 모델은 프롬프트 끝의 지시를 더 잘 따라서, 도구 결과 뒤에 핵심만 한 번 더 적는다
-        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. When there are many symptoms or cautions, keep the 5 most important and shorten with '등'. Write {length} in polite Korean (해요체), and write nothing not in the results."
-      }
+      // (2026-12-16 규칙 줄이기) 모델별 끝 지시(answer_tail)를 빼고 공통 한 줄(prompts/common.py)을 쓴다
+      "overrides": {}
     },
     "medgemma2": {
       // MedGemma 2 E4B. 문맥 4096·계획 결과 400자는 MedGemma 4B와 같다.
@@ -67,8 +65,8 @@
         }
       },
       "overrides": {
-        "length_short": "3-5 sentences",
-        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. Split side effects into one sentence per group (blood, digestive, liver, skin, etc.), putting 1-3 symptom names from the results in each sentence. Write the group names and do not drop symptoms. When the results mark a side effect as fatal, shock, or serious, put it in the first sentence. Write {length} in polite Korean (해요체), and write nothing not in the results. Do not paste the results; rephrase them in easy words. The drug list and quotes are attached separately below the answer."
+        "length_short": "3-5 sentences"
+        // (2026-12-16 규칙 줄이기) 모델별 끝 지시(answer_tail)는 빼고 공통 한 줄을 쓴다
       }
     },
     "lfm3": {
@@ -103,12 +101,9 @@
         "plan": {"replace": {
           "old": "For query, write a single symptom word as used in drug label efficacy sections",
           "new": "For query, write every symptom the user mentioned as efficacy terms without omitting any (e.g. sore throat with fever → 인후통 발열). Do not add unmentioned symptoms (like headache)"
-        }},
-        // (2026-12-14) 답이 너무 짧음(실측: '타이레놀 먹고 술마셔도돼?' → '상호작용이 있어 주의해야 해요. 확인해 주세요.' 두 문장,
-        // 설명서의 '매일 세 잔 이상 마시는 사람은 상의'·간 손상은 빠짐). 하지 말라는 말이 많으면 가장 짧은 말만 쓰므로
-        // 금지는 규칙(rules/)이 막는 것(단정·골라 주기·모순 문장)은 빼고, 무엇을 쓸지(조건·이유·할 일)를 적고 길이를 늘림
-        // (길이 3~5문장은 같은 날 공통으로 옮김 — 모든 모델이 이 길이로)
-        "answer_tail": "\n\n[Before answering] Pick what fits the question from the results above and answer once in polite Korean (해요체), {length}. Cover the conditions (which people, which cases), reasons (why to be careful), and actions (who to consult) found in the results — concretely, without omitting any. Do not invent user messages or new questions. Do not mix in English words."
+        }}
+        // (2026-12-16 규칙 줄이기) 끝 지시(answer_tail)는 빼고 공통 한 줄을 쓴다.
+        // 예전 끝 지시의 '조건·이유·할 일을 구체적으로'는 공통 답변 지시 1번에 들어 있다
       }
     },
     "bge-m3": {

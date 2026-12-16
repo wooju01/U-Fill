@@ -259,6 +259,20 @@ def test_agent_small_talk_uses_no_tool(client):
     assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
 
 
+def test_small_talk_keeps_numbers(client):
+    # (2026-12-16) 잡담은 숫자도 막지 않는다 ('2기는 2020년에…'가 답 전체 차단 안내로 바뀌지 않게)
+    class AnimeLLM(_PlanningLLM):
+        def chat_stream(self, system, turns, **kwargs):
+            yield "그 애니는 2기가 2020년에 나왔어요."
+
+        def chat(self, system, turns):
+            return "그 애니는 2기가 2020년에 나왔어요."
+
+    _use_llm(AnimeLLM("none"))
+    body = _ask(client, "애니 추천해줘")
+    assert "2020년" in body["reply"] and body["tools_used"] == []
+
+
 def test_agent_chitchat_without_drug_skips_tools(client):
     # '오늘 너 뭐했어?'처럼 약 이름도 힌트도 없으면 AI 계획·도구 없이 바로 잡담으로 답한다
     llm = _PlanningLLM("none")
@@ -458,22 +472,23 @@ def test_agent_same_drug_with_extra_words_counts_as_repeat(client):
 
 
 def test_agent_cannot_treat_drug_question_as_small_talk(client):
-    # 인사·감사 표현이 없는데 AI가 잡담(none)으로 보면 규칙이 약 정보를 찾게 한다
+    # 질문에 우리 약 이름이 있는데 AI가 잡담(none)으로 보면 규칙이 약 정보를 찾게 한다
     llm = _PlanningLLM("none")
     _use_llm(llm)
-    body = _ask(client, "타이레놀은 하루에 몇개씩먹어야해?")
+    body = _ask(client, "항응고정은 하루에 몇개씩먹어야해?")
     assert body["steps"][0]["by_rule"] and body["tools_used"][0] == "우리 약 정보 검색"
 
 
-def test_agent_answers_off_topic_question_without_search(client):
-    # AI가 관련 없다고 보고, 약·건강 낱말도 없고 우리 약 DB에도 없으면 찾지 않고 정해진 안내로 답한다
+def test_agent_answers_off_topic_question_as_small_talk(client):
+    # (2026-12-16) 약과 관련 없는 질문도 정해진 안내 대신 AI가 잡담으로 답한다 — 약 이름·힌트가 없으면 AI 판단 그대로
     from app.rules.symptoms import OFF_TOPIC_REPLY
 
-    llm = _PlanningLLM("none")
-    _use_llm(llm)
-    body = _ask(client, "이번 대통령 선거 누구 뽑아야 돼?")
-    assert body["reply"] == OFF_TOPIC_REPLY and body["tools_used"] == []
-    assert body["steps"][0]["by_rule"] and llm.systems == []  # 답변 AI를 부르지 않음
+    for question in ["이번 대통령 선거 누구 뽑아야 돼?", "애니 추천해줘", "오늘 저녁 뭐 먹지?"]:
+        llm = _PlanningLLM("none")
+        _use_llm(llm)
+        body = _ask(client, question)
+        assert body["reply"] != OFF_TOPIC_REPLY and body["tools_used"] == [], question
+        assert body["reply"] == "확인해 드릴게요." and llm.systems, question  # 잡담 답 AI를 부름
 
 
 def test_agent_off_topic_needs_ai_and_rule_to_agree(client):
@@ -488,13 +503,11 @@ def test_agent_off_topic_needs_ai_and_rule_to_agree(client):
 
 
 def test_agent_does_not_search_invented_drug_name(client):
-    # 질문에 없는 약 이름(프롬프트 예시 '타이레놀')을 AI가 검색어로 적으면: 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
-    from app.rules.symptoms import OFF_TOPIC_REPLY
-
+    # 질문에 없는 약 이름(프롬프트 예시 '타이레놀')을 AI가 검색어로 적으면: 약 이름·힌트가 없는 질문이면 잡담으로, 아니면 원래 질문으로 찾음
     llm = _PlanningLLM(("search_our_drugs", "타이레놀"))
     _use_llm(llm)
     body = _ask(client, "파이썬으로 정렬 코드 짜줘")
-    assert body["reply"] == OFF_TOPIC_REPLY and body["tools_used"] == []
+    assert body["reply"] == "확인해 드릴게요." and body["tools_used"] == []
     llm = _PlanningLLM(("search_our_drugs", "타이레놀"))
     _use_llm(llm)
     body = _ask(client, "항응고정 먹을 때 조심할 거 있어?")
@@ -630,12 +643,14 @@ def test_chat_stream_reports_progress_then_answer(client):
     # 실시간 생각(thought)은 따로 확인한다 (test_plan_thought_streams_word_by_word)
     events = [e for e in _stream(client, "와파린 먹을 때 조심할 거 있어?") if e["type"] != "thought"]
     types = [e["type"] for e in events]
-    assert types == ["status", "thinking", "tool", "tool_done", "thinking", "answering", "delta", "done"]
+    # 마지막 delta는 답에 의사·약사 이야기가 없어 코드가 붙인 상담 한 줄
+    assert types == ["status", "thinking", "tool", "tool_done", "thinking", "answering", "delta", "delta", "done"]
     tool, tool_done = events[2], events[3]
     assert tool["step"]["tool"] == "우리 약 정보 검색" and tool["step"]["thought"] and not tool["step"]["found"]
     assert tool_done["step"]["found"]
     done = events[-1]["response"]
-    assert done["disclaimer"] == DISCLAIMER and done["reply"] == "확인해 드릴게요." and done["sources"]
+    assert done["disclaimer"] == DISCLAIMER and done["sources"]
+    assert done["reply"] == "확인해 드릴게요.\n\n자세한 건 의사나 약사와 상담하세요."
 
 
 def test_chat_stream_no_emergency_shortcut(client):
@@ -680,7 +695,11 @@ def test_chat_stream_sends_answer_sentence_by_sentence(client):
     deltas = [e["text"] for e in events if e["type"] == "delta"]
     # 문장 단위로, 해요체로 바꿔서 보낸다. 사이 글자는 문장 앞에 붙는다.
     # 목록 항목은 markdown 목록 '- '으로 그대로 보낸다 (2026-12-16부터 목록을 평문으로 바꾸지 않음)
-    assert deltas == ["항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n- 상담하세요"]
+    # 마지막은 답에 의사·약사 이야기가 없어 코드가 붙인 상담 한 줄 (2026-12-16)
+    assert deltas == [
+        "항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n- 상담하세요",
+        "\n\n자세한 건 의사나 약사와 상담하세요.",
+    ]
     assert events[-1]["type"] == "done"
 
 
@@ -752,7 +771,8 @@ def test_chat_suggests_similar_name_when_nothing_found(client):
     assert "혹시" in body["reply"] and llm.systems == []  # AI 답변은 만들지 않는다
 
 
-def test_dose_advice_sentence_is_dropped_with_note(client):
+def test_dose_sentence_from_source_is_kept(client):
+    # (2026-12-16 규칙 줄이기) 복용량 권유 문장 빼기는 부르지 않는다 — 근거에 있는 숫자면 그대로 보여 준다
     class DosingQuoteLLM(_PlanningLLM):
         def chat(self, system, turns):
             return "판콜에이내복액에는 아세트아미노펜 300.0mg이 들어 있어요. 1병씩 드세요. 상담하세요."
@@ -763,8 +783,8 @@ def test_dose_advice_sentence_is_dropped_with_note(client):
     app.dependency_overrides[web_search_dep] = lambda: _NumberWeb()
     _use_llm(DosingQuoteLLM("search_encyclopedia"))
     body = _ask(client, "판콜에이 어떻게 먹어?")
-    assert "1병씩 드세요" not in body["reply"] and "300.0mg이 들어 있어요" in body["reply"]
-    assert "복용량·횟수는 처방이나" in body["reply"]
+    assert "1병씩 드세요" in body["reply"] and "300.0mg이 들어 있어요" in body["reply"]
+    assert "복용량·횟수는 처방이나" not in body["reply"]
 
 
 def test_rewrite_target_detects_summary_request():
