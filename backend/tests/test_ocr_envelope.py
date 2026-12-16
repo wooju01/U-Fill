@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 
@@ -6,6 +7,7 @@ import pytest
 from PIL import Image
 
 from app.core.exceptions import AppError
+from app.repositories.drugs import closest_by_letters
 from app.providers.ocr.surya import MIN_WIDTH, SuryaOCR, html_to_lines, prepare_image
 from app.schemas.ocr import EnvelopeDrug
 from app.providers.ocr.base import OcrReading
@@ -228,6 +230,9 @@ class _Catalog:
     def names_starting(self, kind, prefix, limit):
         return sorted((p for p in self.products if p.startswith(prefix)), key=len)[:limit]
 
+    def names_by_letters(self, kind, name, limit):
+        return closest_by_letters(name, self.products, limit)
+
 
 def test_check_names_verified_or_suggestions_without_renaming():
     catalog = _Catalog({
@@ -269,14 +274,23 @@ def test_match_name_treats_spellings_as_same():
     from app.repositories.drugs import match_name
 
     # '캡셀·캅셀/캡슐', 함량의 '그람/그램'은 같은 글자로 본다. 숫자 뒤 단위가 아닌 '그람'은 그대로
-    assert match_name("가나캡셀200밀리그람 (예시)") == match_name("가나캡슐200밀리그램") == "가나캡슐200밀리그램"
+    assert match_name("가나캡셀200밀리그람 (예시)") == match_name("가나캡슐200밀리그램") == "가나캡슐200mg"
     assert match_name("가나캅셀") == "가나캡슐"
     assert match_name("그람정") == "그람정"
+    # 'mg·㎎'과 '밀리그램'도 같은 글자. 함량 숫자가 다르거나 mcg면 다른 이름
+    same = "라마정25mg"
+    assert all(match_name(n) == same for n in ("라마정25밀리그램", "라마정25 MG", "라마정25㎎", "라마정25밀리그람"))
+    assert match_name("라마정50mg") != same and match_name("라마정25mcg") != same
+    product = "라마정25밀리그램(예시성분)"
+    catalog = _Catalog({same: [product], "라마정50mg": [product]})
+    checked = check_names([EnvelopeDrug(name="라마정25mg"), EnvelopeDrug(name="라마정50mg")], catalog)
+    assert [(d.name, d.verified) for d in checked] == [("라마정25밀리그램", True), ("라마정50mg", False)]
+    assert checked[1].suggestions == [product]
 
 
 def test_spelling_difference_is_verified_with_official_name():
     # 글자 표기만 다르면 확인됨 + 약 데이터의 이름 (사용자 결정)
-    catalog = _Catalog({"가나캡슐200밀리그램": ["가나캡슐200밀리그램(예시성분)"], "다라캡슐": ["다라캅셀"]})
+    catalog = _Catalog({"가나캡슐200mg": ["가나캡슐200밀리그램(예시성분)"], "다라캡슐": ["다라캅셀"]})
     checked = check_names([EnvelopeDrug(name="가나캡셀200밀리그람"), EnvelopeDrug(name="다라캅셀")], catalog)
     assert [(d.name, d.verified) for d in checked] == [("가나캡슐200밀리그램", True), ("다라캅셀", True)]
 
@@ -285,7 +299,7 @@ def test_wrong_suggestions_do_not_stop_variant_search():
     # 함량만 닮은 엉뚱한 제안이 있어도 앞·뒤 한 글자를 뺀 검색어로 더 찾는다 (실측 모양, 이름은 예시)
     lines = ["약품명 | 복용법", "유가나캡셀200밀리그람 | 1캡슐씩3회3일분"]
     tokens = (("<td>", 1.0), ("유가나캡셀200밀리그람", 0.99), ("</td><td>1캡슐씩3회3일분</td>", 1.0))
-    catalog = _Catalog({"유가나캡슐200밀리그램": ["다라캅셀200밀리그람"]})
+    catalog = _Catalog({"유가나캡슐200mg": ["다라캅셀200밀리그람"]})
     asked: list[list[str]] = []
 
     def lookup(terms):
@@ -423,6 +437,9 @@ def test_unclear_name_is_hidden_but_verified_name_is_kept():
 
 
 class _BlurryOCR:
+    def read_larger(self, image, on_start=None):
+        return None
+
     def read(self, image):
         return OcrReading(lines=["약품명", "세토펜이압서방정", "1정씩3회3일분"], tokens=BLURRY_TOKENS)
 
@@ -465,8 +482,14 @@ class _Jobs:
 
 
 class _ReadingOCR:
-    def __init__(self, reading):
-        self.reading = reading
+    def __init__(self, reading, larger=None):
+        self.reading, self.larger, self.reread = reading, larger, 0
+
+    def read_larger(self, image, on_start=None):
+        self.reread += 1
+        if on_start and self.larger:
+            on_start()
+        return self.larger
 
     def read(self, image):
         return self.reading
@@ -837,3 +860,131 @@ def test_labeled_dosage_before_or_after_name_and_cut_strength():
         ("중근당아목시실린캡슐500밀", "1", 3, 2),
         ("코푸시럽(0.2g,3mg)", "2", 3, 3),
     ]
+
+
+def test_dosage_header_without_cell_marks():
+    # 실측(줄인 사진): 제목의 '|'가 빠져 표까지 영수증으로 보고 약이 0개였다
+    from app.services.ocr import extract_envelope_drugs
+
+    drugs = extract_envelope_drugs([
+        "약제비 계산서. 영수증 (별지제11호 사색)",
+        "약 제 비 출 액 | 22,310",
+        "투약량 횟수 일수",
+        "세레메드캡슬 100mg | 1 2 7",
+        "라베 졸정 10mg | 1 2 7",
+        "노랑색 장용정 (실은보관)",
+    ])
+    assert [(d.name, d.amount, d.times_per_day, d.days) for d in drugs] == [
+        ("세레메드캡슬 100mg", "1", 2, 7), ("라베 졸정 10mg", "1", 2, 7)]
+
+
+def test_misread_form_searches_by_name_only():
+    # 실측: '캡슐'을 '칼셀'로 또렷하게 읽음 → 이름('뮤테란')만으로 DB·공공 API에서 찾는다 (사용자 결정)
+    from app.services.ocr import check_edited_name, name_stem, name_variants
+
+    assert name_stem("뮤테란칼셀") == "뮤테란"
+    # 제형을 제대로 읽었거나 너무 짧으면 떼지 않는다
+    assert [name_stem(t) for t in ("뮤테란", "뮤테란캡슐", "아세락캅셀", "타이레놀정", "타론칼셀")] == [None] * 5
+    assert "테란" in name_variants("유테란칼셀")  # 앞 글자까지 틀리게 읽었을 때
+
+    class Catalog:
+        names: list[str] = []
+
+        def search_drugs(self, kind, query):
+            return []
+
+        def similar_names(self, kind, name, limit):
+            return []
+
+        def names_containing(self, kind, part, limit):
+            return [n for n in self.names if part in n][:limit]
+
+        def names_starting(self, kind, prefix, limit):
+            return [n for n in self.names if n.startswith(prefix)][:limit]
+
+        def names_by_letters(self, kind, name, limit):
+            return closest_by_letters(name, self.names, limit)
+
+    catalog, asked = Catalog(), []
+
+    def lookup(terms):
+        asked.extend(terms)
+        if "뮤테란" in terms:  # 공공 API에서 찾아 저장됨
+            catalog.names = ["뮤테란캡슐100밀리그램(아세틸시스테인)", "뮤테란캡슐200밀리그램(아세틸시스테인)"]
+
+    lines = ["뮤테란칼셀200mg", "1캡슐씩3회7일분"]
+    tokens = tuple((ch, 0.99) for ch in "\n".join(lines))
+    drug = analyze_envelope(_ReadingOCR(OcrReading(lines=lines, tokens=tokens)), _Jobs(), catalog, b"", lookup).drugs[0]
+    assert asked == ["뮤테란칼셀", "뮤테란"]  # 찾았으므로 앞·뒤 글자를 빼고 또 찾지 않는다
+    assert drug.suggestions[0] == "뮤테란캡슐200밀리그램(아세틸시스테인)"  # 함량이 같은 약 먼저
+    assert not drug.not_found and not drug.verified
+    assert check_edited_name(catalog, "뮤테란칼셀200mg", lookup).suggestions[0] == "뮤테란캡슐200밀리그램(아세틸시스테인)"
+
+
+def _reading(*lines):
+    return OcrReading(lines=list(lines), tokens=tuple((ch, 0.99) for ch in "\n".join(lines)))
+
+
+AXADIN = "액사딘캡슐150㎎(니자티딘)(수출명:비액사딘캡슐150밀리그람)"
+
+
+def test_two_wrong_letters_found_by_splitting_letters():
+    """'액사딘'을 '역사던'으로 또렷하게 읽어도 자음·모음으로 견줘 제안한다. 함량·제형이 다른 약은 넣지 않는다."""
+    assert closest_by_letters("역사던캡슐150mg", [AXADIN, "액사딘캡슐300㎎", "액사딘정150mg", "아스테란캡슐"], 3) == [AXADIN]
+    assert closest_by_letters("알비스정", ["알리코프정", "알레바정", "아로베스트정"], 3) == []
+    ocr = _ReadingOCR(_reading("역사던캡슐150mg", "1캡슐씩2회7일분"))
+    drug = analyze_envelope(ocr, _Jobs(), _Catalog({}, [AXADIN]), b"").drugs[0]
+    assert (drug.name, drug.suggestions, drug.not_found) == ("역사던캡슐150mg", [AXADIN], False)
+    assert ocr.reread == 0  # 찾았으면 다시 읽지 않는다
+
+
+def test_missing_drug_is_read_again_larger_then_db_and_api():
+    """DB에 없으면 사진을 크게 다시 읽은 이름으로 공공 API까지 찾는다. 실제로 있는 약만 제안하고 이름은 바꾸지 않는다."""
+    catalog, asked, steps = _Catalog({}), [], []
+
+    def lookup(terms):
+        asked.append(terms)
+        if "액사딘캡슐" in terms:
+            catalog.products.append(AXADIN)
+
+    class Ocr(_ReadingOCR):
+        def read(self, image, on_progress=None):
+            return self.reading
+
+    first = _reading("역사던캡슐150mg", "1캡슐씩2회7일분")
+    # 다시 읽은 글자는 맞아도 점수가 낮을 수 있다 (실측)
+    larger = OcrReading(lines=["액사딘캡슐150mg"], tokens=(("액", 0.55), ("사딘", 0.9), ("캡", 0.19), ("슐150mg", 0.8)))
+    ocr = Ocr(first, larger)
+    drug = analyze_envelope(ocr, _Jobs(), catalog, b"", lookup, lambda kind, n: steps.append(kind)).drugs[0]
+    assert (drug.name, drug.suggestions, drug.not_found) == ("역사던캡슐150mg", [AXADIN], False)
+    assert asked[-1] == ["액사딘캡슐", "액사딘"] and steps == ["prepare", "match", "reread", "finish"]
+    # 다시 읽어도 없으면 처음 결과 그대로
+    drug = analyze_envelope(Ocr(first, _reading("전혀다른시럽")), _Jobs(), _Catalog({}), b"", lambda terms: None).drugs[0]
+    assert drug.not_found and not drug.suggestions
+
+
+def test_surya_rereads_only_when_image_can_grow():
+    sizes = []
+
+    def handler(request):
+        url = json.loads(request.content)["messages"][0]["content"][0]["image_url"]["url"]
+        sizes.append(Image.open(io.BytesIO(base64.b64decode(url.split(",")[1]))).width)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<p>가나정</p>"}}]})
+
+    ocr = SuryaOCR("http://x/v1", "m", 5, httpx.MockTransport(handler))
+    assert ocr.read_larger(_png(479, 300)).lines == ["가나정"] and sizes[0] > 1900
+    assert ocr.read_larger(_png(2400, 1500)) is None and len(sizes) == 1
+
+
+def test_old_capsule_spelling_is_searched_as_capsule_too():
+    """봉투의 '캅셀'을 바르게 읽어도 공공 데이터에는 '캡슐'로 있어 두 이름으로 찾는다."""
+    catalog, asked = _Catalog({}), []
+
+    def lookup(terms):
+        asked.append(terms)
+        if "뮤테란캡슐" in terms:
+            catalog.products.append("뮤테란캡슐200밀리그램(아세틸시스테인)")
+
+    res = check_edited_name(catalog, "뮤테란캅셀200mg", lookup)
+    assert asked[0] == ["뮤테란캅셀", "뮤테란캡슐"]
+    assert res.suggestions == ["뮤테란캡슐200밀리그램(아세틸시스테인)"] and not res.not_found

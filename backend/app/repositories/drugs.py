@@ -4,6 +4,8 @@ mock 모드에서는 MockPublicDataClient가 같은 인터페이스(search_drugs
 """
 
 import re
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -40,6 +42,7 @@ class DrugsRepository(Protocol):
     def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]: ...
     def names_containing(self, kind: DrugKind, part: str, limit: int) -> list[str]: ...
     def names_starting(self, kind: DrugKind, prefix: str, limit: int) -> list[str]: ...
+    def names_by_letters(self, kind: DrugKind, name: str, limit: int) -> list[str]: ...
     def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]: ...
 
 
@@ -53,12 +56,53 @@ def compact_name(name: str) -> str:
 # - 함량: 제품명마다 '밀리그람'·'밀리그램'이 섞여 있음. 숫자 뒤의 단위일 때만 바꾼다
 _CAPSULE_SPELLING = r"캡\s*[술슬셀]|캅\s*셀"
 _GRAM_SPELLING = r"([0-9][가-힣\s]{0,5})그람"
+# - 'mg·㎎'과 '밀리그램' (실측: 봉투 '레보론정25mg', 약 데이터 '레보론정25밀리그램'). 숫자는 그대로라 함량이 다르면 다른 약
+# 짧은 mg로 맞춘다: 긴 '밀리그램'으로 맞추면 함량만 같은 관계없는 약이 비슷하다고 나온다 (실측: '레보론정50mg'에 유니록신정50mg)
+_MG_SPELLING = r"([0-9])\s*(?:㎎|[mM][gG]|밀리그램)"
 
 
 def match_name(name: str) -> str:
-    """비슷한 이름을 견줄 때 쓰는 글자: 괄호 속을 빼고 '캡셀·캅셀' → '캡슐', '그람' → '그램'. 화면에 보여 주는 이름이 아니다."""
+    """비슷한 이름을 견줄 때 쓰는 글자: 괄호 속을 빼고 '캡셀·캅셀' → '캡슐', '그람' → '그램', '밀리그램' → 'mg'. 화면에 보여 주는 이름이 아니다."""
     bare = re.sub(_CAPSULE_SPELLING, "캡슐", re.sub(r"\([^)]*\)", "", name))
-    return re.sub(_GRAM_SPELLING, r"\1그램", bare).strip()
+    bare = re.sub(_GRAM_SPELLING, r"\1그램", bare)
+    return re.sub(_MG_SPELLING, r"\1mg", bare).strip()
+
+
+# 자음·모음으로 쪼개 견줄 때 이만큼 같으면 닮은 이름 (실측: '역사던'과 '액사딘' 0.75, 관계없는 약은 0.67 이하)
+LETTER_SIMILARITY = 0.7
+# 이보다 짧은 이름은 우연히 닮은 약이 많아 쪼개서 견주지 않는다
+_LETTER_MIN = 3
+_FORM = re.compile(r"(정|캡슐|시럽|과립|세립|산|액|크림|겔|연고|패치)$")
+
+
+def _letter_parts(name: str) -> tuple[str, str, str | None]:
+    """이름을 (자음·모음으로 쪼갠 이름, 제형, 함량 숫자)로 나눈다 ('액사딘캡슐150㎎(니자티딘)' → 'ㅇㅐㄱㅅㅏ…', '캡슐', '150')."""
+    plain = re.sub(r"\s+", "", match_name(unicodedata.normalize("NFKC", name))).lower()
+    plain = re.sub(r"칼셀|갑낼|랩슐|캠솔|캠슐", "캡슐", plain)
+    number = re.search(r"\d+(?:\.\d+)?", plain)
+    stem = re.split(r"\d", plain)[0]
+    form = _FORM.search(stem)
+    stem = stem[: form.start()] if form else stem
+    if len(stem) < _LETTER_MIN:
+        return "", "", None
+    return unicodedata.normalize("NFD", stem), form.group() if form else "", number.group() if number else None
+
+
+def letter_similarity(a: str, b: str) -> float:
+    """두 약 이름을 자음·모음으로 쪼개 견준 비슷함(0~1). 제형이나 함량 숫자가 서로 다르면 0 (다른 약)."""
+    (x, form_x, num_x), (y, form_y, num_y) = _letter_parts(a), _letter_parts(b)
+    if not x or not y or form_x != form_y or (num_x and num_y and num_x != num_y):
+        return 0.0
+    return SequenceMatcher(None, x, y, autojunk=False).ratio()
+
+
+def closest_by_letters(name: str, products: Iterable[str], limit: int) -> list[str]:
+    """글자를 자음·모음으로 쪼개 견줘 닮은 제품명, 가장 닮은 것부터.
+
+    글자 단위로는 '역사던'과 '액사딘'이 한 글자만 같아 pg_trgm이 못 찾는다 (실측, 사용자 요청).
+    """
+    scored = [(letter_similarity(name, p), p) for p in products]
+    return [p for s, p in sorted(scored, key=lambda v: (-v[0], len(v[1]), v[1])) if s >= LETTER_SIMILARITY][:limit]
 
 
 def pick_ids(names: list[str], rows: list[tuple[int, str]]) -> dict[str, int]:
@@ -130,6 +174,10 @@ class SqlDrugsRepository:
         )
         return list(self.session.scalars(stmt))
 
+    def names_by_letters(self, kind: DrugKind, name: str, limit: int) -> list[str]:
+        """자음·모음으로 쪼개 견줘 닮은 제품명 (제형이 같고 함량 숫자가 다르지 않은 약만)."""
+        return closest_by_letters(name, self.session.scalars(select(Drug.product_name).where(Drug.kind == kind).distinct()), limit)
+
     def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]:
         """약 이름 → 약 번호. 제품명이 똑같거나 괄호·띄어쓰기를 뺀 이름이 같은 약만 (비슷한 이름은 찾지 않음)."""
         keys = {k for n in names if (k := compact_name(n))}
@@ -144,7 +192,7 @@ class SqlDrugsRepository:
 
         글자 전체 비슷함(similarity)이 기준 이상이거나, 읽은 이름이 제품명 앞부분과 거의 같으면(word_similarity) 찾는다.
         실측: 한 글자 틀린 이름의 similarity는 0.37~0.57.
-        '캡셀/캡슐', '그람/그램'은 같은 글자로 보고 견준다 (match_name, 실측: '유테란캡셀200밀리그람'과
+        '캡셀/캡슐', '그람/그램', 'mg/밀리그램'은 같은 글자로 보고 견준다 (match_name, 실측: '유테란캡셀200밀리그람'과
         '뮤테란캡슐200밀리그램'이 0.24라 빠지고 '…200밀리그람'으로 끝나는 다른 약만 나옴 → 0.63).
         """
         q = match_name(name)
@@ -154,6 +202,7 @@ class SqlDrugsRepository:
         bare = func.regexp_replace(Drug.product_name, r"\([^)]*\)", "", "g")
         bare = func.regexp_replace(bare, _CAPSULE_SPELLING, "캡슐", "g")
         bare = func.regexp_replace(bare, _GRAM_SPELLING, r"\1그램", "g")
+        bare = func.regexp_replace(bare, _MG_SPELLING, r"\1mg", "g")
         sim = func.similarity(q, bare)
         word_sim = func.word_similarity(q, bare)
         # 글자 전체가 비슷한 것부터 (실측: 앞부분만 보면 '삼진디아제팜주'와 '…팜정2밀리그람'이 같은 점수).

@@ -269,10 +269,12 @@ def envelope_lookup_dep(
         return
     for session in db_session_dep():
         deadline: list[float] = []  # 첫 조회부터 잰 마감 시각
+        last_end: list[float] = [0.0]  # 마지막 조회가 끝난 시각
 
         def lookup(terms: list[str]) -> None:
-            if not deadline:
-                deadline.append(time.monotonic() + ENVELOPE_API_WAIT)
+            # 사진을 크게 다시 읽고 온 조회(그 사이 오래 지남)는 새로 잰다 — 아니면 마감이 지나 하나도 찾지 못한다
+            if not deadline or time.monotonic() - last_end[0] > ENVELOPE_API_WAIT:
+                deadline[:] = [time.monotonic() + ENVELOPE_API_WAIT]
             wait = deadline[0] - time.monotonic()
             if wait <= 0 or not terms:
                 return
@@ -297,6 +299,7 @@ def envelope_lookup_dep(
             except FuturesTimeout:
                 logging.getLogger(__name__).info("약 봉투 공공 API 조회 시간 초과 (%d초)", ENVELOPE_API_WAIT)
             finally:
+                last_end[0] = time.monotonic()
                 pool.shutdown(wait=False, cancel_futures=True)
 
         yield lookup

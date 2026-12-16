@@ -21,7 +21,7 @@ import ConversationList from '../components/chat/ConversationList.jsx'
 import MessageBubble from '../components/chat/MessageBubble.jsx'
 import ModelPicker from '../components/chat/ModelPicker.jsx'
 import { ErrorMessage } from '../components/common/Status.jsx'
-import { shrinkImage } from '../utils/image.js'
+import { fitUploadLimit } from '../utils/image.js'
 
 // 지금 보고 있던 대화방 번호 (새로고침해도 같은 대화를 연다). 대화 내용은 서버(내 계정)에 있다
 const CURRENT_KEY = 'ufill_chat_current'
@@ -459,7 +459,7 @@ export default function Chat() {
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: text.trim(), image: preview, local: true },
-      { role: 'assistant', content: '', steps: [], status: '사진에서 약 이름을 찾는 중 (글자를 읽고 약 데이터를 찾는 데 1~2분쯤 걸려요)', pending: true, local: true },
+      { role: 'assistant', content: '', steps: [], status: '사진에서 약 이름을 찾는 중 (글자를 읽고 약 데이터를 찾는 데 1~3분쯤 걸려요)', pending: true, local: true },
     ])
     setInput('')
     if (picked === image) setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다
@@ -467,7 +467,7 @@ export default function Chat() {
     setLoading(true)
     const { signal } = viewRef.current
     try {
-      const res = await findPhotoDrugs(await shrinkImage(file), { question: text.trim(), conversationId: currentId })
+      const res = await findPhotoDrugs(await fitUploadLimit(file), { question: text.trim(), conversationId: currentId })
       refreshList() // 카드는 대화 기록에 남았다 (대화방이 없었으면 새로 생김)
       if (signal.aborted) return
       if (res.conversation_id && res.conversation_id !== currentId) rememberCurrent(res.conversation_id)

@@ -8,11 +8,14 @@ OCR은 글자를 틀리게 읽을 수 있어서(1캡슐씩 → 1알술박) 단�
 """
 
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable
+from difflib import SequenceMatcher
 
 from app.providers.ocr.base import OcrProgress, OcrReading, OCRProvider
-from app.repositories.drugs import DrugsRepository, match_name
+from app.core.exceptions import AppError
+from app.repositories.drugs import DrugsRepository, letter_similarity, match_name
 from app.repositories.ocr_jobs import OcrJobRecord, OcrJobsRepository
 from app.schemas.ocr import EnvelopeDrug, EnvelopeNameCheckResponse, OcrEnvelopeResponse
 
@@ -61,7 +64,13 @@ _HANGUL_OR_ALPHA = re.compile(r"[가-힣A-Za-z]")
 # 숫자만 있는 복용방법 표의 제목 줄 ('투약량 | 횟수 | 일수', '1회 | 횟수 | 일수').
 # 제목이 한 칸에 붙어 읽히고 앞 두 낱말을 틀리게 읽어도('… | 부약성 항수 일수', 실제 '투약량 횟수 일수')
 # 마지막 칸이 '낱말 낱말 일수'면 같은 제목으로 본다 (사용자 결정)
-_DOSAGE_HEADER = re.compile(r"(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수|\|\s*[^\s|]+\s+[^\s|]+\s+일\s*수\s*$")
+# 칸 구분 없이 띄어쓰기로만 읽혀도('투약량 횟수 일수') 줄 끝이면 제목으로 본다
+# (실측: 줄인 사진에서 '|'가 빠져 제목을 못 알아보고, 표까지 영수증으로 봐 약이 0개)
+_DOSAGE_HEADER = re.compile(
+    r"(?:투약량|1회)\s*\|\s*횟수\s*\|\s*일수|"
+    r"(?:투약량|1회)[\s|]+횟수[\s|]+일\s*수\s*$|"
+    r"\|\s*[^\s|]+\s+[^\s|]+\s+일\s*수\s*$"
+)
 # 숫자만 있는 복용방법 칸 ('씨레메드캡슬 100mg | 1 | 2 | 7') → '1씩2회7일분'으로 붙여서 읽는다. 위 표 제목 아래에서만.
 # 숫자 셋이 칸으로 나뉘지 않고 한 칸에 띄어 읽혀도('… | 1 6 3') 같은 칸으로 본다 (사용자 결정)
 _NUMBER_DOSAGE = re.compile(r"\|\s*(\d+(?:\.\d+)?)(?:\s*\|\s*|\s+)(\d{1,2})(?:\s*\|\s*|\s+)(\d{1,3})\s*$")
@@ -231,6 +240,11 @@ def unit_for(name: str | None, read_unit: str) -> str | None:
     if read in ("mL", "포"):
         return read
     return by_name or read
+
+
+def looks_like_envelope(lines: list[str]) -> bool:
+    """약 봉투·약제비 영수증 사진인지 (약 표 제목이나 영수증 제목이 있음). 채팅 사진이 예비 규칙을 쓸지 정할 때 쓴다."""
+    return any(_HEADER.search(line) or _RECEIPT_TITLE.search(line) or "영수증" in line for line in lines)
 
 
 def _header_index(lines: list[str]) -> int | None:
@@ -503,8 +517,8 @@ _CAPSULE_MISREAD = re.compile(r"캡\s*[술슬셀]")
 
 
 def _match_key(name: str) -> str:
-    """같은 약인지 볼 때: match_name에서 띄어쓰기까지 뺀다."""
-    return re.sub(r"\s+", "", match_name(name))
+    """같은 약인지 볼 때: match_name에서 띄어쓰기까지 빼고, 한 글자 기호('㎖' 등)는 푼다."""
+    return re.sub(r"\s+", "", match_name(unicodedata.normalize("NFKC", name)))
 
 
 def _official_name(read: str, product: str) -> str:
@@ -516,7 +530,7 @@ def _official_name(read: str, product: str) -> str:
 def check_names(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
     """읽은 이름을 우리 약 데이터와 견준다: 똑같으면 확인됨, 아니면 비슷한 제품명 제안 (이름은 그대로).
 
-    '캡술·캡셀/캡슐', '그람/그램'만 다르면 같은 약으로 보고, 이름도 약 데이터의 이름으로 고쳐 보여 준다 (사용자 결정).
+    '캡술·캡셀/캡슐', '그람/그램', 'mg/밀리그램'만 다르면 같은 약으로 보고, 이름도 약 데이터의 이름으로 고쳐 보여 준다 (사용자 결정).
     """
     checked = []
     for d in drugs:
@@ -603,6 +617,45 @@ def search_term(reading: OcrReading, name: str) -> str | None:
             run = ""
     best = _CAPSULE_MISREAD.sub("캡슐", best)
     return best if len(best) >= 2 else None
+
+
+# 검색어 끝에서 '캡슐'을 틀리게 읽은 두 글자 ('칼셀', '갑낼', '랩슐'). 제대로 읽은 '캡슐·캅셀'은 아니다
+_MISREAD_FORM = re.compile(r"(?!캡슐|캅셀)[가-힣][슐슬술셀낼]$")
+# 제형을 뗀 이름이 이보다 짧으면 쓰지 않는다 (짧은 말로 시작하는 다른 약이 많아서)
+STEM_MIN = 3
+
+
+def name_stem(term: str | None) -> str | None:
+    """끝의 제형('캡슐')을 틀리게 읽은 검색어에서 이름만 ('뮤테란칼셀' → '뮤테란'). 제형이 맞거나 3글자보다 짧으면 None.
+
+    틀린 글자를 OCR이 높은 점수로 읽으면 검색어 전체로는 DB·공공 API에서 하나도 못 찾는다 (사용자 결정).
+    제형을 제대로 읽은 이름은 지금처럼 찾는다 ('알비스'처럼 짧게 또 찾아 관계없는 약을 넣지 않게).
+    """
+    stem = _MISREAD_FORM.sub("", term or "")
+    return stem if stem != term and len(stem) >= STEM_MIN else None
+
+
+def _search_terms(term: str) -> list[str]:
+    """공공 API에서 찾을 검색어: 잘 읽은 부분 + 제형을 뗀 이름 + '캅셀'을 '캡슐'로 바꾼 이름.
+
+    봉투에는 '캅셀', 공공 데이터에는 '캡슐'로 적힌 약이 있다 (실측: '뮤테란캅셀' 0건, '뮤테란캡슐' 2건).
+    """
+    return [t for t in dict.fromkeys((term, name_stem(term), term.replace("캅셀", "캡슐"))) if t]
+
+
+def _stem_matches(catalog: DrugsRepository, name: str, term: str | None) -> list[str]:
+    """제형을 뗀 이름으로 시작하는 약. 함량 숫자가 같은 것, 글자가 더 닮은 것부터 3개까지."""
+    stem = name_stem(term)
+    if not stem:
+        return []
+    read = _match_key(name)
+    numbers = set(re.findall(r"\d+", read))
+
+    def closeness(product: str) -> tuple:
+        key = _match_key(product)
+        return (not numbers <= set(re.findall(r"\d+", key)), -SequenceMatcher(None, read, key).ratio(), len(key))
+
+    return sorted(catalog.names_starting("human", stem, 30), key=closeness)[:SUGGEST_LIMIT]
 
 
 def hide_unclear_names(drugs: list[EnvelopeDrug], reading: OcrReading) -> list[EnvelopeDrug]:
@@ -798,6 +851,9 @@ def add_part_matches(drugs: list[EnvelopeDrug], reading: OcrReading, catalog: Dr
         term = search_term(reading, d.name) if d.name and not d.verified else None
         if term:
             found = catalog.names_containing("human", term, PART_MATCH_LIMIT + 1)
+            if not found:
+                # 제형을 틀리게 읽었으면 이름만으로 (실측: '뮤테란칼셀' 0건, '뮤테란' 2건)
+                found = _stem_matches(catalog, d.name, term)
             if 0 < len(found) <= PART_MATCH_LIMIT:
                 # 둘 다에 있는 약은 비슷한 순서 그대로, 그다음 잘 읽은 부분만 맞는 약, 그다음 나머지 비슷한 약
                 both = [n for n in d.suggestions if n in found]
@@ -812,7 +868,9 @@ def name_variants(term: str) -> list[str]:
 
     사진 읽기가 글자 하나를 틀렸는데 점수가 높아 못 알아챈 이름을 찾으려고 (사용자 결정, 실측: '엑손SR정'을 '액손SR정'으로 읽음).
     """
-    return [v for v in dict.fromkeys((term[1:], term[:-1])) if len(v) >= 2]
+    # 제형까지 틀리게 읽었을 때를 위해 제형을 뗀 이름에서 앞 글자를 뺀 것도 ('유테란칼셀' → '테란')
+    stem = name_stem(term)
+    return [v for v in dict.fromkeys((term[1:], term[:-1], *([stem[1:]] if stem else []))) if len(v) >= 2]
 
 
 def _needs_retry(d: EnvelopeDrug, term: str) -> bool:
@@ -820,8 +878,8 @@ def _needs_retry(d: EnvelopeDrug, term: str) -> bool:
 
     함량·제형만 닮은 엉뚱한 제안이 있다고 멈추지 않게 (실측: '유테란…'에 '아세락·유닉심·알텐정'이 나와 '테란'으로 찾지 않음).
     """
-    key = _match_key(term)
-    return not d.verified and not any(key in _match_key(n) for n in d.suggestions)
+    keys = [_match_key(t) for t in _search_terms(term)]
+    return not d.verified and not any(k in _match_key(n) for k in keys for n in d.suggestions)
 
 
 def retry_with_variants(
@@ -852,6 +910,94 @@ def retry_with_variants(
             both = [n for n in d.suggestions if n in parts]
             d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
         result[i] = d
+    return result
+
+
+def add_letter_matches(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
+    """확인되지 않은 이름은 자음·모음으로 쪼개 견줘 닮은 약을 '혹시 이 약인가요?'에 넣는다 (사용자 요청).
+
+    두 글자가 틀려도 찾는다 (실측: '역사던캡슐150mg' → '액사딘캡슐150㎎'). 이미 닮은 약이 제안에 있으면 그대로 둔다.
+    """
+    result = []
+    for d in drugs:
+        # '...'으로 잘린 이름은 뒤를 몰라 제형을 견줄 수 없다
+        if d.name and not d.verified and not d.truncated:
+            found = catalog.names_by_letters("human", _base_or_full(d.name), SUGGEST_LIMIT)
+            if found and not set(found) & set(d.suggestions) and not _stem_in(d):
+                d = d.model_copy(update={"suggestions": list(dict.fromkeys([*found, *d.suggestions]))[:SUGGEST_LIMIT]})
+            # 제형·함량까지 닮은 약을 맨 앞에 (실측: '뮤테란칼셀200mg'에 '…과립200…'이 '…캡슐200…'보다 먼저 나옴)
+            name = _base_or_full(d.name)
+            d = d.model_copy(update={"suggestions": sorted(d.suggestions, key=lambda n: -letter_similarity(name, n))})
+        result.append(d)
+    return result
+
+
+def _base_or_full(name: str) -> str:
+    return _PAREN.sub("", name).strip()
+
+
+def _stem_in(d: EnvelopeDrug) -> bool:
+    """읽은 이름(괄호·함량·틀린 제형 뺌)이 제안에 그대로 들어 있는지."""
+    term = re.sub(r"\s+", "", _base_name(d.name or ""))
+    return any(_match_key(t) in _match_key(n) for t in _search_terms(term) for n in d.suggestions)
+
+
+def _whole_terms(name: str) -> list[str]:
+    """이름 전체로 찾는 검색어: 괄호·함량을 뺀 이름 + 제형까지 뗀 이름(3글자 이상) ('액사딘캡슐150mg' → '액사딘캡슐', '액사딘')."""
+    whole = _CAPSULE_MISREAD.sub("캡슐", re.sub(r"\s+", "", _base_name(name)))
+    stem = re.sub(r"(?:캡슐|캅셀|정)$", "", whole)
+    return [t for t in dict.fromkeys((whole, name_stem(whole) or stem)) if len(t) >= STEM_MIN]
+
+
+# 크게 다시 읽은 이름이 처음 읽은 이름과 이만큼 닮아야 같은 약으로 본다 (자음·모음 비교)
+REREAD_SIMILARITY = 0.5
+
+
+def reread_missing(
+    drugs: list[EnvelopeDrug],
+    ocr: OCRProvider,
+    image: bytes,
+    catalog: DrugsRepository,
+    lookup: Callable[[list[str]], None] | None,
+    progress: OcrProgress | None = None,
+) -> list[EnvelopeDrug]:
+    """확인도 제안도 없는 약이 있으면 사진을 크게 키워 한 번 더 읽고, 그 이름을 DB → 공공 API에서 찾는다 (사용자 요청).
+
+    다시 읽은 이름도 틀릴 수 있어 이름은 바꾸지 않고, 실제로 있는 약만 '혹시 이 약인가요?'로 제안한다.
+    다시 읽기가 실패하면 처음 결과를 그대로 쓴다.
+    """
+    missing = [i for i, d in enumerate(drugs) if d.name and not d.verified and not d.suggestions]
+    if not missing:
+        return drugs
+    try:
+        reading = ocr.read_larger(image, (lambda: progress("reread", None)) if progress else None)
+    except AppError:
+        return drugs
+    if reading is None:
+        return drugs
+    names = list(dict.fromkeys(d.name for d, _ in _extract(reading.lines) if d.name))
+    pairs: dict[int, str] = {}
+    for i in missing:
+        scored = [(letter_similarity(_base_or_full(drugs[i].name), _base_or_full(n)), n) for n in names]
+        best = max(scored, default=(0.0, ""))
+        if best[0] >= REREAD_SIMILARITY:
+            pairs[i] = best[1]
+    if not pairs:
+        return drugs
+    result = list(drugs)
+    for attempt in range(2):
+        # 처음엔 DB만, 못 찾은 약이 남았으면 공공 API에서 찾아 넣고 한 번 더
+        left = [i for i in pairs if not result[i].suggestions]
+        if attempt:
+            # 다시 읽은 글자는 맞아도 점수가 낮을 수 있어(실측: '액사딘캡슐'의 '액' 0.55, '캡' 0.19) 흐린 글자를 빼지 않고
+            # 이름 전체와 제형을 뗀 이름으로 찾는다. 실제로 있는 약만 제안하므로 틀린 이름이면 아무것도 안 나온다
+            terms = [t for i in left for t in _whole_terms(pairs[i])]
+            if not lookup or not terms:
+                break
+            lookup(list(dict.fromkeys(terms)))
+        for i in left:
+            if found := catalog.names_by_letters("human", _base_or_full(pairs[i]), SUGGEST_LIMIT):
+                result[i] = result[i].model_copy(update={"suggestions": found})
     return result
 
 
@@ -890,10 +1036,10 @@ def check_edited_name(
     compact = _CAPSULE_MISREAD.sub("캡슐", re.sub(r"\s+", "", _base_name(name)))
     term = compact if len(compact) >= 2 else None
     if lookup and term and not d.verified:
-        lookup([term])
+        lookup(_search_terms(term))
         d = check_names([d.model_copy(update={"suggestions": []})], catalog)[0]
     if term and not d.verified:
-        parts = _part_matches(catalog, [term])
+        parts = _part_matches(catalog, [term]) or _stem_matches(catalog, name, term)
         both = [n for n in d.suggestions if n in parts]
         d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
     if lookup and term and _needs_retry(d, term) and (variants := name_variants(term)):
@@ -902,7 +1048,7 @@ def check_edited_name(
         if not d.verified:
             parts = _part_matches(catalog, variants)
             d = d.model_copy(update={"suggestions": list(dict.fromkeys([*parts, *d.suggestions]))[:SUGGEST_LIMIT]})
-    d = mark_not_found([d])[0]
+    d = mark_not_found(add_letter_matches([d], catalog))[0]
     return EnvelopeNameCheckResponse(
         name=name,
         verified=d.verified,
@@ -963,7 +1109,7 @@ def analyze_envelope(
 
     lookup은 검색어들을 공공 API에서 찾아 약 데이터에 저장하는 함수 (mock이거나 API 설정이 없으면 None).
     progress가 있으면 단계를 알린다 (사용자 결정: 진행 상황 표시): "prepare" 사진 준비 → "read" 글자 읽기 →
-    "lines" 읽은 줄 수 → "match" 약 데이터 찾기 → "finish" 정리. 읽은 글자 내용은 알리지 않는다.
+    "lines" 읽은 줄 수 → "match" 약 데이터 찾기 → ("reread" 못 찾은 약이 있으면 크게 다시 읽기) → "finish" 정리. 읽은 글자 내용은 알리지 않는다.
     """
     # 원본 사진과 읽은 글자는 저장하지 않고, 찾은 약 이름만 기록한다
     if progress:
@@ -977,7 +1123,7 @@ def analyze_envelope(
         missing = [i for i, d in enumerate(drugs) if d.name and (not d.verified or d.truncated)]
         terms = {i: t for i in missing if (t := search_term(reading, drugs[i].name))}
         if terms:
-            lookup(list(dict.fromkeys(terms.values())))
+            lookup(list(dict.fromkeys(s for t in terms.values() for s in _search_terms(t))))
             rechecked = check_names([drugs[i].model_copy(update={"suggestions": []}) for i in terms], catalog)
             for i, d in zip(terms, rechecked):
                 drugs[i] = d
@@ -986,6 +1132,8 @@ def analyze_envelope(
     if lookup:
         drugs = retry_with_variants(drugs, reading, catalog, lookup)
     drugs = add_prefix_matches(drugs, catalog)
+    drugs = add_letter_matches(drugs, catalog)
+    drugs = reread_missing(drugs, ocr, image, catalog, lookup, progress)
     drugs = mark_not_found(hide_unclear_names(drugs, reading))
     per_line = all_line_scores(reading)
     sources = [src for _, src in extracted]

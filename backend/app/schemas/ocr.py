@@ -74,14 +74,14 @@ class EnvelopeNameCheckResponse(ApiResponse):
 class OcrEnvelopeEvent(BaseModel):
     """진행 상황 스트림(NDJSON)의 한 줄 (사용자 결정: 분석 진행 상황 표시).
 
-    - step: 단계가 바뀜 (prepare 사진 준비 → read 글자 읽기 → match 약 데이터 찾기 → finish 정리)
+    - step: 단계가 바뀜 (prepare 사진 준비 → read 글자 읽기 → match 약 데이터 찾기 → (reread 못 찾은 약이 있으면 크게 다시 읽기) → finish 정리)
     - lines: 지금까지 읽은 줄 수 (count). 읽은 글자 내용은 보내지 않는다 — 다 읽기 전에는 개인정보 줄을 가릴 수 없어서
     - done: 마지막 줄, 결과(result)
     - error: 마지막 줄, 표준 오류(error)
     """
 
     type: Literal["step", "lines", "done", "error"]
-    step: Literal["prepare", "read", "match", "finish"] | None = None
+    step: Literal["prepare", "read", "match", "reread", "finish"] | None = None
     count: int | None = None
     result: OcrEnvelopeResponse | None = None
     error: ErrorResponse | None = None

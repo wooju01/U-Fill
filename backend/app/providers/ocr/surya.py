@@ -12,6 +12,7 @@ import io
 import json
 import math
 import re
+from collections.abc import Callable
 
 import httpx
 from PIL import Image, UnidentifiedImageError
@@ -29,6 +30,9 @@ MAX_TOKENS = 12288
 
 # 사진 크기: 폭이 이보다 작으면 키운다. 실측(폭 479px 봉투): 그대로는 거의 못 읽고, 1440px로 키우면 약 4개를 모두 읽음
 MIN_WIDTH = 1440
+# 못 찾은 약이 있을 때 다시 읽는 폭. 실측(폭 479px 봉투): 1440은 '액사딘캡슐'을 '역사던캡슐'로 읽고 2000은 맞게 읽음.
+# 선명하게(UnsharpMask)만 하면 그대로 틀리거나 약이 빠져서 쓰지 않는다. 다른 이름은 오히려 틀리기도 해서 처음부터 2000으로 읽지는 않는다
+LARGER_WIDTH = 2000
 # surya 패키지의 scale_to_fit과 같은 상한(약 630만 화소)과 28px 칸 맞춤
 _MAX_PIXELS = 3072 * 2048
 _GRID = 28
@@ -42,7 +46,7 @@ _LINE_BREAK = re.compile(r"<br\s*/?>|<tr\b[^>]*>|</(?:tr|p|div|h\d|li|table)>", 
 _TAG = re.compile(r"<[^>]+>")
 
 
-def prepare_image(image: bytes) -> bytes:
+def prepare_image(image: bytes, min_width: int = MIN_WIDTH) -> bytes:
     """사진을 Surya가 잘 읽는 크기로 맞춰 PNG로 돌려준다 (작으면 키우고, 너무 크면 줄임)."""
     try:
         img = Image.open(io.BytesIO(image))
@@ -52,8 +56,8 @@ def prepare_image(image: bytes) -> bytes:
     img = img.convert("RGB")
     width, height = img.size
     scale = 1.0
-    if width < MIN_WIDTH:
-        scale = MIN_WIDTH / width
+    if width < min_width:
+        scale = min_width / width
     if (width * scale) * (height * scale) > _MAX_PIXELS:
         scale = (_MAX_PIXELS / (width * height)) ** 0.5
     size = (max(_GRID, round(width * scale / _GRID) * _GRID), max(_GRID, round(height * scale / _GRID) * _GRID))
@@ -92,12 +96,24 @@ class SuryaOCR(OCRProvider):
     def extract_lines(self, image: bytes) -> list[str]:
         return self.read(image).lines
 
+    def read_larger(self, image: bytes, on_start: Callable[[], None] | None = None) -> OcrReading | None:
+        larger = prepare_image(image, LARGER_WIDTH)
+        # 원래 큰 사진은 크기가 그대로라 다시 읽어도 같은 결과다
+        if larger == prepare_image(image):
+            return None
+        if on_start:
+            on_start()
+        return self._read_png(larger, None)
+
     def read(self, image: bytes, on_progress: OcrProgress | None = None) -> OcrReading:
         """사진을 읽는다. on_progress가 있으면 답을 조금씩 받으며(stream) 읽은 줄 수를 알린다 (사용자 결정: 진행 상황 표시).
 
         읽은 글자 내용은 알리지 않는다 — 다 읽기 전에는 개인정보 줄을 가릴 수 없어서 (사용자 결정).
         """
-        png = base64.b64encode(prepare_image(image)).decode("ascii")
+        return self._read_png(prepare_image(image), on_progress)
+
+    def _read_png(self, image: bytes, on_progress: OcrProgress | None) -> OcrReading:
+        png = base64.b64encode(image).decode("ascii")
         payload = {
             "model": self.model,
             "max_tokens": MAX_TOKENS,

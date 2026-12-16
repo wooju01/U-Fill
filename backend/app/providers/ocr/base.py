@@ -35,3 +35,7 @@ class OCRProvider(ABC):
         if on_progress:
             on_progress("lines", len(lines))
         return OcrReading(lines=lines)
+
+    def read_larger(self, image: bytes, on_start: Callable[[], None] | None = None) -> OcrReading | None:
+        """사진을 더 크게 키워 다시 읽는다. 더 키울 수 없거나 지원하지 않는 OCR이면 None. 정말 읽기 시작할 때만 on_start를 부른다."""
+        return None

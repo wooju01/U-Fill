@@ -17,7 +17,7 @@ from app.providers.web_search.base import WebSearchProvider
 from app.repositories.drugs import DrugsRepository
 from app.schemas.chat import PhotoDrug
 from app.schemas.ocr import EnvelopeDrug, OcrEnvelopeResponse
-from app.services.ocr import extract_envelope_drugs
+from app.services.ocr import extract_envelope_drugs, looks_like_envelope
 
 # 사진 한 장에서 확인할 약 이름 후보 수 (후보마다 식약처를 조회하므로 너무 많으면 느리다)
 MAX_CANDIDATES = 6
@@ -113,8 +113,8 @@ def from_envelope(drug: EnvelopeDrug) -> PhotoDrug:
     """약 봉투 분석(F05) 결과 하나 → 채팅 확인 카드 한 줄. 우리 약 데이터와 똑같은 이름만 확인됨."""
     suggestions = drug.suggestions[:3]
     first = suggestions[0] if suggestions else None
-    # 복용방법도 그대로 넘긴다 (카드에 한 줄로. 나중에 약 봉투 화면을 채팅으로 옮길 계획 — 2026-12-14)
-    dosage = drug.model_dump(include={"amount", "unit", "times_per_day", "days", "timing", "unclear_fields", "suggestion_units"})
+    # 복용방법과 이름 상태(잘림·허가 목록에 없음)도 그대로 넘긴다 (카드가 약 봉투 화면과 같게 보여 준다)
+    dosage = drug.model_dump(include={"truncated", "not_found", "amount", "unit", "times_per_day", "days", "timing", "unclear_fields", "suggestion_units"})
     if drug.unclear or not drug.name:
         return PhotoDrug(
             text=drug.read_text or "읽을 수 없는 글자", confirmed=False, suggestion=first, suggestions=suggestions, unclear=True, **dosage
@@ -138,11 +138,14 @@ def find_photo_drugs(
     analyze가 있으면 약 봉투 분석(F05, 소휘님)을 그대로 쓴다: 흐린 글자 가리기·우리 약 데이터 확인·공공 API 조회·
     '혹시 이 약인가요?' 제안까지 같다. 거기서 약 이름을 하나도 못 찾으면(약 상자·처방전 등 봉투가 아닌 사진) 읽은 글자에서
     아래 후보 규칙으로 다시 찾는다. 사진을 두 번 읽지 않는다.
+    봉투·영수증인데 못 찾았으면 다시 찾지 않는다 — 후보 규칙은 '약제비총액'·'노란색 장용정' 같은 글자를 약 이름으로 본다 (실측).
     """
     if analyze is not None:
         result = analyze(image)
         if result.drugs:
             return _unique([from_envelope(d) for d in result.drugs])
+        if looks_like_envelope(result.lines):
+            return []
         # 개인정보 줄을 뺀 글자만 쓴다
         lines = result.lines
     else:

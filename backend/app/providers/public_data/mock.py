@@ -78,6 +78,12 @@ class MockPublicDataClient(PublicDataClient):
         names = [d.product_name for d in MOCK_DRUGS if d.kind == kind and prefix and d.product_name.startswith(prefix)]
         return sorted(names, key=len)[:limit]
 
+    def names_by_letters(self, kind: DrugKind, name: str, limit: int) -> list[str]:
+        """자음·모음으로 쪼개 견줘 닮은 제품명 (mock)."""
+        from app.repositories.drugs import closest_by_letters
+
+        return closest_by_letters(name, [d.product_name for d in MOCK_DRUGS if d.kind == kind], limit)
+
     def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]:
         """약 이름 → 약 번호 (mock)."""
         from app.repositories.drugs import pick_ids

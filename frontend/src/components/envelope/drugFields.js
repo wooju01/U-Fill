@@ -1,4 +1,4 @@
-// 약 봉투 분석 결과의 '수정' 칸 검사·단위 목록과 '내 약 목록에 추가' 값 만들기
+// 약 봉투 분석 결과의 '수정' 칸 검사·단위 목록과 '내 약 목록에 추가' 값 만들기 (약 봉투 화면·채팅 사진 카드가 같이 씀)
 
 // 단위 고르기 목록 (사용자 결정)
 export const UNITS = ['정', '캡슐', '포', 'mL', '매']
@@ -67,4 +67,62 @@ export function toMedication(record, date) {
     dispense_date: date,
     days_total: record.days ? String(record.days) : '',
   }
+}
+
+// 복용방법 한 줄: '1회 1정 · 하루 3번 · 7일 · 식후 30분'. 읽지 못한 값은 빼고, 하나도 없으면 null
+// 흐린 글자라 지운 값(unclear_fields)은 그 값만 '읽지 못했어요'로 보여 준다
+// 단위를 모를 때 '혹시 이 약인가요?'에서 고른 이름이 있으면 그 이름의 제형 단위(suggestion_units)로 채운다. 취소하면 다시 비움
+export function dosageText(drug, chosen) {
+  const unclear = drug.unclear_fields ?? []
+  const parts = []
+  const unit = drug.unit ?? (chosen ? drug.suggestion_units?.[chosen] : null) ?? ''
+  if (drug.amount) parts.push(`1회 ${drug.amount}${unit}`)
+  else if (unclear.includes('amount')) parts.push('1회 양 읽지 못했어요')
+  if (drug.times_per_day) parts.push(`하루 ${drug.times_per_day}번`)
+  else if (unclear.includes('times_per_day')) parts.push('하루 횟수 읽지 못했어요')
+  if (drug.days) parts.push(`${drug.days}일`)
+  else if (unclear.includes('days')) parts.push('일수 읽지 못했어요')
+  if (drug.timing) parts.push(drug.timing)
+  return parts.length ? parts.join(' · ') : null
+}
+
+// '수정'으로 고친 칸을 분석 결과의 약에 덮어쓴다 (화면·저장·내 약 목록이 모두 고친 값을 쓰게).
+// 고친 칸은 '읽지 못했어요'에서 빼고, 이름을 실제로 바꿨을 때만 '직접 고침'으로 본다(흐림·잘림 표시는 지움).
+// '현재 허가 목록에 없는 약이에요.'(not_found)는 사진에서 읽은 이름으로 찾은 결과라 고쳐도 그대로 둔다 (사용자 결정).
+// 그 밖의 약은 고친 이름으로 약 데이터를 다시 찾은 결과(check)로 확인됨·'혹시 이 약인가요?'·허가 목록 안내를 바꾼다 (사용자 결정)
+export function applyEdit(drug, edit, check) {
+  if (!edit) return drug
+  const text = (v) => String(v ?? '').trim() || null
+  const num = (v) => (text(v) === null ? null : Number(v))
+  const out = {
+    ...drug,
+    amount: text(edit.amount),
+    unit: text(edit.unit),
+    times_per_day: num(edit.times_per_day),
+    days: num(edit.days),
+    timing: text(edit.timing),
+  }
+  out.unclear_fields = (drug.unclear_fields ?? []).filter((k) => out[k] == null)
+  const name = edit.name?.trim()
+  if (name && name !== (drug.name ?? '').trim()) {
+    Object.assign(out, { name, edited: true, unclear: false, truncated: false, verified: false })
+    const found = !drug.not_found && check?.name === name && check.status === 'done' ? check.result : null
+    if (found)
+      Object.assign(out, {
+        verified: found.verified,
+        suggestions: found.suggestions,
+        suggestion_units: found.suggestion_units,
+        not_found: found.not_found,
+      })
+  }
+  return out
+}
+
+// 이름을 직접 고칠 수 있는 약: '혹시 이 약인가요?' 버튼도 없고 확인됨도 아닌 약 (사용자 결정. 복용방법은 모든 약을 고칠 수 있음)
+export const canEditName = (drug) => !drug.verified && !(drug.suggestions?.length > 0)
+
+// 상세 화면을 열 수 있는 이름: 고른 이름, 아니면 약 데이터에 똑같이 있는(확인됨) 이름. 잘린 이름·흐린 이름은 없음
+export function linkName(drug, chosen) {
+  if (chosen) return chosen
+  return drug.verified && !drug.truncated ? drug.name : null
 }

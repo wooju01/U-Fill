@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { addMedication, findHumanDrugIds, listMedications } from '../../api'
+import { checkEnvelopeName } from '../../api/ocr.js'
 import { MAX_DRUG_NAMES } from '../../constants/drugs'
-import DrugNameLink from '../drug/DrugNameLink.jsx'
-// 약 봉투 화면(소휘님)의 '내 약 목록에 추가'와 같은 값·같은 비교 (가져다 쓰기만 함)
-import { fromInput, sameKey, toInput, toMedication } from '../envelope/drugFields.js'
+// 약 봉투 화면과 같은 '수정' 칸·복용방법 표시·'내 약 목록에 추가' 값
+import DrugName, { Unread } from '../envelope/DrugName.jsx'
+import { useDialog } from '../envelope/dialog.jsx'
+import DrugEditor from '../envelope/DrugEditor.jsx'
+import { applyEdit, canEditName, dosageText, fromInput, linkName, sameKey, toInput, toMedication } from '../envelope/drugFields.js'
 
 function todayKey() {
   const now = new Date()
@@ -14,6 +17,8 @@ function todayKey() {
 // 조제일자는 사진에서 읽은 날짜 → 못 읽었으면 오늘(바꿀 수 있음), 이미 내 정보에 있는 약은 한 번 묻는다
 function AddToMine({ items, readDate, added, onAdded }) {
   const [date, setDate] = useState(readDate ?? todayKey())
+  const [dateEdited, setDateEdited] = useState(false)
+  const [ask, dialog] = useDialog()
   const [state, setState] = useState({ phase: 'idle' }) // idle | busy | dup | done
   const picked = items.filter((it) => it.checked && it.name.trim())
   const rows = picked.map((it) => ({
@@ -49,6 +54,14 @@ function AddToMine({ items, readDate, added, onAdded }) {
 
   async function start() {
     if (!ready.length) return
+    // 조제일자를 못 읽어 오늘 날짜를 넣었으면 맞는지 한 번 묻는다 (약 봉투 화면과 같음)
+    if (!readDate && !dateEdited) {
+      const pick = await ask(`조제일자를 봉투에서 읽지 못해 오늘(${toInput(date)})로 넣었어요. 이 날짜로 추가할까요?`, [
+        { label: '날짜 바꾸기', value: 'change' },
+        { label: '이대로 추가', tone: 'primary', value: 'ok' },
+      ])
+      if (pick !== 'ok') return
+    }
     setState({ phase: 'busy' })
     try {
       const { items: mine } = await listMedications()
@@ -84,17 +97,22 @@ function AddToMine({ items, readDate, added, onAdded }) {
   }
   return (
     <div className="space-y-1">
+      {dialog}
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
         <label className="flex items-center gap-1">
           조제일자
           <input
             type="date"
             value={toInput(date)}
-            onChange={(e) => e.target.value && setDate(fromInput(e.target.value))}
+            onChange={(e) => {
+              if (!e.target.value) return
+              setDate(fromInput(e.target.value))
+              setDateEdited(true)
+            }}
             className="rounded border border-slate-300 bg-white px-1.5 py-0.5"
           />
         </label>
-        <span className="text-slate-400">{readDate && date === readDate ? '봉투에서 읽은 날짜' : readDate ? '직접 고친 날짜' : '봉투에서 읽지 못해 오늘 날짜예요. 맞는지 확인해 주세요'}</span>
+        <span className="text-slate-400">({dateEdited ? '직접 고름' : readDate ? '봉투에서 읽음' : '봉투에서 못 읽어 오늘 날짜'})</span>
       </div>
       <button
         type="button"
@@ -107,118 +125,116 @@ function AddToMine({ items, readDate, added, onAdded }) {
           : ready.length
             ? `${ready.length}개 약을 내 정보에 추가`
             : picked.length
-              ? '하루 횟수를 읽은 약이 없어 넣을 수 없어요'
+              ? "하루 횟수가 없어요. '수정'에서 골라 주세요"
               : '넣을 약을 골라 주세요'}
       </button>
       {ready.length > 0 && noTimes.length > 0 && (
-        <p className="text-xs text-amber-700">하루 횟수를 읽지 못한 약은 빼고 넣어요: {noTimes.map((r) => r.name).join(', ')}</p>
+        <p className="text-xs text-amber-700">하루 횟수가 없는 약은 빼고 넣어요 (&lsquo;수정&rsquo;에서 고를 수 있어요): {noTimes.map((r) => r.name).join(', ')}</p>
       )}
       {state.error && <p className="text-xs text-red-600">{state.error}</p>}
     </div>
   )
 }
 
-// 사진에서 찾은 약 이름을 사용자가 확인하는 카드.
+// 사진에서 찾은 약 이름을 사용자가 확인하는 카드. 표시·'수정'·다시 찾기는 약 봉투 화면과 같다 (사용자 결정).
 // 실제 약 이름으로 확인된 것은 미리 체크하고, 확인 못 한 것(OCR이 잘못 읽었을 수 있음)은 체크하지 않는다.
-// 이름을 고치거나 '혹시 이 약?'을 누를 수 있다. 확인한 이름만 질문에 넣는다 (잘못 읽은 이름으로 답하지 않도록).
-function toItem(drug, i) {
+// 확인한 이름만 질문에 넣는다 (잘못 읽은 이름으로 답하지 않도록).
+function toItem(photo, i) {
   return {
     key: i,
-    // 흐린 글자('?')로 읽은 이름은 질문에 넣지 않는다 — 고치거나 제안을 골라야 체크된다
-    name: drug.unclear ? '' : (drug.ask_name ?? drug.text),
-    checked: drug.confirmed,
-    confirmed: drug.confirmed,
-    source: drug.source,
-    text: drug.text,
-    unclear: drug.unclear,
-    // '혹시 이 약인가요?' 후보 (약 봉투 분석과 같은 제안, 최대 3개)
-    suggestions: drug.suggestions?.length ? drug.suggestions : drug.suggestion ? [drug.suggestion] : [],
-    editing: false,
-    // 약 상세 창을 찾을 이름: 확인된 제품명, 또는 '혹시 이 약인가요?'에서 고른 이름. 직접 고친 이름은 찾지 않는다
-    linkName: drug.confirmed ? drug.name : null,
-    drug, // 복용방법 (약 봉투 분석에서 읽은 값)
+    photo,
+    // 채팅 사진 응답 → 약 봉투 분석 결과와 같은 모양 (같은 함수로 보여 주고 고치려고)
+    original: {
+      ...photo,
+      name: photo.unclear ? null : photo.confirmed ? photo.name : photo.text.replace(/…$/, ''),
+      read_text: photo.text,
+      verified: photo.confirmed,
+      suggestions: photo.suggestions?.length ? photo.suggestions : photo.suggestion ? [photo.suggestion] : [],
+    },
+    checked: photo.confirmed,
+    chosen: null, // '혹시 이 약인가요?'에서 고른 이름
+    edit: null, // '수정'으로 고친 칸
+    check: null, // 직접 고친 이름으로 다시 찾은 결과 {name, status: 'loading'|'done'|'error', result}
   }
 }
 
-// 복용방법 한 줄: '1회 1정 · 하루 3번 · 7일 · 식후 30분' (약 봉투 화면과 같은 모양). 읽지 못한 값은 빼고,
-// 흐린 글자라 지운 값은 '읽지 못했어요'. 단위를 모를 때 고른 제안 이름이 있으면 그 이름의 제형 단위로
-function dosageText(drug, chosen) {
-  const unclear = drug.unclear_fields ?? []
-  const parts = []
-  const unit = drug.unit ?? (chosen ? drug.suggestion_units?.[chosen] : null) ?? ''
-  if (drug.amount) parts.push(`1회 ${drug.amount}${unit}`)
-  else if (unclear.includes('amount')) parts.push('1회 양 읽지 못했어요')
-  if (drug.times_per_day) parts.push(`하루 ${drug.times_per_day}번`)
-  else if (unclear.includes('times_per_day')) parts.push('하루 횟수 읽지 못했어요')
-  if (drug.days) parts.push(`${drug.days}일`)
-  else if (unclear.includes('days')) parts.push('일수 읽지 못했어요')
-  if (drug.timing) parts.push(drug.timing)
-  return parts.length ? parts.join(' · ') : null
+// 화면·질문·'내 정보에 추가'가 쓰는 지금 값
+function viewOf(item) {
+  const drug = applyEdit(item.original, item.edit, item.check)
+  const read = drug.name ? `${drug.name}${drug.truncated ? '…' : ''}` : ''
+  return {
+    key: item.key,
+    checked: item.checked,
+    drug,
+    chosen: item.chosen,
+    // 흐린 글자('?')로 읽은 이름은 비운다 — 고치거나 제안을 골라야 질문에 넣는다
+    name: item.chosen ?? (drug.verified && !drug.edited ? (item.photo.ask_name ?? read) : read),
+    // 약 상세 창을 찾을 이름: 고른 이름, 아니면 약 데이터에 똑같이 있는 이름
+    linkName: linkName(drug, item.chosen),
+  }
 }
 
-function Row({ item, disabled, onChange, drugId }) {
-  const set = (patch) => onChange({ ...item, ...patch })
-  const dosage = dosageText(item.drug, item.linkName)
+function Row({ item, locked, canEdit, onChange, onRecheck, drugId }) {
+  const [editing, setEditing] = useState(false)
+  const view = viewOf(item)
+  const { drug, chosen, name } = view
+  const set = (patch) => onChange(item.key, patch)
+  // 화면에 보이는 이름으로 다시 찾은 것만
+  const check = item.check?.name === drug.name ? item.check : null
+  function save(values) {
+    setEditing(false)
+    const next = values.name?.trim()
+    // 복용방법만 고쳤으면 체크·고른 이름은 그대로 둔다
+    if (next === undefined || next === (drug.name ?? '').trim()) {
+      set({ edit: values })
+      return
+    }
+    const back = next === (item.original.name ?? '').trim()
+    set({ edit: values, chosen: null, checked: true, check: null })
+    // 이름을 실제로 바꿨으면 약 데이터를 다시 찾는다. 허가 목록에 없는 약은 안내를 그대로 둔다 (약 봉투 화면과 같음)
+    if (!back && !item.original.not_found) onRecheck(item.key, next)
+  }
+
   return (
-    <li className={`rounded-xl border p-2.5 ${item.confirmed ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}`}>
-      <div className="flex items-center gap-2">
+    <li className={`rounded-xl border p-2.5 ${drug.verified || chosen ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}`}>
+      <div className="flex items-start gap-2 text-sm">
         <input
           type="checkbox"
           checked={item.checked}
-          disabled={disabled || !item.name.trim()}
+          disabled={locked || !name}
           onChange={(e) => set({ checked: e.target.checked })}
-          className="h-4 w-4 accent-emerald-600"
-          aria-label={`${item.name} 선택`}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600"
+          aria-label={`${name} 선택`}
         />
-        {item.editing ? (
-          <input
-            autoFocus
-            value={item.name}
-            onChange={(e) => set({ name: e.target.value })}
-            onBlur={() => set({ editing: false, checked: !!item.name.trim(), linkName: null })}
-            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
-            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-sm outline-none focus:border-emerald-400"
+        <div className="min-w-0 flex-1 space-y-1">
+          <DrugName
+            // 카드에서 더는 고칠 수 없으면 제안 버튼도 숨긴다
+            drug={canEdit ? drug : { ...drug, suggestions: [] }}
+            chosen={chosen}
+            // 고른 버튼을 다시 누르면 선택을 취소한다
+            onChoose={(s) => set({ chosen: s, checked: !!s })}
+            drugId={drugId}
+            check={check}
+            onRecheck={() => onRecheck(item.key, drug.name)}
+            fullLink={false}
+            verifiedText={!drug.edited && item.photo.source && item.photo.source !== '우리 약 정보' ? `${item.photo.source}에 있어요` : undefined}
           />
-        ) : (
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
-            {item.name ? (
-              // 우리 약 데이터에 있는 약이면 이름을 누르면 상세 창 (채팅에서는 '크게 보기' 없이)
-              <DrugNameLink id={drugId} fullLink={false}>
-                {item.name}
-              </DrugNameLink>
-            ) : (
-              <span className="text-slate-400">글자가 흐려서 읽을 수 없어요</span>
-            )}
-          </span>
-        )}
-        {item.confirmed ? (
-          <span className="shrink-0 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">{item.source ?? '확인됨'}</span>
-        ) : (
-          <span className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">확인 필요</span>
-        )}
-        {!disabled && !item.editing && (
-          <button type="button" onClick={() => set({ editing: true })} className="shrink-0 text-xs text-slate-400 hover:text-slate-700">
-            고치기
+          {/* 약 상자·처방전 사진이나 예전에 저장된 카드는 허가 목록 확인 결과가 없다 */}
+          {name && !chosen && !drug.verified && !drug.edited && !drug.not_found && !drug.suggestions.length && (
+            <p className="text-xs text-amber-800">같은 이름의 약을 찾지 못했어요. 이름이 맞는지 확인해 주세요.</p>
+          )}
+          <p className="text-xs text-slate-600">복용방법: {dosageText(drug, chosen) ?? <Unread />}</p>
+        </div>
+        {canEdit && !editing && (
+          <button type="button" onClick={() => setEditing(true)} className="shrink-0 whitespace-nowrap rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">
+            수정
           </button>
         )}
       </div>
-      {dosage && <p className="mt-1 pl-6 text-xs text-slate-600">{dosage}</p>}
-      {!item.confirmed && (
-        <p className="mt-1 pl-6 text-xs text-amber-800">
-          {item.unclear
-            ? <>사진에서 읽힌 글자: &lsquo;{item.text}&rsquo; (?는 흐린 글자). 사진과 비교해 이름을 고치거나 아래에서 골라 주세요.</>
-            : <>사진에서 &lsquo;{item.text}&rsquo;(으)로 읽었는데 같은 이름의 약을 찾지 못했어요. 이름이 맞는지 확인해 주세요.</>}
-          {!disabled && item.suggestions.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => set({ name: s, checked: true, linkName: s })}
-              className={`ml-1 mt-1 rounded-full border px-2 py-0.5 font-medium hover:bg-emerald-50 ${item.name === s ? 'border-emerald-500 bg-emerald-100 text-emerald-900' : 'border-emerald-300 bg-white text-emerald-800'}`}
-            >
-              혹시 {s}?
-            </button>
-          ))}
-        </p>
+      {editing && (
+        <div className="mt-2">
+          <DrugEditor drug={drug} chosen={chosen} nameEditable={canEditName(item.original)} onSave={save} onCancel={() => setEditing(false)} />
+        </div>
       )}
     </li>
   )
@@ -227,12 +243,15 @@ function Row({ item, disabled, onChange, drugId }) {
 export default function PhotoConfirm({ photo, onAsk, onAdded }) {
   const [items, setItems] = useState(() => photo.drugs.map(toItem))
   const disabled = photo.used || !onAsk
-  const picked = items.filter((it) => it.checked && it.name.trim()).map((it) => it.name.trim())
+  const views = items.map(viewOf)
+  // 질문한 뒤에도 내 정보에 넣기 전이면 복용방법을 고칠 수 있게 둔다
+  const canEdit = !disabled || !photo.added
+  const picked = views.filter((v) => v.checked && v.name.trim()).map((v) => v.name.trim())
   const tooMany = picked.length > MAX_DRUG_NAMES
 
   // 약 이름 → 우리 약 번호 (이름을 누르면 상세 창). 못 찾은 이름은 null로 기억해 다시 묻지 않는다
   const [drugIds, setDrugIds] = useState({})
-  const missing = [...new Set(items.map((it) => it.linkName).filter(Boolean))].filter((n) => !(n in drugIds))
+  const missing = [...new Set(views.map((v) => v.linkName).filter(Boolean))].filter((n) => !(n in drugIds))
   const missingKey = missing.length ? JSON.stringify(missing) : ''
   useEffect(() => {
     if (!missingKey) return
@@ -241,6 +260,19 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
       .then((body) => setDrugIds((m) => ({ ...m, ...Object.fromEntries(names.map((n) => [n, body.ids[n] ?? null])) })))
       .catch(() => {}) // 실패하면 링크 없이 이름만
   }, [missingKey])
+
+  const change = (key, patch) => setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)))
+  // 직접 고친 이름으로 약 데이터를 다시 찾는다 (공공 API까지). 찾는 동안 이름을 또 고치면 늦게 온 결과는 버린다
+  async function recheck(key, name) {
+    change(key, { check: { name, status: 'loading' } })
+    let check
+    try {
+      check = { name, status: 'done', result: await checkEnvelopeName(name) }
+    } catch {
+      check = { name, status: 'error' }
+    }
+    setItems((prev) => prev.map((it) => (it.key === key && it.check?.name === name ? { ...it, check } : it)))
+  }
 
   if (!photo.drugs.length) {
     return (
@@ -254,10 +286,13 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
     <div className="space-y-2">
       <p className="text-sm text-slate-700">사진에서 이 약들을 찾았어요. 맞는 약만 골라 주세요.</p>
       <ul className="space-y-1.5">
-        {items.map((it) => (
-          <Row key={it.key} item={it} drugId={it.linkName ? drugIds[it.linkName] : null} disabled={disabled} onChange={(next) => setItems((prev) => prev.map((p) => (p.key === next.key ? next : p)))} />
+        {items.map((it, i) => (
+          <Row key={it.key} item={it} drugId={drugIds[views[i].linkName]} locked={disabled} canEdit={canEdit} onChange={change} onRecheck={recheck} />
         ))}
       </ul>
+      {views.some((v) => v.drug.name || v.drug.read_text) && (
+        <p className="text-xs text-slate-500">글자를 잘못 읽었을 수 있어요. 봉투와 꼭 비교해 보세요.</p>
+      )}
       {photo.used ? (
         <p className="text-xs text-slate-400">이 약들로 질문했어요.</p>
       ) : (
@@ -274,7 +309,7 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
               : '질문할 약을 골라 주세요'}
         </button>
       )}
-      <AddToMine items={items} readDate={photo.dispense_date ?? null} added={photo.added} onAdded={onAdded} />
+      <AddToMine items={views} readDate={photo.dispense_date ?? null} added={photo.added} onAdded={onAdded} />
     </div>
   )
 }

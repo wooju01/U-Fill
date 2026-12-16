@@ -180,6 +180,9 @@ def test_photo_uses_envelope_analysis_result():
     dosed = from_envelope(EnvelopeDrug(name="타론캡슐", verified=True, amount="1", unit="캡슐", times_per_day=3, unclear_fields=["days"], timing="식후 30분"))
     assert (dosed.amount, dosed.unit, dosed.times_per_day, dosed.days, dosed.timing) == ("1", "캡슐", 3, None, "식후 30분")
     assert dosed.unclear_fields == ["days"]
+    # 이름이 잘림·허가 목록에 없음도 약 봉투 화면처럼 알린다
+    assert drugs[3].truncated and not drugs[3].not_found
+    assert from_envelope(EnvelopeDrug(name="없는약정", not_found=True)).not_found
 
 
 def test_photo_falls_back_to_cells_when_envelope_finds_nothing():
@@ -188,6 +191,15 @@ def test_photo_falls_back_to_cells_when_envelope_finds_nothing():
     empty = OcrEnvelopeResponse(job_id="j", status="done", extracted_names=[], lines=["프라네어캡슐 30캡슐"])
     drugs = find_photo_drugs(_Lines([]), MockPublicDataClient(), _Label(), _Web(), b"x", lambda image: empty)
     assert [d.name for d in drugs] == ["프라네어캡슐(프란루카스트수화물)"]
+
+
+def test_photo_does_not_guess_names_from_receipt():
+    # 봉투·영수증인데 약을 못 찾았으면 '약제비총액'·'장용정' 같은 글자를 약으로 보여 주지 않는다 (실측)
+    from app.schemas.ocr import OcrEnvelopeResponse
+
+    lines = ["약제비 계산서. 영수증", "약 제 비 출 액 | 22,310", "노랑색 장용정 (실은보관)"]
+    empty = OcrEnvelopeResponse(job_id="j", status="done", extracted_names=[], lines=lines)
+    assert find_photo_drugs(_Lines([]), MockPublicDataClient(), _Label(), _Web(), b"x", lambda image: empty) == []
 
 
 def test_chat_photo_card_is_saved_in_conversation_but_not_given_to_ai(client, agreed):
