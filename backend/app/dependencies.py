@@ -4,8 +4,9 @@ import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
+from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -20,7 +21,7 @@ from app.db.database import check_db_connection, get_sessionmaker
 from app.prompts import ChatPrompts, prompts_for
 from app.prompts.loader import model_defaults
 from app.providers import factory
-from app.providers.drug_label.base import DrugLabelProvider
+from app.providers.drug_label.base import CancelledPermit, DrugLabel, DrugLabelProvider, PermitReport
 from app.providers.drug_label.mfds import PERMIT_SOURCE
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
@@ -55,7 +56,7 @@ from app.repositories.date_memos import (
     InMemoryDateMemosRepository,
     SqlDateMemosRepository,
 )
-from app.repositories.drugs import DrugsRepository, SqlDrugsRepository
+from app.repositories.drugs import DrugsRepository, SqlDrugsRepository, compact_name
 from app.repositories.medications import InMemoryMedicationsRepository, MedicationsRepository, SqlMedicationsRepository
 from app.repositories.ocr_jobs import InMemoryOcrJobsRepository, OcrJobsRepository, SqlOcrJobsRepository
 from app.repositories.sessions import InMemorySessionsRepository, SessionsRepository, SqlSessionsRepository
@@ -64,6 +65,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.search import SearchHit
 from app.services.chat_jobs import ChatJobs
 from app.services import drug_loader
+from app.services.ocr import is_front_match
 from app.services.interactions import DurLookups
 
 # 약국 조회 결과를 잠깐 기억 (F13, 서버 메모리)
@@ -253,32 +255,57 @@ def _name_apis(settings: Settings) -> dict[str, list[drug_loader.NameApi]]:
     return apis
 
 
-def _permit_apis(settings: Settings) -> list[drug_loader.NameApi]:
-    """의약품 제품 허가정보 API (설정이 없으면 빈 목록). 허가된 약이 모두 있고 설명서 전문을 준다."""
+def _permit_apis(
+    settings: Settings, cancelled: dict[str, list[CancelledPermit]] | None = None
+) -> list[drug_loader.NameApi]:
+    """의약품 제품 허가정보 API (설정이 없으면 빈 목록). 허가된 약이 모두 있고 설명서 전문을 준다.
+
+    cancelled를 주면 검색어마다 허가가 끝난 약을 거기에 적는다 (약 봉투의 취하 안내용).
+    """
     if not (settings.drug_permit_api_url and settings.data_go_kr_api_key):
         return []
-    permit = drug_loader.LabelNameSearch(factory.make_permit_search(settings).search_permit)
-    return [drug_loader.NameApi(permit, PERMIT_SOURCE, "human")]
+    client = factory.make_permit_search(settings)
+
+    def search_permit(name: str, limit: int) -> list[DrugLabel]:
+        found = client.search_permit(name, limit)
+        if found is None:  # '없는 약'과 구분되게 실패로 알린다
+            raise RuntimeError("허가정보 조회 실패")
+        if cancelled is not None:
+            cancelled[name] = found.cancelled
+        return found.labels
+
+    return [drug_loader.NameApi(drug_loader.LabelNameSearch(search_permit), PERMIT_SOURCE, "human")]
 
 
 # 약 봉투 분석에서 공공 API를 기다리는 최대 시간(초). 넘으면 그 API는 '찾지 못함'으로 본다 (사용자 결정)
-ENVELOPE_API_WAIT = 10
+# 10초 → 30초 → 60초 (실측: 허가정보 한 번이 7~20초 넘게 걸리고, 세 곳을 차례로 물어 30초로도 모자람)
+ENVELOPE_API_WAIT = 60
+# 앞 조회가 끝나고 이만큼 지났으면(사진을 크게 다시 읽고 온 조회) 기다리는 시간을 새로 잰다
+ENVELOPE_WAIT_RESET = 10
 # 약 봉투 검색어 하나당 API에서 받을 최대 건수 (짧은 검색어는 결과가 많음)
 ENVELOPE_FETCH_LIMIT = 30
+# 앞글자('동광')로 찾을 때는 같은 글자로 시작하는 약이 많아 더 받는다 (저장은 읽은 이름과 닮은 약만)
+ENVELOPE_FRONT_LIMIT = 100
 
 
 def envelope_lookup_dep(
     background: BackgroundTasks, settings: Settings = Depends(get_settings)
 ) -> Iterator[Callable[[list[str]], None] | None]:
-    """약 봉투에서 읽은 이름이 우리 약 데이터에 없을 때, 검색어들을 공공 API(e약은요·DUR·의약품 제품 허가정보)에서
-    동시에 찾아 저장하는 함수. 통합 검색과 달리 세 곳을 처음부터 함께 찾는다 (사용자 결정, 실측: '엑손SR정'은 허가정보에만 있음).
+    """약 봉투에서 읽은 이름이 우리 약 데이터에 없을 때, 검색어들을 공공 API에서 찾아 저장하는 함수.
+    검색어마다 의약품 제품 허가정보 → DUR → e약은요 순서로, 앞에서 못 찾았거나 조회가 실패했을 때만 다음을 부른다
+    (사용자 결정, 검색어끼리는 동시에). 실측: '엑손SR정'은 허가정보에만 있음.
 
     한 사진에서 여러 번 불러도(못 찾으면 앞·뒤 한 글자 뺀 검색어로 한 번 더) 합쳐서 최대 ENVELOPE_API_WAIT초만
     기다리고(사용자 결정), 늦은 응답은 버린다. 새로 넣은 약의 상세 채우기·임베딩은 응답 뒤
     백그라운드로 한다(임베딩이 mock이면 하지 않음 — 가짜 벡터를 넣지 않게. 일괄 적재 스크립트가 나중에 채움).
     mock 모드거나 사람 약 API 설정이 없으면 None.
+    조회 함수의 report에는 허가가 끝난 약(저장하지 않음)과 허가정보가 제때 답한 검색어가 쌓인다 (사용자 결정: 취하·확인 실패 안내).
     """
-    apis = [*_name_apis(settings)["human"], *_permit_apis(settings)]
+    cancelled: dict[str, list[CancelledPermit]] = {}  # 검색어마다 허가가 끝난 약 (제때 온 답만 report로 옮긴다)
+    permit_apis = _permit_apis(settings, cancelled)
+    report = PermitReport() if permit_apis else None
+    # 허가정보 → DUR → e약은요
+    apis = [*permit_apis, *sorted(_name_apis(settings)["human"], key=lambda na: na.source != DUR_SOURCE)]
     if settings.is_mock("drug_db") or not apis:
         yield None
         return
@@ -286,37 +313,72 @@ def envelope_lookup_dep(
         deadline: list[float] = []  # 첫 조회부터 잰 마감 시각
         last_end: list[float] = [0.0]  # 마지막 조회가 끝난 시각
 
-        def lookup(terms: list[str]) -> None:
+        def lookup(terms: list[str], near: dict[str, list[str]] | None = None) -> None:
+            """near는 {앞글자: [읽은 이름]} — 그 검색어로 찾은 약은 읽은 이름과 닮은 것만 저장한다."""
+            near = near or {}
             # 사진을 크게 다시 읽고 온 조회(그 사이 오래 지남)는 새로 잰다 — 아니면 마감이 지나 하나도 찾지 못한다
-            if not deadline or time.monotonic() - last_end[0] > ENVELOPE_API_WAIT:
+            if not deadline or time.monotonic() - last_end[0] > ENVELOPE_WAIT_RESET:
                 deadline[:] = [time.monotonic() + ENVELOPE_API_WAIT]
             wait = deadline[0] - time.monotonic()
-            if wait <= 0 or not terms:
+            if not terms:
                 return
-            pool = ThreadPoolExecutor(max_workers=max(1, len(terms) * len(apis)))
-            futures = {
-                pool.submit(drug_loader.quick_search, na, term, ENVELOPE_FETCH_LIMIT): (na, term)
-                for term in terms
-                for na in apis
-            }
+            if wait <= 0:
+                if report:
+                    report.timed_out = True
+                return
+            log = logging.getLogger(__name__)
+            pool = ThreadPoolExecutor(max_workers=max(1, len(terms)))
             repo = SqlDrugsRepository(session)
-            try:
-                for future in as_completed(futures, timeout=wait):
-                    na, term = futures[future]
-                    try:
-                        _, new = drug_loader.save_fetched(na, future.result(), repo)
-                    except Exception:
-                        logging.getLogger(__name__).warning("약 봉투 공공 API 조회 실패: %s", na.source, exc_info=True)
-                        session.rollback()
-                        continue
-                    if new and not settings.is_mock("embedding"):
+            futures: dict = {}  # 조회 중인 것 → (API 순서, 검색어)
+
+            def ask(step: int, term: str) -> None:
+                if step < len(apis):
+                    limit = ENVELOPE_FRONT_LIMIT if term in near else ENVELOPE_FETCH_LIMIT
+                    futures[pool.submit(drug_loader.quick_search, apis[step], term, limit)] = (step, term)
+
+            def store(na: drug_loader.NameApi, term: str, fetched: list) -> bool:
+                """찾은 약을 저장하고, 다음 API를 부르지 않아도 되는지(찾았는지) 알려 준다."""
+                if term in near:
+                    fetched = [d for d in fetched if any(is_front_match(n, term, d.product_name) for n in near[term])]
+                _, new = drug_loader.save_fetched(na, fetched, repo)
+                ended = cancelled.get(term, []) if na.source == PERMIT_SOURCE else []
+                if report and na.source == PERMIT_SOURCE:
+                    report.answered.add(term)
+                    report.cancelled += ended
+                if new and not settings.is_mock("embedding"):
+                    if term in near:  # 앞글자로 다시 찾으면 그 약이 안 나올 수 있어 제품명으로 채운다
+                        for item in new:
+                            background.add_task(_complete_in_background, [item], item[0].product_name, settings)
+                    else:
                         background.add_task(_complete_in_background, new, term, settings)
-            except FuturesTimeout:
-                logging.getLogger(__name__).info("약 봉투 공공 API 조회 시간 초과 (%d초)", ENVELOPE_API_WAIT)
+                # 허가가 끝난 바로 그 약을 찾았어도 다음으로 가지 않는다 (DUR에 남은 옛 정보로 '확인됨'이 되지 않게)
+                return bool(fetched) or any(compact_name(c.product_name) == compact_name(term) for c in ended)
+
+            try:
+                for term in terms:
+                    ask(0, term)
+                while futures:
+                    done, _ = wait_futures(futures, timeout=max(0, deadline[0] - time.monotonic()), return_when=FIRST_COMPLETED)
+                    if not done:
+                        log.info("약 봉투 공공 API 조회 시간 초과 (%d초)", ENVELOPE_API_WAIT)
+                        if report:
+                            report.timed_out = True
+                        break
+                    for future in done:
+                        step, term = futures.pop(future)
+                        try:
+                            found = store(apis[step], term, future.result())
+                        except Exception:
+                            log.warning("약 봉투 공공 API 조회 실패: %s", apis[step].source, exc_info=True)
+                            session.rollback()
+                            found = False
+                        if not found:
+                            ask(step + 1, term)
             finally:
                 last_end[0] = time.monotonic()
                 pool.shutdown(wait=False, cancel_futures=True)
 
+        lookup.report = report  # type: ignore[attr-defined]
         yield lookup
 
 

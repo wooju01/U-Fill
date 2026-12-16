@@ -1,10 +1,7 @@
 """F07 채팅 사진 첨부: 사진에서 약 이름을 찾고 실제 약인지 확인한다 (mock OCR)."""
 
-from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
-from app.providers.ocr.base import OCRProvider
-from app.providers.public_data.mock import MockPublicDataClient
-from app.providers.web_search.base import NameSuggestion, WebSearchProvider
-from app.services.chat_photo import ask_name, drug_name_candidates, find_photo_drugs, same_name
+from app.providers.ocr.base import OcrReading
+from app.services.chat_photo import ask_name, drug_name_candidates, find_photo_drugs
 import pytest
 
 from app.dependencies import consents_repo_dep
@@ -50,15 +47,7 @@ def test_candidates_cut_dose_and_skip_non_drug_lines():
         "아침 저녁",
         "타이레놀정500mg 1일 3회",  # 같은 약은 한 번만
     ]
-    assert drug_name_candidates(lines) == ["타이레놀정", "판콜에이내복액", "프라네어캡슐"]
-
-
-def test_same_name_requires_prefix_match():
-    assert same_name("타이레놀정", "타이레놀정500밀리그람(아세트아미노펜)")
-    assert same_name("항응고정", "항응고정 (예시)")
-    # 비슷하기만 한 다른 약은 같은 약으로 보지 않는다 (사용자가 확인)
-    assert not same_name("타이레놀정", "어린이타이레놀정80밀리그람")
-    assert not same_name("소염진퉁정", "소염진통정 (예시)")
+    assert drug_name_candidates(lines) == ["타이레놀정500mg", "판콜에이내복액", "프라네어캡슐"]
 
 
 def test_ask_name_drops_ingredient_in_parentheses():
@@ -69,9 +58,9 @@ def test_chat_photo_confirms_and_flags_misread(client, agreed):
     body = assert_ok(client.post("/api/v1/chat/photo", files=IMAGE, headers=agreed))
     drugs = {d["text"]: d for d in body["drugs"]}
     # mock 약 봉투: 해열진통정·항응고정은 우리 약 정보로 확인, '소염진퉁정'(잘못 읽음)은 확인 필요
-    assert list(drugs) == ["해열진통정", "항응고정", "소염진퉁정"]
-    assert drugs["해열진통정"]["confirmed"] and drugs["해열진통정"]["name"] == "해열진통정 500mg (예시)"
-    assert drugs["해열진통정"]["source"] == "우리 약 정보"
+    assert list(drugs) == ["해열진통정500mg", "항응고정", "소염진퉁정"]
+    assert drugs["해열진통정500mg"]["confirmed"] and drugs["해열진통정500mg"]["name"] == "해열진통정500mg"
+    assert drugs["해열진통정500mg"]["source"] == "우리 약 정보"
     assert drugs["소염진퉁정"]["confirmed"] is False and drugs["소염진퉁정"]["name"] is None
     # 사진에서 읽은 조제일자를 함께 넘긴다 ('내 정보에 추가'가 쓴다. mock 봉투는 날짜가 없으면 None)
     assert "dispense_date" in body
@@ -80,44 +69,6 @@ def test_chat_photo_confirms_and_flags_misread(client, agreed):
 def test_chat_photo_rejects_non_image(client, agreed):
     files = {"image": ("a.txt", b"hello", "text/plain")}
     assert_error(client.post("/api/v1/chat/photo", files=files, headers=agreed), 400, "INVALID_FILE")
-
-
-class _Lines(OCRProvider):
-    def __init__(self, lines):
-        self.lines = lines
-
-    def extract_lines(self, image):
-        return self.lines
-
-
-class _Label(DrugLabelProvider):
-    def lookup(self, query, max_results=3):
-        names = {"프라네어캡슐": "프라네어캡슐(프란루카스트수화물)", "프리네어캡슐": "올프리캡슐"}
-        name = names.get(query)
-        return [DrugLabel(name, "가", "식약처 의약품 제품 허가정보", "https://x")] if name else []
-
-
-class _Web(WebSearchProvider):
-    def search(self, query, max_results=3):
-        return []
-
-    def suggest(self, query, limit=3):
-        return [NameSuggestion(query, "프라네어캡슐")] if "프리네어" in query else []
-
-
-def test_find_photo_drugs_uses_label_and_suggests_for_unknown():
-    ocr = _Lines(["프라네어캡슐 1일 2회", "프리네어캡슐 1일 2회", "없는약정 1일 1회", "식후 30분"])
-    drugs = find_photo_drugs(ocr, MockPublicDataClient(), _Label(), _Web(), b"x")
-    assert [(d.text, d.confirmed, d.ask_name, d.suggestion) for d in drugs] == [
-        ("프라네어캡슐", True, "프라네어캡슐", None),
-        # 식약처가 다른 약(올프리캡슐)을 주면 같은 약으로 보지 않고 비슷한 이름을 제안한다
-        ("프리네어캡슐", False, None, "프라네어캡슐"),
-        ("없는약정", False, None, None),
-    ]
-
-
-def test_find_photo_drugs_no_text():
-    assert find_photo_drugs(_Lines(["식후 30분"]), MockPublicDataClient(), _Label(), _Web(), b"x") == []
 
 
 def test_candidates_read_envelope_table_cells():
@@ -169,7 +120,7 @@ def test_photo_uses_envelope_analysis_result():
             EnvelopeDrug(name="울트라셋이알세미", truncated=True, verified=True),
         ],
     )
-    drugs = find_photo_drugs(_Lines([]), MockPublicDataClient(), _Label(), _Web(), b"x", lambda image: result)
+    drugs = find_photo_drugs(b"x", lambda image: result)
     assert drugs[0].confirmed and drugs[0].source == "우리 약 정보"
     assert not drugs[1].confirmed and drugs[1].suggestions == ["타이레놀정500밀리그람(아세트아미노펜)", "우먼스타이레놀정"]
     assert drugs[2].unclear and drugs[2].text == "자?토정10밀리그램" and drugs[2].suggestion == "자렐토정10밀리그램(리바록사반)"
@@ -185,21 +136,65 @@ def test_photo_uses_envelope_analysis_result():
     assert from_envelope(EnvelopeDrug(name="없는약정", not_found=True)).not_found
 
 
-def test_photo_falls_back_to_cells_when_envelope_finds_nothing():
-    from app.schemas.ocr import OcrEnvelopeResponse
+def _photo(lines, tokens, products, lookup=None):
+    """약 상자 사진처럼 봉투 규칙으로는 약을 못 찾는 글자를 채팅 사진과 같은 길로 분석한다."""
+    from app.services.ocr import analyze_envelope
 
-    empty = OcrEnvelopeResponse(job_id="j", status="done", extracted_names=[], lines=["프라네어캡슐 30캡슐"])
-    drugs = find_photo_drugs(_Lines([]), MockPublicDataClient(), _Label(), _Web(), b"x", lambda image: empty)
-    assert [d.name for d in drugs] == ["프라네어캡슐(프란루카스트수화물)"]
+    class Ocr:
+        def read(self, image, progress=None):
+            return OcrReading(lines=lines, tokens=tokens)
+
+        def read_larger(self, image, on_start=None):
+            return None
+
+    class Jobs:
+        def save(self, job):
+            pass
+
+    class Catalog:
+        def similar_names(self, kind, name, limit):
+            from app.services.ocr import _match_key
+            return [n for n in products if _match_key(n) == _match_key(name)][:limit]
+
+        def names_containing(self, kind, part, limit):
+            return [n for n in products if part in n][:limit]
+
+        def names_starting(self, kind, prefix, limit):
+            return [n for n in products if n.startswith(prefix)][:limit]
+
+        def names_by_letters(self, kind, name, limit):
+            return []
+
+    return find_photo_drugs(b"x", lambda image: analyze_envelope(
+        Ocr(), Jobs(), Catalog(), image, lookup, other_names=drug_name_candidates))
+
+
+def test_box_photo_is_searched_like_envelope():
+    # 약 상자도 봉투와 같은 방식: 똑같은 이름만 확인됨, 흐린 글자는 '?', 앞의 또렷한 글자('동광')로도 찾기 (사용자 결정)
+    [d] = _photo(["타이레놀정 500mg"], (("타이레놀정 500mg", 0.99),), ["타이레놀정500밀리그람(아세트아미노펜)"])
+    assert d.confirmed and d.name == "타이레놀정500밀리그람"
+
+    asked, products = [], []
+
+    def lookup(terms, near=None):
+        asked.append(terms)
+        products[:] = ["제이알록시스로마이신정", "동광록시트로마이신정"]
+
+    [d] = _photo(["동광복시스로마이신정"], (("동광", 0.95), ("복", 0.4), ("시스로마이신정", 0.99)), products, lookup)
+    assert asked == [["시스로마이신정", "동광"]]
+    assert d.unclear and not d.confirmed and d.text == "동광?시스로마이신정"
+    assert d.suggestions == ["동광록시트로마이신정"]
+
+    # 앞부분만 같은 약은 확인됨으로 보지 않는다
+    [d] = _photo(["가나다정"], (("가나다정", 0.99),), ["가나다정플러스정"])
+    assert not d.confirmed
 
 
 def test_photo_does_not_guess_names_from_receipt():
     # 봉투·영수증인데 약을 못 찾았으면 '약제비총액'·'장용정' 같은 글자를 약으로 보여 주지 않는다 (실측)
-    from app.schemas.ocr import OcrEnvelopeResponse
-
     lines = ["약제비 계산서. 영수증", "약 제 비 출 액 | 22,310", "노랑색 장용정 (실은보관)"]
-    empty = OcrEnvelopeResponse(job_id="j", status="done", extracted_names=[], lines=lines)
-    assert find_photo_drugs(_Lines([]), MockPublicDataClient(), _Label(), _Web(), b"x", lambda image: empty) == []
+    assert _photo(lines, (), []) == []
+    assert _photo(["식후 30분"], (), []) == []
 
 
 def test_chat_photo_card_is_saved_in_conversation_but_not_given_to_ai(client, agreed):

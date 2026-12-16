@@ -1,4 +1,4 @@
-"""식약처 약 설명서 조회 (e약은요 → 의약품 제품 허가정보) 테스트. 실제 API를 부르지 않는다."""
+"""식약처 약 설명서 조회 (의약품 제품 허가정보 → DUR → e약은요) 테스트. 실제 API를 부르지 않는다."""
 
 import httpx
 
@@ -72,27 +72,60 @@ def test_parse_permit_splits_precautions_by_article():
     assert "혈전 예방" in drug.section("효능")
 
 
-def test_lookup_uses_e_drug_first_and_ranks_name_prefix():
-    # e약은요와 허가정보를 동시에 부르지만, 둘 다 찾으면 e약은요 결과를 쓴다
+EMPTY = {"body": {"totalCount": 0, "items": []}}
+
+
+class _Dur:
+    def __init__(self, calls, found=(), error=None):
+        self.calls, self.found, self.error = calls, found, error
+
+    def search_by_name(self, name, limit):
+        self.calls.append("dur")
+        if self.error:
+            raise self.error
+        return [d for d in self.found if name in d.product_name]
+
+
+def _ordered(permit, e_drug=EMPTY, dur=(), dur_error=None):
+    """(provider, 부른 순서). permit·e_drug가 예외면 시간 초과처럼 던진다."""
+    calls = []
+
     def handler(request):
-        if request.url.path == "/e-drug":
-            assert request.url.params["itemName"] == "해열정"
-            return httpx.Response(200, json=E_DRUG)
-        return httpx.Response(200, json=PERMIT)
+        is_permit = request.url.path == "/permit"
+        calls.append("permit" if is_permit else "e_drug")
+        data = permit if is_permit else e_drug
+        if data is TimeoutError:
+            raise httpx.ReadTimeout("느림", request=request)
+        return httpx.Response(200, json=data)
 
-    labels = _provider(handler).lookup("해열정 부작용 알려줘")
-    assert labels[0].product_name == "해열정" and labels[0].source == "식약처 e약은요"
+    return MfdsDrugLabel(
+        E_URL, P_URL, "k", 1, transport=httpx.MockTransport(handler), dur=_Dur(calls, dur, dur_error)), calls
 
 
-def test_lookup_falls_back_to_permit_when_e_drug_has_none():
-    def handler(request):
-        if request.url.path == "/e-drug":
-            return httpx.Response(200, json={"body": {"totalCount": 0, "items": []}})
-        assert request.url.params["item_name"] == "와파린"
-        return httpx.Response(200, json=PERMIT)
+def _dur_drug(name):
+    from app.providers.public_data.dur import build_drug
 
-    labels = _provider(handler).lookup("와파린 부작용 있어?")
-    assert labels[0].source == "식약처 의약품 제품 허가정보"
+    return build_drug({"ITEM_SEQ": "9", "ITEM_NAME": name, "ENTP_NAME": "라제약", "CLASS_NO": "[114]해열진통소염제",
+                       "ETC_OTC_CODE": "전문의약품"}, ["[임부금기] 가나 성분."])
+
+
+def test_lookup_asks_permit_first_and_stops():
+    # 허가정보에 있으면 e약은요에 있어도 부르지 않는다 (사용자 결정)
+    provider, calls = _ordered(PERMIT, E_DRUG)
+    assert provider.lookup("와파린 부작용 있어?")[0].source == "식약처 의약품 제품 허가정보"
+    assert calls == ["permit"]
+
+
+def test_lookup_goes_to_dur_then_e_drug():
+    provider, calls = _ordered(EMPTY, E_DRUG, dur=[_dur_drug("해열정")])
+    label = provider.lookup("해열정 주의사항")[0]
+    assert (label.source, label.prescription, calls) == ("식약처 DUR", True, ["permit", "dur"])
+    assert "임부금기" in label.section("주의사항") and label.url.endswith("itemSeq=9")
+
+    provider, calls = _ordered(EMPTY, E_DRUG)
+    labels = provider.lookup("해열정 부작용 알려줘")
+    assert (labels[0].product_name, labels[0].source) == ("해열정", "식약처 e약은요")
+    assert calls == ["permit", "dur", "e_drug"]
 
 
 def test_lookup_skips_unregistered_permit_key():
@@ -128,19 +161,17 @@ def test_shorten_cuts_at_sentence_end():
     assert short.endswith("입니다. …(이하 생략)") and len(short) < 120
 
 
-def test_lookup_uses_permit_when_e_drug_times_out():
-    # e약은요가 멈춰도 동시에 부른 허가정보 결과를 쓴다 (차례로 부르면 허가정보는 시도도 못 했다)
-    calls = []
+def test_lookup_goes_on_when_a_step_fails():
+    # 허가정보·DUR이 실패해도 다음으로 간다. 끝까지 못 찾으면 '확인하지 못함'
+    from app.core.exceptions import AppError
 
-    def handler(request):
-        calls.append(request.url.path)
-        if request.url.path == "/e-drug":
-            raise httpx.ReadTimeout("느림", request=request)
-        return httpx.Response(200, json=PERMIT)
-
-    labels = _provider(handler).lookup("와파린 부작용")
-    assert labels[0].source == "식약처 의약품 제품 허가정보"
-    assert calls.count("/e-drug") == 1  # 시간 초과는 다시 시도하지 않는다
+    error = AppError("PUBLIC_API_ERROR", "DUR API 호출 실패", 502)
+    provider, calls = _ordered(TimeoutError, E_DRUG, dur_error=error)
+    assert provider.lookup("해열정")[0].source == "식약처 e약은요"
+    assert calls == ["permit", "dur", "e_drug"]  # 시간 초과는 다시 시도하지 않는다
+    found = _ordered(TimeoutError)[0].lookup("해열정")
+    assert found == [] and found.failed
+    assert not _ordered(EMPTY)[0].lookup("해열정").failed
 
 
 def test_label_tool_picks_sections_from_last_question_only():
@@ -153,7 +184,7 @@ def test_label_tool_picks_sections_from_last_question_only():
         [LabelSection("효능", "천식"), LabelSection("부작용", "쇼크"), LabelSection("주의사항", "유당")],
     )
     ctx = SimpleNamespace(
-        label=SimpleNamespace(lookup=lambda q: [label]),
+        label=SimpleNamespace(lookup=lambda q, need=(): [label]),
         search_text="프라네어캡슐",
         # 최근 질문을 합친 것 — 앞 질문의 '뭐야'가 섞여 있다
         asked="탁센 뭐야? 요약해서 알려줘 프라네어캡슐은?",
@@ -235,3 +266,49 @@ def test_rank_drops_short_word_in_middle_of_name():
     # 3글자 이상은 이름 중간에 있어도 쓴다 ('타이레놀' → 어린이타이레놀)
     labels = [DrugLabel("어린이타이레놀 (예시)", "", "", ""), DrugLabel("타이레놀정 (예시)", "", "", "")]
     assert [lb.product_name for lb in rank(labels, "타이레놀")] == ["타이레놀정 (예시)", "어린이타이레놀 (예시)"]
+
+
+def test_permit_doc_of_otc_drug_has_side_effects_and_interactions():
+    # 일반의약품은 '이상반응'·'상호작용' 조가 없다 (실측: 타이레놀정500밀리그람)
+    from app.providers.drug_label.mfds import parse_permit_doc
+
+    doc = "<DOC>" + "".join(f'<ARTICLE title="{t}"><PARAGRAPH><![CDATA[{b}]]></PARAGRAPH></ARTICLE>' for t, b in (
+        ("2. 다음과 같은 사람은 이 약을 복용하지 말 것", "1) 과민증 환자&#10;"),
+        ("3. 다음과 같은 사람은 이 약을 복용하기 전에 의사, 약사와 상의할 것", "11) 다음의 약물을 복용하는 환자 : 와파린"),
+        ("4. 다음과 같은 경우 이 약의 복용을 즉각 중지하고 의사, 약사와 상의할 것", "발진, 구역"),
+        ("5. 기타 주의할 사항", "(6) 다른 소염진통제와 함께 복용하는 것은 피한다."),
+        ("6. 저장상의 주의사항", "실온 보관"),
+    )) + "</DOC>"
+    sections = parse_permit_doc(doc, "주의사항")
+    by = {s.section_type: s.body for s in sections}
+    assert "발진" in by["부작용"] and "실온" in by["보관법"]
+    assert by["상호작용"].splitlines() == [
+        "다음과 같은 사람은 이 약을 복용하기 전에 의사, 약사와 상의할 것: 11) 다음의 약물을 복용하는 환자 : 와파린",
+        "(6) 다른 소염진통제와 함께 복용하는 것은 피한다.",
+    ]
+    # '상호작용' 조가 있으면 모으지 않는다
+    assert [s.section_type for s in parse_permit_doc(NB_DOC, "주의사항")] == ["주의사항", "부작용", "상호작용"]
+
+
+def test_rank_puts_active_drug_first_when_name_does_not_start_with_word():
+    from app.providers.drug_label.mfds import rank
+
+    labels = [DrugLabel("가나와파린정", "", "", "", cancelled="취하"), DrugLabel("쿠파린정(와파린나트륨)", "", "", "")]
+    assert rank(labels, "와파린")[0].product_name.startswith("쿠파린정")
+
+
+def test_lookup_goes_on_when_asked_section_is_missing():
+    # 실측: '지르텍 부작용'에 DUR(부작용 칸 없음)에서 멈춰 '부작용은 찾은 자료에 없어요'로 끝남
+    provider, calls = _ordered(TimeoutError, E_DRUG, dur=[_dur_drug("해열정")])
+    label = provider.lookup("해열정", need=["부작용"])[0]
+    assert (label.source, calls) == ("식약처 e약은요", ["permit", "dur", "e_drug"])
+    assert label.section("부작용") and label.prescription  # DUR에서 안 전문의약품 표시는 이어받는다
+
+    # 다음 자료에 다른 약뿐이거나 거기에도 없으면 앞에서 찾은 자료를 쓴다
+    provider, _ = _ordered(EMPTY, E_DRUG, dur=[_dur_drug("해열정에스")])
+    assert provider.lookup("해열정", need=["부작용"])[0].product_name == "해열정에스"
+    assert _ordered(EMPTY, EMPTY, dur=[_dur_drug("해열정")])[0].lookup("해열정", need=["부작용"])[0].source == "식약처 DUR"
+
+    # 앞 자료에 다 있으면 거기서 멈춘다
+    provider, calls = _ordered(PERMIT, E_DRUG)
+    assert provider.lookup("와파린", need=["부작용"]) and calls == ["permit"]

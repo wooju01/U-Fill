@@ -96,6 +96,24 @@ def letter_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, x, y, autojunk=False).ratio()
 
 
+def has_inserted_letters(read: str, product: str) -> bool:
+    """제품명이 읽은 이름에 없던 글자가 (첫 글자 뒤에) 끼어든 다른 약인지 ('알비스정' → '알비스톨정', 사용자 결정).
+
+    실측: 궤양 약 '알비스정'에 혈압약 '알비스톨정'을 제안함. 함량·제형·괄호는 보지 않는다.
+    글자가 바뀐 것('역사던' → '액사딘')이나 앞에 회사 이름이 붙은 것('디아제팜정' → '삼진디아제팜정')은 아니다.
+    """
+    a, b = _bare_stem(read), _bare_stem(product)
+    if not a or len(b) <= len(a) or a[0] != b[0]:
+        return False
+    rest = iter(b)
+    return all(ch in rest for ch in a)
+
+
+def _bare_stem(name: str) -> str:
+    plain = re.sub(r"\s+", "", match_name(unicodedata.normalize("NFKC", name))).lower()
+    return _FORM.sub("", re.split(r"\d", plain)[0])
+
+
 def closest_by_letters(name: str, products: Iterable[str], limit: int) -> list[str]:
     """글자를 자음·모음으로 쪼개 견줘 닮은 제품명, 가장 닮은 것부터.
 

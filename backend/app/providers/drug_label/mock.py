@@ -1,5 +1,7 @@
 """식약처 약 설명서 조회 mock. '감기약'을 물으면 예시 약 하나를 돌려준다 (실제 약 정보가 아니다)."""
 
+from collections.abc import Sequence
+
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider, LabelSection
 
 MOCK_LABEL = DrugLabel(
@@ -38,7 +40,7 @@ MOCK_SYMPTOM_LABELS = [
 
 
 class MockDrugLabel(DrugLabelProvider):
-    def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
+    def lookup(self, query: str, max_results: int = 3, need: Sequence[str] = ()) -> list[DrugLabel]:
         # '종합감기정'으로도 찾는다 ('감기약'만 쓰면 증상으로 약 찾기로 가서 약 이름 질문을 시험할 수 없다)
         return [MOCK_LABEL][:max_results] if "감기약" in query or "종합감기정" in query else []
 

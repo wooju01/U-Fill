@@ -83,8 +83,8 @@ def _ctx(search_text, question=None):
 
 
 def test_prefers_basic_product_that_starts_with_the_name():
-    # '타이레놀'에 우먼스타이레놀정(이름이 가장 짧음)·타이레놀콜드가 아니라 기본 제품이 먼저
-    assert [d.id for d in _find_drugs(_ctx("타이레놀"))] == [103, 102, 101]
+    # '타이레놀'에 우먼스타이레놀정(이름이 가장 짧음)이 아니라 기본 제품이 먼저. 이름이 더 긴 다른 약(타이레놀콜드)은 쓰지 않는다
+    assert [d.id for d in _find_drugs(_ctx("타이레놀"))] == [103, 101]
 
 
 def test_passes_asked_section_with_label_style_header():
@@ -112,9 +112,12 @@ def test_animal_drugs_only_when_asked_or_named():
     # 사람 약 질문에 이름 중간에 '백신'이 든 동물 백신이 걸리지 않는다
     assert _find_drugs(_ctx("백신 부작용")) == []
     # 이름이 질문 낱말로 시작하면 동물용 약이라도 쓴다
-    assert [d.id for d in _find_drugs(_ctx("하트가드 뭐야"))] == [201]
+    assert [d.id for d in _find_drugs(_ctx("하트가드플러스 뭐야"))] == [201]
+    # 이름 일부만 물으면 그 약이라고 단정하지 않고 물어볼 이름으로 남긴다 (사용자 결정)
+    ctx = _ctx("하트가드 뭐야")
+    assert _find_drugs(ctx) == [] and ctx.unsure == [("하트가드", "하트가드플러스츄어블")]
     # 동물을 말하면 동물용 약을 찾고, 자료에 효능·부작용이 없다고 적는다
-    result = search_our_drugs(_ctx("하트가드", "강아지 하트가드 부작용"))
+    result = search_our_drugs(_ctx("하트가드플러스", "강아지 하트가드플러스 부작용"))
     assert "허가정보" in result.observation and "효능·용법·부작용 항목이 없습니다" in result.observation
     assert [s.section_type for s in result.sources] == ["허가정보"]
 
@@ -144,7 +147,7 @@ def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():
 
     base = replace(_ctx("타이레놀"), retriever=SlowRetriever())
     with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda n: run_tool("search_our_drugs", replace(base, search_text=n)), ["타이레놀", "우먼스타이레놀", "타이레놀콜드"]))
+        results = list(pool.map(lambda n: run_tool("search_our_drugs", replace(base, search_text=n, question=n, last_question=n)), ["타이레놀", "우먼스타이레놀", "타이레놀콜드-에스"]))
 
     assert state["max"] == 1
     assert all(r.observation for r in results)

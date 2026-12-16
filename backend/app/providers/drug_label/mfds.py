@@ -1,10 +1,12 @@
 """식약처 공공데이터 API로 약 설명서를 찾는다 (공공데이터포털, DATA_GO_KR_API_KEY).
 
-1) e약은요 (getDrbEasyDrugList): 일반의약품. 항목별 필드가 있어 그대로 쓴다
-2) 의약품 제품 허가정보 (getDrugPrdtPrmsnDtlInq): e약은요에 없을 때. 전문의약품 포함.
+1) 의약품 제품 허가정보 (getDrugPrdtPrmsnDtlInq): 허가된 약 전부. 전문의약품 포함.
    효능(EE)·용법(UD)·사용상의 주의사항(NB)이 XML 문서로 들어 있어, 주의사항은 조(ARTICLE) 제목으로 부작용·상호작용을 나눈다
+2) DUR 품목정보: 허가정보에 없을 때. 약효 분류·성분·DUR 주의사항
+3) e약은요 (getDrbEasyDrugList): DUR에도 없을 때. 일반의약품. 항목별 필드가 있어 그대로 쓴다
 
-질문에서 뽑은 약 이름 후보(최근 말부터)마다 1 → 2 순서로 찾고, 처음 찾은 결과를 돌려준다.
+질문에서 뽑은 약 이름 후보(최근 말부터)마다 1 → 2 → 3 순서로 찾고, 처음 찾은 결과를 돌려준다.
+물어본 항목(부작용 등)이 그 자료에 없으면 다음 자료에서 같은 약을 더 찾는다.
 키가 없거나, 허가정보 활용신청이 아직 반영되지 않아(403) 실패하면 그 단계는 건너뛴다.
 """
 
@@ -12,13 +14,17 @@ import html
 import logging
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import httpx
 
-from app.providers.drug_label.base import DrugLabel, DrugLabelProvider, LabelSection
-from app.providers.public_data.e_drug import parse_date
+from app.core.exceptions import AppError
+from app.providers.drug_label.base import CancelledPermit, DrugLabel, DrugLabelProvider, LabelList, LabelSection, PermitSearch
+from app.providers.public_data.dur import SOURCE as DUR_SOURCE
+from app.providers.public_data.dur import DurApiClient
+from app.providers.public_data.e_drug import FetchedDrug, parse_date
 from app.providers.web_search.text import keywords
 
 logger = logging.getLogger(__name__)
@@ -41,10 +47,13 @@ _E_DRUG_FIELDS: tuple[tuple[str, str], ...] = (
 
 # 사용상의 주의사항 조 제목 → 항목 종류 (맞는 것이 없으면 주의사항)
 _ARTICLE_TYPES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"이상\s*반응|부작용"), "부작용"),
-    (re.compile(r"상호\s*작용"), "상호작용"),
-    (re.compile(r"보관|취급"), "보관법"),
+    # 일반의약품은 '다음과 같은 경우 이 약의 복용을 즉각 중지하고 … 상의할 것' 조에 부작용이 있다 (실측: 타이레놀·게보린·판콜)
+    (re.compile(r"이상\s*반응|부작용|즉각\s*중지"), "부작용"),
+    (re.compile(r"상호\s*작용|다음의\s*약"), "상호작용"),
+    (re.compile(r"보관|취급|저장"), "보관법"),
 )
+# 같이 먹는 약 이야기가 든 줄
+_TOGETHER = re.compile(r"상호\s*작용|병용|함께\s*(?:복용|투여)|약물을\s*복용|알코올을\s*투여")
 
 _CDATA = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.S)
 _TAG = re.compile(r"<[^>]+>")
@@ -120,18 +129,56 @@ def parse_permit_doc(doc: str | None, default_type: str) -> list[LabelSection]:
         if default_type == "주의사항":
             section_type = next((t for p, t in _ARTICLE_TYPES if p.search(title)), "주의사항")
         sections.append(LabelSection(section_type, text))
+    if default_type == "주의사항" and not any(s.section_type == "상호작용" for s in sections):
+        if together := _together_lines(articles):
+            sections.append(LabelSection("상호작용", together))
     return sections
+
+
+def _together_lines(articles: list[tuple[str, str]]) -> str:
+    """'상호작용' 조가 없는 설명서에서 같이 먹는 약 이야기가 든 줄을 원문 그대로 모은다.
+
+    일반의약품은 '복용하지 말 것'·'상의할 것' 조에 약 이름이 흩어져 있다 (실측: 타이레놀정의 바르비탈계·와파린).
+    금지인지 상의인지 알 수 있게 그 조의 제목을 앞에 붙인다.
+    """
+    lines = []
+    for title, body in articles:
+        head = re.sub(r"^\d+\.\s*", "", title)
+        for line in body.splitlines():
+            if _TOGETHER.search(line) and len(line) > 10:
+                lines.append(f"{head}: {line}" if "사람" in head or "환자" in head else line)
+    return "\n".join(lines)
 
 
 # 허가 상태 (CANCEL_NAME). 이 값이 아니면 취소·취하·유효기간만료된 약 (실측: '은엑손연질캡슐' 유효기간만료)
 ACTIVE_PERMIT = "정상"
 
 
+def _cancel_state(item: dict) -> str:
+    state = clean_text(item.get("CANCEL_NAME"))
+    return "" if state == ACTIVE_PERMIT else state
+
+
+def _cancel_date(item: dict) -> str | None:
+    day = re.sub(r"\D", "", str(item.get("CANCEL_DATE") or ""))
+    return day if len(day) == 8 else None
+
+
+def parse_cancelled(data: Any) -> list[CancelledPermit]:
+    """허가정보 응답에서 허가가 끝난 약의 이름·상태·날짜 (실측: 알비스정 '취하' 20240207)."""
+    found = []
+    for item in _items(data):
+        name, state = clean_text(item.get("ITEM_NAME")), _cancel_state(item)
+        if name and state:
+            found.append(CancelledPermit(name, state, _cancel_date(item)))
+    return found
+
+
 def parse_permit(data: Any, active_only: bool = False) -> list[DrugLabel]:
     """허가정보 응답 → 설명서. active_only면 허가가 살아 있는 약만 (취소·취하·유효기간만료 뺌)."""
     labels = []
     for item in _items(data):
-        if active_only and clean_text(item.get("CANCEL_NAME")) not in ("", ACTIVE_PERMIT):
+        if active_only and _cancel_state(item):
             continue
         name = clean_text(item.get("ITEM_NAME"))
         sections = (
@@ -150,6 +197,8 @@ def parse_permit(data: Any, active_only: bool = False) -> list[DrugLabel]:
                     prescription="전문" in clean_text(item.get("ETC_OTC_CODE")),
                     item_code=str(item.get("ITEM_SEQ") or ""),
                     etc_otc=clean_text(item.get("ETC_OTC_CODE")),
+                    cancelled=_cancel_state(item),
+                    cancelled_date=_cancel_date(item) if _cancel_state(item) else None,
                 )
             )
     return labels
@@ -162,10 +211,35 @@ _SHORT_WORD = 3
 
 def rank(labels: list[DrugLabel], keyword: str) -> list[DrugLabel]:
     """약 이름이 검색어로 시작하는 제품을 앞에 둔다 ("타이레놀" → 타이레놀정이 어린이타이레놀보다 먼저).
-    짧은 검색어(2글자)는 이름 중간에만 든 제품을 버린다."""
+    짧은 검색어(2글자)는 이름 중간에만 든 제품을 버린다.
+    허가가 끝난 약은 같은 이름(함량만 다름)의 살아 있는 약이 있으면 뒤로 보낸다. 이름이 다른 약보다 뒤로 보내지는 않는다
+    (실측: '알비스' → 취하된 알비스정 대신 혈압약 알비스톨정으로 답하지 않게).
+    이름이 검색어로 시작하지 않는 약끼리는 살아 있는 약 먼저 (실측: '와파린' → 취하된 제일와파린정보다 쿠파린정)."""
     if len(keyword) < _SHORT_WORD:
         labels = [label for label in labels if label.product_name.replace(" ", "").startswith(keyword)]
-    return sorted(labels, key=lambda label: not label.product_name.startswith(keyword))
+    alive = {_plain_name(label.product_name) for label in labels if not label.cancelled}
+    return sorted(
+        labels,
+        key=lambda label: (
+            not label.product_name.startswith(keyword),
+            bool(label.cancelled)
+            and (_plain_name(label.product_name) in alive or not label.product_name.startswith(keyword)),
+        ),
+    )
+
+
+def _fullest(results: list[list[DrugLabel]], need: Sequence[str]) -> list[DrugLabel]:
+    """자료별 결과 중 물어본 항목을 가장 많이 가진 것 (같으면 앞 자료)."""
+    best = max(results, key=lambda labels: sum(bool(labels[0].section(t)) for t in need))
+    # e약은요에는 전문의약품 표시가 없다. 앞 자료에서 알았으면 이어받는다 ('임의로 끊지 마세요' 안내가 빠지지 않게)
+    if any(labels[0].prescription for labels in results) and not best[0].prescription:
+        best = [replace(best[0], prescription=True), *best[1:]]
+    return best
+
+
+def _plain_name(name: str) -> str:
+    """함량·괄호 앞까지의 이름 ('알비스톨정5밀리그램(…)' → '알비스톨정')."""
+    return re.split(r"[\d(]", name.replace(" ", ""), maxsplit=1)[0]
 
 
 def name_candidates(query: str) -> list[str]:
@@ -182,6 +256,20 @@ def name_candidates(query: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _dur_label(drug: FetchedDrug) -> DrugLabel:
+    """DUR 품목을 채팅이 쓰는 설명서 모양으로."""
+    return DrugLabel(
+        drug.product_name,
+        drug.company_name or "",
+        DUR_SOURCE,
+        DETAIL_URL.format(drug.item_code),
+        [LabelSection(s.section_type, s.body) for s in drug.sections],
+        prescription="전문" in (drug.etc_otc or ""),
+        item_code=drug.item_code,
+        etc_otc=drug.etc_otc or "",
+    )
+
+
 class MfdsDrugLabel(DrugLabelProvider):
     def __init__(
         self,
@@ -190,38 +278,63 @@ class MfdsDrugLabel(DrugLabelProvider):
         api_key: str,
         timeout: float,
         transport: httpx.BaseTransport | None = None,
+        dur: DurApiClient | None = None,
     ) -> None:
         self._e_drug_url = e_drug_url
         self._permit_url = permit_url
         self._key = api_key
         self._timeout = timeout
+        self._dur = dur  # 없으면 DUR은 건너뛴다
         self._transport = transport  # 테스트에서 가짜 응답을 넣을 때
 
-    def lookup(self, query: str, max_results: int = 3) -> list[DrugLabel]:
-        """약 이름 후보마다 e약은요와 허가정보를 **동시에** 부르고, e약은요 결과를 먼저 쓴다.
+    def lookup(self, query: str, max_results: int = 3, need: Sequence[str] = ()) -> list[DrugLabel]:
+        """약 이름 후보마다 허가정보 → DUR → e약은요 순서로 찾는다. 앞에서 못 찾았거나 조회가 실패했을 때만 다음을 부른다
+        (사용자 결정, 약 봉투와 같은 순서). 허가가 끝난 약도 허가정보에서 찾은 것으로 본다 (채팅이 그 사실을 알린다).
 
-        차례로 부르면 e약은요가 멈췄을 때 허가정보는 시도도 못 했다 (실측: 공공데이터포털이 20~30초 걸릴 때
-        e약은요 시간 초과 → 전체 제한 초과로 중단). 동시에 부르면 둘 중 늦은 쪽만큼만 걸린다.
-        """
+        찾았어도 물어본 항목(need)이 그 자료에 없으면 다음 자료에서 같은 약을 찾는다 (사용자 결정, 실측: '지르텍 부작용'에
+        DUR만 찾아 '부작용은 찾은 자료에 없어요'로 끝남). 끝까지 다 갖춘 자료가 없으면 가장 많이 가진 앞 자료를 쓴다."""
+        found = LabelList()
         if not self._key:
-            return []
+            return found
+        steps = (
+            lambda word: self._fetch(self._permit_url, {"item_name": word}, parse_permit, word),
+            self._fetch_dur,
+            lambda word: self._fetch(self._e_drug_url, {"itemName": word}, parse_e_drug, word),
+        )
         # 약 이름 후보가 여러 개여도 채팅이 너무 오래 멈추지 않도록 전체 시간을 제한한다
         deadline = time.monotonic() + self._timeout * 2
         for word in name_candidates(query):
-            if time.monotonic() > deadline:
-                logger.warning("식약처 약 정보 조회 시간 초과로 중단")
-                return []
-            pool = ThreadPoolExecutor(max_workers=2)
-            e_drug = pool.submit(self._fetch, self._e_drug_url, {"itemName": word}, parse_e_drug, word)
-            permit = pool.submit(self._fetch, self._permit_url, {"item_name": word}, parse_permit, word)
-            try:
-                labels = e_drug.result() or permit.result()
-            finally:
-                # e약은요에서 찾았으면 허가정보 응답은 기다리지 않는다 (요청은 타임아웃 안에 스스로 끝난다)
-                pool.shutdown(wait=False, cancel_futures=True)
-            if labels:
-                return labels[:max_results]
-        return []
+            partial: list[list[DrugLabel]] = []  # 약은 찾았지만 물어본 항목이 모자란 자료
+            for step in steps:
+                if time.monotonic() > deadline:
+                    logger.warning("식약처 약 정보 조회 시간 초과로 중단")
+                    found.failed = True
+                    return _fullest(partial, need)[:max_results] if partial else found
+                labels = step(word)
+                if labels is None:
+                    found.failed = True  # 없는 약인지 확인하지 못함
+                    continue
+                if partial:  # 앞 자료에서 찾은 바로 그 약만 쓴다 (이름이 비슷한 다른 약의 부작용을 말하지 않게)
+                    name = _plain_name(partial[0][0].product_name)
+                    labels = [label for label in labels if _plain_name(label.product_name) == name]
+                if not labels:
+                    continue
+                partial.append(labels)
+                if labels[0].cancelled or all(labels[0].section(t) for t in need):
+                    break
+            if partial:
+                return _fullest(partial, need)[:max_results]
+        return found
+
+    def _fetch_dur(self, word: str) -> list[DrugLabel] | None:
+        """DUR 품목정보 (약효 분류·성분·DUR 주의사항). 설정이 없으면 빈 목록, 실패하면 None."""
+        if self._dur is None:
+            return []
+        try:
+            return rank([_dur_label(d) for d in self._dur.search_by_name(word, 5)], word)
+        except AppError as error:
+            logger.warning("DUR 약 정보 조회 실패: %s", error.message)
+            return None
 
     def find_by_efficacy(self, term: str, max_results: int = 100) -> list[DrugLabel]:
         """e약은요(일반의약품)를 효능 문장(efcyQesitm)으로 찾는다. 실측: '졸음' 4건, '숙취' 9건, '두통' 726건, 0.5초 안팎."""
@@ -230,21 +343,26 @@ class MfdsDrugLabel(DrugLabelProvider):
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             return parse_e_drug(self._get(client, self._e_drug_url, {"efcyQesitm": term, "numOfRows": max_results}))
 
-    def search_permit(self, name: str, limit: int) -> list[DrugLabel]:
-        """의약품 제품 허가정보에서 제품명에 이 글자가 들어간 약 (허가가 살아 있는 약만). 실패하면 빈 목록.
+    def search_permit(self, name: str, limit: int) -> PermitSearch | None:
+        """의약품 제품 허가정보에서 제품명에 이 글자가 들어간 약: 살아 있는 약의 설명서 + 허가가 끝난 약의 이름.
+        실패(시간 초과 등)하면 None — '없는 약'과 '확인 못 함'을 나눠 알리려고 (사용자 결정).
 
         약 봉투 분석이 e약은요·DUR에 없는 약을 찾을 때 쓴다 (사용자 결정, 실측: '엑손SR정'은 허가정보에만 있음).
         """
         if not self._key or not name.strip():
-            return []
+            return None
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             data = self._get(client, self._permit_url, {"item_name": name.strip(), "numOfRows": limit})
-        return parse_permit(data, active_only=True)
+        if data is None:
+            return None
+        return PermitSearch(parse_permit(data, active_only=True), parse_cancelled(data))
 
-    def _fetch(self, url: str, params: dict, parse, word: str) -> list[DrugLabel]:
+    def _fetch(self, url: str, params: dict, parse, word: str) -> list[DrugLabel] | None:
+        """실패(시간 초과 등)하면 None, 없는 약이면 빈 목록."""
         # 스레드마다 클라이언트를 따로 쓴다
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-            return rank(parse(self._get(client, url, params)), word)
+            data = self._get(client, url, params)
+        return None if data is None else rank(parse(data), word)
 
     def _get(self, client: httpx.Client, url: str, params: dict) -> Any:
         """실패(키 미등록 403, 시간 초과, 형식 오류)하면 None — 다음 단계로 넘어간다.

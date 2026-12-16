@@ -122,6 +122,8 @@ from app.rules.chat_guard.audience import (  # noqa: F401
     no_self_stop_all,
     _topic_particle,
     missing_drug_note,
+    cancelled_note,
+    LOOKUP_FAILED_NOTE,
 )
 from app.rules.chat_guard.grounding import (  # noqa: F401
     UNVERIFIED_NOTE,

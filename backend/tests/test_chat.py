@@ -1342,12 +1342,13 @@ def test_label_lookup_skips_food_words():
     seen = []
 
     class Label:
-        def lookup(self, query, max_results=3):
+        def lookup(self, query, max_results=3, need=()):
             seen.append(query)
             return []
 
     class Ctx:
         label, search_text, found_labels = Label(), "타이레놀 콜라랑 같이 먹어도 돼?", []
+        last_question = asked = search_text
 
     lookup_drug_label(Ctx())
     assert seen == ["타이레놀 같이 먹어도 돼?"]

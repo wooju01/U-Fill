@@ -41,11 +41,11 @@ def test_envelope_extracts_names_and_dosage(client, auth_headers):
     assert body["drugs"] == [
         # 약 데이터의 '해열진통정 500mg (예시)'와 띄어쓰기만 달라서 확인됨
         {"name": "해열진통정500mg (예시)", "amount": "1", "unit": "정", "times_per_day": 3, "days": 3, "timing": None,
-         "verified": True, "unclear": False, "read_text": None, "truncated": False, "not_found": False, "unclear_fields": [], "suggestions": [], "suggestion_units": {}},
+         "verified": True, "unclear": False, "read_text": None, "truncated": False, "not_found": False, "cancelled": None, "cancelled_date": None, "lookup_failed": False, "unclear_fields": [], "suggestions": [], "suggestion_units": {}},
         # OCR이 '1알술박'으로 잘못 읽은 단위는 이름의 제형(캡슐)으로 채운다.
         # 또렷하게 읽었지만 약 데이터에 없고 비슷한 이름도 없음 → '약 데이터에서 찾지 못했어요'
         {"name": "소화캡슐 (예시)", "amount": "1", "unit": "캡슐", "times_per_day": 2, "days": 3, "timing": None,
-         "verified": False, "unclear": False, "read_text": None, "truncated": False, "not_found": True, "unclear_fields": [], "suggestions": [], "suggestion_units": {}},
+         "verified": False, "unclear": False, "read_text": None, "truncated": False, "not_found": True, "cancelled": None, "cancelled_date": None, "lookup_failed": False, "unclear_fields": [], "suggestions": [], "suggestion_units": {}},
     ]
     # 읽은 글자는 표 제목 줄부터, 개인정보 줄은 빠진다
     assert body["lines"][0].startswith("약품사진")
@@ -546,14 +546,14 @@ def test_lookup_then_part_match_suggestion_and_not_found():
     catalog = _Catalog({})
     asked: list[list[str]] = []
 
-    def lookup(terms):
+    def lookup(terms, near=None):
         # 공공 API에서 '디에스장용'으로 찾은 약을 약 데이터에 넣었다고 본다
         asked.append(terms)
         catalog.products.append("메디락디에스장용캡슐")
 
     res = analyze_envelope(_ReadingOCR(LOOKUP_READING), _Jobs(), catalog, b"", lookup)
-    # 못 찾은 '알비스정'은 앞·뒤 한 글자를 뺀 검색어로 한 번 더 찾는다
-    assert asked == [["알비스정", "디에스장용"], ["비스정", "알비스"]]
+    # 못 찾은 '알비스정'은 앞·뒤 한 글자를 뺀 검색어로 한 번 더 찾는다. 흐린 글자 앞의 '에디'로도 찾는다
+    assert asked == [["알비스정", "디에스장용", "에디"], ["비스정", "알비스"]]
     albis, medilac = res.drugs
     # 또렷하게 읽었지만 어디에도 없음 → 이름 + '약 데이터에서 찾지 못했어요'
     assert (albis.name, albis.not_found, albis.unclear) == ("알비스정", True, False)
@@ -988,3 +988,258 @@ def test_old_capsule_spelling_is_searched_as_capsule_too():
     res = check_edited_name(catalog, "뮤테란캅셀200mg", lookup)
     assert asked[0] == ["뮤테란캅셀", "뮤테란캡슐"]
     assert res.suggestions == ["뮤테란캡슐200밀리그램(아세틸시스테인)"] and not res.not_found
+
+
+# ---------- 허가가 끝난 약·확인 실패·없던 글자가 끼어든 약 (사용자 결정, 실측: 알비스정 → 알비스톨정) ----------
+
+NEBI = "알비스톨정5밀리그램(네비보롤염산염)"
+
+
+def _permit_lookup(answered=(), cancelled=()):
+    """조회 함수 흉내: 부른 검색어 중 answered에 있는 것만 허가정보가 답한다."""
+    from app.providers.drug_label.base import PermitReport
+
+    def lookup(terms):
+        lookup.asked.append(terms)
+        lookup.report.answered |= set(terms) & set(answered)
+        if set(terms) & set(answered):
+            lookup.report.cancelled = list(cancelled)
+
+    lookup.asked, lookup.report = [], PermitReport()
+    return lookup
+
+
+def _albis(lookup, catalog=None, ocr=None):
+    ocr = ocr or _ReadingOCR(_reading("알비스정", "1정씩3회3일분"))
+    catalog = catalog or _Catalog({"알비스정": [NEBI]}, [NEBI])
+    return analyze_envelope(ocr, _Jobs(), catalog, b"", lookup).drugs[0]
+
+
+def test_cancelled_permit_is_told_and_no_other_drug_suggested():
+    from app.providers.drug_label.base import CancelledPermit
+
+    cancelled = [CancelledPermit("리알비스정", "유효기간만료", "20240805"), CancelledPermit("알비스정", "취하", "20240207")]
+    lookup = _permit_lookup(["알비스정"], cancelled)
+    ocr = _ReadingOCR(_reading("알비스정", "1정씩3회3일분"))
+    d = _albis(lookup, ocr=ocr)
+    assert (d.name, d.cancelled, d.cancelled_date) == ("알비스정", "취하", "20240207")
+    assert (d.verified, d.suggestions, d.not_found, d.lookup_failed) == (False, [], False, False)
+    # 앞·뒤 글자를 뺀 검색어로 또 찾지도, 사진을 크게 다시 읽지도 않는다
+    assert lookup.asked == [["알비스정"]] and ocr.reread == 0
+    res = check_edited_name(_Catalog({}, [NEBI]), "알비스정", _permit_lookup(["알비스정"], cancelled))
+    assert (res.cancelled, res.cancelled_date, res.suggestions, res.not_found) == ("취하", "20240207", [], False)
+
+
+def test_same_name_with_living_permit_stays_verified():
+    from app.providers.drug_label.base import CancelledPermit
+
+    d = _albis(_permit_lookup(["알비스정"], [CancelledPermit("알비스정", "취하", None)]), _Catalog({"알비스정": ["알비스정"]}))
+    assert d.verified and d.cancelled is None
+
+
+def test_lookup_failure_is_not_called_missing():
+    # 허가정보가 답했는데 없으면 '허가 목록에 없는 약', 답하지 않았으면 '확인하지 못했어요'
+    d = _albis(_permit_lookup(["알비스정"]))
+    assert (d.not_found, d.lookup_failed, d.suggestions) == (True, False, [])
+    d = _albis(_permit_lookup())
+    assert (d.not_found, d.lookup_failed, d.suggestions) == (False, True, [])
+    res = check_edited_name(_Catalog({}, []), "알비스정", _permit_lookup())
+    assert (res.not_found, res.lookup_failed) == (False, True)
+
+
+def test_inserted_letters_mean_other_drug():
+    from app.repositories.drugs import has_inserted_letters
+
+    assert has_inserted_letters("알비스정", NEBI) and has_inserted_letters("가다정", "가나다정")
+    for read, product in [
+        ("역사던캡슐150mg", AXADIN), ("뮤테란칼셀200mg", "뮤테란캡슐200밀리그램"), ("알비스정", "알비스정150밀리그램"),
+        ("디아제팜정", "삼진디아제팜정2밀리그람"), ("세브론랩솔", "세브론캡슐(아세틸시스테인)"), ("액손SR정", "엑손SR정"),
+    ]:
+        assert not has_inserted_letters(read, product), (read, product)
+
+
+def test_permit_search_returns_cancelled_names_and_none_on_failure():
+    import httpx
+    from app.providers.drug_label.mfds import MfdsDrugLabel
+
+    def item(name, state, day):
+        return {"ITEM_NAME": name, "ITEM_SEQ": name, "CANCEL_NAME": state, "CANCEL_DATE": day, "EE_DOC_DATA": "효능"}
+
+    body = {"body": {"items": [item("알비스정", "취하", "20240207"), item("알비스타정", "정상", None)]}}
+
+    def search(handler):
+        return MfdsDrugLabel("http://e", "http://p", "key", 1, httpx.MockTransport(handler)).search_permit("알비스", 10)
+
+    found = search(lambda request: httpx.Response(200, json=body))
+    assert [x.product_name for x in found.labels] == ["알비스타정"]
+    assert [(c.product_name, c.state, c.date) for c in found.cancelled] == [("알비스정", "취하", "20240207")]
+    assert search(lambda request: httpx.Response(500)) is None
+
+
+def test_retry_uses_whole_name_with_unclear_letters():
+    # '모'를 '오'로 틀리게(점수 높음), '톤'은 흐리게 읽음 → 흐린 글자도 넣은 이름에서 앞 글자를 빼 '티리톤정'으로 찾는다 (사용자 결정)
+    from app.providers.ocr.base import OcrReading
+    from app.services.ocr import analyze_envelope
+
+    lines = ["약품명", "오티리톤정", "1정씩3회3일분"]
+    reading = OcrReading(lines=lines, tokens=(("약품명\n오티리", 0.9), ("톤", 0.4), ("정\n1정씩3회3일분", 0.99)))
+    asked, names = [], []
+
+    class Ocr:
+        def read(self, image, progress=None):
+            return reading
+
+        def read_larger(self, image, on_start=None):
+            raise AssertionError("제안이 있으면 크게 다시 읽지 않는다")
+
+    class Jobs:
+        def save(self, job):
+            pass
+
+    class Catalog:
+        def similar_names(self, kind, name, limit):
+            return []
+
+        def names_containing(self, kind, part, limit):
+            return [n for n in names if part in n][:limit]
+
+        def names_starting(self, kind, prefix, limit):
+            return [n for n in names if n.startswith(prefix)][:limit]
+
+        def names_by_letters(self, kind, name, limit):
+            return []
+
+    def lookup(terms):
+        asked.append(terms)
+        if any(t in "모티리톤정" for t in terms):
+            names.append("모티리톤정")
+
+    [d] = analyze_envelope(Ocr(), Jobs(), Catalog(), b"", lookup).drugs
+    assert asked == [["오티리"], ["티리톤정", "오티리톤"]]
+    assert d.unclear and d.read_text == "오티리?정" and d.suggestions == ["모티리톤정"]
+
+
+def test_clear_front_letters_are_used_too():
+    # 가장 긴 '시스로마이신정'뿐 아니라 또렷한 앞글자 '동광'으로도 찾고, 앞글자가 다른 약은 제안하지 않는다 (사용자 결정)
+    from app.providers.ocr.base import OcrReading
+    from app.services.ocr import analyze_envelope, front_part
+
+    reading = OcrReading(
+        lines=["약품명", "동광복시스로마이신정", "1정씩3회1일분"],
+        tokens=(("약품명\n동광", 0.95), ("복", 0.4), ("시스로마이신정\n1정씩3회1일분", 0.99)),
+    )
+    asked, names = [], []
+
+    class Ocr:
+        def read(self, image, progress=None):
+            return reading
+
+        def read_larger(self, image, on_start=None):
+            raise AssertionError("제안이 있으면 크게 다시 읽지 않는다")
+
+    class Jobs:
+        def save(self, job):
+            pass
+
+    class Catalog:
+        def similar_names(self, kind, name, limit):
+            return []
+
+        def names_containing(self, kind, part, limit):
+            return [n for n in names if part in n][:limit]
+
+        def names_starting(self, kind, prefix, limit):
+            return [n for n in names if n.startswith(prefix)][:limit]
+
+        def names_by_letters(self, kind, name, limit):
+            return []
+
+    def analyze(found):
+        asked.clear()
+        names[:] = []
+
+        def lookup(terms, near=None):
+            asked.append((terms, near))
+            names[:] = found
+
+        return analyze_envelope(Ocr(), Jobs(), Catalog(), b"", lookup).drugs[0]
+
+    other = "제이알록시스로마이신정(록시트로마이신)"
+    d = analyze([other, "동광클래리트로마이신정", "동광록시트로마이신정"])
+    assert asked == [(["시스로마이신정", "동광"], {"동광": ["동광복시스로마이신정"]})]
+    assert d.unclear and not d.verified and d.suggestions == ["동광록시트로마이신정"]
+    # 앞글자로 시작하는 닮은 약이 없으면 지금처럼 제안한다
+    assert analyze([other, "동광피타바스타틴정"]).suggestions == [other]
+
+    clear = OcrReading(lines=["라니스정"], tokens=(("라니스정", 0.99),))
+    assert front_part(clear, "라니스정") is None
+
+
+def test_lookup_asks_permit_then_dur_then_e_drug(monkeypatch):
+    # 검색어마다 허가정보 → DUR → e약은요. 앞에서 찾았으면 다음은 부르지 않고, 실패하면 다음으로 간다 (사용자 결정)
+    from types import SimpleNamespace
+
+    import app.dependencies as dep
+    from app.providers.drug_label.base import CancelledPermit
+    from app.services.drug_loader import FetchedDrug, NameApi
+
+    asked: dict[str, list[str]] = {}
+    has = {
+        "허가": {"가나정"}, dep.DUR_SOURCE: {"다라정", "실패정", "취하정"}, dep.E_DRUG_SOURCE: {"마바정"},
+    }
+
+    def drug(name):
+        return FetchedDrug(item_code=name, product_name=name, company_name=None, image_url=None, updated_at=None, sections=[])
+
+    class Api:
+        def __init__(self, source):
+            self.source = source
+
+        def search_by_name(self, name, limit=0):
+            asked.setdefault(name, []).append(self.source)
+            return [drug(name)] if name in has[self.source] else []
+
+    class Permit:
+        def search_permit(self, name, limit):
+            asked.setdefault(name, []).append("허가")
+            if name == "실패정":
+                return None
+            ended = [CancelledPermit(product_name="취하정(성분)", state="취하", date=None)] if name == "취하정" else []
+            return SimpleNamespace(labels=[name] if name in has["허가"] else [], cancelled=ended)
+
+    settings = SimpleNamespace(
+        drug_permit_api_url="x", data_go_kr_api_key="x", is_mock=lambda part: part == "embedding")
+    monkeypatch.setattr(dep, "_name_apis", lambda s: {"human": [
+        NameApi(Api(dep.E_DRUG_SOURCE), dep.E_DRUG_SOURCE, "human"), NameApi(Api(dep.DUR_SOURCE), dep.DUR_SOURCE, "human")]})
+    monkeypatch.setattr(dep.factory, "make_permit_search", lambda s: Permit())
+    monkeypatch.setattr(dep.drug_loader, "LabelNameSearch", lambda search: SimpleNamespace(
+        search_by_name=lambda name, limit: [drug(n) for n in search(name, limit)]))
+    monkeypatch.setattr(dep, "db_session_dep", lambda: iter([SimpleNamespace(rollback=lambda: None)]))
+    monkeypatch.setattr(dep, "SqlDrugsRepository", lambda session: None)
+    saved = []
+    monkeypatch.setattr(dep.drug_loader, "save_fetched", lambda na, found, repo: (saved.extend(d.product_name for d in found), []))
+
+    lookup = next(dep.envelope_lookup_dep(None, settings))
+    lookup(["가나정", "다라정", "마바정", "없는정", "실패정", "취하정"])
+    dur, e_drug = dep.DUR_SOURCE, dep.E_DRUG_SOURCE
+    assert asked == {
+        "가나정": ["허가"], "다라정": ["허가", dur], "마바정": ["허가", dur, e_drug], "없는정": ["허가", dur, e_drug],
+        "실패정": ["허가", dur], "취하정": ["허가"],
+    }
+    assert sorted(saved) == ["가나정", "다라정", "마바정", "실패정"]
+    assert "실패정" not in lookup.report.answered and "없는정" in lookup.report.answered
+
+    # 시간이 모자라면 report에 남긴다 (다 찾아보지 못했으니 '없는 약'이라고 하지 않게)
+    assert not lookup.report.timed_out
+    monkeypatch.setattr(dep, "ENVELOPE_API_WAIT", 0)
+    late = next(dep.envelope_lookup_dep(None, settings))
+    late(["늦은정"])
+    assert late.report.timed_out
+
+
+def test_timed_out_lookup_is_not_called_unlisted():
+    lookup = _permit_lookup(["알비스정"])
+    assert _albis(lookup, _Catalog({}, [])).not_found
+    lookup.report.timed_out = True
+    d = _albis(lookup, _Catalog({}, []))
+    assert d.lookup_failed and not d.not_found

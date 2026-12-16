@@ -41,7 +41,7 @@ def resolve_drug_id(
     client: DrugsRepository, name: str, lookup: Callable[[list[str]], None] | None
 ) -> DrugResolveResponse:
     """사람 약 이름 하나 → 약 번호. 우리 약 데이터에서 먼저 찾고(제품명 일치·괄호와 띄어쓰기를 뺀 이름 일치),
-    없으면 기본 이름으로 공공 API(약 봉투와 같은 e약은요·DUR·의약품 제품 허가정보)를 불러 저장한 뒤 다시 찾는다.
+    없으면 기본 이름으로 공공 API(약 봉투와 같은 순서: 의약품 제품 허가정보 → DUR → e약은요)를 불러 저장한 뒤 다시 찾는다.
     비슷한 이름은 찾지 않는다 (다른 약으로 잘못 이어지지 않게)."""
     name = name.strip()
     base = base_drug_name(name)

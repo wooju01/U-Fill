@@ -197,6 +197,9 @@ def save_labels(labels: list[DrugLabel], repo: DrugWriter) -> list[tuple[Fetched
         code = label.item_code
         if not code or label.source not in LABEL_SOURCES or not label.sections:
             continue
+        # 허가가 끝난 약을 넣으면 약 봉투 분석이 '약 데이터에 있어요'로 보여 준다 (허가 취하 안내가 사라짐)
+        if label.cancelled:
+            continue
         if repo.has_source(code, label.source):
             continue
         if label.source == PERMIT_SOURCE and repo.has_source(code, LABEL_E_DRUG_SOURCE):

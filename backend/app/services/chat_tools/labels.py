@@ -4,9 +4,9 @@ import re
 from collections.abc import Callable
 
 from app.providers.drug_label.base import DrugLabel
-from app.rules.chat_guard import FOOD_WORDS
+from app.rules.chat_guard import FOOD_WORDS, cancelled_note
 from app.schemas.chat import LabelSource, WebSource
-from app.services.chat_tools.base import ToolContext, ToolResult
+from app.services.chat_tools.base import ToolContext, ToolResult, is_other_drug
 
 # 질문에 나온 말 → 보여 줄 약 설명서 항목 (맞는 것이 없으면 _DEFAULT_TOPICS)
 _TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -44,6 +44,11 @@ def whole_drug_question(text: str) -> bool:
     허가정보 효능 칸이 한 줄이라 답이 한두 문장으로 끝났고, 사용자는 효능·부작용이 정리돼 나오길 원함)
     """
     return asked_topics(text) in ([], ["효능"])
+
+
+def _needed_topics(text: str) -> list[str]:
+    """찾은 자료에 이 항목이 없으면 다음 자료를 더 찾는다: 콕 집어 물은 항목, 통째로 물었으면 효능·부작용."""
+    return ["효능", "부작용"] if whole_drug_question(text) else asked_topics(text)
 
 
 def _topics(text: str) -> list[str]:
@@ -130,9 +135,10 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     body_lines, shown = _section_lines(label.section, question)
     lines = [f"[{label.source}] {label.product_name} ({label.company_name})", *body_lines]
     if len(labels) > 1:
-        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name for lb in labels[1:])}")
+        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name + (f' (허가 {lb.cancelled})' if lb.cancelled else '') for lb in labels[1:])}")
     sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
-    return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription)
+    notices = (cancelled_note(label.product_name, label.cancelled, label.cancelled_date),) if label.cancelled else ()
+    return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription, notices=notices)
 
 
 # 약 이름이 아닌 음식 낱말(rules/chat_guard). 식약처 약 이름 검색에 넣지 않는다
@@ -140,15 +146,25 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
 
 
 def lookup_drug_label(ctx: ToolContext) -> ToolResult:
-    """식약처 약 설명서 (e약은요 → 의약품 제품 허가정보). 부작용·상호작용까지 있는 공식 자료."""
+    """식약처 약 설명서 (의약품 제품 허가정보 → DUR → e약은요). 부작용·상호작용까지 있는 공식 자료."""
     query = " ".join(w for w in ctx.search_text.split() if re.sub(r"(이랑|랑|하고|와|과|은|는|이|가|을|를|도)$", "", w) not in FOOD_WORDS)
-    labels = ctx.label.lookup(query) if query else []
+    question = ctx.last_question or ctx.asked
+    found = ctx.label.lookup(query, need=_needed_topics(question)) if query else []
+    labels = [lb for lb in found if not is_other_drug(ctx, lb.product_name)]
     ctx.found_labels.extend(labels)
-    return _label_result(labels, ctx.last_question or ctx.asked) if labels else ToolResult("")
+    return _label_result(labels, question) if labels else ToolResult("", lookup_failed=getattr(found, "failed", False))
+
+
+# 백과사전 제목이 제품 이름인지 ('알비스톨정 5mg(…) - 네이버 지식백과')
+_PRODUCT_TITLE = re.compile(r"[가-힣A-Za-z\-]+?(?:정|캡슐|시럽|과립|액)(?=[\s\d(]|$)")
 
 
 def search_encyclopedia(ctx: ToolContext) -> ToolResult:
     """백과사전(네이버 지식백과·위키백과) 검색 — MCP 서버. 확인되지 않은 정보로 취급한다."""
-    results = ctx.web.search(ctx.search_text, ctx.web_max_results)
+    results = [
+        r for r in ctx.web.search(ctx.search_text, ctx.web_max_results)
+        # 제품 글이면 질문한 약인지 본다 ('알비스' → '알비스톨정 5mg …' 글은 쓰지 않는다)
+        if not ((m := _PRODUCT_TITLE.match(r.title)) and is_other_drug(ctx, m.group()))
+    ]
     text = "\n".join(f"- {r.title}: {r.snippet}" for r in results)
     return ToolResult(text, web_sources=[WebSource(title=r.title, url=r.url) for r in results])

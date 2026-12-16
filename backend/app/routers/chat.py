@@ -325,8 +325,6 @@ def chat_photo_drugs(
     chat_jobs: ChatJobs = Depends(chat_jobs_dep),
     ocr: OCRProvider = Depends(ocr_dep),
     drugs: DrugsRepository = Depends(drugs_repo_dep),
-    label: DrugLabelProvider = Depends(drug_label_dep),
-    web: WebSearchProvider = Depends(web_search_dep),
     jobs: OcrJobsRepository = Depends(ocr_jobs_repo_dep),
     lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
     consents: ConsentsRepository = Depends(consents_repo_dep),
@@ -348,13 +346,15 @@ def chat_photo_drugs(
     read: dict[str, str | None] = {}
 
     def analyze(image_bytes: bytes):
-        result = envelope_service.analyze_envelope(ocr, jobs, drugs, image_bytes, lookup)
+        result = envelope_service.analyze_envelope(
+            ocr, jobs, drugs, image_bytes, lookup, other_names=chat_photo.drug_name_candidates
+        )
         read["dispense_date"] = result.dispense_date
         return result
 
     # 화면이 떠나 연결이 끊겨도 이 함수는 끝까지 돌아 카드를 채운다 (동기 함수라 스레드에서 끝까지 실행됨)
     try:
-        found = chat_photo.find_photo_drugs(ocr, drugs, label, web, data, analyze)
+        found = chat_photo.find_photo_drugs(data, analyze)
     except AppError as exc:
         fail_photo_card(history, chat_jobs, started, exc.message)
         raise

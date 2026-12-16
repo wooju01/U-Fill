@@ -105,7 +105,7 @@ export function applyEdit(drug, edit, check) {
   out.unclear_fields = (drug.unclear_fields ?? []).filter((k) => out[k] == null)
   const name = edit.name?.trim()
   if (name && name !== (drug.name ?? '').trim()) {
-    Object.assign(out, { name, edited: true, unclear: false, truncated: false, verified: false })
+    Object.assign(out, { name, edited: true, unclear: false, truncated: false, verified: false, cancelled: null, cancelled_date: null, lookup_failed: false })
     const found = !drug.not_found && check?.name === name && check.status === 'done' ? check.result : null
     if (found)
       Object.assign(out, {
@@ -113,6 +113,9 @@ export function applyEdit(drug, edit, check) {
         suggestions: found.suggestions,
         suggestion_units: found.suggestion_units,
         not_found: found.not_found,
+        cancelled: found.cancelled,
+        cancelled_date: found.cancelled_date,
+        lookup_failed: found.lookup_failed,
       })
   }
   return out
