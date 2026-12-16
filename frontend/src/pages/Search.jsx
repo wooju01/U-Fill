@@ -11,7 +11,7 @@ import { buttonClass, inputClass } from '../styles/classes.js'
 
 // 탭: 통합 검색(F06, 공공 API 실시간) / 사람 약(F02) / 동물용 약(F03). 건강기능식품(F04) 탭은 뺐다
 const TABS = [['all', '통합 검색'], ['human', KIND_LABELS.human], ['animal', KIND_LABELS.animal]]
-// 통합 검색에서 고르는 대상 (공공 API 실시간 조회: 사람 약 e약은요·DUR, 동물용 약 검역본부)
+// 통합 검색에서 고르는 대상 (공공 API 실시간 조회: 사람 약 허가정보 → 없으면 e약은요·DUR, 동물용 약 검역본부)
 const SCOPES = [['human', '사람 약'], ['animal', '동물용 약']]
 // 한 페이지에 보여줄 결과 수
 const PAGE_SIZE = 10
@@ -184,7 +184,7 @@ export default function Search() {
         <p className="text-sm text-slate-500">
           {scope === 'animal'
             ? '제품명은 농림축산검역본부 허가 현황 API에서 실시간으로 찾고, 성분·허가 정보에서 의미가 가까운 약도 함께 보여줍니다.'
-            : '제품명은 식약처 e약은요·DUR API에서 실시간으로 찾고, 효능·주의사항 문장에서 의미가 가까운 내용도 함께 보여줍니다. 검색어를 문장으로 써도 됩니다.'}
+            : '제품명은 식약처 의약품 제품 허가정보·e약은요·DUR API에서 실시간으로 찾고, 효능·주의사항 문장에서 의미가 가까운 내용도 함께 보여줍니다. 검색어를 문장으로 써도 됩니다.'}
         </p>
       )}
 

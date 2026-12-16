@@ -187,7 +187,8 @@ def _complete_in_background(drugs, name: str, settings: Settings) -> None:
     try:
         with get_sessionmaker()() as session:
             drug_loader.complete_and_embed(
-                drugs, name, factory.make_embedding(settings), SqlDrugsRepository(session), STREAM_FETCH_LIMIT
+                drugs, name, factory.make_embedding(settings), SqlDrugsRepository(session), STREAM_FETCH_LIMIT,
+                before_each=_chat_jobs.wait_idle,
             )
     except Exception:
         logging.getLogger(__name__).exception("백그라운드 정보 채우기·임베딩 실패")
@@ -225,11 +226,11 @@ def _save_late_in_background(future, na, name: str, settings: Settings) -> None:
         with get_sessionmaker()() as session:
             repo = SqlDrugsRepository(session)
             shown, new = drug_loader.save_fetched(na, fetched, repo)
-            _stream_cache[(na.source, name.strip().lower())] = (
-                time.monotonic(), [_to_hit(d, i, na.kind, na.source) for d, i in shown]
-            )
+            _remember_stream(na.source, name, [_to_hit(d, i, na.kind, na.source) for d, i in shown])
             if new:
-                drug_loader.complete_and_embed(new, name, factory.make_embedding(settings), repo, STREAM_FETCH_LIMIT)
+                drug_loader.complete_and_embed(
+                    new, name, factory.make_embedding(settings), repo, STREAM_FETCH_LIMIT, before_each=_chat_jobs.wait_idle
+                )
         logging.getLogger(__name__).info("늦은 API 응답 저장: %s %d건", na.source, len(shown))
     except Exception:
         logging.getLogger(__name__).warning("늦은 API 응답 저장 실패: %s", na.source, exc_info=True)
@@ -252,6 +253,14 @@ def _name_apis(settings: Settings) -> dict[str, list[drug_loader.NameApi]]:
     return apis
 
 
+def _permit_apis(settings: Settings) -> list[drug_loader.NameApi]:
+    """의약품 제품 허가정보 API (설정이 없으면 빈 목록). 허가된 약이 모두 있고 설명서 전문을 준다."""
+    if not (settings.drug_permit_api_url and settings.data_go_kr_api_key):
+        return []
+    permit = drug_loader.LabelNameSearch(factory.make_permit_search(settings).search_permit)
+    return [drug_loader.NameApi(permit, PERMIT_SOURCE, "human")]
+
+
 # 약 봉투 분석에서 공공 API를 기다리는 최대 시간(초). 넘으면 그 API는 '찾지 못함'으로 본다 (사용자 결정)
 ENVELOPE_API_WAIT = 10
 # 약 봉투 검색어 하나당 API에서 받을 최대 건수 (짧은 검색어는 결과가 많음)
@@ -262,17 +271,14 @@ def envelope_lookup_dep(
     background: BackgroundTasks, settings: Settings = Depends(get_settings)
 ) -> Iterator[Callable[[list[str]], None] | None]:
     """약 봉투에서 읽은 이름이 우리 약 데이터에 없을 때, 검색어들을 공공 API(e약은요·DUR·의약품 제품 허가정보)에서
-    동시에 찾아 저장하는 함수. 허가정보는 약 봉투에서만 쓴다 (사용자 결정, 실측: '엑손SR정'은 허가정보에만 있음).
+    동시에 찾아 저장하는 함수. 통합 검색과 달리 세 곳을 처음부터 함께 찾는다 (사용자 결정, 실측: '엑손SR정'은 허가정보에만 있음).
 
     한 사진에서 여러 번 불러도(못 찾으면 앞·뒤 한 글자 뺀 검색어로 한 번 더) 합쳐서 최대 ENVELOPE_API_WAIT초만
     기다리고(사용자 결정), 늦은 응답은 버린다. 새로 넣은 약의 상세 채우기·임베딩은 응답 뒤
     백그라운드로 한다(임베딩이 mock이면 하지 않음 — 가짜 벡터를 넣지 않게. 일괄 적재 스크립트가 나중에 채움).
     mock 모드거나 사람 약 API 설정이 없으면 None.
     """
-    apis = list(_name_apis(settings)["human"])
-    if settings.drug_permit_api_url and settings.data_go_kr_api_key:
-        permit = drug_loader.LabelNameSearch(factory.make_permit_search(settings).search_permit)
-        apis.append(drug_loader.NameApi(permit, PERMIT_SOURCE, "human"))
+    apis = [*_name_apis(settings)["human"], *_permit_apis(settings)]
     if settings.is_mock("drug_db") or not apis:
         yield None
         return
@@ -359,6 +365,12 @@ STREAM_API_TIMEOUT = 10
 _stream_cache: dict[tuple[str, str], tuple[float, list[SearchHit]]] = {}
 
 
+def _remember_stream(source: str, name: str, hits: list[SearchHit]) -> None:
+    """API 하나의 결과를 잠깐 기억한다. 허가정보의 빈 결과는 '없음'과 '조회 실패'를 구분할 수 없어 기억하지 않는다."""
+    if hits or source != PERMIT_SOURCE:
+        _stream_cache[(source, name.strip().lower())] = (time.monotonic(), hits)
+
+
 def _to_hit(d, drug_id: int, kind: str, source: str) -> SearchHit:
     """API에서 받은 약 → 화면에 보여 줄 검색 결과 (효능 항목이 있으면 그것을 미리보기로)."""
     section = next((s for s in d.sections if s.section_type == "효능"), d.sections[0] if d.sections else None)
@@ -375,21 +387,37 @@ def api_search_dep(
 ) -> Iterator[Callable[[str, str | None], Iterator[tuple[str, list[SearchHit]]]] | None]:
     """통합 검색 스트리밍용: 검색어를 공공 API에 실시간으로 찾아, API 응답이 올 때마다 (출처, 결과)를 돌려주는 함수.
 
+    사람 약은 의약품 제품 허가정보를 먼저 부르고, 결과가 없을 때만(실패·지연 포함) e약은요·DUR을 찾는다
+    (사용자 결정: 허가정보가 약 수도 내용도 가장 많음. 실측: '동광록시트로마이신정'은 허가정보에만 있음).
     DB에 없던 약은 바로 저장하고(임베딩 없이), 임베딩은 응답을 다 보낸 뒤 백그라운드로 한다.
     mock 모드거나 API 설정이 하나도 없으면 None (의미 검색만).
     """
     apis = _name_apis(settings)
-    if settings.is_mock("drug_db") or not any(apis.values()):
+    permit_apis = _permit_apis(settings)
+    if settings.is_mock("drug_db") or not (any(apis.values()) or permit_apis):
         yield None
         return
     for session in db_session_dep():
 
-        def search(name: str, kind: str | None) -> Iterator[tuple[str, list[SearchHit] | None]]:
+        def search(
+            name: str, kind: str | None, permit_only: bool = False
+        ) -> Iterator[tuple[str, list[SearchHit] | None]]:
             if not drug_loader.looks_like_product_name(name):
                 return
-            chosen = [na for k in ([kind] if kind in apis else list(apis)) for na in apis[k]]
-            word = name.strip().lower()
+            kinds = [kind] if kind in apis else list(apis)
             seen: set[int] = set()
+            if permit_only:  # 저장된 약 중 DUR 정보만 있는 약을 허가정보로 채울 때
+                yield from call_apis(permit_apis, name, seen)
+                return
+            first = [na for k in kinds for na in (permit_apis if k == "human" else apis[k])]
+            yield from call_apis(first, name, seen)
+            if not seen and "human" in kinds:
+                yield from call_apis(apis["human"], name, seen)
+
+        def call_apis(
+            chosen: list[drug_loader.NameApi], name: str, seen: set[int]
+        ) -> Iterator[tuple[str, list[SearchHit] | None]]:
+            word = name.strip().lower()
             # 같은 검색어를 최근에 제때 응답한 API는 그때 결과를 바로 보여 주고, 나머지 API만 부른다
             now = time.monotonic()
             pending = []
@@ -421,7 +449,7 @@ def api_search_dep(
                     if new:
                         background.add_task(_complete_in_background, new, name, settings)
                     all_hits = [_to_hit(d, i, na.kind, na.source) for d, i in shown]
-                    _stream_cache[(na.source, word)] = (time.monotonic(), all_hits)
+                    _remember_stream(na.source, name, all_hits)
                     hits = [h for h in all_hits if h.drug_id not in seen]
                     seen.update(h.drug_id for h in all_hits)
                     yield na.source, hits
