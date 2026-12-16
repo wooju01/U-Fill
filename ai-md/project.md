@@ -5,7 +5,7 @@
 
 ## 현재 단계: 실제 동작 (부분별 mock 전환)
 
-- 외부 연동은 기본으로 실제로 동작하고, 서버가 없는 부분만 `.env`에 `MOCK_<이름>=true`(LLM·EMBEDDING·DRUG_DB·WEB·OCR)로 mock을 쓴다. 전체 전환 `USE_MOCK`은 없앰(2026-12-11). 아직 실제 연동이 없는 것은 건강기능식품(F04, 예시 데이터)·음식 주의(F10)·하루 일정(F11)·통합 검색의 'AI 설명' 문장.
+- 외부 연동은 기본으로 실제로 동작하고, 서버가 없는 부분만 `.env`에 `MOCK_<이름>=true`(LLM·EMBEDDING·DRUG_DB·WEB·OCR·PHARMACY)로 mock을 쓴다. 전체 전환 `USE_MOCK`은 없앰(2026-12-11). 아직 실제 연동이 없는 것은 건강기능식품(F04, 예시 데이터)·음식 주의(F10)·하루 일정(F11)·통합 검색의 'AI 설명' 문장.
 - 저장소(사용자·복약·세션폐기·OCR기록)는 PostgreSQL을 쓴다 (`USE_MOCK_DB=false`, `alembic upgrade head`).
 - **예외: 약 검색(F02 사람 약, F03 동물용 약, F06 통합 검색)** 은 실제로 동작한다. 동물용 약은 검역본부 허가 현황 CSV 적재 + odcloud API 실시간 조회. 식약처 e약은요 API(일반의약품 위주 약 4,700건) + DUR 품목정보 API(전문의약품 포함 약 23,500건, 성분·약효 분류·DUR 주의) → `drugs`·`drug_sections` 저장 → 청킹 → bge-m3 임베딩 → `drug_chunks`(pgvector) 저장 → 코사인 검색. (`MOCK_EMBEDDING`·`MOCK_DRUG_DB`를 적지 않거나 false).
 - AI 채팅(F07)은 llama.cpp 라우터(`scripts/start_llm.sh`)의 MedGemma로 실제 동작한다(`MOCK_LLM=false`, 보충 조회는 `MOCK_WEB=false`). 채팅의 '우리 약 검색'은 `MOCK_DRUG_DB=false`면 약 검색과 같은 pgvector DB를 쓰고, 채팅이 식약처에서 찾은 약은 응답 뒤에 이 DB에 저장·임베딩한다(다음 질문부터 우리 DB에서 찾음). 채팅 화면은 WebSocket으로 묻고, 대화는 계정별로 DB(`chat_conversations`·`chat_messages`)에 저장돼 다른 기기에서도 보이며, 답은 서버가 연결과 상관없이 끝까지 만든다(새로고침·다른 대화로 옮김 뒤 이어받기). 약 봉투 사진 분석(F05)은 8080 라우터의 Surya 2.5(`models.jsonc`의 surya 묶음, 처음 올릴 때 약 840MB를 받음)로 실제 동작한다(`MOCK_OCR=false`, `OCR_BASE_URL`은 비우면 라우터). 단독 서버(`scripts/ocr_bench/start_surya_server.sh`·`.bat`, 포트 8112)는 디버깅용으로만 남김. 채팅 사진 첨부도 같은 Surya 서버로 약 이름을 찾는다(`MOCK_OCR`). 그 밖의 공공데이터 API는 인터페이스와 mock만 있다. 통합 검색의 "AI 설명" 문장은 mock.
@@ -34,6 +34,7 @@
 | F10 | 약·음식 주의 정보 | `GET /api/v1/foods?drug_id=` | mock (음식 데이터는 넣지 않기로 함, 채팅 도구에서도 뺌) |
 | F11 | 하루 복용 일정 정리 | `POST /api/v1/schedule` | mock |
 | F12 | 복용 상태 2~3줄 요약. 조합 경고는 F08·F09와 같은 판정, **오늘 먹는 약**(조제일부터 복용일수 동안, 조제일자 없는 직접 등록은 늘)끼리만 | `GET /api/v1/summary` | 로그인 필수 (사용자별 분리) |
+| F13 | 약국검색 — 내 위치(브라우저 위치 권한) 또는 찾은 주소 주변 약국을 지도·목록으로. 거리 범위·지금 영업 중만 보기, 누르면 요일별 운영 시간·전화·길찾기. 약국 자료는 **약국 MCP 서버**(`search_nearby_pharmacies`·`get_pharmacy_detail`)로만 가져옴. 지도는 카카오맵(`frontend/.env`의 `VITE_KAKAO_MAP_KEY`, JavaScript 키), 키가 없거나 못 불러오면 방향·거리만 보여 주는 간이 지도 + 정해진 위치 버튼 | `POST /api/v1/pharmacies/nearby` (위치가 접속 로그에 남지 않게 POST), `GET /api/v1/pharmacies/{id}` | 실제 (국립중앙의료원, `PHARMACY_API_KEY`, 비우면 `DATA_GO_KR_API_KEY`). 키가 없거나 활용신청 전이면 예시 약국(`is_sample`) |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
 | 동의 | 민감정보(건강정보) 저장 동의서 하나(`health_info`): 심평원 PDF 가져오기·약 봉투 사진. 전문·버전은 DB(`consent_forms`, 버전별 행)에 두고 새 버전은 행을 추가한다. 화면은 `GET`으로 받아 보고 `POST`로 동의하며 동의 여부는 `privacy_consents`에 기록. `DELETE /api/v1/consents/{key}`로 철회하면 동의 기록과 저장된 진료·투약 정보(내 약·진찰 기록)를 함께 지운다 (복구 불가). 내 정보 화면 왼쪽 '⚙ 설정'을 펼치면 '한쪽에 볼 카드 수'와 따로 접었다 펼 수 있는 '위험 구역' (동의 철회하기·회원탈퇴, 두 번 묻고 경고) | `GET/POST/DELETE /api/v1/consents/{key}` | 로그인 필수 (사용자별) |
 | 인증 | 회원가입·로그인·내 정보·로그아웃·회원탈퇴 (`DELETE /api/v1/auth/me`가 계정과 저장된 모든 사용자 정보를 함께 지움, 복구 불가) | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout`·`DELETE /api/v1/auth/me` | 메모리 저장 (JWT, 세션별 폐기) |

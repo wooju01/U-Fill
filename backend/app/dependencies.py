@@ -25,6 +25,8 @@ from app.providers.drug_label.mfds import PERMIT_SOURCE
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
+from app.providers.pharmacy.base import PharmacyFinder
+from app.providers.pharmacy.mcp_client import PharmacyCache
 from app.providers.public_data.animal_csv import LISTED as ANIMAL_LISTED
 from app.providers.public_data.animal_csv import SOURCE as ANIMAL_SOURCE
 from app.providers.public_data.animal_csv import UNLISTED as ANIMAL_UNLISTED
@@ -63,6 +65,9 @@ from app.schemas.search import SearchHit
 from app.services.chat_jobs import ChatJobs
 from app.services import drug_loader
 from app.services.interactions import DurLookups
+
+# 약국 조회 결과를 잠깐 기억 (F13, 서버 메모리)
+_pharmacy_cache = PharmacyCache()
 
 # mock 저장소 (서버 재시작 시 초기화)
 _care_visits_memory = InMemoryCareVisitsRepository()
@@ -122,6 +127,10 @@ def envelope_ocr_dep(settings: Settings = Depends(get_settings)) -> OCRProvider:
 
 def public_data_dep(settings: Settings = Depends(get_settings)) -> PublicDataClient:
     return factory.make_public_data(settings)
+
+
+def pharmacy_finder_dep(settings: Settings = Depends(get_settings)) -> PharmacyFinder:
+    return factory.make_pharmacy_finder(settings, _pharmacy_cache)
 
 
 def web_search_dep(settings: Settings = Depends(get_settings)) -> WebSearchProvider:

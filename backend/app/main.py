@@ -20,6 +20,7 @@ from app.routers import (
     interactions,
     medications,
     ocr_envelope,
+    pharmacies,
     schedule,
     search,
     summary,
@@ -46,6 +47,7 @@ ROUTERS = [
     foods.router,  # F10
     schedule.router,  # F11
     summary.router,  # F12
+    pharmacies.router,  # F13
     drugs_plant.router,  # 확장 (비활성)
 ]
 
