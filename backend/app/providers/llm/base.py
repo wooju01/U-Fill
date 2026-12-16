@@ -24,6 +24,14 @@ class LLMProvider(ABC):
         """chat()과 같지만 답변을 만들어지는 대로 조각(토큰)으로 돌려준다. 지원하지 않으면 한 조각으로."""
         yield self.chat(system, turns)
 
+    def chat_stream_parts(self, system: str, turns: list[ChatTurn], think: bool = True) -> Iterator[tuple[str, str]]:
+        """chat_stream과 같지만 ('reasoning', 생각 조각) / ('answer', 답 조각)으로 나눠 돌려준다.
+
+        think=True이고 모델에 생각 예산이 있으면 답 앞에 생각부터 한다. 지원하지 않으면 답 조각만.
+        """
+        for piece in self.chat_stream(system, turns):
+            yield ("answer", piece)
+
     def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
         """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기, 칸 채우기). max_tokens를 비우면 짧은 답(192토큰).
 
@@ -38,6 +46,16 @@ class LLMProvider(ABC):
         지원하지 않으면 chat_json 결과를 한 조각으로 (형식이 틀리면 빈 조각)."""
         result = self.chat_json(system, turns, schema, max_tokens)
         yield json.dumps(result, ensure_ascii=False) if result is not None else ""
+
+    def chat_json_stream_parts(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[tuple[str, str]]:
+        """chat_json_stream과 같지만 ('reasoning', 생각 조각) / ('answer', JSON 조각)으로 나눠 돌려준다 (항목별 정리의 칸 채우기).
+
+        모델에 칸 채우기 생각 예산이 있으면 칸을 채우기 전에 생각부터 한다. 지원하지 않으면 JSON 조각만.
+        """
+        for piece in self.chat_json_stream(system, turns, schema, max_tokens):
+            yield ("answer", piece)
 
     def generate(self, system: str, user: str) -> str:
         """대화 기록 없이 한 번 묻고 답을 받는다."""

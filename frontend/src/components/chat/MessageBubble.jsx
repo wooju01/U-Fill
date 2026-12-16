@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ROUTES } from '../../constants/routes.js'
 import { useTypewriter } from '../../hooks/useTypewriter.js'
@@ -134,6 +135,34 @@ function PageLinks({ items }) {
   )
 }
 
+// 답을 쓰기 전 AI의 생각. 생각하는 동안은 '생각하는 중…'과 흐린 글씨로 흘려 보여 주고,
+// 끝나면 'N초 동안 생각함' 한 줄로 접는다 (누르면 펼침). 모델 원문이라 영어일 수 있고 안전 검사 전이다
+function ReasoningBlock({ text, seconds, thinking }) {
+  const [open, setOpen] = useState(false)
+  const shown = thinking || open
+  const secs = Math.max(1, Math.round(seconds ?? 0))
+  return (
+    <div className="my-2 border-l-2 border-gray-200 pl-3">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        disabled={thinking}
+        className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-gray-600 disabled:hover:text-gray-400"
+      >
+        <span className={`inline-block h-1.5 w-1.5 rounded-full ${thinking ? 'animate-pulse bg-emerald-400' : 'bg-gray-300'}`} />
+        {thinking ? `생각하는 중… ${secs}초` : `${secs}초 동안 생각함`}
+        {!thinking && <span className="text-xs">{open ? '▲' : '▼'}</span>}
+      </button>
+      {shown && (
+        <div className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-gray-400">
+          {text}
+          {!thinking && <p className="mt-2 text-[11px] text-gray-300">AI가 답을 쓰기 전에 한 생각 그대로예요 (영어일 수 있고, 확인 전 내용이에요).</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // 블록 조립 렌더: blocks를 seq 1, 2, 3... 순서대로 tool 묶음과 답 토막을 붙여서 보여 준다 (말풍선은 하나).
 // 붙어 있는 tool 블록은 하나의 묶음으로 접어 보여 준다. 커서는 맨 끝 답 토막에만 붙인다.
 // blocks가 없는 옛날 답은 아래 TraceSegments(문자 위치)로 보여 준다
@@ -146,6 +175,7 @@ function BlockSegments({ message, typing, working }) {
     const last = items[items.length - 1]
     if (b.kind === 'tool' && last?.kind === 'tools') last.steps.push(b.step)
     else if (b.kind === 'tool') items.push({ kind: 'tools', steps: [b.step] })
+    else if (b.kind === 'reasoning') items.push({ kind: 'reasoning', text: b.text, seconds: b.seconds })
     else items.push({ kind: 'answer', text: b.text })
   }
   const steps = (message.blocks ?? []).filter((b) => b.kind === 'tool').map((b) => b.step)
@@ -154,6 +184,8 @@ function BlockSegments({ message, typing, working }) {
       {items.map((it, i) =>
         it.kind === 'tools' ? (
           <ToolGroup key={`g${i}`} group={{ steps: it.steps }} live={live} />
+        ) : it.kind === 'reasoning' ? (
+          <ReasoningBlock key={`r${i}`} text={it.text} seconds={it.seconds} thinking={live && i === items.length - 1} />
         ) : (
           <div key={`t${i}`}>
             <ReplyText text={it.text} cursor={i === items.length - 1 ? cursor : null} />

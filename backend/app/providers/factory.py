@@ -22,6 +22,7 @@ from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.mock import MockWebSearch
 from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
 from app.mcp_servers.encyclopedia import TOOL_NAME as ENCYCLOPEDIA_TOOL
+from app.prompts import overview_think_budget_for, think_budget_for
 from app.prompts.loader import model_defaults
 from app.providers.web_search.mcp_client import MCPWebSearch, encyclopedia_server_params
 
@@ -30,9 +31,12 @@ def make_llm(settings: Settings, model: str | None = None) -> LLMProvider:
     """채팅 모델 연결. model을 비우면 models.jsonc의 기본 채팅 모델."""
     if settings.is_mock("llm"):
         return MockLLM()
+    name = model or model_defaults()[0]
     return LlamaCppLLM(
-        settings.llm_base_url, model or model_defaults()[0],
+        settings.llm_base_url, name,
         settings.request_timeout_seconds, settings.chat_max_tokens,
+        think_budget=think_budget_for(name),
+        overview_think_budget=overview_think_budget_for(name),
     )
 
 

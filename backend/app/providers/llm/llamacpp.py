@@ -22,12 +22,20 @@ class LlamaCppLLM(LLMProvider):
         timeout: float,
         max_tokens: int = 512,
         transport: httpx.BaseTransport | None = None,
+        think_budget: int = 0,
+        overview_think_budget: int = 0,
     ) -> None:
         self.base_url = base_url.rstrip("/")  # LLM_BASE_URL (라우터, 포트 하나)
         self.model = model  # models.jsonc 이름 — 라우터가 이 이름으로 모델을 골라 올린다
         self.timeout = timeout
         self.max_tokens = max_tokens
         self.transport = transport  # 테스트용 가짜 응답
+        # 답 쓰기에서 먼저 생각할 토큰 수 (models.jsonc의 think_budget, 0이면 생각 안 함).
+        # 서버는 생각을 꺼 두고(계획·칸 채우기 JSON은 생각 없이) 답 쓰기 요청에서만 켠다
+        self.think_budget = think_budget
+        # 항목별 정리(칸 채우기)에서 먼저 생각할 토큰 수 (models.jsonc의 overview_think_budget, 0이면 지금처럼 생각 끔).
+        # 실측(E4B, 2026-12-16): 생각을 꺼 둬도 자료가 길면 몰래 생각해 1,600토큰을 다 쓰고 칸은 0자 → 상한을 줘서 끝내게 한다
+        self.overview_think_budget = overview_think_budget
 
     def _chat_payload(self, system: str, turns: list[ChatTurn]) -> dict:
         messages = [{"role": "system", "content": system}]
@@ -38,6 +46,35 @@ class LlamaCppLLM(LLMProvider):
             "max_tokens": self.max_tokens,
             "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
         }
+
+    def _think_payload(self, system: str, turns: list[ChatTurn]) -> dict:
+        """생각을 켠 답 쓰기 요청. 생각은 think_budget까지만 하고(넘으면 서버가 생각을 끝냄) 답 한도는 따로 남긴다.
+
+        실측(E4B): 생각을 켜고 예산이 없으면 600토큰을 생각으로 다 써서 답이 비었음, thinking_budget_tokens를 주면 지킴.
+        생각 글은 delta.reasoning_content로 따로 온다 (영어).
+        """
+        payload = self._chat_payload(system, turns)
+        payload["max_tokens"] = self.max_tokens + self.think_budget
+        payload["chat_template_kwargs"] = {"enable_thinking": True}
+        payload["thinking_budget_tokens"] = self.think_budget
+        return payload
+
+    def chat_stream_parts(self, system: str, turns: list[ChatTurn], think: bool = True) -> Iterator[tuple[str, str]]:
+        if not (think and self.think_budget > 0):
+            yield from super().chat_stream_parts(system, turns, think)
+            return
+        url = f"{self.base_url}/chat/completions"
+        for data in stream_events(url, self._think_payload(system, turns), self.timeout, self.transport):
+            try:
+                delta = data["choices"][0]["delta"]
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if not isinstance(delta, dict):
+                continue
+            if delta.get("reasoning_content"):
+                yield ("reasoning", delta["reasoning_content"])
+            if delta.get("content"):
+                yield ("answer", delta["content"])
 
     def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:
         # 답변을 만들어지는 대로 받는다 (OpenAI 호환 SSE: choices[0].delta.content)
@@ -81,6 +118,30 @@ class LlamaCppLLM(LLMProvider):
                 continue
             if piece:
                 yield piece
+
+    def chat_json_stream_parts(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[tuple[str, str]]:
+        budget = self.overview_think_budget
+        if budget <= 0:
+            yield from super().chat_json_stream_parts(system, turns, schema, max_tokens)
+            return
+        # 생각은 budget까지만(넘으면 서버가 생각을 끝냄), 칸 JSON 한도는 따로 남긴다. 생각 글은 delta.reasoning_content (영어)
+        payload = self._json_payload(system, turns, schema, (max_tokens or 192) + budget)
+        payload["chat_template_kwargs"] = {"enable_thinking": True}
+        payload["thinking_budget_tokens"] = budget
+        url = f"{self.base_url}/chat/completions"
+        for data in stream_events(url, payload, self.timeout, self.transport):
+            try:
+                delta = data["choices"][0]["delta"]
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if not isinstance(delta, dict):
+                continue
+            if delta.get("reasoning_content"):
+                yield ("reasoning", delta["reasoning_content"])
+            if delta.get("content"):
+                yield ("answer", delta["content"])
 
     def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
         # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)

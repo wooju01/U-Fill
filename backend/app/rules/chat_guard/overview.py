@@ -25,6 +25,7 @@ from app.rules.chat_guard.overview_cells import (
     _SERIOUS_PAREN,
     _SERIOUS_WORDS,
     _complete_cut,
+    cell_limits,
     _grounded_phrase,
     _interaction_fallback,
     _overview_items,
@@ -39,12 +40,14 @@ from app.rules.chat_guard.overview_cells import (
 )
 
 
-def _overview_line(key: str, fields: dict, context: str, plain_context: str, prescription: bool) -> str | None:
+def _overview_line(
+    key: str, fields: dict, context: str, plain_context: str, prescription: bool, limits: dict[str, int] | None = None
+) -> str | None:
     if key in ("efficacy", "common_side_effects", "serious_side_effects"):
-        terms = _terms(fields, key, plain_context, context)
+        terms = _terms(fields, key, plain_context, context, limits)
         if key == "common_side_effects":
             # 심한 부작용 칸에 있거나 심한 증상이면 흔한 부작용에서 뺀다 (실측: 쇼크가 두 칸에 모두 들어감)
-            serious = set(_terms(fields, "serious_side_effects", plain_context, context))
+            serious = set(_terms(fields, "serious_side_effects", plain_context, context, limits))
             serious_parens = " ".join(_SERIOUS_PAREN.findall(plain_context))
             terms = [
                 t for t in terms
@@ -59,7 +62,9 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
         return f"{', '.join(terms[:4])} 등. {SERIOUS_NOTE}"
     if key == "usage":
         raw = next(iter(_overview_items(fields, key, 1)), "")
-        usage = _usage(*_complete_cut(raw, context, USAGE_MAX, USAGE_LIMIT, _SENTENCE_STOP))
+        max_len, limit = cell_limits(key, USAGE_MAX, USAGE_LIMIT, limits)
+        text, cut = _complete_cut(raw, context, max_len, limit, _SENTENCE_STOP)
+        usage = _usage(text, cut)
         if not usage or not re.search(r"\d", usage) or ungrounded_numbers(usage, context):
             return None
         # 설명서를 옮긴다고 말하므로 복용량은 설명서와 같아야 한다
@@ -76,7 +81,8 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
         if not part:
             return None
         people: list[str] = []
-        items = [_complete_cut(item, context, PERSON_MAX, PERSON_LIMIT) for item in _overview_items(fields, key, 3)]
+        max_len, limit = cell_limits(key, PERSON_MAX, PERSON_LIMIT, limits)
+        items = [_complete_cut(item, context, max_len, limit) for item in _overview_items(fields, key, 3, context)]
         for person in (_person(piece) for item, cut in items for piece in _person_pieces(item, cut)):
             if (
                 len(person) >= 2
@@ -90,7 +96,7 @@ def _overview_line(key: str, fields: dict, context: str, plain_context: str, pre
         return ", ".join(people[:6]) if people else None
     limit = {"key_points": 2, "interactions": 2, "special": 3}[key]
     sentences = []
-    for item in _overview_items(fields, key, limit):
+    for item in _overview_items(fields, key, limit, context):
         if not _grounded_phrase(item, plain_context):
             continue
         safe = _safe_sentence(item, context, prescription)
@@ -107,8 +113,13 @@ def compose_overview(
     prescription: bool = False,
     title: str | None = None,
     consult: bool = True,
+    limits: dict[str, int] | None = None,
 ) -> str | None:
-    """AI가 채운 칸으로 '- **효능**: …' 목록 줄(markdown)을 만든다. 근거로 확인된 줄이 2개 미만이면 None (글로 답하는 방식으로 돌아간다)."""
+    """AI가 채운 칸으로 '- **효능**: …' 목록 줄(markdown)을 만든다. 근거로 확인된 줄이 2개 미만이면 None (글로 답하는 방식으로 돌아간다).
+
+    limits: 칸마다 실제로 건 글자 수 제한(maxLength). 길이를 다 채운 칸은 잘렸다고 보고 원문에서 잇거나 끝 조각을 뺀다.
+    비우면 예전 값(TERM_MAX·PERSON_MAX·USAGE_MAX)으로 본다.
+    """
     if not fields:
         return None
     plain_context = _plain(context)
@@ -117,7 +128,7 @@ def compose_overview(
     for group in _OVERVIEW_GROUPS:
         lines = []
         for key in group:
-            line = _overview_line(key, fields, context, plain_context, prescription)
+            line = _overview_line(key, fields, context, plain_context, prescription, limits)
             if line:
                 lines.append(f"- **{OVERVIEW_LABELS[key]}**: {line}")
         count += len(lines)

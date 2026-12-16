@@ -52,7 +52,8 @@ def _grounded_item(item: str, plain: str) -> bool:
     word = _plain_name(item)
     if word in plain or word.replace("의", "") in plain.replace("의", ""):
         return True
-    return len(word) >= 3 and word[:-1] in plain
+    # (2026-12-16 느슨하게) 앞·뒤 한 글자가 달라도 같은 말로 본다 ('저혈압증' = '저혈압', '중증 출혈' = '출혈')
+    return len(word) >= 3 and (word[:-1] in plain or word[1:] in plain)
 
 
 def ungrounded_list_items(sentence: str, context: str) -> list[str]:
@@ -80,8 +81,9 @@ def trim_ungrounded_list(sentence: str, context: str) -> str | None:
     bad = ungrounded_list_items(sentence, context)
     if not bad:
         return sentence
-    if len(bad) * 2 > len(items):
-        return None  # 대부분 지어냈으면 남은 것도 믿기 어렵다
+    if len(bad) >= len(items):
+        return None  # 모두 지어냈으면 남길 것이 없다
+    # (2026-12-16 느슨하게) 절반 넘게 근거에 없어도 문장째 빼지 않고 근거에 없는 항목만 뗀다
     out = _remove_items(sentence, bad)
     return out if out and not ungrounded_list_items(out, context) else None
 

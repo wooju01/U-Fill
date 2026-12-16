@@ -258,7 +258,7 @@ def test_copied_rule_note_is_not_repeated():
 
 
 def test_copied_record_lines_survive_streaming():
-    """AI가 날짜별 결과 줄을 그대로 옮겨도 약 목록이 빠지지 않고, 앞 답의 안내를 베낀 문장은 빠진다 (실측 LFM3)."""
+    """AI가 날짜별 결과 줄을 그대로 옮겨도 약 목록이 빠지지 않고, 앞 답의 안내를 베낀 문장은 빠진다 (실측 LFM3). 결과 줄은 고치지 않는다."""
     from app.providers.llm.base import LLMProvider
     from app.services.chat.reply import _stream_reply
 
@@ -282,8 +282,9 @@ def test_copied_record_lines_survive_streaming():
     except StopIteration as end:
         text, blocked, flags = end.value
     assert not blocked and not flags
-    assert "2026년 6월 13일에 받은 약: 타론캡슐" in text and "무코레바정" in text
-    assert "확인되지 않은" not in text and "20260613" not in text
+    # 2026-12-16부터 옮겨 적은 결과 줄은 고치지 않고 그대로 둔다 (목록이 빠지지 않는 것만 확인)
+    assert "타론캡슐" in text and "무코레바정" in text
+    assert "확인되지 않은" not in text
 
 
 def test_one_record_tool_picks_what_to_show():

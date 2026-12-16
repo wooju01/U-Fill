@@ -113,15 +113,17 @@ class AgentStep(BaseModel):
 class ChatBlock(BaseModel):
     """답을 이루는 블록 하나 (순서대로 붙여서 보여 준다, 매칭 없음).
 
-    tool: 그 자리에서 부른 도구 호출, answer: 그 자리에서 쓴 답 토막.
+    tool: 그 자리에서 부른 도구 호출, answer: 그 자리에서 쓴 답 토막,
+    reasoning: 답을 쓰기 전 AI의 생각 (모델 원문 그대로, 영어일 수 있음 — 안전 검사 전이라 화면은 접어서 보여 준다).
     같은 답의 블록은 같은 chat_id를 갖고 seq 1, 2, 3... 순서대로 붙인다.
     """
 
-    kind: Literal["tool", "answer"]
+    kind: Literal["tool", "answer", "reasoning"]
     chat_id: str = ""  # 이 답의 조립 키 (uuidv7 32자리 hex)
     seq: int = 0  # 답 안의 순서 (1부터)
     step: AgentStep | None = None  # tool 블록의 도구 호출
-    text: str = ""  # answer 블록의 답 글자
+    text: str = ""  # answer 블록의 답 글자, reasoning 블록의 생각 글
+    seconds: float | None = None  # reasoning 블록: 생각한 시간(초)
 
 
 class ChatResponse(ApiResponse):
@@ -152,10 +154,11 @@ class ChatEvent(BaseModel):
 
     status·thinking·answering: 지금 하는 일 / tool: 도구를 부르기 시작 / tool_done: 도구 결과
     thought: 계획 중인 AI의 생각(받은 데까지의 전체 글, text) / delta: 답변 문장 하나 (검사를 통과한 것만, text) /
+    reasoning: 답을 쓰기 전 AI의 생각 조각 (모델 원문, 이어 붙인다, text) /
     done: 최종 답변(response, 마지막 줄) / error: 처리 중 오류(error, 마지막 줄, 표준 오류 형식)
     """
 
-    type: Literal["status", "thinking", "thought", "tool", "tool_done", "answering", "delta", "done", "error"]
+    type: Literal["status", "thinking", "thought", "reasoning", "tool", "tool_done", "answering", "delta", "done", "error"]
     # 화면에 보여 줄 짧은 설명
     message: str = ""
     step: AgentStep | None = None

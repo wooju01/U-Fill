@@ -70,10 +70,11 @@ def test_chat_web_answer_blocks_ungrounded_numbers(client):
     assert "보여 드리지 않아요" in body["reply"] and body["web_sources"]
 
 
-def test_chat_emergency_skips_ai(client):
+def test_chat_no_emergency_shortcut(client):
+    # (2026-12-16) 응급 감지는 뺐다 — 응급 표현도 다른 질문처럼 에이전트가 답한다 (응급 환자를 위한 서비스가 아님)
     messages = [{"role": "user", "content": "약을 한꺼번에 많이 먹었어요"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    assert body["emergency"] and "119" in body["reply"] and body["sources"] == []
+    assert not body["emergency"]
 
 
 def test_chat_last_message_must_be_user(client):
@@ -635,9 +636,11 @@ def test_chat_stream_reports_progress_then_answer(client):
     assert done["disclaimer"] == DISCLAIMER and done["reply"] == "확인해 드릴게요." and done["sources"]
 
 
-def test_chat_stream_emergency_sends_only_done(client):
+def test_chat_stream_no_emergency_shortcut(client):
+    # (2026-12-16) 응급 감지를 빼서 응급 표현도 진행 상황을 보내고 끝난다
     events = _stream(client, "약을 한꺼번에 많이 먹었어요")
-    assert [e["type"] for e in events] == ["done"] and events[0]["response"]["emergency"]
+    assert events[-1]["type"] == "done" and not events[-1]["response"]["emergency"]
+    assert len(events) > 1
 
 
 def test_chat_stream_error_is_last_line_in_standard_format(client):
@@ -673,9 +676,9 @@ def test_chat_stream_sends_answer_sentence_by_sentence(client):
     _use_llm(_StreamingLLM(pieces, ("search_our_drugs", "와파린")))
     events = _stream(client, "와파린 먹을 때 조심할 거 있어?")
     deltas = [e["text"] for e in events if e["type"] == "delta"]
-    # 문장 단위로, 해요체로 바꿔서, 목록 기호는 떼고 보낸다. 사이 글자는 문장 앞에 붙고, 주제가 바뀌면(주의 → 상담) 문단을 띄운다.
-    # 끝맺지 않은 목록 항목은 마침표로 닫는다 (다음 문장과 한 문장으로 붙지 않게)
-    assert deltas == ["항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n\n상담하세요."]
+    # 문장 단위로, 해요체로 바꿔서 보낸다. 사이 글자는 문장 앞에 붙는다.
+    # 목록 항목은 markdown 목록 '- '으로 그대로 보낸다 (2026-12-16부터 목록을 평문으로 바꾸지 않음)
+    assert deltas == ["항응고정은 출혈 위험이 있어요.", " 비타민K가 많은 채소는 주의하세요.", "\n- 상담하세요"]
     assert events[-1]["type"] == "done"
 
 
@@ -978,6 +981,29 @@ def test_multiple_drugs_answer_without_forced_title(client):
     assert "[[" not in body["reply"]
     assert "해열진통정은" in body["reply"] and "항응고정은" in body["reply"]
     assert [s["anchor"] for s in body["steps"]] == ["해열진통정", "항응고정"]
+
+
+def test_multiple_drugs_overview_gets_drug_title(client, monkeypatch):
+    """여러 약 질문에서 항목별 정리로 답하면 약마다 '**이름** — …정리했어요.' 머리말을 붙인다 (칸만 있으면 어느 약인지 안 보여서, 2026-12-16)."""
+    import app.services.chat.multi as multi
+
+    titles = []
+
+    def fake_overview(llm, prompts, context, prescription, title=None, consult=True, prefix=""):
+        titles.append(title)
+        return f"{title}\n- **효능**: 예시 효능이에요."
+        yield  # 제너레이터로 만들기
+
+    monkeypatch.setattr(multi, "_overview_reply", fake_overview)
+    _use_llm(_PerDrugLLM())
+    body = assert_ok(client.post("/api/v1/chat", json={
+        "messages": [{"role": "user", "content": "해열진통정이랑 항응고정 각각 어떤 약이야?"}],
+        "drug_names": ["해열진통정", "항응고정"],
+    }))
+    assert len(titles) == 2
+    assert titles[0].startswith("**") and "해열진통정" in titles[0] and "정리했어요" in titles[0]
+    assert "항응고정" in titles[1]
+    assert titles[0] in body["reply"] and titles[1] in body["reply"]
 
 
 def test_single_drug_question_does_not_extract_names(client):
@@ -1377,8 +1403,8 @@ def test_tidy_reply_cuts_fabricated_user_turns():
     assert tidy_reply(raw) == "출혈이 생길 수 있어요."
 
 
-def test_tidy_reply_drops_copied_tool_result():
-    """AI가 옮겨 적은 도구 결과 줄은 최종 답에서 빠진다 (잘린 마지막 줄 포함)."""
+def test_tidy_reply_keeps_tool_result_but_drops_cut_tail():
+    """2026-12-16부터 옮겨 적은 도구 결과 줄은 빼지 않는다. 출력 한도에서 잘린 마지막 조각만 뺀다."""
     from app.services.chat import tidy_reply
 
     raw = (
@@ -1386,7 +1412,10 @@ def test_tidy_reply_drops_copied_tool_result():
         "[증상으로 약 찾기] 식약처 e약은요에서 효능에 '인후통·발열'이 적힌 약 5개. "
         "사리돈에이정: 이 약은 두통, 치통 등에 사용해요. 이브큐레이디연질캡슐: 이 약은 두통, 생"
     )
-    assert tidy_reply(raw) == "목이 아프고 열이 날 때 쓰는 약으로 사리돈에이정이 있어요."
+    out = tidy_reply(raw)
+    assert out.startswith("목이 아프고 열이 날 때 쓰는 약으로 사리돈에이정이 있어요.")
+    assert "[증상으로 약 찾기]" in out
+    assert not out.endswith("두통, 생")
 
 
 def test_chat_record_import_request_gets_links(client):
@@ -1406,3 +1435,107 @@ def test_record_import_rule_skips_record_questions():
     assert not wants_record_import("내 정보에 등록된 약 뭐야")
     assert not wants_record_import("진료 기록 가져와서 언제 병원 갔는지 알려줘")
     assert not wants_record_import("내가 최근에 먹었던 약은 언제 먹었던 약이야?")
+
+
+class _ReasoningLLM(_PlanningLLM):
+    """답 쓰기 앞에 생각 조각을 먼저 흘려 보내는 가짜 LLM (생각을 켠 E4B처럼)."""
+
+    def __init__(self, *actions):
+        super().__init__(*actions)
+        self.think_flags = []
+
+    def chat_stream_parts(self, system, turns, think=True):
+        self.systems.append(system)
+        self.think_flags.append(think)
+        if think:
+            yield ("reasoning", "The user asks about side effects. ")
+            yield ("reasoning", "Use only the label.")
+        yield ("answer", "확인해 드릴게요. ")
+        yield ("answer", "의사나 약사와 상담하세요.")
+
+
+def test_reasoning_streams_before_answer_and_saved_as_block(client):
+    llm = _ReasoningLLM("lookup_drug_label")
+    _use_llm(llm)
+    events = _stream(client, "해열진통정 부작용 알려줘")
+    kinds = [e["type"] for e in events]
+    # 생각 조각은 그대로 reasoning으로 오고, 답 문장(delta)보다 먼저 온다
+    reasoning = [e["text"] for e in events if e["type"] == "reasoning"]
+    assert "".join(reasoning) == "The user asks about side effects. Use only the label."
+    assert kinds.index("reasoning") < kinds.index("delta")
+    done = events[-1]["response"]
+    # 생각은 답이 아니다 — 최종 답에 섞이지 않고 블록으로만 남는다 (다시 열어도 'N초 동안 생각함')
+    assert "The user" not in done["reply"]
+    blocks = [b for b in done["blocks"] if b["kind"] == "reasoning"]
+    assert len(blocks) == 1 and blocks[0]["text"].startswith("The user") and blocks[0]["seconds"] is not None
+    answer_seqs = [b["seq"] for b in done["blocks"] if b["kind"] == "answer"]
+    assert blocks[0]["seq"] < min(answer_seqs)
+
+
+def test_small_talk_does_not_think(client):
+    # 인사에는 생각 시간을 쓰지 않는다
+    llm = _ReasoningLLM()
+    _use_llm(llm)
+    events = _stream(client, "안녕")
+    assert not [e for e in events if e["type"] == "reasoning"]
+    assert llm.think_flags and not any(llm.think_flags)
+
+
+def test_overview_thinking_is_sent_as_reasoning():
+    """항목별 정리(칸 채우기)에서 모델이 생각하면 생각 조각을 reasoning으로 보내고, 칸 JSON에는 섞지 않는다 (2026-12-16)."""
+    from app.prompts import prompts_for
+    from app.providers.llm.base import LLMProvider
+    from app.services.chat.overview import _overview_reply
+
+    class _ThinkingCells(LLMProvider):
+        def chat(self, system, turns):
+            return ""
+
+        def chat_json_stream_parts(self, system, turns, schema, max_tokens=None):
+            yield ("reasoning", "Pick efficacy first.")
+            yield ("answer", "{}")  # 빈 칸 → 확인된 줄이 없어 글로 돌아감
+
+    events = []
+    gen = _overview_reply(_ThinkingCells(), prompts_for("medgemma"), "[식약처 e약은요] 해열진통정 (예시)\n효능: 두통", False)
+    try:
+        while True:
+            events.append(next(gen))
+    except StopIteration as end:
+        assert end.value is None
+    assert [e.text for e in events if e.type == "reasoning"] == ["Pick efficacy first."]
+
+
+def test_overview_cut_at_token_limit_keeps_finished_fields():
+    """칸 채우기가 출력 한도에서 끊기면 끝까지 쓴 칸만 살리고, 쓰다 만 칸은 버린다 (실측 E4B 클래신정, 2026-12-16)."""
+    from app.services.chat.overview import _finished_fields
+
+    raw = '{\n  "efficacy": ["두통, 치통"],\n  "usage": "성인 1회 1정 \\"식후\\"",\n  "avoid": ["이 약에 과민반응이 있는 환자, 테르페나딘, 시'
+    assert _finished_fields(raw) == {"efficacy": ["두통, 치통"], "usage": '성인 1회 1정 "식후"'}
+    assert _finished_fields('{"efficacy": ["두통"') is None  # 다 쓴 칸이 없으면 None
+    assert _finished_fields("") is None
+
+
+def test_partial_overview_tells_some_fields_are_missing():
+    """끊겨서 앞 칸만 정리했으면 빠진 칸이 있다고 알린다 (부작용 칸이 없는 걸 부작용이 없는 걸로 읽지 않게)."""
+    from app.prompts import prompts_for
+    from app.providers.llm.base import LLMProvider
+    from app.services.chat.overview import PARTIAL_OVERVIEW_NOTE, _overview_reply
+
+    context = "[식약처 e약은요] 예시정 (예시)\n- 효능: 두통, 치통에 사용합니다.\n- 용법: 성인 1회 1정, 1일 3회 복용합니다."
+
+    class _CutCells(LLMProvider):
+        def chat(self, system, turns):
+            return ""
+
+        def chat_json_stream_parts(self, system, turns, schema, max_tokens=None):
+            yield ("answer", '{"efficacy": ["두통", "치통"], "usage": "성인 1회 1정, 1일 3회", "avoid": ["이 약에 과민')
+
+    gen = _overview_reply(_CutCells(), prompts_for("medgemma"), context, False)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as end:
+        reply = end.value
+    assert reply and "- **효능**: 두통, 치통" in reply and "- **용법**:" in reply
+    assert PARTIAL_OVERVIEW_NOTE in reply
+    assert reply.index(PARTIAL_OVERVIEW_NOTE) < reply.rindex("상담")  # 상담 안내는 맨 끝 그대로

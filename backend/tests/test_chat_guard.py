@@ -955,3 +955,48 @@ def test_oral_administration_becomes_patient_words():
     from app.rules.chat_guard import to_patient_voice
 
     assert to_patient_voice("취침 바로 직전에 경구투여해야 효과가 빨라요.") == "취침 바로 직전에 복용해야 효과가 빨라요."
+
+
+def test_overview_joins_items_split_mid_word():
+    """AI가 설명서 글을 낱말 중간에서 끊고 다음 항목에 이어 쓰면 다시 붙인다. 원문에서 쉼표로 나뉜 항목은 그대로 (실측 E4B 클래신정, 2026-12-16)."""
+    from app.rules.chat_guard.overview_cells import _join_split_items
+
+    context = (
+        "효능: 유효균종 황색포도구균, 스트렙토콕쿠스 피오게네스(그룹 A-베타용혈성), 리스테리아\n"
+        "투여하지 말 것: 마크로라이드계 항생물질에 과민반응의 병력이 있는 환자\n"
+        "부작용: 발진, 가려움, 복부팽감, 구역"
+    )
+    assert _join_split_items(["황색포도구균, 스트렙토콕쿠스 피", "오게네스(그룹 A-베타용혈성), 리스테리아"], context) == [
+        "황색포도구균, 스트렙토콕쿠스 피오게네스(그룹 A-베타용혈성), 리스테리아"
+    ]
+    # 원문에 띄어쓰기가 있던 자리는 띄어서 붙인다
+    assert _join_split_items(["항생물질에 과민반응의", "병력이 있는 환자"], context) == ["항생물질에 과민반응의 병력이 있는 환자"]
+    assert _join_split_items(["발진, 복부팽", "감, 구역"], context) == ["발진, 복부팽감, 구역"]
+    # 쉼표로 끝났거나 원문에서 이어지지 않는 항목은 붙이지 않는다
+    assert _join_split_items(["발진,", "가려움"], context) == ["발진,", "가려움"]
+    assert _join_split_items(["발진", "가려움"], context) == ["발진", "가려움"]
+
+
+def test_compose_overview_uses_given_cell_limits():
+    """항목별 정리가 실제로 건 칸 글자 수 제한(limits)으로 잘림을 본다: 예전 값(흔한 부작용 15자)이면 잘렸다고 보던 칸도 40자 제한이면 온전하다."""
+    from app.rules.chat_guard import compose_overview
+
+    context = (
+        "[식약처 e약은요] 예시정 (예시)\n"
+        "- 효능: 두통, 치통, 생리통에 사용합니다.\n"
+        "- 부작용: 발진, 가려움, 구역, 구토, 설사, 복통이 나타날 수 있습니다."
+    )
+    fields = {"efficacy": ["두통, 치통, 생리통"], "common_side_effects": ["발진, 가려움, 구역, 구토"]}
+    reply = compose_overview(fields, context, consult=False, limits={"common_side_effects": 40})
+    assert "- **흔한 부작용**: 발진, 가려움, 구역, 구토 등" in reply
+
+
+def test_overview_schema_limits_match_rules():
+    """칸 글자 수 제한은 칸마다 넉넉하게 걸고(2026-12-16), 규칙도 같은 값으로 잘림을 본다."""
+    from app.services.chat.overview import OVERVIEW_MAX, _OVERVIEW_SCHEMA
+
+    props = _OVERVIEW_SCHEMA["properties"]
+    for key, size in OVERVIEW_MAX.items():
+        field = props[key]
+        assert (field.get("items") or field)["maxLength"] == size, key
+    assert OVERVIEW_MAX["common_side_effects"] == 40 and OVERVIEW_MAX["efficacy"] == 60

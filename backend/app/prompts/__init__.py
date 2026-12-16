@@ -8,13 +8,25 @@ PROMPTS 등록은 파일을 읽어 자동이다.
 """
 
 from app.prompts.base import ChatPrompts
-from app.prompts.loader import load_prompts
+from app.prompts.loader import load_prompts, load_think_budgets
 
 PROMPTS: dict[str, ChatPrompts] = load_prompts()
+# 답 쓰기에서 모델이 먼저 생각할 토큰 수 (models.jsonc 묶음의 think_budget, 없으면 0 = 생각 안 함)
+THINK_BUDGETS: dict[str, int] = load_think_budgets()
+# 항목별 정리(칸 채우기)에서 먼저 생각할 토큰 수 (overview_think_budget, 없으면 0 = 생각 켜지 않음)
+OVERVIEW_THINK_BUDGETS: dict[str, int] = load_think_budgets(key="overview_think_budget")
 
 
 def prompts_for(model: str) -> ChatPrompts | None:
     return PROMPTS.get(model)
 
 
-__all__ = ["ChatPrompts", "PROMPTS", "prompts_for"]
+def think_budget_for(model: str) -> int:
+    return THINK_BUDGETS.get(model, 0)
+
+
+def overview_think_budget_for(model: str) -> int:
+    return OVERVIEW_THINK_BUDGETS.get(model, 0)
+
+
+__all__ = ["ChatPrompts", "PROMPTS", "THINK_BUDGETS", "OVERVIEW_THINK_BUDGETS", "prompts_for", "think_budget_for", "overview_think_budget_for"]

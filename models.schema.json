@@ -38,6 +38,16 @@
               "type": "integer",
               "minimum": 1
             },
+            "think_budget": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "답 쓰기에서 먼저 생각할 토큰 수 (0이면 생각 안 함). 생각 글은 화면에 접어서 보여 준다"
+            },
+            "overview_think_budget": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "항목별 정리(칸 채우기)에서 칸을 채우기 전에 생각할 토큰 수 (0이면 생각을 켜지 않음). 생각 글은 화면에 접어서 보여 준다"
+            },
             "server": {
               "type": "object",
               "required": ["options"],

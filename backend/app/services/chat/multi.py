@@ -24,7 +24,7 @@ from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, Lab
 from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
 from app.services.chat.plan import OFF_TOPIC, _Step, _answer_length, decide, is_overview
 from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply
-from app.services.chat.overview import _overview_reply
+from app.services.chat.overview import _overview_reply, _overview_title
 
 # ---------- 글자로 친 여러 약 질문에서 약 이름 뽑기 ----------
 
@@ -195,10 +195,13 @@ def _multi_drug_events(
         yield ChatEvent(type="answering", message=f"'{name}' 답변을 쓰는 중 ({i + 1}/{len(names)})")
         from_web = any(s.result.from_web for s in steps_n)
         prescription = any(s.result.prescription for s in steps_n)
-        # 머리줄을 붙이지 않는다 — 어느 약 이야긴지는 답 흐름·순서로 보이고, 이름은 AI가 알아서 쓴다
+        # 글로 쓰는 답은 머리줄을 붙이지 않는다 — 이름은 AI가 알아서 쓴다.
+        # 항목별 정리는 칸만 나와 어느 약인지 안 보여서 혼자 물을 때처럼 '**이름** — 출처에 적힌 내용을 정리했어요.'를 붙인다 (2026-12-16)
         if is_overview(question) and not from_web:
+            ids = {src.product_name: src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"}
+            title = _overview_title(context, ids) or f"**{name}** — 찾은 자료에 적힌 내용을 정리했어요."
             part = yield from _overview_reply(
-                llm, prompts, context, prescription, title=None, consult=False, prefix=f"'{name}' "
+                llm, prompts, context, prescription, title=title, consult=False, prefix=f"'{name}' "
             )
             if part:
                 yield from _deltas(part)

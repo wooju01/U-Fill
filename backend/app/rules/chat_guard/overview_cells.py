@@ -131,12 +131,53 @@ def _complete_cut(
     return (full, False) if len(full) <= limit else (item, True)
 
 
-def _overview_items(fields: dict, key: str, limit: int) -> list[str]:
-    value = fields.get(key)
-    items = value if isinstance(value, list) else [value] if isinstance(value, str) else []
+def _join_split_items(items: list[str], context: str) -> list[str]:
+    """AI가 설명서 글을 낱말 중간에서 끊고 다음 항목에 이어 쓴 칸을 다시 붙인다 (끊긴 곳의 띄어쓰기는 원문대로).
+
+    실측(E4B 클래신정, 2026-12-16): ['…스트렙토콕쿠스 피', '오게네스(그룹 A-베타용혈성), …'],
+    ['…마크로라이드계 항생물질에 과민반응의', '병력이 있는 환자, …'], ['…복부팽', '감, 구역, …'].
+    끊긴 곳만 본다: 앞 항목의 마지막 조각(쉼표 뒤)과 다음 항목의 첫 조각(쉼표 앞)을 이은 글이 설명서에 그대로 있고,
+    앞 항목이 쉼표·마침표로 끝나지 않았을 때만 붙인다 ('발진'·'가려움'처럼 원문에서 쉼표로 나뉜 항목은 붙지 않는다).
+    """
+    if not context:
+        return items
+    plain_context = _plain(context)
     out: list[str] = []
     for item in items:
-        item = str(item).strip(" ,.·-*")
+        if out and out[-1][-1:] not in ",.;)":
+            tail = re.split(r"[,;]", out[-1])[-1].strip()
+            head = re.split(r"[,;]", item)[0].strip()
+            if tail and head and _plain(tail) + _plain(head) in plain_context:
+                chars = [c for c in tail + head if not c.isspace()]
+                m = re.search(r"\s*".join(map(re.escape, chars)), context)
+                joined = re.sub(r"\s+", " ", context[m.start() : m.end()]) if m else ""
+                gap = " " if _boundary_space(joined, tail) else ""
+                out[-1] = out[-1].rstrip() + gap + item.lstrip()
+                continue
+        out.append(item)
+    return out
+
+
+def _boundary_space(joined: str, tail: str) -> bool:
+    """원문에서 이은 글(joined)의 tail 끝 바로 뒤가 띄어쓰기인지."""
+    n = len(_plain(tail))
+    seen = 0
+    for i, c in enumerate(joined):
+        if not c.isspace():
+            seen += 1
+            if seen == n:
+                return joined[i + 1 : i + 2] == " "
+    return False
+
+
+def _overview_items(fields: dict, key: str, limit: int, context: str = "") -> list[str]:
+    value = fields.get(key)
+    items = value if isinstance(value, list) else [value] if isinstance(value, str) else []
+    raw = [str(item).strip(" ·-*") for item in items]  # 끝 쉼표·마침표는 붙일지 볼 때 쓰고 아래에서 뗀다
+    joined = _join_split_items([x for x in raw if x], context)
+    out: list[str] = []
+    for item in joined:
+        item = item.strip(" ,.·-*")
         if item and item not in out:
             out.append(item)
     return out[:limit]
@@ -329,7 +370,18 @@ _SERIOUS_PAREN = re.compile(r"(?:쇼크|쇽|아나필락시스|과민증상|과�
 TERM_LIMIT = {"efficacy": 60, "common_side_effects": 25, "serious_side_effects": 25}
 
 
-def _terms(fields: dict, key: str, plain_context: str, context: str = "") -> list[str]:
+def cell_limits(key: str, max_len: int, limit: int, limits: dict[str, int] | None) -> tuple[int, int]:
+    """칸 글자 수 제한(max_len)과 원문에서 이어 붙일 때의 최대 길이(limit).
+
+    limits를 주면(항목별 정리가 실제로 건 제한, 2026-12-16부터 넉넉함) 그 값을 쓰고, 이어 붙일 길이도 그만큼 넉넉하게 본다.
+    """
+    if not limits or key not in limits:
+        return max_len, limit
+    new_max = limits[key]
+    return new_max, max(limit, new_max + 40)
+
+
+def _terms(fields: dict, key: str, plain_context: str, context: str = "", limits: dict[str, int] | None = None) -> list[str]:
     """낱말 칸을 낱말 하나씩으로 다듬는다.
 
     실측: '쇽 증상(호흡곤란, 온몸이', '혈액계 : 백혈구감소', 'ALT의 상'처럼 설명서 글을 칸 길이까지 잘라 넣음.
@@ -337,9 +389,10 @@ def _terms(fields: dict, key: str, plain_context: str, context: str = "") -> lis
     out: list[str] = []
     # 괄호 덧말을 뺀 조각('…수술을 받은 성인 환자의 … 예방')은 원문에서 괄호를 빼야 이어진다
     unparen_context = re.sub(r"\([^()]*\)", "", plain_context)
-    for item in _overview_items(fields, key, 6):
-        # 칸 길이를 다 채웠으면 끝이 잘렸다고 본다 (원문에서 이어 붙였으면 온전하다)
-        item, cut = _complete_cut(item, context, TERM_MAX[key], TERM_LIMIT[key])
+    for item in _overview_items(fields, key, 6, context):
+        # 칸 길이를 다 채웠으면 끝이 잘렸다고 본다 (원문에서 이어 붙였으면 온전하다).
+        max_len, limit = cell_limits(key, TERM_MAX[key], TERM_LIMIT[key], limits)
+        item, cut = _complete_cut(item, context, max_len, limit)
         # 괄호 덧말을 먼저 뺀다: '쇽 증상(호흡곤란, 온몸이 붉어짐, 혈관부기)'의 괄호 속은 쇽의 증상이지 따로 된 부작용이 아니다
         # (실측: 쉼표로 먼저 나눠 '붉어짐, 혈관부기'·'느린 맥, 식은땀'이 흔한 부작용으로 나옴). 닫히지 않은 괄호는 그 앞에서 자른다
         text = re.sub(r"\([^()]*\)", "", item)

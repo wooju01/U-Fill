@@ -198,8 +198,12 @@ def stream_events(
 
 
 def _content_len(event: Any) -> int:
-    """스트림 조각에 든 글자 수 (choices[0].delta.content). 모양이 다르면 0."""
+    """스트림 조각에 든 글자 수 (choices[0].delta의 content + 생각 글 reasoning_content). 모양이 다르면 0.
+
+    생각 글도 센다 — 생각하는 동안 시간이 다 되면 '첫 글자 전'이 아니라 '받다가 멈춤'이 맞다.
+    """
     try:
-        return len(event["choices"][0]["delta"].get("content") or "")
+        delta = event["choices"][0]["delta"]
+        return len(delta.get("content") or "") + len(delta.get("reasoning_content") or "")
     except (KeyError, IndexError, TypeError, AttributeError):
         return 0

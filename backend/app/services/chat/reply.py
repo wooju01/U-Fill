@@ -7,16 +7,9 @@ from collections.abc import Generator, Iterator, Sequence
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.rules.chat_guard import (
     cut_fabricated_turns,
-    drop_contradicting_no_info,
     drop_leading_join,
     is_fabricated_turn,
-    strip_tool_echo,
-    is_instruction_echo,
-    soften_ungrounded_bans,
     SAFETY_NOTE,
-    claims_no_side_effects,
-    no_info_note,
-    flatten_markdown,
     soften_endings,
     DOSE_NOTE,
     is_dose_advice,
@@ -25,11 +18,9 @@ from app.rules.chat_guard import (
     ParagraphBreaker,
     paragraphize,
     no_self_stop,
-    shorten_answer_list,
     to_patient_voice,
     ungrounded_numbers,
     UNVERIFIED_NOTE,
-    record_topic_claim,
     trim_ungrounded_list,
 )
 from app.schemas.chat import ChatEvent, ChatResponse
@@ -77,9 +68,19 @@ def _own_note(part: str) -> bool:
     return len(text) >= 12 and any(text in re.sub(r"[\s※]+", " ", n) for n in notes)
 
 
+# 목록 항목 기호 ('- ', '* ', '• ', '1. ', '2) ') — 기호를 떼고 항목인지 알려 준다
+_ITEM_MARK = re.compile(r"^(?:[*\-•]|\d+[.)])\s+(?=\S)")
+
+
+def _list_item(sentence: str) -> tuple[str, bool]:
+    m = _ITEM_MARK.match(sentence)
+    return (sentence[m.end() :], True) if m else (sentence, False)
+
+
 def _filler(part: str) -> bool:
     # 프롬프트 예시 문구만 남은 문장, 지시문을 답으로 옮겨 적은 문장, 규칙 안내를 베낀 문장 (스트리밍·최종 답 모두 뺀다)
-    return bool(_BARE_NO_WARNING.match(part.strip())) or is_instruction_echo(part) or _own_note(part)
+    # (2026-12-16) 지시문을 옮겨 적은 문장(is_instruction_echo)은 더 빼지 않는다 — 규칙 줄이기
+    return bool(_BARE_NO_WARNING.match(part.strip())) or _own_note(part)
 
 
 def _unfinished(part: str) -> bool:
@@ -92,7 +93,6 @@ def tidy_reply(raw: str) -> str:
     out: list[str] = []
     seen: set[str] = set()
     for i, part in enumerate(parts):
-        part = strip_tool_echo(part)
         key = re.sub(r"\s+", "", part)
         if not part or key in seen or _filler(part):
             continue
@@ -124,8 +124,12 @@ def _stream_reply(
     records: bool = False,
     record_names: Sequence[str] = (),
     record_efficacies: Sequence[str] = (),
+    think: bool = True,
 ) -> Generator[ChatEvent, None, tuple[str, bool]]:
     """AI 답변을 만들어지는 대로 받아 문장 단위로 검사하고, 통과한 문장만 delta로 내보낸다.
+
+    모델에 생각 예산(models.jsonc think_budget)이 있고 think면 답 앞의 생각 조각을 reasoning으로 그대로 내보낸다
+    (화면은 'N초 동안 생각함'으로 접어 보여 줌). 생각 글은 답이 아니라 안전 검사·최종 답에 넣지 않는다.
 
     근거에 없는 숫자가 든 문장이 나오면 그 문장부터는 보내지 않고 멈춘다 (지어낸 용량이 화면에 잠깐이라도 보이지 않도록).
     돌려주는 값: (화면에 보낸 글, 숫자 검사로 막혔는지, 보내지 않은 문장의 이유). 보낸 글이 그대로 최종 답이 된다 —
@@ -141,6 +145,7 @@ def _stream_reply(
     flags: set[str] = set()
     seen: set[str] = set()
     repeats = 0
+    pending_item = prev_item = False  # 번호만 따로 온 목록 항목 / 바로 앞에 보낸 것이 목록 항목인지
     skipped = False  # 바로 앞 문장을 보내지 않았는지 (그러면 이번 문장 앞의 '다만·하지만'을 뗀다)
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
@@ -154,10 +159,14 @@ def _stream_reply(
             sentence, buffer = buffer, ""
             yield sentence
 
-    stream = _staged(llm.chat_stream(system, turns), f"'{names[0]}' 답변 쓰기" if len(names) == 1 else "답변 쓰기")
+    stream = _staged(llm.chat_stream_parts(system, turns, think), f"'{names[0]}' 답변 쓰기" if len(names) == 1 else "답변 쓰기")
     try:
         # chain으로 이어 붙인다 (목록으로 만들면 스트림을 끝까지 다 받은 뒤에야 돌게 된다). None = 스트림 끝
-        for piece in chain(stream, [None]):
+        for part in chain(stream, [None]):
+            if part is not None and part[0] == "reasoning":
+                yield ChatEvent(type="reasoning", text=part[1])
+                continue
+            piece = part[1] if part is not None else None
             if piece is not None:
                 raw += piece
                 buffer += piece
@@ -173,7 +182,6 @@ def _stream_reply(
                         return "".join(sent), False, flags
                     continue
                 seen.add(key)
-                sentence = strip_tool_echo(sentence)  # 도구 이름표는 떼고, 도구 결과를 옮긴 문장은 보내지 않는다
                 # 내 약 목록(이름·효능)은 답 아래에 규칙이 붙이므로 AI가 약 이름을 옮겨 적은 문장은 보내지 않는다 (목록이 두 번 보임)
                 # (실측 4B: '옮겨 적지 않는다'를 어기고 '타론캡슐: 급성 경련성 동통.'처럼 약마다 한 문장씩 다시 씀)
                 if record_names and any(n in re.sub(r"\s+", "", sentence) for n in _plain_keys(record_names)):
@@ -185,36 +193,25 @@ def _stream_reply(
                 if not sentence or _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
                     skipped = True
                     continue  # 출력 한도에서 잘린 마지막 조각
-                plain = soften_endings(flatten_markdown(sentence.strip()))
-                # 나열은 5개까지 줄이지만, 내 정보 답의 약 이름은 줄이지 않는다 (그날 받은 약을 모두 보여 줘야 함)
-                if not records:
-                    plain = shorten_answer_list(plain)
-                text = to_patient_voice(plain) or ""
-                if plain and not text:
-                    flags.add("clinician")
+                # (2026-12-16 규칙 줄이기) 목록·굵은 글씨는 그대로 두고(화면이 그려 줌), 나열을 5개로 자르지 않고,
+                # 의사용 말은 바꿀 수 있으면 바꾸되 못 바꿔도 문장을 지우지 않는다
+                plain, item = _list_item(soften_endings(sentence.strip()))
+                text = to_patient_voice(plain) or plain
                 if prescription:
                     text = no_self_stop(text)
-                # 설명서가 '상의하라'고만 한 약을 '함께 먹으면 안 된다'고 하면 설명서대로 되돌린다 (판정은 규칙)
-                if context and text:
-                    text = soften_ungrounded_bans(text, context)
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답 아래에 안내 문장이 붙는다)
                 if not text or _BARE_MARK.match(text):
+                    # '1. 출혈'은 '1.' 뒤에서 문장이 나뉘어 번호만 따로 온다 — 다음 조각을 목록 항목으로 본다
+                    pending_item = bool(text and re.match(r"^\s*\d+[.)]\s*$", text))
                     skipped = True
                     continue
+                item, pending_item = item or pending_item, False
                 # 근거에 없는 숫자가 있으면 그 문장부터 멈추고 답 전체를 막는다 (권유 문장이어도 먼저 본다)
                 if ungrounded_numbers(text, context):
                     return raw, True, flags
                 if has_overconfident_claim(text) or is_dose_advice(text):
                     flags.add("safety" if has_overconfident_claim(text) else "dose")
-                    skipped = True
-                    continue
-                # 내 정보 자료에 없는 부작용·임신·상호작용·설명서 이야기, 자료에 있는데 '없다'고 한 문장은 보내지 않는다
-                if record_topic_claim(text, context):
-                    flags.add("list")
-                    skipped = True
-                    continue
-                if context and not drop_contradicting_no_info(text, context):
                     skipped = True
                     continue
                 # 근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 보내지 않는다 (안내 문장이 붙는다)
@@ -228,7 +225,14 @@ def _stream_reply(
                         continue
                 if skipped:
                     text, skipped = drop_leading_join(text), False
-                delta = breaker.gap_before(text) + text
+                # 목록 항목은 줄을 바꿔 '- '로, 제목('## ')과 목록 다음 문장은 문단을 띄운다 (그 밖은 문단 나누기 규칙)
+                if item:
+                    delta = ("\n- " if sent else "- ") + text
+                elif sent and (prev_item or text.startswith("#")):
+                    delta = "\n\n" + text
+                else:
+                    delta = breaker.gap_before(text) + text
+                prev_item = item
                 sent.append(delta)
                 yield ChatEvent(type="delta", text=delta)
     finally:
@@ -261,9 +265,6 @@ def _guard_reply(
         notes.append(UNVERIFIED_NOTE)
     if "dose" in flags:
         notes.append(DOSE_NOTE)
-    # "부작용이 없습니다"처럼 자료에 없는 것을 '없다'고 말하면 바로잡는 문장을 붙인다
-    if claims_no_side_effects(text):
-        notes.append(no_info_note(text))
     # 의사용 문장을 뺐는데 상담 안내가 하나도 없으면 붙인다
     if "clinician" in flags and not notes and not re.search(r"의사|약사", text):
         notes.append(CLINICIAN_NOTE)

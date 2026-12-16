@@ -128,6 +128,10 @@ function pushBlock(blocks, block) {
   const next = [...blocks]
   const last = next[next.length - 1]
   if (block.kind === 'answer' && last?.kind === 'answer') next[next.length - 1] = { ...last, text: last.text + block.text }
+  else if (block.kind === 'reasoning' && last?.kind === 'reasoning') {
+    // 생각 조각은 이어 붙이고, 생각한 시간은 첫 조각부터 잰다 (끝나면 서버 blocks의 seconds로 바뀐다)
+    next[next.length - 1] = { ...last, text: last.text + block.text, seconds: (Date.now() - last.startedAt) / 1000 }
+  } else if (block.kind === 'reasoning') next.push({ ...block, seq: (last?.seq ?? 0) + 1, startedAt: Date.now(), seconds: 0 })
   else next.push({ ...block, seq: (last?.seq ?? 0) + 1 })
   return next
 }
@@ -156,6 +160,8 @@ function applyEvent(msg, event) {
   // 실제 오류 처리는 send()/follow()의 catch에서 failPendingBlocks로 한다 — 남아 있는 이유는 방어용
   if (event.type === 'error') return { ...msg, blocks: failPendingBlocks(msg.blocks), status: '도구 호출 실패', liveThought: '' }
   if (event.type === 'delta') return { ...msg, blocks: pushBlock(msg.blocks, { kind: 'answer', text: event.text }), content: msg.content + event.text }
+  // 답을 쓰기 전 AI의 생각 (모델 원문). 화면은 'N초 동안 생각함'으로 접어 보여 준다
+  if (event.type === 'reasoning') return { ...msg, blocks: pushBlock(msg.blocks, { kind: 'reasoning', text: event.text }) }
   // 답을 쓰는 단계(answering)에는 단계 번호 대신 '답변'을 보인다. 다시 생각하면(thinking) 단계로 돌아간다
   if (event.type === 'answering') return { ...msg, status: event.message, liveThought: '', answering: true }
   if (event.type === 'thinking') return { ...msg, status: event.message, liveThought: '', answering: false }

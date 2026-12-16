@@ -1,6 +1,7 @@
 """채팅 전체 흐름: 응급·요약·증상 되묻기 → 반복(계획·도구) → 답. chat_events가 입구."""
 
 import re
+import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from typing import Literal
@@ -13,16 +14,11 @@ from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
     strip_drug_links,
     ANIMAL_WORDS,
-    drop_missing_food_claims,
-    label_mentions_alcohol,
-    missing_foods,
     to_vet_voice,
-    emergency_reply,
     NO_SOURCE_REPLY,
     SAFETY_NOTE,
     UNGROUNDED_REPLY,
     WEB_NUMBER_REPLY,
-    check_message,
     flatten_markdown,
     soften_endings,
     SUGGEST_REPLY,
@@ -159,7 +155,10 @@ def chat_events(
     chat_id = uuid7hex()
     blocks: list[ChatBlock] = []
 
-    def _next_block(kind: Literal["tool", "answer"], step=None, text: str = "") -> None:
+    # 생각 블록마다 처음·마지막 생각 조각이 온 시각 (생각한 시간 = 마지막 - 처음)
+    think_started = 0.0
+
+    def _next_block(kind: Literal["tool", "answer", "reasoning"], step=None, text: str = "") -> None:
         blocks.append(ChatBlock(kind=kind, chat_id=chat_id, seq=len(blocks) + 1, step=step, text=text))
 
     for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
@@ -177,6 +176,14 @@ def chat_events(
                 blocks[-1].step = event.step
             else:
                 _next_block("tool", step=event.step)
+        elif event.type == "reasoning" and event.text:
+            now = time.monotonic()
+            if blocks and blocks[-1].kind == "reasoning":
+                blocks[-1].text += event.text
+            else:
+                think_started = now
+                _next_block("reasoning", text=event.text)
+            blocks[-1].seconds = round(now - think_started, 1)
         elif event.type == "delta" and event.text:
             if blocks and blocks[-1].kind == "answer":
                 blocks[-1].text += event.text
@@ -209,10 +216,8 @@ def _chat_events(
 ) -> Iterator[ChatEvent]:
     question = messages[-1].content
 
-    # 1) 응급 표현은 규칙이 판정한다
-    if check_message(question).emergency:
-        yield _done(ChatResponse(reply=emergency_reply(question), sources=[], emergency=True))
-        return
+    # (2026-12-16) 응급 감지(119·109 안내)는 뺐다 — 응급 환자를 위한 서비스가 아니라서 (사용자 결정).
+    # 규칙 함수(chat_guard.check_message·emergency_reply)는 남겨 두었다 (되돌리기 쉽게)
 
     # 진료정보·약을 내 정보에 넣고 싶다는 요청은 채팅에서 하지 않고 화면으로 안내한다 (PDF 비밀번호·동의는 브라우저 몫)
     if wants_record_import(question):
@@ -269,7 +274,7 @@ def _chat_events(
     # 인사·잡담 답 (도구 없음). 잡담 답변에는 숫자를 허용하지 않는다 (지어낸 용량 방지)
     def _small_talk() -> Iterator[ChatEvent]:
         yield ChatEvent(type="answering", message="답변을 쓰는 중")
-        raw, blocked, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "")
+        raw, blocked, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "", think=False)
         reply = soften_endings(flatten_markdown(raw))
         if blocked or ungrounded_numbers(reply, ""):
             reply = UNGROUNDED_REPLY
@@ -278,7 +283,7 @@ def _chat_events(
     # 할 수 있는 일을 물으면 AI가 기능 소개로 답한다 (도구 없음). 답이 비거나 막히면 정해진 안내로 대신 답한다
     def _capability_talk(links: Sequence[ChatLink] | None = None) -> Iterator[ChatEvent]:
         yield ChatEvent(type="answering", message="답변을 쓰는 중")
-        raw, blocked, _ = yield from _stream_reply(llm, prompts.capability, turns, "")
+        raw, blocked, _ = yield from _stream_reply(llm, prompts.capability, turns, "", think=False)
         reply = soften_endings(flatten_markdown(raw))
         if not reply.strip() or blocked or ungrounded_numbers(reply, ""):
             reply = CAPABILITY_REPLY
@@ -449,8 +454,6 @@ def _chat_events(
         if reply:
             yield from _deltas(reply)
     if reply is None:
-        # 질문한 음식(우유 등)이 자료에 없으면 AI에게 먼저 알려 '없어요 → 대신 설명서의 술 주의' 순서로 쓰게 한다
-        foods = missing_foods(question, context)
         record_steps = [s for s in done if s.action in _RECORD_TOOLS and s.result.appendix]
         record_names = [n for s in record_steps for n in s.result.record_names]
         system = prompts.answer(
@@ -458,8 +461,6 @@ def _chat_events(
             _answer_length(prompts, question),
             from_web,
             symptom=bool(symptom_steps),
-            missing_foods=foods,
-            label_alcohol=label_mentions_alcohol(context),
             records=from_records,
         )
         text, blocked, flags = yield from _stream_reply(
@@ -476,8 +477,7 @@ def _chat_events(
             yield ChatEvent(type="delta", text="\n\n" + listing)
             text = "\n\n".join(x for x in [text.strip(), listing] if x)
         reply = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, flags=flags)
-        # 안전망: AI가 지시를 어기고 음식(콜라 등)을 술 주의로 바꿔 말했거나 '없다'는 말을 빠뜨렸으면 규칙이 고친다
-        reply = drop_missing_food_claims(reply, question, context)
+        # (2026-12-16) 자료에 없는 음식 문장 고치기(drop_missing_food_claims)는 뺐다 — 규칙 줄이기
         # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
         if "부작용" in asked_topics(question):
             reply = ensure_serious_side_effect(reply, context)

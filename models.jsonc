@@ -25,7 +25,7 @@
       },
       "overrides": {
         // 작은 모델은 프롬프트 끝의 지시를 더 잘 따라서, 도구 결과 뒤에 핵심만 한 번 더 적는다
-        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. When there are many symptoms or cautions, keep the 5 most important and shorten with '등'. Write {length} in polite Korean (해요체), with no lists, and write nothing not in the results."
+        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. When there are many symptoms or cautions, keep the 5 most important and shorten with '등'. Write {length} in polite Korean (해요체), and write nothing not in the results."
       }
     },
     "medgemma2": {
@@ -40,6 +40,16 @@
       //   상한이 없으면 7분 넘게 생각만 함(실측 2026-12-11) → 설정은 생각 끔 그대로 둠.
       "label": "MedGemma 2 E4B",
       "plan_observation_limit": 400,
+      // (2026-12-16) 답 쓰기에서만 생각을 켠다: 서버는 생각 끔 그대로(계획·칸 채우기 JSON은 생각 없이),
+      //   답 쓰기 요청에 enable_thinking + thinking_budget_tokens. 생각 글은 화면에 'N초 동안 생각함'으로 접어 보여 준다.
+      //   실측: 생각을 끈 채로도 E4B가 몰래 생각해 답 한도(512)를 다 쓰고 답이 비었음(여러 약 질문의 빈 칸) —
+      //   예산을 주면 생각을 그만큼에서 끝내고 답을 쓴다(40토큰 → 생각 100~140자, 답은 한국어)
+      //   (2026-12-16) 384 → 1024, 문맥 4096 → 8192: 질문·자료(3,819토큰)에 생각이 더해져 4096이 차서 답이 비었음
+      //   (록소페닌정, 서버 로그 truncated). 1024는 상한이라 생각이 끝나면 그 전에 멈춘다.
+      "think_budget": 1024,
+      // (2026-12-16) 항목별 정리(칸 채우기)에도 생각을 켜고 상한을 준다. 생각을 꺼 둬도 자료가 길면 몰래 생각해
+      //   1,600토큰을 다 쓰고 칸은 0자였음(클래신정). 생각 글은 답 쓰기처럼 'N초 동안 생각함'으로 보인다
+      "overview_think_budget": 1024,
       "preload": true,
       "server": {
         "note": [
@@ -49,7 +59,7 @@
         ],
         "options": {
           "hf-repo": "ggml-org/medgemma-2-E4B-it-GGUF:Q4_K_M",
-          "c": 4096,
+          "c": 8192,
           "gpu": true,
           "jinja": true,
           "mmproj-auto": false,
@@ -58,7 +68,7 @@
       },
       "overrides": {
         "length_short": "3-5 sentences",
-        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. Split side effects into one sentence per group (blood, digestive, liver, skin, etc.), putting 1-3 symptom names from the results in each sentence. Write the group names and do not drop symptoms. When the results mark a side effect as fatal, shock, or serious, put it in the first sentence. Write {length} in polite Korean (해요체), with no lists, and write nothing not in the results. Do not paste the results; rephrase them in easy words. The drug list and quotes are attached separately below the answer."
+        "answer_tail": "\n\n[Before answering] Pick only what fits the question from the results above. Split side effects into one sentence per group (blood, digestive, liver, skin, etc.), putting 1-3 symptom names from the results in each sentence. Write the group names and do not drop symptoms. When the results mark a side effect as fatal, shock, or serious, put it in the first sentence. Write {length} in polite Korean (해요체), and write nothing not in the results. Do not paste the results; rephrase them in easy words. The drug list and quotes are attached separately below the answer."
       }
     },
     "lfm3": {

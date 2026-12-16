@@ -105,6 +105,20 @@ def pack_to_prompts(name: str, pack: dict) -> ChatPrompts:
     return build_prompts(model=name, label=label, plan_observation_limit=limit, **overrides)
 
 
+def load_think_budgets(path: Path = MODELS_FILE, key: str = "think_budget") -> dict[str, int]:
+    """채팅 모델마다 생각 토큰 예산 {모델 이름: 토큰 수}. 적지 않으면 0(생각 안 함).
+
+    key: think_budget(답 쓰기) 또는 overview_think_budget(항목별 정리의 칸 채우기).
+    """
+    budgets: dict[str, int] = {}
+    for name, pack in load_packs(path).items():
+        value = pack.get(key, 0)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{name}의 {key}은 0 이상의 정수여야 해요: {value!r}")
+        budgets[name] = value
+    return budgets
+
+
 def load_prompts(path: Path = MODELS_FILE) -> dict[str, ChatPrompts]:
     """채팅 모델 묶음만 읽는다 {모델 이름: 프롬프트}. chat:false(임베딩 등)는 서버 옵션용이라 뺀다."""
     return {

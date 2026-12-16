@@ -247,3 +247,69 @@ def test_error_stage_adds_stage_once_and_keeps_inner():
                 raise exc
     assert err.value.details["stage"] == "2단계 계획"
     assert err.value.message == "느려요. (2단계 계획 · medgemma · 30초 동안 첫 글자 없음)"
+
+
+def test_llm_think_budget_turns_on_thinking_only_for_answer_stream():
+    # 생각 예산이 있으면 답 쓰기 요청에 생각을 켜고, 생각 글(reasoning_content)과 답(content)을 나눠 돌려준다
+    seen = {}
+    deltas = [{"reasoning_content": "Think "}, {"reasoning_content": "briefly."}, {"content": "타이레놀은 "}, {"content": "진통제예요."}]
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        lines = [f"data: {json.dumps({'choices': [{'delta': d}]}, ensure_ascii=False)}" for d in deltas]
+        return httpx.Response(200, text="\n\n".join(lines + ["data: [DONE]"]) + "\n\n")
+
+    llm = LlamaCppLLM(BASE, "medgemma2", 5, max_tokens=512, transport=_transport(handler), think_budget=384)
+    parts = list(llm.chat_stream_parts("시스템", [ChatTurn("user", "질문")]))
+    assert parts == [("reasoning", "Think "), ("reasoning", "briefly."), ("answer", "타이레놀은 "), ("answer", "진통제예요.")]
+    assert seen["chat_template_kwargs"] == {"enable_thinking": True}
+    assert seen["thinking_budget_tokens"] == 384
+    # 답 한도는 생각과 따로 남긴다
+    assert seen["max_tokens"] == 512 + 384
+
+    # think=False(인사 등)면 생각을 켜지 않는다
+    seen.clear()
+    list(llm.chat_stream_parts("시스템", [ChatTurn("user", "질문")], think=False))
+    assert "chat_template_kwargs" not in seen and seen["max_tokens"] == 512
+
+
+def test_llm_without_think_budget_streams_answer_only():
+    def handler(request):
+        body = json.loads(request.content)
+        assert "chat_template_kwargs" not in body
+        line = f"data: {json.dumps({'choices': [{'delta': {'content': '답'}}]}, ensure_ascii=False)}"
+        return httpx.Response(200, text=line + "\n\ndata: [DONE]\n\n")
+
+    llm = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler))
+    assert list(llm.chat_stream_parts("시스템", [ChatTurn("user", "질문")])) == [("answer", "답")]
+
+
+def test_llm_overview_think_budget_thinks_before_filling_cells():
+    # 칸 채우기 생각 예산이 있으면 JSON 요청에도 생각을 켜고, 생각 글과 칸 JSON을 나눠 돌려준다 (실측 E4B: 몰래 생각해 칸 0자)
+    seen = {}
+    deltas = [{"reasoning_content": "Plan cells."}, {"content": '{"efficacy": '}, {"content": '["진통"]}'}]
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        lines = [f"data: {json.dumps({'choices': [{'delta': d}]}, ensure_ascii=False)}" for d in deltas]
+        return httpx.Response(200, text="\n\n".join(lines + ["data: [DONE]"]) + "\n\n")
+
+    llm = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), overview_think_budget=1024)
+    parts = list(llm.chat_json_stream_parts("시스템", [ChatTurn("user", "칸")], {"type": "object"}, max_tokens=800))
+    assert parts == [("reasoning", "Plan cells."), ("answer", '{"efficacy": '), ("answer", '["진통"]}')]
+    assert seen["chat_template_kwargs"] == {"enable_thinking": True}
+    assert seen["thinking_budget_tokens"] == 1024
+    assert seen["max_tokens"] == 800 + 1024  # 칸 한도는 생각과 따로 남긴다
+    assert seen["response_format"]["type"] == "json_schema"
+
+
+def test_llm_without_overview_think_budget_fills_cells_without_thinking():
+    def handler(request):
+        body = json.loads(request.content)
+        assert "chat_template_kwargs" not in body and body["max_tokens"] == 800
+        line = f"data: {json.dumps({'choices': [{'delta': {'content': '{}'}}]}, ensure_ascii=False)}"
+        return httpx.Response(200, text=line + "\n\ndata: [DONE]\n\n")
+
+    # 답 쓰기 예산만 있으면 칸 채우기에는 생각을 켜지 않는다
+    llm = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler), think_budget=384)
+    assert list(llm.chat_json_stream_parts("시스템", [ChatTurn("user", "칸")], {"type": "object"}, max_tokens=800)) == [("answer", "{}")]
