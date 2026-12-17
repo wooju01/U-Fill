@@ -23,6 +23,8 @@ from app.prompts.loader import model_defaults
 from app.providers import factory
 from app.providers.drug_label.base import CancelledPermit, DrugLabel, DrugLabelProvider, PermitReport
 from app.providers.drug_label.mfds import PERMIT_SOURCE
+from app.providers.drug_safety.base import DrugSafetyProvider
+from app.providers.drug_safety.mfds import CachedDrugSafety
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
@@ -831,6 +833,20 @@ def dur_lookups_dep(
     fetch = make_combo_taboo_fetcher(settings, drugs)
     taboos = (lambda drug_id, item_code: fetch(drug_id, item_code)[0]) if fetch else None
     return DurLookups(taboos=taboos, efficacy=make_efficacy_lookup(settings), ingredients=make_ingredient_lookup(settings))
+
+
+# 실제 식약처 조회 (서버 메모리에 하루 기억하므로 요청마다 새로 만들지 않는다)
+_drug_safety: CachedDrugSafety | None = None
+
+
+def drug_safety_dep(settings: Settings = Depends(get_settings)) -> DrugSafetyProvider:
+    """내 정보 '복용 주의'에 쓰는 성분 양·마약류·하루 용량·투여기간 기준."""
+    global _drug_safety
+    if settings.is_mock("drug_db"):
+        return factory.make_drug_safety(settings)
+    if _drug_safety is None:
+        _drug_safety = CachedDrugSafety(factory.make_drug_safety(settings))
+    return _drug_safety
 
 
 def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):

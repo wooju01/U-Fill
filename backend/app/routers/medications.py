@@ -3,12 +3,14 @@
 from fastapi import APIRouter, Depends
 
 from app.core.rate_limit import auth_rate_limit
-from app.dependencies import care_visits_repo_dep, consent_forms_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drugs_repo_dep, medications_repo_dep
+from app.dependencies import care_visits_repo_dep, consent_forms_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drug_safety_dep, drugs_repo_dep, medications_repo_dep
+from app.providers.drug_safety.base import DrugSafetyProvider
 from app.repositories.care_visits import CareVisitsRepository
 from app.repositories.date_memos import DateMemosRepository
 from app.repositories.consents import ConsentFormsRepository, ConsentsRepository
 from app.repositories.drugs import DrugsRepository
 from app.schemas.auth import UserPublic
+from app.schemas.medication_cautions import MedicationCautionsResponse
 from app.schemas.medications import (
     MedicationCreate,
     MedicationDateDeleteResponse,
@@ -25,6 +27,7 @@ from app.schemas.date_memos import DateMemoListResponse, DateMemoResponse, DateM
 from app.services import care_visits as care_service
 from app.services import date_memos as memo_service
 from app.services import consents as consent_service
+from app.services import medication_cautions as caution_service
 from app.services import medications as service
 from app.repositories.medications import MedicationsRepository
 
@@ -46,6 +49,28 @@ def list_current_medications(
 ) -> MedicationListResponse:
     """오늘 먹는 약만 (약 검색 화면의 조합확인 목록). 복용 요약(F12)과 같은 기준."""
     return service.list_current_medications(repo, str(user.id))
+
+
+@router.get("/cautions", response_model=MedicationCautionsResponse)
+def medication_cautions(
+    repo: MedicationsRepository = Depends(medications_repo_dep),
+    client: DrugsRepository = Depends(drugs_repo_dep),
+    safety: DrugSafetyProvider = Depends(drug_safety_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationCautionsResponse:
+    """최근 한 달 동안 먹은 약의 복용 주의: 하루 용량·복용 기간·마약류·같은 성분."""
+    return caution_service.check_medications(repo, client, safety, str(user.id))
+
+
+@router.get("/cautions/combinations", response_model=MedicationCautionsResponse)
+def medication_caution_combinations(
+    repo: MedicationsRepository = Depends(medications_repo_dep),
+    client: DrugsRepository = Depends(drugs_repo_dep),
+    safety: DrugSafetyProvider = Depends(drug_safety_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationCautionsResponse:
+    """최근 한 달 동안 같은 날 먹은 약끼리의 병용금기·효능군 중복 (오래 걸려 따로 부른다)."""
+    return caution_service.check_combinations(repo, client, safety, str(user.id))
 
 
 @router.put("/{med_id}", response_model=MedicationResponse)
