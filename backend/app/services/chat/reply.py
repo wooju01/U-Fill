@@ -24,7 +24,7 @@ from app.rules.chat_guard import (
 )
 from app.schemas.chat import ChatEvent, ChatResponse
 from app.services.chat_tools import TOOLS
-from app.services.chat.plan import _Step, _staged
+from app.services.chat.plan import loose_rules, _Step, _staged
 
 def _deltas(text: str) -> Iterator[ChatEvent]:
     """완성된 답변을 문단마다 delta로 보낸다 (화면은 받은 글을 타자 효과로 보여 줌)."""
@@ -88,7 +88,7 @@ def _unfinished(part: str) -> bool:
 
 def tidy_reply(raw: str) -> str:
     """AI 답 원문에서 지어낸 사용자 말 이후, 되풀이된 문장, 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
-    parts = [x.strip() for x in _SENTENCE_END.split(cut_fabricated_turns(raw)) if x and x.strip()]
+    parts = [x.strip() for x in _SENTENCE_END.split(raw if loose_rules() else cut_fabricated_turns(raw)) if x and x.strip()]
     out: list[str] = []
     seen: set[str] = set()
     for i, part in enumerate(parts):
@@ -171,7 +171,7 @@ def _stream_reply(
                 raw += piece
                 buffer += piece
             for sentence in sentences(final=piece is None):
-                if is_fabricated_turn(sentence):
+                if not loose_rules() and is_fabricated_turn(sentence):
                     # AI가 사용자 말을 지어내거나 설명서 원문을 붙여 넣기 시작함 — 그 뒤는 받지 않는다
                     return "".join(sent), False, flags
                 key = re.sub(r"\s+", "", sentence)
@@ -217,7 +217,7 @@ def _stream_reply(
                     skipped = True
                     continue
                 # 근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 보내지 않는다 (안내 문장이 붙는다)
-                if context:
+                if context and not loose_rules():
                     trimmed = trim_ungrounded_list(text, context)
                     if trimmed != text:
                         flags.add("list")
@@ -260,6 +260,8 @@ def _guard_reply(
     """
     if blocked:
         return paragraphize(number_reply)
+    if loose_rules():
+        return text.strip()  # (실험) ※ 고정 안내는 붙이지 않는다
     notes: list[str] = []
     if "safety" in flags:
         notes.append(SAFETY_NOTE)

@@ -51,7 +51,7 @@ COMMON: dict[str, str] = dict(
     "You are 'U-Fill's medication information assistant. Answer the user's last question using ONLY the [도구 결과] below.\n"
     # (2026-12-16 시험) 규칙(rules/)이 이미 막는 금지는 뺐다: '~습니다' 금지·목록 금지(규칙이 고쳐 줌),
     # 의사용 말·복용량 권유·'안전하다' 단정(규칙이 문장을 지움). 숫자 금지(걸리면 답 전체 차단)는 남김
-    "Tone: friendly polite Korean (해요체, '~해요' style). Write {length} of flowing prose.\n"
+    "Tone: friendly polite Korean (해요체, '~해요' style). Write {length}.\n"
     "Rules:\n"
     # (2026-12-16 규칙 줄이기) 빼낸 지시: '확인된 경고가 없어요'라고 말하기·'찾은 자료에는 ○○ 내용이 없어요'라고 말하기·
     # '3~5개 + 등'·마지막 상담 권유 — 작은 모델이 문장 모양을 그대로 따라 써서 엉뚱한 문장이 나왔다
@@ -95,17 +95,20 @@ COMMON: dict[str, str] = dict(
     "Do not write about {foods} or the pharmacist-consultation note — they are attached separately.{alcohol}",
     missing_food_alcohol=" Only describe the alcohol caution found in the results, in easy words, in 1-2 sentences.",
     # (2026-12-14) 2~4문장이면 4B가 두 문장으로 끝내 조건·이유가 빠짐 — LFM3에서 3~5문장 + 구체적으로 쓰라는 지시가 잘 맞아 모두 같게
-    length_short="3-5 sentences",
+    length_short="3-5 sentences of flowing prose",
     # 실측: '프라네어캡슐'만 물었을 때 짧은 지시로 효능·부작용 두 문장만 나와 요약처럼 보였다
+    # (실험 브랜치, 2026-12-16) 약을 통째로 물으면 코드가 칸을 맞추지 않고 AI가 markdown 목록으로 쓴다
     length_overview=(
-    "Since the whole drug was asked about, cover efficacy, key side effects, people who must not take it "
-    "or be careful, and drugs/foods to avoid taking together, in this order, "
-    "one or two sentences per item present in the results, 5-8 sentences in total"
+    "a markdown list, since the whole drug was asked about: first line '**<drug name>** — <one short sentence on what it is>', "
+    "then one line per item found in the results, in this order: '- **효능**: …', '- **용법**: …', "
+    "'- **먹으면 안 되는 사람**: …', '- **조심할 사람**: …', '- **흔한 부작용**: …', '- **심한 부작용**: …', "
+    "'- **같이 먹을 때 주의**: …'. Skip items not in the results. Keep each line short; pick what matters most to a patient"
     ),
     length_overview_one=(
-    "Since the whole drug was asked about, cover efficacy, key side effects, people who must not take it "
-    "or be careful, and drugs/foods to avoid taking together, in this order, "
-    "one sentence per item present in the results, 3-6 sentences in total"
+    "a markdown list, since the whole drug was asked about: one line per item found in the results, in this order: "
+    "'- **효능**: …', '- **용법**: …', '- **먹으면 안 되는 사람**: …', '- **조심할 사람**: …', "
+    "'- **흔한 부작용**: …', '- **심한 부작용**: …', '- **같이 먹을 때 주의**: …'. "
+    "Skip items not in the results. Keep each line short; pick what matters most to a patient"
     ),
     multi_one=(
     "\n\n[This answer] The user asked about several drugs; write only about '{name}' now. "

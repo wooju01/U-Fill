@@ -27,7 +27,7 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 
 핵심 규칙:
 - `services/`와 `rules/`는 **FastAPI와 DB(sqlalchemy)를 import하지 않는다** — 나중에 Rust로 옮기기 쉽게.
-- 판정은 `rules/`가 하고, AI(LLM)는 판정 결과를 설명하는 문장만 만든다.
+- (실험 브랜치 `experiment/loosen-code-rules`) **AI가 판단하고 코드는 서포트한다**: 도구 고르기·답은 AI가 정하고, 코드는 자료(도구)·목록·최소한의 안전 검사(근거 없는 숫자·단정·DUR 경고·임의 중단)로 돕는다. 식약처 DUR 병용금기·효능군 같은 공식 자료의 판정은 그대로 `rules/`. 채팅 규칙 스위치는 `services/chat_tools/base.LOOSE_RULES`(False면 예전 규칙).
 - 새 외부 연동은 `providers/<이름>/base.py` + `mock.py`를 먼저 만들고 `providers/factory.py`에 연결한다.
 - 채팅 모델을 바꾸면 `models.jsonc`(저장소 맨 위)의 models에 한 묶음 추가(프롬프트·서버 옵션)하고 `scripts/ensure_models.py`로 `scripts/llm-models.ini`를 다시 만든 뒤 `scripts/chat_eval.py`로 확인한다. 등록은 파일을 읽어 자동이다. 공통 문장을 바꾸면 등록된 모든 모델에 적용된다. 안전 규칙(숫자·단정·복용량 검사 등)은 `rules/`에 있어 모델과 무관하게 그대로 적용된다.
 - 새 저장소는 `repositories/<테이블>.py`에 Protocol + InMemory + Sql을 두고 `dependencies.py`에 연결한다.

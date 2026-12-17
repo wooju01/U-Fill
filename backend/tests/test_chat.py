@@ -1139,12 +1139,12 @@ def test_overview_question_asks_for_longer_answer(client):
     llm = _PlanningLLM("search_our_drugs")
     _use_llm(llm)
     _ask(client, "해열진통정")
-    assert "5-8 sentences" in llm.systems[-1] and "3-5 sentences" not in llm.systems[-1]
+    assert "markdown list" in llm.systems[-1] and "3-5 sentences" not in llm.systems[-1]
 
     llm = _PlanningLLM("search_our_drugs")
     _use_llm(llm)
     _ask(client, "해열진통정 부작용 알려줘")
-    assert "3-5 sentences" in llm.systems[-1] and "5-8 sentences" not in llm.systems[-1]
+    assert "3-5 sentences" in llm.systems[-1] and "markdown list" not in llm.systems[-1]
 
 
 def test_chat_uses_prompts_of_chat_model():

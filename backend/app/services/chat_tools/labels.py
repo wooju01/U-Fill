@@ -6,7 +6,7 @@ from collections.abc import Callable
 from app.providers.drug_label.base import DrugLabel
 from app.rules.chat_guard import FOOD_WORDS
 from app.schemas.chat import LabelSource, WebSource
-from app.services.chat_tools.base import ToolContext, ToolResult
+from app.services.chat_tools.base import ToolContext, ToolResult, loose_rules
 
 # 질문에 나온 말 → 보여 줄 약 설명서 항목 (맞는 것이 없으면 _DEFAULT_TOPICS)
 _TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -47,7 +47,9 @@ def whole_drug_question(text: str) -> bool:
 
 
 def _topics(text: str) -> list[str]:
-    return list(_DEFAULT_TOPICS) if whole_drug_question(text) else asked_topics(text)
+    # (실험 브랜치) 물은 항목을 코드가 고르지 않고 기본 항목을 모두 넘긴다 — 무엇을 쓸지는 AI가 고른다
+    # (실측: '게보린 복용한 날 맥주'에서 '복용'만 보고 사용법만 넘겨 술 주의가 빠짐)
+    return list(_DEFAULT_TOPICS) if loose_rules() or whole_drug_question(text) else asked_topics(text)
 
 
 # 도구 결과에 그 항목 내용이 있는지 보는 말 ('이 자료에는 부작용 항목이 없습니다' 줄은 빼고 본다).
@@ -108,7 +110,7 @@ def _section_lines(section_of: Callable[[str], str], question: str) -> tuple[lis
     """질문에 맞는 항목 줄과 실제로 넣은 항목. 물은 항목이 없으면 없다고 적는다 (식약처 설명서·우리 약 정보 공통)."""
     lines: list[str] = []
     shown: list[str] = []
-    overview = whole_drug_question(question)
+    overview = loose_rules() or whole_drug_question(question)
     for section_type in _topics(question):
         body = section_of(section_type)
         if body:

@@ -22,7 +22,7 @@ from app.rules.chat_guard import (
 )
 from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
 from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
-from app.services.chat.plan import OFF_TOPIC, _Step, _answer_length, decide, is_overview
+from app.services.chat.plan import loose_rules, OFF_TOPIC, _Step, _answer_length, decide, is_overview
 from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply
 from app.services.chat.overview import _overview_reply, _overview_title
 
@@ -186,7 +186,7 @@ def _multi_drug_events(
             continue
         context = "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in steps_n)
         # 물은 항목(부작용 등)이 그 약 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
-        lacking = missing_topics(question, context)
+        lacking = [] if loose_rules() else missing_topics(question, context)
         if lacking:
             note = topics_not_found_reply(lacking, name)
             yield ChatEvent(type="delta", text=note)
@@ -197,7 +197,7 @@ def _multi_drug_events(
         prescription = any(s.result.prescription for s in steps_n)
         # 글로 쓰는 답은 머리줄을 붙이지 않는다 — 이름은 AI가 알아서 쓴다.
         # 항목별 정리는 칸만 나와 어느 약인지 안 보여서 혼자 물을 때처럼 '**이름** — 출처에 적힌 내용을 정리했어요.'를 붙인다 (2026-12-16)
-        if is_overview(question) and not from_web:
+        if not loose_rules() and is_overview(question) and not from_web:
             ids = {src.product_name: src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"}
             title = _overview_title(context, ids) or f"**{name}** — 찾은 자료에 적힌 내용을 정리했어요."
             part = yield from _overview_reply(

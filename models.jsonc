@@ -65,8 +65,8 @@
         }
       },
       "overrides": {
-        "length_short": "3-5 sentences"
         // (2026-12-16 규칙 줄이기) 모델별 끝 지시(answer_tail)는 빼고 공통 한 줄을 쓴다
+        // 길이(length_short)도 공통과 같아져 뺌
       }
     },
     "lfm3": {

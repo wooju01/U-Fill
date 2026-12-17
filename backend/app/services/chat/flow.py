@@ -62,6 +62,7 @@ from app.services.chat_tools import (
 )
 from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_note
 from app.services.chat.plan import (
+    loose_rules,
     _RECORD_TOOLS,
     FOOD_HINT,
     MAX_STEPS,
@@ -247,7 +248,8 @@ def _chat_events(
     # 증상이 흐릿하면('아픈데 무슨 약 먹어?') 찾을 낱말이 없어 되묻기만 규칙이 한다
     clarified = len(messages) >= 2 and messages[-2].role == "assistant" and messages[-2].content.startswith(CLARIFY_REPLY[:20])
     symptom = symptom_request(question, clarified)
-    if symptom == []:
+    # (실험 브랜치) 흐릿한 증상도 규칙이 되묻지 않고 AI가 정한다 (되물을지·찾을지·일반 정보로 답할지)
+    if symptom == [] and not loose_rules():
         yield _done(ChatResponse(reply=CLARIFY_REPLY, sources=[], emergency=False))
         return
 
@@ -417,7 +419,7 @@ def _chat_events(
     context = _answer_context(done)
     used = [s for s in done if s.result.observation]
     # 물은 항목(부작용 등)이 찾은 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
-    lacking = missing_topics(question, context)
+    lacking = [] if loose_rules() else missing_topics(question, context)
     if lacking:
         yield _done(
             ChatResponse(
@@ -446,7 +448,7 @@ def _chat_events(
     # 내 정보(내 약·내 기록)로 답하면 항목별 정리를 하지 않는다 — 약 여러 개의 기록이라 '효능·용법' 칸에 섞여 들어감
     # (실측 4B: '최근에 먹은약을 알려줘'에 '효능: 비충혈 완화, 감기, 부비동염', '용법: 타론캡슐 1회 1정…')
     from_records = any(s.action in _RECORD_TOOLS for s in done)
-    if is_overview(question) and not from_web and not symptom_steps and not from_records:
+    if not loose_rules() and is_overview(question) and not from_web and not symptom_steps and not from_records:
         yield ChatEvent(type="answering", message="설명서 내용을 항목별로 정리하는 중")
         # 우리 약 데이터에서 찾은 약이면 머리줄 이름에 약 번호 링크 (식약처에서 방금 찾은 약은 아직 번호가 없음)
         ids = {src.product_name: src.drug_id for s in done for src in s.result.sources if getattr(src, "kind", "") == "human"}
@@ -484,13 +486,13 @@ def _chat_events(
             yield ChatEvent(type="delta", text="\n\n" + SUMMARY_CONSULT)
         # (2026-12-16) 자료에 없는 음식 문장 고치기(drop_missing_food_claims)는 뺐다 — 규칙 줄이기
         # 안전망: 부작용을 물었는데 설명서의 심한 부작용('치명적… 출혈')을 AI가 말하지 않으면 원문 한 줄을 앞에 붙인다
-        if "부작용" in asked_topics(question):
+        if not loose_rules() and "부작용" in asked_topics(question):
             reply = ensure_serious_side_effect(reply, context)
     # 병용 규칙이 찾은 경고는 AI가 빠뜨려도 답에 넣는다 (판정은 규칙이 한다)
     reply = ensure_warnings(reply, [w for s in done for w in s.result.warnings])
     # 안전망: 병용 질문인데 AI 답에 상대 약 이야기가 없으면 설명서에서 그 약(분류)이 적힌 대목을 원문으로 붙인다
     # (설명서는 '와파린' 대신 '항응고제'처럼 분류로 적는다. 분류는 규칙 사전 rules/drug_classes가 정함)
-    if not symptom_steps:
+    if not loose_rules() and not symptom_steps:
         reply, cautioned = ensure_interaction_caution(reply, question, context)
         if cautioned:
             # 설명서에 실제로 주의가 있으니 '경고가 확인되지 않았다고…' 안내는 모순이라 뺀다
@@ -498,9 +500,10 @@ def _chat_events(
     # 증상으로 약 찾기: 찾은 약 밖의 제품명을 말한 문장은 빼고, 근거(효능 원문 목록)는 규칙이 답 아래에 붙인다
     # (병용 경고처럼 AI가 빠뜨리거나 바꿔 말해도 원문 근거는 그대로 보인다)
     if symptom_steps:
-        reply = to_introduction(drop_unlisted_drugs(reply, [n for s in symptom_steps for n in s.result.drug_names or ()]))
+        if not loose_rules():
+            reply = to_introduction(drop_unlisted_drugs(reply, [n for s in symptom_steps for n in s.result.drug_names or ()]))
         reply = "\n\n".join(x for x in [reply, *dict.fromkeys(s.result.appendix for s in symptom_steps)] if x)
-    elif symptom:
+    elif symptom and not loose_rules():
         # 증상 질문을 다른 자료(백과사전 등)로 답했으면 그 자료에 없는 제품명을 말한 문장은 뺀다 (지어낸 약 권유 방지)
         reply = drop_unlisted_drugs(reply, [context])
     if fixed:
