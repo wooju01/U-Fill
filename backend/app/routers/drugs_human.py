@@ -31,7 +31,7 @@ def resolve(
     lookup=Depends(envelope_lookup_dep),
 ) -> DrugResolveResponse:
     """약 이름 하나 → 약 번호. 내 정보 화면에서 이름을 누르면 상세 화면으로 간다.
-    우리 약 데이터에 없으면 공공 API에서 찾아 저장한 뒤 번호를 준다 (최대 10초, 못 찾으면 id 없음)."""
+    우리 약 데이터에 없으면 공공 API에서 찾아 저장한 뒤 번호를 준다 (최대 60초, 못 찾으면 id 없음)."""
     return service.resolve_drug_id(client, body.name, lookup)
 
 

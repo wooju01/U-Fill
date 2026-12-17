@@ -51,5 +51,18 @@ def _topic_particle(name: str) -> str:
     return "은" if "가" <= last <= "힣" and _has_batchim(last) else "는"
 
 
+# 식약처가 제때 답하지 않아 공식 설명서·허가 상태를 보지 못했을 때
+LOOKUP_FAILED_NOTE = "식약처에서 약 정보를 확인하지 못했어요. 잠시 뒤 다시 물어봐 주세요."
+_PERMIT_ENDED = {"취하": "허가가 취하된", "취소": "허가가 취소된", "유효기간만료": "허가 유효기간이 끝난"}
+
+
+def cancelled_note(name: str, state: str, date: str | None) -> str:
+    """허가가 끝난 약이라는 안내 (약 봉투 화면 DrugName.jsx와 같은 문구). 사실이라 AI가 아니라 규칙이 답 맨 앞에 붙인다."""
+    name = re.sub(r"\(.*?\)", "", name).strip() or name
+    what = _PERMIT_ENDED.get(state, f"허가 상태가 '{state}'인")
+    day = f" ({date[:4]}년 {int(date[4:6])}월 {int(date[6:])}일)" if date else ""
+    return f"{name}{_topic_particle(name)} 식약처 {what} 약이에요{day}. 지금 드시고 있다면 약사에게 확인해 주세요."
+
+
 def missing_drug_note(name: str) -> str:
     return f"{name}{_topic_particle(name)} 찾은 자료가 없어요. 약 이름이 맞는지 확인해 주세요."

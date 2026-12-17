@@ -6,6 +6,7 @@ from collections.abc import Generator, Iterator, Sequence
 
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.rules.chat_guard import (
+    LOOKUP_FAILED_NOTE,
     cut_fabricated_turns,
     drop_leading_join,
     is_fabricated_turn,
@@ -22,7 +23,7 @@ from app.rules.chat_guard import (
     UNVERIFIED_NOTE,
     trim_ungrounded_list,
 )
-from app.schemas.chat import ChatEvent, ChatResponse
+from app.schemas.chat import ChatEvent, ChatResponse, NameSuggestion
 from app.services.chat_tools import TOOLS
 from app.services.chat.plan import loose_rules, _Step, _staged
 
@@ -34,6 +35,24 @@ def _deltas(text: str) -> Iterator[ChatEvent]:
 
 def _answer_context(done: list[_Step]) -> str:
     return "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in done if s.result.observation)
+
+
+def permit_notice(done: list[_Step]) -> str:
+    """답 맨 앞에 규칙이 붙일 안내: 허가가 끝난 약, 또는 식약처가 답하지 않아 공식 자료를 하나도 못 본 경우. 없으면 빈 글."""
+    notes = list(dict.fromkeys(n for s in done for n in s.result.notices))
+    if not notes and any(s.result.lookup_failed for s in done):
+        if not any(s.result.sources or s.result.label_sources for s in done):
+            notes = [LOOKUP_FAILED_NOTE]
+    return "\n\n".join(notes)
+
+
+def unsure_suggestions(unsure: Sequence[tuple[str, str]]) -> list[NameSuggestion]:
+    """질문한 이름과 비슷하지만 단정할 수 없는 약을 '혹시 이 약?' 버튼으로 (3개까지)."""
+    return [NameSuggestion(original=word, name=name) for word, name in unsure[:3]]
+
+
+def with_notice(notice: str, reply: str) -> str:
+    return "\n\n".join(x for x in (notice, reply) if x)
 
 
 # 문장 끝: 마침표·물음표·느낌표 뒤 공백, 또는 줄바꿈 ('300.0mg'처럼 마침표 뒤에 숫자가 오면 문장 끝이 아니다)

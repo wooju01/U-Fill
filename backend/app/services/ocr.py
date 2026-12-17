@@ -13,9 +13,10 @@ import uuid
 from collections.abc import Callable
 from difflib import SequenceMatcher
 
+from app.providers.drug_label.base import PermitReport
 from app.providers.ocr.base import OcrProgress, OcrReading, OCRProvider
 from app.core.exceptions import AppError
-from app.repositories.drugs import DrugsRepository, letter_similarity, match_name
+from app.repositories.drugs import DrugsRepository, has_inserted_letters, letter_similarity, match_name
 from app.repositories.ocr_jobs import OcrJobRecord, OcrJobsRepository
 from app.schemas.ocr import EnvelopeDrug, EnvelopeNameCheckResponse, OcrEnvelopeResponse
 
@@ -661,12 +662,12 @@ def _stem_matches(catalog: DrugsRepository, name: str, term: str | None) -> list
 def hide_unclear_names(drugs: list[EnvelopeDrug], reading: OcrReading) -> list[EnvelopeDrug]:
     """흐린 글자가 있는 약 이름은 지우고 '읽을 수 없음'으로 표시한다 (지어낸 글자를 보여 주지 않음).
 
-    약 데이터에 똑같은 이름이 있으면(verified) 점수가 낮아도 맞게 읽은 것으로 본다 (사용자 결정).
+    약 데이터나 허가가 끝난 약에 똑같은 이름이 있으면(verified·cancelled) 점수가 낮아도 맞게 읽은 것으로 본다 (사용자 결정).
     '혹시 이 약인가요?' 제안은 남기고, 비교할 수 있게 흐린 글자를 '?'로 바꾼 읽힌 글자(read_text)를 같이 준다 (사용자 결정).
     """
     result = []
     for d in drugs:
-        score = name_confidence(reading, d.name) if d.name and not d.verified else None
+        score = name_confidence(reading, d.name) if d.name and not d.verified and not d.cancelled else None
         if score is not None and score < UNCLEAR_CONFIDENCE:
             d = d.model_copy(update={"name": None, "unclear": True, "read_text": masked_name(reading, d.name)})
         result.append(d)
@@ -863,6 +864,11 @@ def add_part_matches(drugs: list[EnvelopeDrug], reading: OcrReading, catalog: Dr
     return result
 
 
+def _whole_name(name: str) -> str:
+    """흐린 글자도 읽은 그대로 넣은 이름 전체 (괄호·함량·띄어쓰기 뺌)."""
+    return _CAPSULE_MISREAD.sub("캡슐", re.sub(r"\s+", "", _base_name(name)))
+
+
 def name_variants(term: str) -> list[str]:
     """검색어에서 앞·뒤 한 글자를 뺀 검색어 ('액손SR정' → '손SR정', '액손SR'). 2글자보다 짧으면 뺀다.
 
@@ -887,13 +893,18 @@ def retry_with_variants(
 ) -> list[EnvelopeDrug]:
     """읽은 이름으로 찾아 확인되지 않고 맞는 제안도 없는 약(_needs_retry)은 앞·뒤 한 글자를 뺀 검색어로 공공 API에서 한 번 더 찾는다 (사용자 결정).
 
+    흐린 글자도 읽은 그대로 넣은 이름 전체에서 뺀다 (사용자 결정). 실측: '모티리톤정'을 '오티리톤정'('톤'이 흐림)으로 읽었을 때
+    잘 읽은 부분 '오티리'에서 빼면 '티리'(세티리진 약 수십 개)라 못 찾고, 이름 전체에서 빼면 '티리톤정'으로 찾는다.
     그 검색어가 제품명에 들어간 약이 3개 이하면 '혹시 이 약인가요?'에 넣는다 (잘 읽은 부분 규칙과 같은 기준).
     이름은 바꾸지 않고 사용자가 고른다.
     """
     variants: dict[int, list[str]] = {}
     for i, d in enumerate(drugs):
-        if d.name and (term := search_term(reading, d.name)) and _needs_retry(d, term):
-            if found := name_variants(term):
+        if not d.name:
+            continue
+        whole = _whole_name(d.name)
+        if _needs_retry(d, search_term(reading, d.name) or whole):
+            if found := name_variants(whole):
                 variants[i] = found
     if not variants:
         return drugs
@@ -911,6 +922,47 @@ def retry_with_variants(
             d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
         result[i] = d
     return result
+
+
+# 앞의 또렷한 글자로 찾은 약은 이만큼 닮아야 제안한다 (실측: '동광록시트로마이신정' 0.91~0.95, 성분이 다른 '동광클래리트로마이신정' 0.78)
+FRONT_SIMILARITY = 0.8
+
+
+def front_part(reading: OcrReading, name: str) -> str | None:
+    """이름에서 첫 흐린 글자 앞의 또렷한 글자 ('동광?시스로마이신정' → '동광'). 흐린 글자가 없거나 2글자보다 짧으면 None."""
+    run = ""
+    for c, p in _name_scores(reading, _base_name(name)) or []:
+        if p is None or p < UNCLEAR_CONFIDENCE:
+            return run if len(run) >= 2 else None
+        run += c
+    return None
+
+
+def is_front_match(name: str, front: str, product: str) -> bool:
+    """또렷하게 읽은 앞글자로 시작하고 이름 전체도 많이 닮은 약인지."""
+    return product.startswith(front) and letter_similarity(_base_or_full(name), product) >= FRONT_SIMILARITY
+
+
+def add_front_matches(drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository) -> list[EnvelopeDrug]:
+    """앞의 또렷한 글자로 시작하는 닮은 약을 제안하고, 그런 약이 있으면 앞글자가 다른 약은 뺀다 (사용자 결정).
+
+    실측: '동광?시스로마이신정'을 가장 긴 '시스로마이신정'으로만 찾아 다른 회사 약 '제이알록시스로마이신정'을 제안함.
+    봉투의 '동광록시스로마이신정'은 식약처에 '동광록시트로마이신정'으로 있다.
+    """
+    result = []
+    for d in drugs:
+        if d.name and not d.verified and not d.truncated and (front := front_part(reading, d.name)):
+            found = [n for n in catalog.names_starting("human", front, FRONT_SCAN) if is_front_match(d.name, front, n)]
+            if found:
+                found.sort(key=lambda n: -letter_similarity(_base_or_full(d.name), n))
+                same_front = [n for n in d.suggestions if n.startswith(front)]
+                d = d.model_copy(update={"suggestions": list(dict.fromkeys([*found, *same_front]))[:SUGGEST_LIMIT]})
+        result.append(d)
+    return result
+
+
+# 앞글자로 시작하는 약을 약 데이터에서 이만큼까지 견줘 본다
+FRONT_SCAN = 300
 
 
 def add_letter_matches(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
@@ -944,7 +996,7 @@ def _stem_in(d: EnvelopeDrug) -> bool:
 
 def _whole_terms(name: str) -> list[str]:
     """이름 전체로 찾는 검색어: 괄호·함량을 뺀 이름 + 제형까지 뗀 이름(3글자 이상) ('액사딘캡슐150mg' → '액사딘캡슐', '액사딘')."""
-    whole = _CAPSULE_MISREAD.sub("캡슐", re.sub(r"\s+", "", _base_name(name)))
+    whole = _whole_name(name)
     stem = re.sub(r"(?:캡슐|캅셀|정)$", "", whole)
     return [t for t in dict.fromkeys((whole, name_stem(whole) or stem)) if len(t) >= STEM_MIN]
 
@@ -960,6 +1012,7 @@ def reread_missing(
     catalog: DrugsRepository,
     lookup: Callable[[list[str]], None] | None,
     progress: OcrProgress | None = None,
+    other_names: Callable[[list[str]], list[str]] | None = None,
 ) -> list[EnvelopeDrug]:
     """확인도 제안도 없는 약이 있으면 사진을 크게 키워 한 번 더 읽고, 그 이름을 DB → 공공 API에서 찾는다 (사용자 요청).
 
@@ -975,7 +1028,7 @@ def reread_missing(
         return drugs
     if reading is None:
         return drugs
-    names = list(dict.fromkeys(d.name for d, _ in _extract(reading.lines) if d.name))
+    names = list(dict.fromkeys(d.name for d, _ in _extract_any(reading.lines, other_names) if d.name))
     pairs: dict[int, str] = {}
     for i in missing:
         scored = [(letter_similarity(_base_or_full(drugs[i].name), _base_or_full(n)), n) for n in names]
@@ -996,9 +1049,56 @@ def reread_missing(
                 break
             lookup(list(dict.fromkeys(terms)))
         for i in left:
-            if found := catalog.names_by_letters("human", _base_or_full(pairs[i]), SUGGEST_LIMIT):
+            found = catalog.names_by_letters("human", _base_or_full(pairs[i]), SUGGEST_LIMIT)
+            if found := [n for n in found if not has_inserted_letters(pairs[i], n)]:
                 result[i] = result[i].model_copy(update={"suggestions": found})
     return result
+
+
+def mark_cancelled(drugs: list[EnvelopeDrug], lookup: Callable[[list[str]], None] | None) -> list[EnvelopeDrug]:
+    """읽은 이름이 식약처 허가가 끝난 약과 똑같으면 그 사실을 적고 다른 약은 제안하지 않는다 (사용자 결정).
+
+    실측: 2015년 봉투의 '알비스정'(2024-02-07 취하)을 못 찾은 약으로 보고 혈압약 '알비스톨정'을 제안함.
+    같은 이름으로 허가가 살아 있는 약이 있으면 약 데이터에 들어가 확인됨이 되므로 여기 오지 않는다.
+    """
+    report: PermitReport | None = getattr(lookup, "report", None)
+    if not report or not report.cancelled:
+        return drugs
+    result = []
+    for d in drugs:
+        if d.name and not d.verified and not d.truncated:
+            key = _match_key(d.name)
+            same = [c for c in report.cancelled if _match_key(c.product_name) == key]
+            if same:
+                last = max(same, key=lambda c: c.date or "")
+                d = d.model_copy(update={"cancelled": last.state, "cancelled_date": last.date, "suggestions": []})
+        result.append(d)
+    return result
+
+
+def drop_inserted(drugs: list[EnvelopeDrug]) -> list[EnvelopeDrug]:
+    """읽은 이름에 없던 글자가 끼어든 다른 약은 제안에서 뺀다 (사용자 결정). 잘려 인쇄된 이름은 뒤가 더 있어 그대로 둔다."""
+    return [
+        d.model_copy(update={"suggestions": [n for n in d.suggestions if not has_inserted_letters(d.name, n)]})
+        if d.name and d.suggestions and not d.truncated
+        else d
+        for d in drugs
+    ]
+
+
+def mark_lookup_failed(
+    drugs: list[EnvelopeDrug], terms: list[str | None], lookup: Callable[[list[str]], None] | None
+) -> list[EnvelopeDrug]:
+    """허가정보가 제때 답하지 않았거나 시간이 모자라 다 찾아보지 못한 약은 '허가 목록에 없는 약'이라고 하지 않고 확인하지 못했다고 적는다 (사용자 결정)."""
+    report: PermitReport | None = getattr(lookup, "report", None)
+    if report is None:
+        return drugs
+    return [
+        d.model_copy(update={"not_found": False, "lookup_failed": True})
+        if d.not_found and (report.timed_out or t not in report.answered)
+        else d
+        for d, t in zip(drugs, terms)
+    ]
 
 
 def mark_not_found(drugs: list[EnvelopeDrug]) -> list[EnvelopeDrug]:
@@ -1007,7 +1107,9 @@ def mark_not_found(drugs: list[EnvelopeDrug]) -> list[EnvelopeDrug]:
     흐린 글자가 있는 약은 '읽을 수 없어요'(unclear)로 따로 보여 준다.
     """
     return [
-        d.model_copy(update={"not_found": True}) if d.name and not d.verified and not d.suggestions else d
+        d.model_copy(update={"not_found": True})
+        if d.name and not d.verified and not d.suggestions and not d.cancelled
+        else d
         for d in drugs
     ]
 
@@ -1033,28 +1135,33 @@ def check_edited_name(
     """
     name = name.strip()
     d = check_names([EnvelopeDrug(name=name)], catalog)[0]
-    compact = _CAPSULE_MISREAD.sub("캡슐", re.sub(r"\s+", "", _base_name(name)))
+    compact = _whole_name(name)
     term = compact if len(compact) >= 2 else None
     if lookup and term and not d.verified:
         lookup(_search_terms(term))
-        d = check_names([d.model_copy(update={"suggestions": []})], catalog)[0]
-    if term and not d.verified:
+        d = mark_cancelled(check_names([d.model_copy(update={"suggestions": []})], catalog), lookup)[0]
+    if term and not d.verified and not d.cancelled:
         parts = _part_matches(catalog, [term]) or _stem_matches(catalog, name, term)
         both = [n for n in d.suggestions if n in parts]
         d = d.model_copy(update={"suggestions": list(dict.fromkeys([*both, *parts, *d.suggestions]))[:SUGGEST_LIMIT]})
-    if lookup and term and _needs_retry(d, term) and (variants := name_variants(term)):
+    if lookup and term and not d.cancelled and _needs_retry(d, term) and (variants := name_variants(term)):
         lookup(variants)
         d = check_names([d], catalog)[0]
         if not d.verified:
             parts = _part_matches(catalog, variants)
             d = d.model_copy(update={"suggestions": list(dict.fromkeys([*parts, *d.suggestions]))[:SUGGEST_LIMIT]})
-    d = mark_not_found(add_letter_matches([d], catalog))[0]
+    if not d.cancelled:
+        d = mark_cancelled(drop_inserted(add_letter_matches([d], catalog)), lookup)[0]
+    d = mark_lookup_failed(mark_not_found([d]), [term], lookup)[0]
     return EnvelopeNameCheckResponse(
         name=name,
         verified=d.verified,
         suggestions=d.suggestions,
         suggestion_units={n: u for n in d.suggestions if (u := unit_for(n, ""))},
         not_found=d.not_found,
+        cancelled=d.cancelled,
+        cancelled_date=d.cancelled_date,
+        lookup_failed=d.lookup_failed,
     )
 
 
@@ -1097,6 +1204,39 @@ def find_dispense_date(reading: OcrReading) -> str | None:
     return (receipt or [v for _, v in found] or [None])[0]
 
 
+def _suggest(
+    drugs: list[EnvelopeDrug],
+    ocr: OCRProvider,
+    image: bytes,
+    reading: OcrReading,
+    catalog: DrugsRepository,
+    lookup: Callable[[list[str]], None] | None,
+    progress: OcrProgress | None,
+    other_names: Callable[[list[str]], list[str]] | None = None,
+) -> list[EnvelopeDrug]:
+    """확인되지 않은 약의 '혹시 이 약인가요?' 제안을 채운다 (잘 읽은 부분 → 다시 조회 → 잘린 이름 → 자음·모음 → 크게 다시 읽기)."""
+    # 잘린 이름은 그 글자로 시작하는 약을 맨 앞에 (잘 읽은 부분 제안 뒤에 해서 순서가 밀리지 않게)
+    drugs = add_part_matches(drugs, reading, catalog)
+    if lookup:
+        drugs = retry_with_variants(drugs, reading, catalog, lookup)
+    drugs = add_prefix_matches(drugs, catalog)
+    drugs = drop_inserted(add_front_matches(add_letter_matches(drugs, catalog), reading, catalog))
+    return reread_missing(drugs, ocr, image, catalog, lookup, progress, other_names)
+
+
+def _extract_any(
+    lines: list[str], other_names: Callable[[list[str]], list[str]] | None
+) -> list[tuple[EnvelopeDrug, dict]]:
+    """봉투 규칙으로 약을 찾고, 하나도 없으면(약 상자·처방전) other_names가 고른 이름을 쓴다.
+
+    봉투·영수증인데 못 찾았으면 쓰지 않는다 — '약제비총액'·'노란색 장용정' 같은 글자를 약 이름으로 본다 (실측).
+    """
+    found = _extract(lines)
+    if found or other_names is None or looks_like_envelope(lines):
+        return found
+    return [(EnvelopeDrug(name=n), {}) for n in other_names(public_lines(lines))]
+
+
 def analyze_envelope(
     ocr: OCRProvider,
     repo: OcrJobsRepository,
@@ -1104,10 +1244,12 @@ def analyze_envelope(
     image: bytes,
     lookup: Callable[[list[str]], None] | None = None,
     progress: OcrProgress | None = None,
+    other_names: Callable[[list[str]], list[str]] | None = None,
 ) -> OcrEnvelopeResponse:
     """사진 → 약 이름·복용방법. 우리 약 데이터에 없는 이름은 공공 API(lookup)에서 찾아 넣은 뒤 다시 견준다 (사용자 결정).
 
     lookup은 검색어들을 공공 API에서 찾아 약 데이터에 저장하는 함수 (mock이거나 API 설정이 없으면 None).
+    other_names는 봉투가 아닌 사진(약 상자·처방전)에서 약 이름을 고르는 규칙 — 채팅 사진이 넘긴다. 고른 뒤 찾는 방식은 봉투와 같다.
     progress가 있으면 단계를 알린다 (사용자 결정: 진행 상황 표시): "prepare" 사진 준비 → "read" 글자 읽기 →
     "lines" 읽은 줄 수 → "match" 약 데이터 찾기 → ("reread" 못 찾은 약이 있으면 크게 다시 읽기) → "finish" 정리. 읽은 글자 내용은 알리지 않는다.
     """
@@ -1117,24 +1259,33 @@ def analyze_envelope(
     reading = ocr.read(image, progress) if progress else ocr.read(image)
     if progress:
         progress("match", None)
-    extracted = _extract(reading.lines)
+    extracted = _extract_any(reading.lines, other_names)
     drugs = check_names([d for d, _ in extracted], catalog)
+    terms: dict[int, str] = {}
     if lookup:
         missing = [i for i, d in enumerate(drugs) if d.name and (not d.verified or d.truncated)]
         terms = {i: t for i in missing if (t := search_term(reading, drugs[i].name))}
         if terms:
-            lookup(list(dict.fromkeys(s for t in terms.values() for s in _search_terms(t))))
+            asked = list(dict.fromkeys(s for t in terms.values() for s in _search_terms(t)))
+            # 앞의 또렷한 글자로도 찾는다. 흔한 말('동광')이라 많이 나오므로 읽은 이름과 닮은 약만 저장하게 한다
+            near: dict[str, list[str]] = {}
+            for i in missing:
+                if (front := front_part(reading, drugs[i].name)) and front not in asked:
+                    near.setdefault(front, []).append(drugs[i].name)
+            if near:
+                lookup([*asked, *near], near)
+            else:
+                lookup(asked)
             rechecked = check_names([drugs[i].model_copy(update={"suggestions": []}) for i in terms], catalog)
             for i, d in zip(terms, rechecked):
                 drugs[i] = d
-    # 잘린 이름은 그 글자로 시작하는 약을 맨 앞에 (잘 읽은 부분 제안 뒤에 해서 순서가 밀리지 않게)
-    drugs = add_part_matches(drugs, reading, catalog)
-    if lookup:
-        drugs = retry_with_variants(drugs, reading, catalog, lookup)
-    drugs = add_prefix_matches(drugs, catalog)
-    drugs = add_letter_matches(drugs, catalog)
-    drugs = reread_missing(drugs, ocr, image, catalog, lookup, progress)
-    drugs = mark_not_found(hide_unclear_names(drugs, reading))
+    # 허가가 끝난 약으로 확인된 약은 여기서 끝 — 비슷한 이름도, 크게 다시 읽기도 필요 없다
+    drugs = mark_cancelled(drugs, lookup)
+    rest = [i for i, d in enumerate(drugs) if not d.cancelled]
+    for i, d in zip(rest, _suggest([drugs[i] for i in rest], ocr, image, reading, catalog, lookup, progress, other_names)):
+        drugs[i] = d
+    drugs = mark_not_found(hide_unclear_names(mark_cancelled(drugs, lookup), reading))
+    drugs = mark_lookup_failed(drugs, [terms.get(i) for i in range(len(drugs))], lookup)
     per_line = all_line_scores(reading)
     sources = [src for _, src in extracted]
     drugs = settle_units(drugs, [d for d, _ in extracted], sources, per_line)

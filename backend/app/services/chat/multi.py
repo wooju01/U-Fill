@@ -23,7 +23,7 @@ from app.rules.chat_guard import (
 from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
 from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
 from app.services.chat.plan import loose_rules, OFF_TOPIC, _Step, _answer_length, decide, is_overview
-from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply
+from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 from app.services.chat.overview import _overview_reply, _overview_title
 
 # ---------- 글자로 친 여러 약 질문에서 약 이름 뽑기 ----------
@@ -164,10 +164,12 @@ def _multi_drug_events(
     parts: list[str] = []
     shared_notes: list[str] = []
     any_found = False
+    unsure: list[tuple[str, str]] = []  # 못 찾은 약과 이름이 비슷한 약
     for i, name in enumerate(names):
         if i:
             yield ChatEvent(type="delta", text="\n\n")
         yield ChatEvent(type="status", message=f"'{name}' 찾는 중 ({i + 1}/{len(names)})")
+        seen = len(base_ctx.unsure)
         done: list[_Step] = yield from _search_one_drug(llm, prompts, base_ctx, turns, question, name, vectors[i], hints)
         for s in done:
             steps.append(AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule, anchor=name))
@@ -176,13 +178,18 @@ def _multi_drug_events(
             label_sources.extend(s.result.label_sources)
             web_sources.extend(s.result.web_sources)
         steps_n = [s for s in done if s.result.observation]
+        # 허가가 끝난 약이면(또는 식약처가 답하지 않았으면) 그 약 답 앞에 규칙이 알린다
+        notice = permit_notice(done)
+        if notice:
+            yield ChatEvent(type="delta", text=notice + "\n\n")
         if steps_n:
             any_found = True
         else:
             # 자료가 없는 약은 AI를 부르지 않는다
+            unsure += base_ctx.unsure[seen:]
             note = missing_drug_note(name)
             yield ChatEvent(type="delta", text=note)
-            parts.append(note)
+            parts.append(with_notice(notice, note))
             continue
         context = "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in steps_n)
         # 물은 항목(부작용 등)이 그 약 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
@@ -190,7 +197,7 @@ def _multi_drug_events(
         if lacking:
             note = topics_not_found_reply(lacking, name)
             yield ChatEvent(type="delta", text=note)
-            parts.append(note)
+            parts.append(with_notice(notice, note))
             continue
         yield ChatEvent(type="answering", message=f"'{name}' 답변을 쓰는 중 ({i + 1}/{len(names)})")
         from_web = any(s.result.from_web for s in steps_n)
@@ -205,7 +212,7 @@ def _multi_drug_events(
             )
             if part:
                 yield from _deltas(part)
-                parts.append(part)
+                parts.append(with_notice(notice, part))
                 continue
         system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web)
         system += prompts.multi_one.format(name=name)
@@ -219,11 +226,13 @@ def _multi_drug_events(
             if note not in shared_notes:
                 shared_notes.append(note)
         cleaned = _without_consult(part)
-        parts.append(cleaned)
+        parts.append(with_notice(notice, cleaned))
     if not any_found:
         # 어느 약도 못 찾으면 비슷한 이름을 제안한다 (약마다 missing 안내 뒤에 붙는다)
         yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
-        suggestions = [NameSuggestion(original=x.original, name=x.name) for n in names for x in base_ctx.web.suggest(n, 1)]
+        suggestions = unsure_suggestions(unsure) or [
+            NameSuggestion(original=x.original, name=x.name) for n in names for x in base_ctx.web.suggest(n, 1)
+        ]
         reply = SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY
         yield ChatEvent(type="delta", text="\n\n" + reply)
         parts.append(reply)
@@ -245,5 +254,6 @@ def _multi_drug_events(
             emergency=False,
             tools_used=tools_used,
             steps=steps,
+            suggestions=unsure_suggestions(unsure),
         )
     )

@@ -5,6 +5,13 @@ export function Unread() {
   return <span className="text-slate-400">읽지 못했어요</span>
 }
 
+// 식약처 허가가 끝난 약 안내: '식약처 허가가 취하된 약이에요 (2024년 2월 7일).' (사용자 결정)
+function cancelledText(state, date) {
+  const what = { 취하: '허가가 취하된', 취소: '허가가 취소된', 유효기간만료: '허가 유효기간이 끝난' }[state] ?? `허가 상태가 '${state}'인`
+  const day = date ? ` (${date.slice(0, 4)}년 ${Number(date.slice(4, 6))}월 ${Number(date.slice(6, 8))}일)` : ''
+  return `식약처 ${what} 약이에요${day}.`
+}
+
 // 약 이름 칸: 읽은 이름 + (약 데이터에 똑같은 약이 있으면) 확인됨 표시, 없으면 '혹시 이 약인가요?' 버튼.
 // 고른 이름은 화면에서만 바꾸고 저장하지 않는다. 버튼 줄은 그대로 두고 고른 버튼만 색을 채우며,
 // 고른 버튼을 다시 누르면 선택을 취소한다. 고르면 사진에서 읽은 글자를 아래에 작게 남긴다 (봉투와 비교하게)
@@ -31,6 +38,14 @@ export default function DrugName({ drug, chosen, onChoose, drugId, check, onRech
         {!chosen && drug.verified && <span className="ml-2 text-xs text-emerald-700">✔ {verifiedText}</span>}
       </p>
       {!chosen && drug.not_found && <p className="text-xs text-slate-500">현재 허가 목록에 없는 약이에요.</p>}
+      {!chosen && drug.cancelled && (
+        <p className="text-xs text-amber-800">
+          {cancelledText(drug.cancelled, drug.cancelled_date)} 지금 드시고 있다면 약사에게 확인해 주세요.
+        </p>
+      )}
+      {!chosen && drug.lookup_failed && (
+        <p className="text-xs text-slate-500">식약처에서 확인하지 못했어요. 잠시 뒤 다시 분석해 주세요.</p>
+      )}
       {check?.status === 'loading' && <p className="text-xs text-slate-500">고친 이름으로 약 데이터에서 찾는 중…</p>}
       {check?.status === 'error' && (
         <p className="text-xs text-amber-700">

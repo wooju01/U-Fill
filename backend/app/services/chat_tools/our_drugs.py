@@ -5,8 +5,7 @@ import re
 from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
-from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL
-from app.services.chat_tools.base import loose_rules
+from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
 from app.services.chat_tools.labels import _section_lines, _topics, asked_topics, whole_drug_question
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
@@ -52,12 +51,13 @@ def _rank(drug: DrugDetail, words: list[str], form: str | None = None) -> tuple[
     return (not starts, other_form, not basic, len(name))
 
 
-def _find_drugs(ctx: ToolContext) -> list[DrugDetail]:
+def _find_drugs(ctx: ToolContext, sure_only: bool = True) -> list[DrugDetail]:
     """검색어에 나온 약을 우리 약 데이터에서 찾는다 (제품명 일치만).
 
     사람 약 질문에는 동물용 약을 섞지 않는다. 다만 동물을 말했거나, 사람 약이 없고 동물용 약 이름이 질문 낱말로
     시작하면('하트가드 뭐야?') 동물용 약을 쓴다 ('백신 부작용'에 이름 중간에 백신이 든 동물 백신이 걸리지 않게).
     """
+    # sure_only: 질문한 이름에 다른 글자가 더 붙은 약('알비스' → 알비스톨정)은 뺀다
     text = ctx.search_text
     words = [w for w in dict.fromkeys([text.strip(), *keywords(text, limit=5)]) if len(w) >= 2]
     animal = bool(_ANIMAL_WORDS.search(ctx.asked))
@@ -67,7 +67,7 @@ def _find_drugs(ctx: ToolContext) -> list[DrugDetail]:
             if hit.drug_id in found:
                 continue
             drug = ctx.drug_repo.get_drug(hit.drug_id)
-            if drug and _mentions(drug, text, words):
+            if drug and _mentions(drug, text, words) and not (sure_only and is_other_drug(ctx, drug.product_name, drug.ingredients)):
                 found[drug.id] = drug
     people = [d for d in found.values() if d.kind != "animal"]
     animals = [d for d in found.values() if d.kind == "animal"]
@@ -89,7 +89,7 @@ def has_our_drug(ctx: ToolContext) -> bool:
     text = ctx.search_text.replace(" ", "")
     words = [w.replace(" ", "") for w in keywords(ctx.search_text, limit=5) if len(w) >= 2]
     with ctx.db_lock:
-        drugs = _find_drugs(ctx)
+        drugs = _find_drugs(ctx, sure_only=False)
     for drug in drugs:
         name = re.sub(r"\(.*?\)", "", drug.product_name).replace(" ", "")
         if name and name in text:

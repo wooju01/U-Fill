@@ -39,6 +39,15 @@ def list_medications(
     return service.list_medications(repo, str(user.id))
 
 
+@router.get("/current", response_model=MedicationListResponse)
+def list_current_medications(
+    repo: MedicationsRepository = Depends(medications_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> MedicationListResponse:
+    """오늘 먹는 약만 (약 검색 화면의 조합확인 목록). 복용 요약(F12)과 같은 기준."""
+    return service.list_current_medications(repo, str(user.id))
+
+
 @router.put("/{med_id}", response_model=MedicationResponse)
 def update_medication(
     med_id: int,

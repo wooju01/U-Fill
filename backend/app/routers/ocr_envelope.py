@@ -100,7 +100,7 @@ def analyze_envelope_stream(
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers=headers)
 
 
-# async가 아닌 def: 공공 API 조회가 최대 10초 걸려서 다른 요청을 막지 않게 스레드에서 돈다
+# async가 아닌 def: 공공 API 조회가 최대 60초 걸려서 다른 요청을 막지 않게 스레드에서 돈다
 @router.post("/envelope/check-name", response_model=EnvelopeNameCheckResponse)
 def check_edited_name(
     body: EnvelopeNameCheckRequest,

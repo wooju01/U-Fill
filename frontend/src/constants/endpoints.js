@@ -9,6 +9,7 @@ export const ENDPOINTS = {
     logout: '/api/v1/auth/logout',
   },
   medications: MEDICATIONS_BASE, // F01
+  medicationsCurrent: `${MEDICATIONS_BASE}/current`, // F01 오늘 먹는 약만 (약 검색의 조합확인 목록)
   medicationOne: (id) => `${MEDICATIONS_BASE}/${id}`, // F01 한 건 수정·삭제
   medicationByDate: (date) => `${MEDICATIONS_BASE}/by-date/${date}`, // F01 일자 단위 삭제
   medicationsVisits: '/api/v1/medications/visits', // F01 진찰 기록

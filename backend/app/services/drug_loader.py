@@ -22,7 +22,11 @@ from app.schemas.drugs import DrugSection
 FETCH_LIMIT = 30
 
 # 출처별로 저장만 하고 임베딩하지 않는 항목 (DUR 보관법은 검색에 쓸모가 적음)
-SKIP_EMBED_BY_SOURCE: dict[str, frozenset[str]] = {DUR_SOURCE: frozenset({"보관법"})}
+# 허가정보는 약 하나가 70조각까지 나와 CPU에서 2분 넘게 걸려서(실측) 효능만 임베딩한다 — 제품명 검색·상세 화면에는 모두 나온다
+SKIP_EMBED_BY_SOURCE: dict[str, frozenset[str]] = {
+    DUR_SOURCE: frozenset({"보관법"}),
+    PERMIT_SOURCE: frozenset({"사용법", "주의사항", "부작용", "상호작용", "보관법"}),
+}
 
 
 class NameSearchApi(Protocol):
@@ -112,6 +116,7 @@ def save_fetched(
 def complete_and_embed(
     items: list[tuple[FetchedDrug, NameApi]], name: str, embedder: EmbeddingProvider, repo: DrugWriter,
     limit: int = FETCH_LIMIT,
+    before_each: Callable[[], object] | None = None,
 ) -> None:
     """스트리밍 검색 뒤 백그라운드 작업: 빠른 조회로 넣은 약은 전체 정보를 다시 받아 바꾼 뒤 임베딩한다."""
     done: list[tuple[FetchedDrug, NameApi]] = []
@@ -122,12 +127,22 @@ def complete_and_embed(
             mine = [repo.sections_to_store(replace(full[d.item_code], permit_status=d.permit_status), na.source)
                     if d.item_code in full else d for d in mine]
         done += [(d, na) for d in mine]
-    embed_and_save(done, embedder, repo)
+    embed_and_save(done, embedder, repo, before_each)
 
 
-def embed_and_save(items: list[tuple[FetchedDrug, NameApi]], embedder: EmbeddingProvider, repo: DrugWriter) -> None:
-    """새로 받은 약들의 청크를 임베딩해 저장한다 (백그라운드 작업용)."""
+def embed_and_save(
+    items: list[tuple[FetchedDrug, NameApi]],
+    embedder: EmbeddingProvider,
+    repo: DrugWriter,
+    before_each: Callable[[], object] | None = None,
+) -> None:
+    """새로 받은 약들의 청크를 임베딩해 저장한다 (백그라운드 작업용).
+
+    before_each: 약 하나를 임베딩하기 전에 부름 — 허가정보는 글이 길어 오래 걸리므로 채팅 답변이 먼저 끝나기를 기다리는 데 쓴다.
+    """
     for d, na in items:
+        if before_each:
+            before_each()
         skip = SKIP_EMBED_BY_SOURCE.get(na.source, frozenset())
         repo.save_drug(na.kind, d, na.source, build_chunk_vectors(d.product_name, d.sections, embedder, skip))
         repo.commit()
@@ -181,6 +196,9 @@ def save_labels(labels: list[DrugLabel], repo: DrugWriter) -> list[tuple[Fetched
     for label in labels:
         code = label.item_code
         if not code or label.source not in LABEL_SOURCES or not label.sections:
+            continue
+        # 허가가 끝난 약을 넣으면 약 봉투 분석이 '약 데이터에 있어요'로 보여 준다 (허가 취하 안내가 사라짐)
+        if label.cancelled:
             continue
         if repo.has_source(code, label.source):
             continue

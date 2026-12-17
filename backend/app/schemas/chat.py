@@ -183,6 +183,9 @@ class PhotoDrug(BaseModel):
     unclear: bool = False
     truncated: bool = False  # 봉투에 이름이 잘려 인쇄됨 ('이름이 잘려 있어요')
     not_found: bool = False  # 약 데이터·공공 API에 없음 ('현재 허가 목록에 없는 약이에요.')
+    cancelled: str | None = None  # 식약처 허가가 끝난 약의 상태 ('취하' 등)와 날짜 ('YYYYMMDD'). 확인됨으로 보지 않는다
+    cancelled_date: str | None = None
+    lookup_failed: bool = False  # 식약처가 제때 답하지 않아 확인하지 못함
     # 복용방법 (약 봉투 분석 F05에서 읽은 그대로, 읽지 못한 값은 비어 있음). 카드에 '1회 1정 · 하루 3번 · 7일 · 식후 30분'
     amount: str | None = None
     unit: str | None = None

@@ -132,12 +132,13 @@ def _error_text(error: Exception) -> str:
 
 
 class DurApiClient:
-    def __init__(self, base_url: str, api_key: str, timeout: float) -> None:
+    def __init__(self, base_url: str, api_key: str, timeout: float, retries: int = _RETRIES) -> None:
         if not base_url or not api_key:
             raise AppError("CONFIG_MISSING", "DUR_API_URL과 DUR_API_KEY를 .env에 설정하세요.", 500)
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
+        self.retries = retries
 
     def fetch(
         self, op: str, page_no: int, num_of_rows: int = 100, item_name: str | None = None, item_seq: str | None = None
@@ -148,14 +149,14 @@ class DurApiClient:
         if item_seq:
             params["itemSeq"] = item_seq  # 품목기준코드 (정확히 일치)
         # 공공 API가 가끔 일시적인 오류(5xx)를 내서 잠깐 쉬고 몇 번 다시 시도한다
-        for attempt in range(_RETRIES):
+        for attempt in range(self.retries):
             try:
                 res = httpx.get(f"{self.base_url}/{op}", params=params, timeout=self.timeout)
                 res.raise_for_status()
                 payload = res.json()
                 break
             except (httpx.HTTPError, ValueError) as e:
-                if attempt == _RETRIES - 1:
+                if attempt == self.retries - 1:
                     # 요청 주소에 키가 들어가므로 원래 예외(주소 포함)를 잇지 않는다 — 로그 traceback에 키가 남았음
                     raise AppError("PUBLIC_API_ERROR", f"DUR API 호출 실패({op}): {_error_text(e)}", 502) from None
                 time.sleep(2 * (attempt + 1))

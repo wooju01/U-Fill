@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
+from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.core.exceptions import AppError, error_stage
 from app.rag.retriever import Retriever
 from app.services.drug_loader import looks_like_product_name
@@ -54,6 +55,11 @@ def _answer(llm: LLMProvider, query: str, hits: list[SearchHit]) -> str:
         return llm.generate(_SYSTEM, f"질문: {query}\n근거: {context}")
 
 
+def _has_dur_only(hits: list[SearchHit]) -> bool:
+    """미리보기가 DUR에서 온 사람 약이 있는지 (e약은요·허가정보가 있으면 그 '효능'이 미리보기가 된다)."""
+    return any(h.kind == "human" and h.source == DUR_SOURCE for h in hits)
+
+
 # API 하나의 결과: (출처 이름, 검색 결과). 결과가 None이면 그 API는 실패·지연으로 건너뜀
 ApiResult = tuple[str, list[SearchHit] | None]
 
@@ -65,12 +71,13 @@ def unified_search_stream(
     query: str,
     kind: DrugKind | None,
     top_k: int,
-    api_search: Callable[[str, DrugKind | None], Iterator[ApiResult]] | None,
+    api_search: Callable[..., Iterator[ApiResult]] | None,
 ) -> Iterator[dict]:
     """저장된 정보에서 먼저 찾고, 없을 때만 공공 API를 불러 응답이 올 때마다 바로 돌려준다.
 
     이벤트(dict):
-      {"type": "hits", "stage": "db", "hits": [...]}       저장된 정보에 제품명이 그대로 맞는 약이 있을 때 (API 안 부름)
+      {"type": "hits", "stage": "db", "hits": [...]}       저장된 정보에 제품명이 그대로 맞는 약이 있을 때
+                                                           (DUR 정보만 있는 약이 있으면 허가정보로 채운 뒤 한 번 더 보냄 — 앞 결과를 바꿈)
       {"type": "hits", "stage": "api", "source": "식약처 e약은요", "hits": [...]}  API 하나의 결과 (앞 결과 뒤에 붙임)
       {"type": "hits", "stage": "semantic", "hits": [...]}  API에서 못 찾았거나 늦을 때만: 제품명이면 비슷한 이름(오타 허용), 문장이면 의미 검색
       {"type": "answer", "answer": "..."}
@@ -81,10 +88,15 @@ def unified_search_stream(
     """
     hits: list[SearchHit] = []
     try:
-        # 1) 저장된 정보에서 제품명이 그대로 맞는 약을 먼저 찾는다 (임베딩 없이, 바로). 있으면 API는 부르지 않는다
+        # 1) 저장된 정보에서 제품명이 그대로 맞는 약을 먼저 찾는다 (임베딩 없이, 바로). 있으면 이름을 새로 찾지 않는다
         saved = [h for h in retriever.search_by_name(query, kind, top_k) if h.score >= 1.0]
         if saved:
             yield {"type": "hits", "stage": "db", "hits": saved}
+            if api_search and _has_dur_only(saved):
+                # DUR만 있는 약은 약효 분류·성분뿐이라 허가정보를 찾아 채운다. 실패·지연이면 먼저 보여 준 결과 그대로
+                if any(found for _, found in api_search(query, kind, permit_only=True)):
+                    saved = [h for h in retriever.search_by_name(query, kind, top_k) if h.score >= 1.0] or saved
+                    yield {"type": "hits", "stage": "db", "hits": saved}
             yield {"type": "answer", "answer": _answer(llm, query, saved)}
             yield {"type": "done"}
             return

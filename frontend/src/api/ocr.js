@@ -25,6 +25,6 @@ export async function analyzeEnvelopeStream(file, onProgress) {
   return result
 }
 
-// F05 분석 결과에서 직접 고친 약 이름을 사진 분석과 같은 기준으로 다시 찾는다 (공공 API까지, 최대 10초 안팎)
-// → {name, verified, suggestions, suggestion_units, not_found}
+// F05 분석 결과에서 직접 고친 약 이름을 사진 분석과 같은 기준으로 다시 찾는다 (공공 API까지, 최대 60초 안팎)
+// → {name, verified, suggestions, suggestion_units, not_found, cancelled, cancelled_date, lookup_failed}
 export const checkEnvelopeName = (name) => request(ENDPOINTS.ocrEnvelopeCheckName, { method: 'POST', json: { name } })

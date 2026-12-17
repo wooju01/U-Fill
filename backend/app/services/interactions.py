@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 _SYSTEM = "아래 DUR 판정 결과를 쉬운 말로 설명하라. 복용 중단·변경을 권하지 말고 전문가 상담을 안내하라."
 NO_WARNING = "식약처 DUR에서 확인된 병용금기·효능군 중복 경고와 같은 성분 중복이 없어요. 경고가 없다고 함께 먹어도 안전하다는 뜻은 아니니 의사나 약사와 상의하세요."
+# AI 설명 없이 판정만 줄 때(explain=False) 경고가 있으면 쓰는 문장
+WARNING_FOUND = "확인이 필요한 조합이 있어요. 먹던 약을 스스로 끊거나 바꾸지 말고, 함께 먹기 전에 의사나 약사와 꼭 상의하세요."
 # 효능군중복 조회를 동시에 몇 개까지 (공공 API 한 번에 0.5~3초)
 _EFFICACY_WORKERS = 4
 
@@ -118,22 +120,26 @@ def judge(drugs: DrugsRepository, dur: DurLookups, drug_ids: list[int], missing_
             find_contraindications(items, rules), find_efficacy_duplicates(items, rules), find_same_ingredients(items), unchecked
         )
 
-    items = [MedItem(d.product_name, names, d.efficacy_group) for d, names in zip(details, _ingredients(details, dur))]
-
     # DUR은 사람 약의 품목기준코드로만 찾는다
     checkable = [d.kind == "human" and bool(d.item_code) for d in details]
-    taboos: list[list[dict] | None] = []
-    for drug, ok in zip(details, checkable):
-        result = None
-        if ok and dur.taboos is not None:
-            try:
-                # DB 세션을 쓰므로 하나씩 (처음 조회한 약만 DUR API를 부르고, 다음부터는 저장된 것을 읽는다)
-                result = dur.taboos(drug.id, drug.item_code)
-            except Exception:
-                logger.warning("DUR 병용금기 조회 실패 (drug_id=%s)", drug.id)
-        taboos.append(result)
     codes = [d.item_code for d, ok in zip(details, checkable) if ok]
-    by_code = _lookup_all(dur.efficacy, codes, "효능군") if dur.efficacy is not None and codes else {}
+    taboos: list[list[dict] | None] = []
+    # 공공 API 한 번이 1초~1분까지 걸려서 성분·효능군(API만 부름)은 병용금기와 동시에 찾는다
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ingredients_job = pool.submit(_ingredients, details, dur)
+        efficacy_job = pool.submit(_lookup_all, dur.efficacy, codes, "효능군") if dur.efficacy is not None and codes else None
+        for drug, ok in zip(details, checkable):
+            result = None
+            if ok and dur.taboos is not None:
+                try:
+                    # DB 세션을 쓰므로 하나씩 (처음 조회한 약만 DUR API를 부르고, 다음부터는 저장된 것을 읽는다)
+                    result = dur.taboos(drug.id, drug.item_code)
+                except Exception:
+                    logger.warning("DUR 병용금기 조회 실패 (drug_id=%s)", drug.id)
+            taboos.append(result)
+        names = ingredients_job.result()
+        by_code = efficacy_job.result() if efficacy_job else {}
+    items = [MedItem(d.product_name, n, d.efficacy_group) for d, n in zip(details, names)]
     groups = [by_code.get(d.item_code) if ok else None for d, ok in zip(details, checkable)]
 
     for drug, taboo, group in zip(details, taboos, groups):
@@ -151,7 +157,10 @@ def _hit_lines(j: Judgement) -> str:
     return "\n".join(lines)
 
 
-def check_interactions(drugs: DrugsRepository, dur: DurLookups, llm: LLMProvider, drug_ids: list[int]) -> InteractionResponse:
+def check_interactions(
+    drugs: DrugsRepository, dur: DurLookups, llm: LLMProvider, drug_ids: list[int], explain: bool = True
+) -> InteractionResponse:
+    """조합 경고. explain=False면 AI를 부르지 않는다 (AI 서버가 느리거나 꺼져 있어도 판정은 바로 보이게)."""
     j = judge(drugs, dur, drug_ids)
     contra = [
         ContraindicationWarning(
@@ -169,11 +178,13 @@ def check_interactions(drugs: DrugsRepository, dur: DurLookups, llm: LLMProvider
         SameIngredientWarning(ingredient=h.ingredient, drugs=list(h.item_names), description=h.description, source=h.source)
         for h in j.same_ingredients
     ]
-    if contra or dups or same:
+    if not (contra or dups or same):
+        explanation = NO_WARNING
+    elif explain:
         with error_stage("조합 경고 설명"):
             explanation = llm.generate(_SYSTEM, _hit_lines(j))
     else:
-        explanation = NO_WARNING
+        explanation = WARNING_FOUND
     if j.unchecked:
         explanation += f" 다음 약은 DUR로 확인하지 못했어요: {', '.join(j.unchecked)}."
     return InteractionResponse(

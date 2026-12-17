@@ -174,7 +174,7 @@ function viewOf(item) {
   }
 }
 
-function Row({ item, locked, canEdit, onChange, onRecheck, drugId }) {
+function Row({ item, canEdit, onChange, onRecheck, drugId }) {
   const [editing, setEditing] = useState(false)
   const view = viewOf(item)
   const { drug, chosen, name } = view
@@ -201,7 +201,7 @@ function Row({ item, locked, canEdit, onChange, onRecheck, drugId }) {
         <input
           type="checkbox"
           checked={item.checked}
-          disabled={locked || !name}
+          disabled={!canEdit || !name}
           onChange={(e) => set({ checked: e.target.checked })}
           className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600"
           aria-label={`${name} 선택`}
@@ -220,7 +220,7 @@ function Row({ item, locked, canEdit, onChange, onRecheck, drugId }) {
             verifiedText={!drug.edited && item.photo.source && item.photo.source !== '우리 약 정보' ? `${item.photo.source}에 있어요` : undefined}
           />
           {/* 약 상자·처방전 사진이나 예전에 저장된 카드는 허가 목록 확인 결과가 없다 */}
-          {name && !chosen && !drug.verified && !drug.edited && !drug.not_found && !drug.suggestions.length && (
+          {name && !chosen && !drug.verified && !drug.edited && !drug.not_found && !drug.cancelled && !drug.lookup_failed && !drug.suggestions.length && (
             <p className="text-xs text-amber-800">같은 이름의 약을 찾지 못했어요. 이름이 맞는지 확인해 주세요.</p>
           )}
           <p className="text-xs text-slate-600">복용방법: {dosageText(drug, chosen) ?? <Unread />}</p>
@@ -244,7 +244,7 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
   const [items, setItems] = useState(() => photo.drugs.map(toItem))
   const disabled = photo.used || !onAsk
   const views = items.map(viewOf)
-  // 질문한 뒤에도 내 정보에 넣기 전이면 복용방법을 고칠 수 있게 둔다
+  // 질문한 뒤에도 내 정보에 넣기 전이면 체크(넣을 약 고르기)와 복용방법을 고칠 수 있게 둔다 (사용자 결정)
   const canEdit = !disabled || !photo.added
   const picked = views.filter((v) => v.checked && v.name.trim()).map((v) => v.name.trim())
   const tooMany = picked.length > MAX_DRUG_NAMES
@@ -287,7 +287,7 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
       <p className="text-sm text-slate-700">사진에서 이 약들을 찾았어요. 맞는 약만 골라 주세요.</p>
       <ul className="space-y-1.5">
         {items.map((it, i) => (
-          <Row key={it.key} item={it} drugId={drugIds[views[i].linkName]} locked={disabled} canEdit={canEdit} onChange={change} onRecheck={recheck} />
+          <Row key={it.key} item={it} drugId={drugIds[views[i].linkName]} canEdit={canEdit} onChange={change} onRecheck={recheck} />
         ))}
       </ul>
       {views.some((v) => v.drug.name || v.drug.read_text) && (

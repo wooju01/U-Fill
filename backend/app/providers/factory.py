@@ -93,11 +93,15 @@ def make_drug_label(settings: Settings) -> DrugLabelProvider:
     if settings.is_mock("web"):
         return MockDrugLabel()
     # 공공데이터 API용 타임아웃을 따로 둔다 (LLM용 긴 타임아웃을 그대로 쓰지 않는다)
+    timeout = settings.drug_label_timeout_seconds
+    # 채팅이 오래 멈추지 않게 DUR은 다시 시도하지 않는다
+    dur = (
+        DurApiClient(settings.dur_api_url, settings.dur_api_key, timeout, retries=1)
+        if settings.dur_api_url and settings.dur_api_key
+        else None
+    )
     return MfdsDrugLabel(
-        settings.e_drug_api_url,
-        settings.drug_permit_api_url,
-        settings.data_go_kr_api_key,
-        settings.drug_label_timeout_seconds,
+        settings.e_drug_api_url, settings.drug_permit_api_url, settings.data_go_kr_api_key, timeout, dur=dur
     )
 
 

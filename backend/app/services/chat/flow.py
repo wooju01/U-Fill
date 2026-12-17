@@ -83,7 +83,7 @@ from app.services.chat.plan import (
     record_follow_up_hints,
     rewrite_target,
 )
-from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply
+from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 from app.services.chat.overview import _general_health_reply, _overview_reply, _overview_title
 from app.services.chat.multi import _may_ask_several, _multi_drug_events, extract_drug_names
 
@@ -191,6 +191,9 @@ def chat_events(
             else:
                 _next_block("answer", text=event.text)
         elif event.type == "done" and event.response is not None:
+            # 조각으로 보내지 않은 답('찾지 못했어요' 등)도 화면(blocks만 그림)에 보이게 마지막 블록으로 넣는다
+            if blocks and all(b.kind == "tool" for b in blocks) and event.response.reply:
+                _next_block("answer", text=event.response.reply)
             response = event.response.model_copy(update={"blocks": blocks, "chat_id": chat_id})
             event = event.model_copy(update={"response": response})
         yield event
@@ -371,7 +374,8 @@ def _chat_events(
             step=step.model_copy(update={"query": query, "found": found}),
         )
         # 이름 찾기가 다 비었으면 오타 교정으로 한 번만 다시 찾는다 (예: '타이네놀' → '타이레놀')
-        if not found and correction_due(done):
+        # (이름이 비슷한 다른 약을 찾았으면 고치지 않고 사용자에게 묻는다)
+        if not found and not base_ctx.unsure and correction_due(done):
             candidates = correction_candidates(base_ctx, search_text)
             if candidates:
                 yield ChatEvent(type="status", message="약 이름을 고쳐 다시 찾는 중")
@@ -397,7 +401,7 @@ def _chat_events(
 
     # 약 이름 없이 몸 상태·증상을 물었는데 자료가 없으면 MedGemma가 자기 의학 지식으로 일반 건강 정보를 답한다
     # (표시를 붙여 근거 기반 답과 구분. 약 이름·숫자·단정 문장은 규칙이 뺀다)
-    if not _has_result(done) and general_health_question(question):
+    if not _has_result(done) and not base_ctx.unsure and general_health_question(question):
         reply = _general_health_reply(llm, prompts, turns)
         if reply:
             yield ChatEvent(type="answering", message="일반 건강 정보로 답변을 쓰는 중")
@@ -405,11 +409,16 @@ def _chat_events(
             yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps))
             return
 
+    # 허가가 끝난 약(취하 등)이거나 식약처가 답하지 않았으면 규칙이 답 맨 앞에 알린다 (AI에게 맡기지 않는다)
+    notice = permit_notice(done)
+
     # 도구 결과가 하나도 없으면 AI를 부르지 않는다. 약 이름이 오타일 수 있으니 비슷한 이름을 찾아 제안한다
     if not _has_result(done):
         yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
-        suggestions = [NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)]
-        reply = SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY
+        suggestions = unsure_suggestions(base_ctx.unsure) or [
+            NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)
+        ]
+        reply = with_notice(notice, SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY)
         yield _done(
             ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps, suggestions=suggestions)
         )
@@ -423,7 +432,7 @@ def _chat_events(
     if lacking:
         yield _done(
             ChatResponse(
-                reply=topics_not_found_reply(lacking),
+                reply=with_notice(notice, topics_not_found_reply(lacking)),
                 sources=[src for s in used for src in s.result.sources],
                 label_sources=[src for s in used for src in s.result.label_sources],
                 web_sources=[src for s in used for src in s.result.web_sources],
@@ -438,6 +447,8 @@ def _chat_events(
     fixed = corrected_name(done)
     if fixed:
         yield ChatEvent(type="delta", text=correction_note(fixed))
+    if notice:
+        yield ChatEvent(type="delta", text=("\n\n" if fixed else "") + notice + "\n\n")
     from_web = any(s.result.from_web for s in done)
     # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
     # 전문의약품이면 '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다
@@ -506,6 +517,7 @@ def _chat_events(
     elif symptom and not loose_rules():
         # 증상 질문을 다른 자료(백과사전 등)로 답했으면 그 자료에 없는 제품명을 말한 문장은 뺀다 (지어낸 약 권유 방지)
         reply = drop_unlisted_drugs(reply, [context])
+    reply = with_notice(notice, reply)
     if fixed:
         reply = f"{correction_note(fixed)}\n\n{reply}"
 

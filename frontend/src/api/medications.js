@@ -3,6 +3,8 @@ import { request } from './client.js'
 
 // F01 내 약 목록
 export const listMedications = () => request(ENDPOINTS.medications)
+// 오늘 먹는 약만 (복용 요약과 같은 기준)
+export const listCurrentMedications = () => request(ENDPOINTS.medicationsCurrent)
 export const addMedication = (data) => request(ENDPOINTS.medications, { method: 'POST', json: data })
 export const listCareVisits = () => request(ENDPOINTS.medicationsVisits)
 export const updateMedication = (id, data) => request(ENDPOINTS.medicationOne(id), { method: 'PUT', json: data })

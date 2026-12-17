@@ -27,6 +27,11 @@ class EnvelopeDrug(BaseModel):
     truncated: bool = False
     # 또렷하게 읽었지만 약 데이터(DB·공공 API)에 똑같은 약도 비슷한 약도 없으면 True ('약 데이터에서 찾지 못했어요')
     not_found: bool = False
+    # 식약처 허가가 끝난 약이면 그 상태('취하'·'취소'·'유효기간만료')와 날짜('YYYYMMDD') (사용자 결정, 실측: 알비스정 취하 2024-02-07)
+    cancelled: str | None = None
+    cancelled_date: str | None = None
+    # 약 데이터에 없는데 식약처가 제때 답하지 않아 확인하지 못했으면 True ('식약처에서 확인하지 못했어요', 사용자 결정)
+    lookup_failed: bool = False
     # 흐린 글자가 있어 지운 복용방법 값 ('amount', 'times_per_day', 'days') — 화면에 그 값만 '읽지 못했어요'
     unclear_fields: list[str] = []
     # 똑같은 약이 없을 때 비슷한 제품명 (최대 3개, '혹시 이 약인가요?'). 이름을 바꾸지 않고 사용자가 고른다
@@ -69,6 +74,10 @@ class EnvelopeNameCheckResponse(ApiResponse):
     # 제안 이름마다 그 이름의 제형으로 정한 단위 ({'세브론캡슐': '캡슐'}). 고친 칸에 단위가 없을 때 화면이 씀
     suggestion_units: dict[str, str] = {}
     not_found: bool = False
+    # 허가가 끝난 약·식약처 확인 실패 (EnvelopeDrug와 같은 뜻)
+    cancelled: str | None = None
+    cancelled_date: str | None = None
+    lookup_failed: bool = False
 
 
 class OcrEnvelopeEvent(BaseModel):
