@@ -197,6 +197,7 @@ def parse_permit(data: Any, active_only: bool = False) -> list[DrugLabel]:
                     prescription="전문" in clean_text(item.get("ETC_OTC_CODE")),
                     item_code=str(item.get("ITEM_SEQ") or ""),
                     etc_otc=clean_text(item.get("ETC_OTC_CODE")),
+                    narcotic=clean_text(item.get("NARCOTIC_KIND_CODE")),
                     cancelled=_cancel_state(item),
                     cancelled_date=_cancel_date(item) if _cancel_state(item) else None,
                 )
@@ -348,6 +349,18 @@ class MfdsDrugLabel(DrugLabelProvider):
             return []
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             return parse_e_drug(self._get(client, self._e_drug_url, {"efcyQesitm": term, "numOfRows": max_results}))
+
+    def narcotic_kind(self, item_code: str) -> str | None:
+        """품목기준코드로 허가정보의 마약류 구분 ('향정' 등, 마약류가 아니면 ''). 못 찾았거나 실패하면 None.
+
+        이미 저장된 약의 마약류 구분을 채우는 스크립트(scripts/backfill_narcotic)가 쓴다. 실측: 스틸녹스정 → '향정'.
+        """
+        if not self._key or not item_code:
+            return None
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            items = _items(self._get(client, self._permit_url, {"item_seq": item_code, "numOfRows": 1}))
+        item = next((i for i in items if str(i.get("ITEM_SEQ") or "") == item_code), None)
+        return clean_text(item.get("NARCOTIC_KIND_CODE")) if item is not None else None
 
     def search_permit(self, name: str, limit: int) -> PermitSearch | None:
         """의약품 제품 허가정보에서 제품명에 이 글자가 들어간 약: 살아 있는 약의 설명서 + 허가가 끝난 약의 이름.

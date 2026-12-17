@@ -181,6 +181,7 @@ def label_to_fetched(label: DrugLabel) -> FetchedDrug:
             for t, bodies in merged.items()
         ],
         etc_otc=label.etc_otc or None,
+        narcotic_kind=label.narcotic,
     )
 
 

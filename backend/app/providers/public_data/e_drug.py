@@ -41,6 +41,7 @@ class FetchedDrug:
     ingredients: list[str] = field(default_factory=list)
     efficacy_group: str | None = None  # 약효 분류 (예: 진해거담제)
     etc_otc: str | None = None  # 전문의약품 / 일반의약품
+    narcotic_kind: str | None = None  # 마약류 구분 (허가정보에서만, ''이면 마약류 아님)
     permit_status: str | None = None  # 동물용 약: 최신 허가 목록에 있는지 (animal_csv.LISTED / UNLISTED)
 
 

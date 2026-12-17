@@ -55,6 +55,8 @@ class ChatPrompts:
     label: str = ""
     # (실험) 도구가 다 빈손일 때 AI가 자기 지식으로 답하는 지시. 비면 예전처럼 정해진 '찾지 못했어요'
     no_source: str = ""
+    # 자료에 마약류(향정 등) 표시가 있을 때 답 끝에 붙이는 지시. 위험 판단은 AI가 한다 (코드는 표시·개수만)
+    narcotic_rule: str = ""
     # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
     length_markdown: str = ""
 
@@ -67,6 +69,7 @@ class ChatPrompts:
         missing_foods: tuple[str, ...] | list[str] = (),
         label_alcohol: bool = False,
         records: bool = False,
+        narcotic: bool = False,
     ) -> str:
         head = self.answer_head + (self.web_rule if from_web else "") + (self.symptom_rule if symptom else "")
         text = (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
@@ -77,6 +80,8 @@ class ChatPrompts:
             text += self.missing_food_rule.format(alcohol=alcohol, **fill)
         if records:
             text += self.record_rule
+        if narcotic:
+            text += self.narcotic_rule
         return text
 
 

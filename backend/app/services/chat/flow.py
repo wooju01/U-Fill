@@ -61,6 +61,7 @@ from app.services.chat_tools import (
     missing_topics,
     run_tool,
 )
+from app.services.chat_tools.labels import NARCOTIC_MARK
 from app.services.chat_tools.records import _pretty_day
 from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_fact, correction_note
 from app.services.chat.plan import (
@@ -518,6 +519,8 @@ def _chat_events(
             from_web,
             symptom=bool(symptom_steps),
             records=from_records,
+            # 자료에 마약류 표시(식약처 허가정보)가 있으면 마약류 안내 지시를 붙인다 — 위험 판단은 AI가
+            narcotic=NARCOTIC_MARK in context,
         )
         text, blocked, flags = yield from _stream_reply(
             llm, system, turns, context, prescription, records=from_records, record_names=record_names,
@@ -620,3 +623,4 @@ def _no_source_reply(llm, prompts, turns, lookup_fact: str, suggestions):
         return None
     yield ChatEvent(type="delta", text="\n\n" + AI_KNOWLEDGE_NOTE)
     return f"{text.strip()}\n\n{AI_KNOWLEDGE_NOTE}"
+

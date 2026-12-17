@@ -26,6 +26,7 @@ class DrugSummary(BaseModel):
     image_url: str | None = None
     etc_otc: str | None = None  # 전문의약품 / 일반의약품
     permit_status: str | None = None  # 동물용 약: 2023 허가 목록에 있음 / 없음(허가 취소 가능성)
+    narcotic_kind: str | None = None  # 마약류 구분 ('향정' 등, ''이면 마약류 아님, None이면 모름)
     # 성분·효능군은 DUR 판정에 쓰인다 (공공 API에서 받아오는 값)
     ingredients: list[str] = []
     efficacy_group: str | None = None
