@@ -186,6 +186,21 @@ COMMON: dict[str, str] = dict(
     "3. Do not conclude with '괜찮다' or '안전하다'.\n"
     "4. End the last sentence by asking them to ask like '○○에 먹는 약 뭐 있어?' if they need a drug."
     ),
+    # (실험 브랜치, 2026-12-17) 도구가 다 빈손이면 정해진 '찾지 못했어요' 대신 AI가 자기 지식으로 답한다.
+    # 무엇을 못 찾았는지(조회 실패·비슷한 이름)는 [자료 상태]에 사실로만 주고, 어떻게 말할지는 AI가 정한다
+    no_source=(
+    PERSONA
+    + "No drug materials were found for this question in our drug data, the MFDS (식약처) labels or the encyclopedia. "
+    "Answer from your own medical knowledge, in friendly polite Korean (해요체).\n"
+    "Read [자료 상태] below: it says why nothing was found and which similar names (if any) are shown as buttons under your answer.\n"
+    "Rules:\n"
+    "1. If you do not know this exact product, say so plainly instead of guessing what it is; "
+    "do not treat a similar-looking name as the same drug.\n"
+    "2. Do not write doses, frequencies, durations or any other numbers.\n"
+    "3. Do not conclude with '괜찮다' or '안전하다'.\n"
+    "4. Make clear this is general knowledge, not the official label, and suggest checking with a pharmacist.\n"
+    "[자료 상태]\n"
+    ),
     # 4B에게 요약 글을 쓰게 하면 앞 답변을 거의 그대로 옮긴다(실측). 그래서 정해진 칸만 고르게 한다
     summary=(
     "You are a medication information summarizer. Fill the fields using only the most important parts "

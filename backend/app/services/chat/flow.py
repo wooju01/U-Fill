@@ -62,7 +62,7 @@ from app.services.chat_tools import (
     run_tool,
 )
 from app.services.chat_tools.records import _pretty_day
-from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_note
+from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_fact, correction_note
 from app.services.chat.plan import (
     loose_rules,
     _RECORD_TOOLS,
@@ -433,7 +433,9 @@ def _chat_events(
             return
 
     # 허가가 끝난 약(취하 등)이거나 식약처가 답하지 않았으면 규칙이 답 맨 앞에 알린다 (AI에게 맡기지 않는다)
-    notice = permit_notice(done)
+    # (실험 브랜치, 2026-12-17) 조회 실패는 코드가 붙이지 않고 자료에 사실로 적어 AI가 말한다. 허가가 끝난 약 안내는 그대로
+    notice = "\n\n".join(dict.fromkeys(n for s in done for n in s.result.notices)) if loose_rules() else permit_notice(done)
+    lookup_fact = _lookup_failed_fact(done) if loose_rules() else ""
 
     # 도구 결과가 하나도 없으면 AI를 부르지 않는다. 약 이름이 오타일 수 있으니 비슷한 이름을 찾아 제안한다
     if not _has_result(done):
@@ -441,7 +443,13 @@ def _chat_events(
         suggestions = unsure_suggestions(base_ctx.unsure) or [
             NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)
         ]
-        reply = with_notice(notice, SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY)
+        reply = None
+        if loose_rules() and prompts.no_source:
+            # (실험 브랜치, 2026-12-17) 정해진 '찾지 못했어요' 대신 AI가 자기 지식으로 답한다 — 무엇을 못 찾았는지는 사실로만 준다.
+            # 숫자 검사는 그대로(자료가 없으니 숫자가 나오면 답 전체 차단), 비슷한 이름 버튼도 그대로, 끝에 'AI 지식' 표시를 코드가 붙인다
+            reply = yield from _no_source_reply(llm, prompts, turns, lookup_fact, suggestions)
+        if reply is None:
+            reply = with_notice(notice, SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY)
         yield _done(
             ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps, suggestions=suggestions)
         )
@@ -453,6 +461,10 @@ def _chat_events(
         # (실험 브랜치, 2026-12-17) AI가 오늘 날짜를 몰라 6월에 받은 약을 '최근 3일 이내'라고 함 → 자료 맨 앞에 오늘을 적는다(화면에는 안 보임).
         # 시스템 지시가 아니라 자료에 넣어야 AI가 답에 날짜를 써도 숫자 검사(근거에 있는 숫자만)에 걸리지 않는다
         context = f"[오늘] {_pretty_day(datetime.now().strftime('%Y%m%d'))}\n\n{context}"
+        # (실험 브랜치, 2026-12-17) 오타 교정·조회 실패도 코드가 문장을 붙이지 않고 자료 맨 앞에 사실로 적어 AI가 말한다
+        facts = "\n".join(x for x in (correction_fact(done), lookup_fact) if x)
+        if facts:
+            context = f"{facts}\n\n{context}"
     used = [s for s in done if s.result.observation]
     # 물은 항목(부작용 등)이 찾은 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
     lacking = [] if loose_rules() else missing_topics(question, context)
@@ -472,7 +484,7 @@ def _chat_events(
         return
     yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
     # 오타 교정으로 찾았으면 무엇을 기준으로 답하는지 맨 먼저 밝힌다 (스트리밍 첫 조각으로 내보낸다)
-    fixed = corrected_name(done)
+    fixed = None if loose_rules() else corrected_name(done)
     if fixed:
         yield ChatEvent(type="delta", text=correction_note(fixed))
     if notice:
@@ -580,3 +592,31 @@ def chat(
     *_, last = chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)
     assert last.response is not None  # chat_events는 항상 done으로 끝난다
     return last.response
+
+
+_LOOKUP_FAILED_FACT = "[식약처 조회 실패] 식약처가 제때 답하지 않아 공식 약 설명서를 받지 못함 (잠시 뒤 다시 물으면 받을 수 있음)"
+
+# (실험) 자료 없이 AI 지식으로 답했을 때 끝에 붙이는 표시 — 공식 설명서 근거 답과 구분되게
+AI_KNOWLEDGE_NOTE = "※ 공식 약 설명서에서 찾지 못해 AI가 알고 있는 내용으로 답했어요. 틀릴 수 있으니 약사에게 꼭 확인하세요."
+
+
+def _lookup_failed_fact(done) -> str:
+    """식약처가 답하지 않아 공식 자료를 하나도 못 봤으면 AI에게 줄 사실 한 줄 (permit_notice와 같은 기준)."""
+    if any(s.result.lookup_failed for s in done) and not any(s.result.sources or s.result.label_sources for s in done):
+        return _LOOKUP_FAILED_FACT
+    return ""
+
+
+def _no_source_reply(llm, prompts, turns, lookup_fact: str, suggestions):
+    """(실험) 도구가 다 빈손일 때 AI가 자기 지식으로 쓰는 답. 비거나 숫자 검사에 막히면 None(정해진 답으로)."""
+    status = [lookup_fact or "[찾은 자료 없음] 우리 약 데이터·식약처·백과사전에서 질문한 약 정보를 찾지 못함"]
+    if suggestions:
+        status.append("[비슷한 이름] " + ", ".join(x.name for x in suggestions) + " (답 아래 버튼으로 보임, 같은 약인지는 모름)")
+    facts = "\n".join(status)
+    yield ChatEvent(type="answering", message="AI가 알고 있는 내용으로 답변을 쓰는 중")
+    with error_stage("자료 없이 답변 쓰기"):
+        text, blocked, _flags = yield from _stream_reply(llm, prompts.no_source + facts, turns, facts)
+    if blocked or not text.strip():
+        return None
+    yield ChatEvent(type="delta", text="\n\n" + AI_KNOWLEDGE_NOTE)
+    return f"{text.strip()}\n\n{AI_KNOWLEDGE_NOTE}"
