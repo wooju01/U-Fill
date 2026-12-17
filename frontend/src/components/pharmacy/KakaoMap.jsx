@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { loadKakaoMaps } from '../../utils/kakaoMap.js'
-import { STATUS } from './pharmacyFormat.js'
+import { KINDS, groupPins, nextPlace, pickedText, pinColor, pinTitle } from './pharmacyFormat.js'
 
-// 약국 핀 그림 (영업 상태마다 색이 다름)
-function pinImage(maps, color, selected) {
-  const [w, h] = selected ? [38, 48] : [26, 33]
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 26 33"><path d="M13 32C13 32 25 20 25 12.5A12 12 0 0 0 1 12.5C1 20 13 32 13 32Z" fill="${color}" stroke="#fff" stroke-width="1.5"/><path d="M13 7v11M7.5 12.5h11" stroke="#fff" stroke-width="3"/></svg>`
-  return new maps.MarkerImage(`data:image/svg+xml,${encodeURIComponent(svg)}`, new maps.Size(w, h), {
-    offset: new maps.Point(w / 2, h),
+// 핀 그림: 글자(약·병)로 종류를, 색으로 영업 상태를, 작은 숫자로 같은 자리에 몇 곳인지 보여 준다
+function pinImage(maps, pin, selected) {
+  const scale = selected ? 1.4 : 1
+  const count = pin.places.length
+  const badgeX = pin.side < 0 ? 8 : 28 // 나란히 둔 옆 핀에 가리지 않는 쪽
+  const badge =
+    count > 1
+      ? `<circle cx="${badgeX}" cy="8" r="7.5" fill="#0f172a" stroke="#fff"/><text x="${badgeX}" y="11.5" text-anchor="middle" font-family="sans-serif" font-size="${count > 99 ? 7 : 9}" font-weight="700" fill="#fff">${count}</text>`
+      : ''
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${36 * scale}" height="${37 * scale}" viewBox="0 0 36 37"><g transform="translate(5 4)"><path d="M13 32C13 32 25 20 25 12.5A12 12 0 0 0 1 12.5C1 20 13 32 13 32Z" fill="${pinColor(pin)}" stroke="#fff" stroke-width="1.5"/><text x="13" y="17" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#fff">${KINDS[pin.kind].mark}</text></g>${badge}</svg>`
+  return new maps.MarkerImage(`data:image/svg+xml,${encodeURIComponent(svg)}`, new maps.Size(36 * scale, 37 * scale), {
+    offset: new maps.Point(18 * scale - pin.side * 12, 37 * scale),
   })
 }
 
-// 이름표·내 위치 점. 약국 이름은 외부 자료라 HTML이 아닌 글자(textContent)로만 넣는다
+// 이름표·내 위치 점. 이름은 외부 자료라 HTML이 아닌 글자(textContent)로만 넣는다
 function labelNode(text, className) {
   const node = document.createElement('div')
   node.className = className
@@ -23,6 +29,7 @@ function labelNode(text, className) {
 export default function KakaoMap({ center, items, selectedId, onSelect, onFail }) {
   const boxRef = useRef(null)
   const [view, setView] = useState(null) // {maps, map}
+  const pins = useMemo(() => groupPins(items), [items])
   const handlers = useRef({})
   handlers.current = { onSelect, onFail }
 
@@ -53,39 +60,41 @@ export default function KakaoMap({ center, items, selectedId, onSelect, onFail }
     return () => overlay.setMap(null)
   }, [view, center])
 
-  // 약국 핀
+  // 약국·병원 핀
   useEffect(() => {
     if (!view) return undefined
     const { maps, map } = view
-    const drawn = items.map((p) => {
+    const drawn = pins.map((pin) => {
+      const selected = pin.places.some((p) => p.id === selectedId)
       const marker = new maps.Marker({
         map,
-        position: new maps.LatLng(p.lat, p.lng),
-        title: p.name,
-        image: pinImage(maps, STATUS[p.status].pin, p.id === selectedId),
-        zIndex: p.id === selectedId ? 10 : 1,
+        position: new maps.LatLng(pin.lat, pin.lng),
+        title: pinTitle(pin),
+        image: pinImage(maps, pin, selected),
+        // 가까이 붙은 건물에서는 수가 적은 약국이 병원에 가리지 않게 위에 그린다
+        zIndex: selected ? 10 : pin.kind === 'pharmacy' ? 2 : 1,
       })
-      maps.event.addListener(marker, 'click', () => handlers.current.onSelect(p.id))
+      maps.event.addListener(marker, 'click', () => handlers.current.onSelect(nextPlace(pin, selectedId)))
       return marker
     })
     return () => drawn.forEach((m) => m.setMap(null))
-  }, [view, items, selectedId])
+  }, [view, pins, selectedId])
 
-  // 고른 약국: 이름표를 띄우고 그쪽으로 옮긴다
+  // 고른 곳: 이름표를 띄우고 그쪽으로 옮긴다
   useEffect(() => {
-    const picked = view && items.find((p) => p.id === selectedId)
+    const picked = view && pins.find((pin) => pin.places.some((p) => p.id === selectedId))
     if (!picked) return undefined
     const position = new view.maps.LatLng(picked.lat, picked.lng)
     view.map.panTo(position)
     const overlay = new view.maps.CustomOverlay({
       map: view.map,
       position,
-      content: labelNode(picked.name, 'rounded bg-slate-900 px-2 py-1 text-xs font-medium text-white shadow'),
-      yAnchor: 2.9,
+      content: labelNode(pickedText(picked, selectedId), 'rounded bg-slate-900 px-2 py-1 text-xs font-medium text-white shadow'),
+      yAnchor: 3.2,
       zIndex: 11,
     })
     return () => overlay.setMap(null)
-  }, [view, items, selectedId])
+  }, [view, pins, selectedId])
 
   return (
     <div className="relative h-full w-full">

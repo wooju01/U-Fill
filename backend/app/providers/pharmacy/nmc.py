@@ -1,7 +1,8 @@
-"""국립중앙의료원 전국 약국 정보 조회 서비스 (공공데이터포털 15000576, XML).
+"""국립중앙의료원 전국 약국 정보 조회(공공데이터포털 15000576)·전국 병·의원 찾기(15000736) 서비스 (XML).
 
 - 위치정보 조회 getParmacyLcinfoInqire: 좌표에서 가까운 약국 + 오늘 하루의 운영 시간
 - 기본정보 조회 getParmacyBassInfoInqire: 약국 한 곳의 요일별 운영 시간 (dutyTime1s/1c=월 … 7=일, 8=공휴일)
+병원은 같은 모양의 getHsptlMdcncLcinfoInqire·getHsptlBassInfoInqire이고, 병원 종류(dutyDivName)와 진료과목(dgidIdName)이 더 있다.
 ('Parmacy'는 오타가 아니라 실제 API 이름이다)
 """
 
@@ -10,31 +11,45 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from app.core.exceptions import AppError
-from app.providers.pharmacy.base import DayHours, Pharmacy, PharmacyDetail, PharmacyKeyNotReady, PharmacySource
+from app.providers.pharmacy.base import (
+    PLACE_NAMES,
+    DayHours,
+    Pharmacy,
+    PharmacyDetail,
+    PharmacyKeyNotReady,
+    PharmacySource,
+    PlaceKind,
+)
 
 # 활용신청이 안 됐거나(20·30) 기간이 끝난(31) 키
 _KEY_CODES = {"20", "30", "31"}
 _QUOTA_CODES = {"22", "23"}
+
+# 종류마다 (주변 조회, 한 곳 조회) 이름
+_OPERATIONS: dict[PlaceKind, tuple[str, str]] = {
+    "pharmacy": ("getParmacyLcinfoInqire", "getParmacyBassInfoInqire"),
+    "hospital": ("getHsptlMdcncLcinfoInqire", "getHsptlBassInfoInqire"),
+}
 
 
 def _api_error(message: str, code: str = "PHARMACY_API_ERROR", status: int = 502) -> AppError:
     return AppError(code, message, status)
 
 
-def parse_items(xml_text: str) -> list[dict[str, str]]:
+def parse_items(xml_text: str, name: str = "약국") -> list[dict[str, str]]:
     """응답 XML → item 목록. 정상(00)이 아니면 예외."""
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
-        raise _api_error("약국 정보 서버가 알 수 없는 응답을 보냈어요.") from None
+        raise _api_error(f"{name} 정보 서버가 알 수 없는 응답을 보냈어요.") from None
     # 서비스 오류는 resultCode, 포털 게이트웨이 오류는 returnReasonCode로 온다
     code = (root.findtext(".//returnReasonCode") or root.findtext(".//resultCode") or "").strip()
     if code in _KEY_CODES:
         raise PharmacyKeyNotReady(code)
     if code in _QUOTA_CODES:
-        raise _api_error("약국 정보를 조회할 수 있는 횟수를 넘었어요. 나중에 다시 시도해 주세요.", "PHARMACY_QUOTA", 503)
+        raise _api_error(f"{name} 정보를 조회할 수 있는 횟수를 넘었어요. 나중에 다시 시도해 주세요.", "PHARMACY_QUOTA", 503)
     if code != "00":
-        raise _api_error(f"약국 정보 조회에 실패했어요. (코드 {code or '없음'})")
+        raise _api_error(f"{name} 정보 조회에 실패했어요. (코드 {code or '없음'})")
     return [{c.tag: (c.text or "").strip() for c in item} for item in root.iter("item")]
 
 
@@ -58,6 +73,7 @@ def to_pharmacy(row: dict[str, str]) -> Pharmacy | None:
     return Pharmacy(
         id=row["hpid"], name=row["dutyName"], address=row.get("dutyAddr", ""), tel=row.get("dutyTel1", ""),
         lat=lat, lng=lng, open_time=_hhmm(row.get("startTime", "")), close_time=_hhmm(row.get("endTime", "")),
+        kind_name=row.get("dutyDivName", "") if row.get("dutyDivName") != "약국" else "",
     )
 
 
@@ -71,17 +87,23 @@ def to_detail(row: dict[str, str]) -> PharmacyDetail:
     return PharmacyDetail(
         id=row.get("hpid", ""), name=row.get("dutyName", ""), address=row.get("dutyAddr", ""),
         tel=row.get("dutyTel1", ""), hours=hours,
+        departments=[d.strip() for d in row.get("dgidIdName", "").split(",") if d.strip()],
     )
 
 
 class NmcPharmacySource(PharmacySource):
-    def __init__(self, base_url: str, api_key: str, timeout: float, transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self, base_url: str, api_key: str, timeout: float, transport: httpx.BaseTransport | None = None, kind: PlaceKind = "pharmacy"
+    ) -> None:
+        self._nearby_op, self._detail_op = _OPERATIONS[kind]
+        self._name = PLACE_NAMES[kind]
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout = timeout
         self._transport = transport  # 테스트용 가짜 응답
 
     def _get(self, operation: str, params: dict) -> list[dict[str, str]]:
+        name = self._name
         if not self._api_key:
             raise PharmacyKeyNotReady("키 없음")
         # 요청 주소에 키가 들어가므로 httpx 예외(주소 포함)를 잇지 않는다
@@ -89,21 +111,21 @@ class NmcPharmacySource(PharmacySource):
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
                 res = client.get(f"{self._base_url}/{operation}", params={"serviceKey": self._api_key, "pageNo": 1, **params})
         except httpx.TimeoutException:
-            raise _api_error("약국 정보 서버가 늦어지고 있어요. 잠시 뒤 다시 시도해 주세요.", "PHARMACY_API_TIMEOUT", 504) from None
+            raise _api_error(f"{name} 정보 서버가 늦어지고 있어요. 잠시 뒤 다시 시도해 주세요.", "PHARMACY_API_TIMEOUT", 504) from None
         except httpx.HTTPError as e:
-            raise _api_error(f"약국 정보 서버에 연결하지 못했어요. ({type(e).__name__})") from None
+            raise _api_error(f"{name} 정보 서버에 연결하지 못했어요. ({type(e).__name__})") from None
         if res.status_code in (401, 403):
             raise PharmacyKeyNotReady(str(res.status_code))
         if res.status_code == 429:
-            raise _api_error("약국 정보 조회가 너무 많아요. 나중에 다시 시도해 주세요.", "PHARMACY_QUOTA", 503)
+            raise _api_error(f"{name} 정보 조회가 너무 많아요. 나중에 다시 시도해 주세요.", "PHARMACY_QUOTA", 503)
         if res.status_code != 200:
-            raise _api_error(f"약국 정보 조회에 실패했어요. (HTTP {res.status_code})")
-        return parse_items(res.text)
+            raise _api_error(f"{name} 정보 조회에 실패했어요. (HTTP {res.status_code})")
+        return parse_items(res.text, name)
 
     def nearby(self, lat: float, lng: float, limit: int) -> list[Pharmacy]:
-        rows = self._get("getParmacyLcinfoInqire", {"WGS84_LON": lng, "WGS84_LAT": lat, "numOfRows": limit})
+        rows = self._get(self._nearby_op, {"WGS84_LON": lng, "WGS84_LAT": lat, "numOfRows": limit})
         return [p for p in map(to_pharmacy, rows) if p]
 
     def detail(self, pharmacy_id: str) -> PharmacyDetail | None:
-        rows = self._get("getParmacyBassInfoInqire", {"HPID": pharmacy_id, "numOfRows": 1})
+        rows = self._get(self._detail_op, {"HPID": pharmacy_id, "numOfRows": 1})
         return to_detail(rows[0]) if rows else None

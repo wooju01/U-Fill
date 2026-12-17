@@ -17,6 +17,7 @@ from app.routers import (
     drugs_plant,
     foods,
     health,
+    hospitals,
     interactions,
     medications,
     ocr_envelope,
@@ -48,6 +49,7 @@ ROUTERS = [
     schedule.router,  # F11
     summary.router,  # F12
     pharmacies.router,  # F13
+    hospitals.router,  # F13
     drugs_plant.router,  # 확장 (비활성)
 ]
 

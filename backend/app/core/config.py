@@ -82,7 +82,10 @@ class Settings(BaseSettings):
     # 국립중앙의료원 전국 약국 정보 (공공데이터포털 15000576) — 약국 MCP 서버가 쓴다. 키를 비우면 DATA_GO_KR_API_KEY를 쓴다
     pharmacy_api_key: str = ""
     pharmacy_api_url: str = "https://apis.data.go.kr/B552657/ErmctInsttInfoInqireService"
-    pharmacy_timeout_seconds: float = 20.0
+    pharmacy_timeout_seconds: float = 20.0  # 병원 조회도 같이 쓴다
+    # 국립중앙의료원 전국 병·의원 찾기 (공공데이터포털 15000736, 활용신청은 약국과 따로). 키를 비우면 위 약국 키를 쓴다
+    hospital_api_key: str = ""
+    hospital_api_url: str = "https://apis.data.go.kr/B552657/HsptlAsembySearchService"
 
     # 로그인 토큰(JWT) 서명 키. 실제 비밀값이므로 기본값을 두지 않는다
     jwt_secret_key: str

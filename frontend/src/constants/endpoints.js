@@ -47,4 +47,6 @@ export const ENDPOINTS = {
   summary: '/api/v1/summary', // F12
   pharmaciesNearby: '/api/v1/pharmacies/nearby', // F13 가까운 약국
   pharmacyOne: (id) => `/api/v1/pharmacies/${id}`, // F13 약국 한 곳의 요일별 운영 시간
+  hospitalsNearby: '/api/v1/hospitals/nearby', // F13 가까운 병원
+  hospitalOne: (id) => `/api/v1/hospitals/${id}`, // F13 병원 한 곳의 진료과목·요일별 진료 시간
 }
