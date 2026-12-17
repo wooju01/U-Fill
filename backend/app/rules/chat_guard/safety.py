@@ -153,9 +153,18 @@ def _drop_grounded_dates(reply: str, context: str) -> str:
     return _REPLY_DATE.sub(check, reply)
 
 
+# '…상담해서 확인하는 것이 안전해요'처럼 상담·확인하라는 조언 — 약이 안전하다는 단정이 아니다
+# (실측 E4B: '출혈 위험을 증가시킬 수 있으므로, 반드시 의사 또는 약사와 상담하여 … 확인하시는 것이 안전합니다'가
+#  통째로 빠져 출혈 경고가 사라짐)
+# '같이 먹는 것이 안전해요'는 단정이라 그대로 걸리게, 상담·확인하라는 말 뒤에 올 때만 조언으로 본다
+_SAFE_ADVICE = re.compile(
+    r"(?:상담|상의|확인|문의|물어|여쭤)[^.!?\n]{0,20}(?:것이|게|편이)\s*(?:더\s*)?안전(?:합니다|해요|하다)"
+)
+
+
 def has_overconfident_claim(reply: str) -> bool:
     """AI 답변이 '괜찮다·안전하다'고 단정하는지 확인한다. 이때 서비스가 SAFETY_NOTE를 붙인다."""
-    return bool(_OVERCONFIDENT.search(reply))
+    return bool(_OVERCONFIDENT.search(_SAFE_ADVICE.sub(" ", reply)))
 
 
 # 복용량·횟수를 권하는 문장: 숫자+단위와 권하는 말이 함께 있다 ('1일 2회 식후에 복용하는 것을 권장해요')

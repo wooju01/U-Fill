@@ -5,7 +5,7 @@ import re
 from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
-from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug
+from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
 from app.services.chat_tools.labels import _section_lines, _topics, asked_topics, whole_drug_question
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
@@ -127,7 +127,7 @@ def _our_drug_result(drugs: list[DrugDetail], question: str) -> ToolResult:
         sources_out = [ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type="허가정보", source=sources[0])]
         return ToolResult("\n".join(lines), sources=sources_out)
 
-    asked = [] if whole_drug_question(question) else asked_topics(question)
+    asked = [] if loose_rules() or whole_drug_question(question) else asked_topics(question)
     present = [t for t in _topics(question) if _drug_section(drug, t)]
     if (asked and not present) or (not asked and len(present) < 3):
         return ToolResult("")
@@ -148,4 +148,44 @@ def search_our_drugs(ctx: ToolContext) -> ToolResult:
     (실측: '각각 부작용은 뭐야?'에 효능·사용법·주의사항만 넘어가 부작용을 AI가 지어냄 → 질문한 항목만 넘긴다)
     """
     drugs = _find_drugs(ctx)
-    return _our_drug_result(drugs, ctx.last_question or ctx.asked) if drugs else ToolResult("")
+    if not drugs:
+        return ToolResult("")
+    if loose_rules():
+        clear = [d for d in drugs if _clearly_named(d, ctx.search_text)]
+        if not clear:
+            return _candidates_result(drugs, ctx.search_text)
+        drugs = clear + [d for d in drugs if d not in clear]
+    return _our_drug_result(drugs, ctx.last_question or ctx.asked)
+
+
+def _clearly_named(drug: DrugDetail, query: str) -> bool:
+    """(실험 브랜치) 검색어가 이 약을 분명히 가리키는지: 제품명 그대로, 검색어 뒤에 제형·함량만 붙은 이름
+    ('타이레놀' → 타이레놀정500밀리그람), 또는 성분 이름. 아니면 후보만 보여 주고 AI가 고른다."""
+    name = re.sub(r"\(.*?\)", "", drug.product_name).replace(" ", "")
+    # 성분 칸이 비어 있고 이름 괄호 속에만 성분이 있는 약이 많다 (실측: '제일와파린정(와파린나트륨)' — 채팅·검색으로 들어온 약).
+    # 성분은 세 글자 이상 낱말이 성분 이름 앞부분과 같을 때만 본다 ('와파린' → 와파린나트륨 O, 두 글자 '아세' → 아세트아미노펜 X)
+    ingredients = [i.replace(" ", "") for i in [*drug.ingredients, *re.findall(r"\(([^()]+)\)", drug.product_name)]]
+    words = [w.replace(" ", "") for w in dict.fromkeys([query.strip(), *keywords(query, limit=5)]) if len(w) >= 2]
+    return any(
+        name == w
+        or (name.startswith(w) and _BASIC_REST.fullmatch(name[len(w) :]))
+        or (len(w) >= 3 and any(i.startswith(w) for i in ingredients))
+        for w in words
+    )
+
+
+def _candidates_result(drugs: list[DrugDetail], query: str) -> ToolResult:
+    """(실험 브랜치) 검색어 낱말이 이름에 들어간 약 후보만 넘기고, 질문한 약인지는 AI가 고른다.
+
+    실측: '머리가 아파'의 '머리'로 둥근머리버물리겔(벌레 물린 데 바르는 약)을 그대로 근거로 넘겨 두통 약 답에 '환부에 바릅니다'가 섞임.
+    AI가 후보 중 하나를 고르면 그 제품명으로 다시 찾고(그때는 분명한 이름이라 설명서를 넘김), 아니면 다른 도구를 쓴다.
+    """
+    lines = [
+        f"[우리 약 후보] 검색어 '{query}'의 낱말이 이름에 들어간 약이에요. 아직 설명서는 넘기지 않았어요.",
+        "질문한 약이 이 중에 있으면 그 제품명 그대로 이 도구로 다시 찾고, 없으면 이 후보는 무시하고 다른 도구를 쓰세요.",
+    ]
+    for drug in drugs:
+        efficacy = _drug_section(drug, "효능").replace("\n", " ").removeprefix("이 약은 ").strip()
+        kind = "동물용 약" if drug.kind == "animal" else "사람 약"
+        lines.append(f"- {drug.product_name} ({kind}{', 효능: ' + efficacy[:40] if efficacy else ''})")
+    return ToolResult("\n".join(lines))

@@ -334,7 +334,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
         {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} onAdded={onAddedPhoto} />}
         {finished && message.links?.length > 0 && <PageLinks items={message.links} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}
-        {finished && <SourceList sources={message.sources} labelSources={message.labelSources} webSources={message.webSources} />}
+        {finished && <SourceList sources={message.sources} labelSources={message.labelSources} webSources={message.webSources} recordSources={message.recordSources} />}
       </div>
     </div>
   )

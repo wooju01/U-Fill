@@ -383,7 +383,11 @@ def test_short_efficacy_from_label_text():
     """설명서 효능 첫 줄을 짧게: 번호·'다음 질환에 사용할 수 있다'·괄호를 뗀다."""
     from app.services.chat_tools.records import _core_name, _short_efficacy
 
-    assert _short_efficacy("1. 위궤양\n2. 다음 질환의 위점막병변") == "위궤양"
+    # 번호 항목이 여럿이면 앞 3개까지 잇는다 (2026-12-17, 첫 항목만 남아 '위궤양'으로만 보였음)
+    assert _short_efficacy("1. 위궤양\n2. 다음 질환의 위점막병변") == "위궤양, 위점막병변"
+    # ':'로 끝난 줄은 다음 줄과 잇고, 항목 안의 '1) …' 번호 뒤는 뗀다
+    assert _short_efficacy("다음 증상을 수반하는 알레르기 비염의 완화:\n코막힘, 재채기") == "알레르기 비염의 완화: 코막힘, 재채기"
+    assert _short_efficacy("뇌전증 1) 단독요법: 만 13세 이상") == "뇌전증"
     assert _short_efficacy("1. 다음 질환에 사용할 수 있다. 중증 및 중등도의 급만성 동통(각종") == "중증 및 중등도의 급만성 동통"
     assert _short_efficacy("1. 위식도 역류질환(GERD) - 미란성 역류식도염의 치료") == "위식도 역류질환 - 미란성 역류식도염의 치료"
     assert _core_name("넥시메졸정20mg(에스오메프라졸마그네슘이수화물)") == "넥시메졸정"
@@ -450,3 +454,25 @@ def test_drug_links_are_stripped_for_ai_and_title_links_our_drug():
     title = _overview_title(context, {"타이레놀정500밀리그람(아세트아미노펜)": 3})
     assert title.startswith("**[타이레놀정500밀리그람(아세트아미노펜)](drug:3)** — ")
     assert _overview_title(context).startswith("**타이레놀정500밀리그람(아세트아미노펜)** — ")
+
+
+def test_period_query_shows_every_day_in_range():
+    """기간('작년'·'3년치')은 AI가 검색어에 날짜 범위로 적고, 코드는 그 기간의 기록을 모두 보여 준다 (2026-12-17 사용자 결정)."""
+    from app.services.chat_tools import get_my_records
+    from app.services.chat_tools.records import _parse_period
+
+    assert _parse_period("2025-01-01~2025-12-31") == ("20250101", "20251231")
+    assert _parse_period("2023~2026") == ("20230101", "20261231")
+    assert _parse_period("2025") == ("20250101", "20251231")
+    # 날짜 하나·달만 말한 것은 기간이 아니다
+    assert _parse_period("2026년 6월") is None and _parse_period("2026-06-13") is None and _parse_period("26년 6월 13일") is None
+
+    body = get_my_records(_ctx(search_text="2026-07-01~2026-07-31", question="작년에 받은 약은?")).observation
+    assert body.startswith("(2026년 7월 1일부터 2026년 7월 31일까지(20260701~20260731) 기록이 있는 날 2번)")
+    assert "(20260725)]" in body and "(20260720)]" in body
+    # 목록이 내 정보 기록에서 왔다는 근거 카드 한 장 (2026-12-17)
+    card = get_my_records(_ctx(search_text="2026-07-01~2026-07-31", question="작년에 받은 약은?")).record_sources
+    assert len(card) == 1 and card[0].detail == "2026년 7월 20일 ~ 2026년 7월 25일 · 약 받은 날 2번 · 약 3개"
+    # 기간 안에 기록이 없으면 없다고 말한다 (최근 기록으로 대신하지 않음)
+    empty = get_my_records(_ctx(search_text="2025-01-01~2025-12-31", question="작년에 받은 약은?")).observation
+    assert "기록이 없어요" in empty and "(20260725)" not in empty

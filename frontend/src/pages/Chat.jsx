@@ -101,6 +101,7 @@ function responseFields(res) {
     sources: res?.sources,
     labelSources: res?.label_sources,
     webSources: res?.web_sources,
+    recordSources: res?.record_sources,
     emergency: res?.emergency,
     suggestions: res?.suggestions,
     links: res?.links,

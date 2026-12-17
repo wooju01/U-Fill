@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import datetime
 from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TypeVar
@@ -13,11 +14,14 @@ from app.rules.chat_guard import soften_endings
 from app.rules.symptoms import capability_question, usage_question
 from app.providers.web_search.text import clean_query, keywords
 from app.schemas.chat import ChatEvent, ChatMessage
+from app.services.chat_tools.base import loose_rules
 from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
 from app.services.chat_tools.records import _parse_dates
 
 # 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
 OFF_TOPIC = "off_topic"
+
+# 실험 스위치(LOOSE_RULES)는 chat_tools/base.py — 도구도 같이 읽는다
 
 # 한 질문에 부를 수 있는 도구 수
 MAX_STEPS = 4
@@ -50,6 +54,15 @@ def is_overview(question: str) -> bool:
 
 
 def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = False) -> str:
+    if loose_rules():
+        # (실험 브랜치) 목록으로 쓸지 글로 쓸지 코드가 질문을 보고 정하지 않고 AI가 정한다
+        # (실측: '머리가 너무 아파 무슨 약 먹어?'의 '무슨 약'을 통째로 묻는 말로 보고 증상 질문에 목록을 시킴)
+        listed = prompts.length_overview_one if one_of_many else prompts.length_overview
+        # (2026-12-17 사용자 요청) 글 답도 markdown(굵은 글씨·'- ' 목록)으로, 쓸지는 AI가 정한다
+        return (
+            f"{prompts.length_markdown or prompts.length_short}. But if the user asked about one specific drug as a whole "
+            f"(only its name, what it is, or what it is for — not a symptom or a single topic), write instead {listed}"
+        )
     if not is_overview(question):
         return prompts.length_short
     return prompts.length_overview_one if one_of_many else prompts.length_overview
@@ -59,7 +72,8 @@ def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = Fals
 _TOOL_LINES = (
     "".join(f"- {t.name}: {t.description}\n" for t in TOOLS.values())
     + f"- {ANSWER}: When the results under [What has been done so far] can answer the question\n"
-    f"- {NO_TOOL}: Small talk like greetings or thanks that needs no drug information (first step only)\n"
+    f"- {NO_TOOL}: Small talk or anything not about drugs or health (greetings, thanks, anime, food, weather, hobbies...) "
+    "that needs no drug information (first step only)\n"
 )
 
 # '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
@@ -353,6 +367,11 @@ def _repair_suffix() -> str:
     )
 
 
+def _tool_hints(hints: list[str]) -> bool:
+    """규칙 힌트 중 도구 힌트(증상·내 정보·병용·음식 등)가 있는지 (잡담 힌트는 뺌)."""
+    return any(h != NO_TOOL for h in hints)
+
+
 def decide(
     llm: LLMProvider,
     prompts: ChatPrompts,
@@ -364,7 +383,9 @@ def decide(
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
 
-    off_topic: AI가 잡담(none)을 골랐을 때 약·건강과 관련 없는 질문인지 규칙으로 확인 (맞으면 OFF_TOPIC).
+    off_topic: 질문에 우리 약 이름이 없는지 (AI가 잡담(none)을 골랐을 때·지어낸 약 이름을 적었을 때만 부름).
+    (2026-12-16) 약·건강과 관련 없는 질문도 정해진 안내 대신 AI가 잡담으로 답한다 — 무엇이 잡담인지는 AI가 정하고,
+    규칙은 질문에 약 이름이나 규칙 힌트(증상·내 정보 등)가 있을 때만 약 정보 찾기로 되돌린다.
 
     계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
     """
@@ -373,7 +394,8 @@ def decide(
     # (실측: '기침이 안멈춰'에 우리 약 검색을 두 번 부르고 식약처·백과사전까지 갔다가 '찾지 못했어요')
     last = done[-1] if done else None
     if (
-        last is not None
+        not loose_rules()
+        and last is not None
         and last.action in _NAME_TOOLS
         and not last.result.observation
         and SYMPTOM_ACTION in hints
@@ -382,14 +404,15 @@ def decide(
         return SYMPTOM_ACTION, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 증상으로 약 찾기", True
     # 내 약·내 기록 질문인데 약 이름 도구가 결과 없이 끝나면 힌트의 내 정보 도구로
     # (실측: '지금 먹는 약은 뭐야?'에 '지금'으로 우리 약·식약처·백과사전을 찾고 백과사전 '지금' 글로 답하다 숫자 검사에 막힘)
-    if last is not None and last.action in _NAME_TOOLS and not last.result.observation:
+    if not loose_rules() and last is not None and last.action in _NAME_TOOLS and not last.result.observation:
         used = {s.action for s in done}
         record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
         if record is not None:
             return record, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 내 정보에서 찾기", True
 
     system = (
-        prompts.plan.replace("{tools}", _TOOL_LINES)
+        # (실험 브랜치, 2026-12-17) 오늘 날짜를 알려 줘야 AI가 '작년·3년치'를 기간(2025-01-01~2025-12-31)으로 바꿔 적는다
+        prompts.plan.replace("{tools}", _TOOL_LINES + (f"(Today is {datetime.now():%Y-%m-%d}.)\n" if loose_rules() else ""))
         .replace("{hint}", _hint_text(prompts, hints))
         .replace("{done}", _done_text(done, prompts.plan_observation_limit))
     )
@@ -420,18 +443,23 @@ def decide(
             break
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
-    query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
+    raw_query = str(decision.get("query") or "").strip()
+    query = clean_query(raw_query)[:_QUERY_LIMIT] or default_query
+    # (2026-12-17) 내 기록 도구는 AI가 적은 날짜·기간('2025-01-01~2025-12-31')을 읽어야 하는데, 검색어 정리는 숫자를 모두 지운다
+    # (실측: 기간이 빈 글자가 돼 질문 전체로 찾고 최근 기록을 보여 줌) → 내 기록 도구에는 AI 검색어를 그대로 넘긴다
+    if action in _RECORD_TOOLS and raw_query:
+        query = raw_query[:_QUERY_LIMIT]
     # 내 정보 질문인데 AI가 '최근에'처럼 약 이름이 아닌 말로 약 이름 도구를 고르면 힌트의 내 정보 도구로
     # (실측 LFM3: '최근에 내가 먹은 약은 뭐야?'에 '최근에'로 우리 약 검색부터 부름)
-    if action in _NAME_TOOLS and _record_filler_only(query):
+    if not loose_rules() and action in _NAME_TOOLS and _record_filler_only(query):
         used = {s.action for s in done}
         record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
         if record is not None:
             return record, _rule_query(done, default_query), "(규칙) 약 이름이 없는 내 정보 질문이라 내 정보에서 찾기", True
-    if action in _NAME_TOOLS and _invented_query(query, turns):
-        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
-        if not done and off_topic is not None and off_topic():
-            return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
+    if not loose_rules() and action in _NAME_TOOLS and _invented_query(query, turns):
+        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 약 이름·힌트가 없는 질문이면 잡담으로, 아니면 원래 질문으로 찾음
+        if not done and not _tool_hints(hints) and off_topic is not None and off_topic():
+            return NO_TOOL, "", "(규칙) 질문에 약 이름이 없어 찾지 않고 잡담으로 답함", True
         query = default_query
     # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
@@ -441,19 +469,23 @@ def decide(
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
     elif action == NO_TOOL and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
-    elif action == NO_TOOL and NO_TOOL not in hints and off_topic is not None and off_topic():
-        # AI도 관련 없다고 보고, 규칙도 약·건강 낱말이 없고 우리 약 DB에 그 이름이 없다고 봄 → 찾지 않고 안내
-        return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
+    elif loose_rules() and action == ANSWER and not done:
+        # (실험 브랜치, 2026-12-17) 도구 없이 바로 답하기를 고르면 AI가 자유롭게 답한다(잡담 답)
+        # 실측: '현재시간 몇시야?'에 answer를 골라 자료 없음 → '약 정보를 찾지 못했어요' 고정 안내
+        action = NO_TOOL
     elif (
-        action == NO_TOOL
+        not loose_rules()
+        and action == NO_TOOL
         and NO_TOOL not in hints
+        # 질문에 약 이름이나 규칙 힌트가 있을 때만 되돌린다 — 없으면 AI의 잡담 판단을 그대로 따른다 ('애니 추천해줘'·'저녁 뭐 먹지?')
+        and (_tool_hints(hints) or off_topic is None or not off_topic())
         and not capability_question(turns[-1].content if turns else "")
         and not usage_question(turns[-1].content if turns else "")
     ):
         # 인사·감사 표현이 없는데 잡담으로 보면 근거 없이 답하게 된다 (실측: '타이레놀 하루에 몇 개?'를 잡담으로 봄)
         # 할 수 있는 일·사용법을 묻는 말('뭘 할수있다고?'·'어떻게 등록해?')은 잡담으로 두어 약 검색으로 가지 않게 한다
         reason = "인사·감사 표현이 없어 잡담 대신 약 정보를 찾음"
-    elif action == ANSWER and not _has_result(done):
+    elif not loose_rules() and action == ANSWER and not _has_result(done):
         reason = "아직 찾은 자료가 없어 다음 자료를 찾음"
     elif action in TOOLS and (action, _search_key(query)) in previous:
         reason = "같은 검색을 반복해서 규칙으로 진행"
@@ -465,7 +497,8 @@ def decide(
     # 증상 표현이 없는 질문에 AI가 증상으로 약 찾기를 고르고 질문에 없는 낱말로 찾으면 막는다
     # (실측 LFM3: '졸피뎀은 어떤 약이야?'에 '졸음'으로 찾아 카페인 졸음약을 소개함 — 수면제를 물었는데)
     if (
-        reason is None
+        not loose_rules()
+        and reason is None
         and action == SYMPTOM_ACTION
         and SYMPTOM_ACTION not in hints
         and turns
@@ -476,7 +509,8 @@ def decide(
     # 내 정보를 이미 찾았고 약 효능·부작용 같은 항목을 묻지 않았으면 약 이름으로 더 찾지 않는다
     # (실측 LFM3: '4월 8일에 받은약은 뭐가있어?'에 내 기록을 찾은 뒤 우리 약 검색을 두 번 더 불러 섞인 자료로 답하다 약 목록이 빠짐)
     if (
-        reason is None
+        not loose_rules()
+        and reason is None
         and action in _NAME_TOOLS
         and any(s.action in _RECORD_TOOLS and s.result.observation for s in done)
         and not asked_topics(turns[-1].content if turns else "")
@@ -484,12 +518,12 @@ def decide(
         return ANSWER, "", "(규칙) 내 정보에서 찾아서 답함", True
     # 내 정보 질문은 백과사전으로 가지 않는다: 식약처에도 없으면 내 정보에서 가져온 것만으로 답한다
     # (백과사전 요약은 확인되지 않은 정보이고, 실측: '지금 먹는 약'에 백과사전 '지금' 글을 근거로 씀)
-    if reason is None and action == ENCYCLOPEDIA and _record_question(done, hints):
+    if not loose_rules() and reason is None and action == ENCYCLOPEDIA and _record_question(done, hints):
         reason = "내 정보 질문이라 백과사전은 찾지 않음"
     if reason is None:
         return action, query, _clean_thought(thought, action), False
     nxt = rule_next(done, hints)
-    if nxt == ENCYCLOPEDIA and _record_question(done, hints):
+    if not loose_rules() and nxt == ENCYCLOPEDIA and _record_question(done, hints):
         nxt = ANSWER
     return nxt, _rule_query(done, default_query), f"(규칙) {reason}", True
 

@@ -21,6 +21,10 @@ def test_overconfident_claim():
     assert has_overconfident_claim("함께 복용하는 것은 괜찮습니다.")
     assert has_overconfident_claim("같이 드셔도 안전해요.")
     assert not has_overconfident_claim("등록된 정보에서는 확인된 경고가 없어요.")
+    # 상담·확인하라는 조언의 '안전합니다'는 단정이 아니다 (실측 E4B: 출혈 경고 문장이 통째로 빠짐)
+    assert not has_overconfident_claim("반드시 의사 또는 약사와 상담하여 확인하시는 것이 안전합니다.")
+    assert not has_overconfident_claim("약사에게 물어보는 게 더 안전해요.")
+    assert has_overconfident_claim("같이 먹는 것이 안전해요.")
 
 
 def test_ungrounded_numbers_same_value_different_format():

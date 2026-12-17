@@ -1,14 +1,15 @@
 import { Link } from 'react-router-dom'
 import { ROUTES } from '../../constants/routes.js'
 
-// 답변 근거. 출처 종류마다 색을 달리한다: 식약처(공식) / 우리 약 정보 / 백과사전(확인 필요)
+// 답변 근거. 출처 종류마다 색을 달리한다: 식약처(공식) / 우리 약 정보 / 백과사전(확인 필요) / 내 정보 기록
 function SourceCard({ tone, badge, title, sub, quotes = [], href, to }) {
   const tones = {
     official: 'border-emerald-200 bg-emerald-50 text-emerald-900',
     ours: 'border-sky-200 bg-sky-50 text-sky-900',
     web: 'border-amber-200 bg-amber-50 text-amber-900',
+    record: 'border-violet-200 bg-violet-50 text-violet-900',
   }
-  const badges = { official: 'bg-emerald-600', ours: 'bg-sky-600', web: 'bg-amber-500' }
+  const badges = { official: 'bg-emerald-600', ours: 'bg-sky-600', web: 'bg-amber-500', record: 'bg-violet-600' }
   const body = (
     <>
       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white ${badges[tone]}`}>{badge}</span>
@@ -86,12 +87,16 @@ function WebCard({ title, urls }) {
   )
 }
 
-export default function SourceList({ sources = [], labelSources = [], webSources = [] }) {
-  if (!sources.length && !labelSources.length && !webSources.length) return null
+export default function SourceList({ sources = [], labelSources = [], webSources = [], recordSources = [] }) {
+  if (!sources.length && !labelSources.length && !webSources.length && !recordSources.length) return null
   return (
     <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3">
       <p className="text-[11px] font-medium text-slate-400">근거 자료</p>
       <div className="grid gap-1.5 sm:grid-cols-2">
+        {/* 내 약·내 기록 도구: 목록이 내 정보 기록에서 왔다는 카드, 누르면 내 정보 화면 */}
+        {(recordSources ?? []).map((r, i) => (
+          <SourceCard key={`record-${i}`} tone="record" badge="내 정보" title={r.title} sub={r.detail} to={ROUTES.medications} />
+        ))}
         {groupLabels(labelSources).map((s) => (
           <SourceCard key={s.key} tone="official" badge="식약처" title={s.product_name} sub={`${s.sections.join('·')} · ${s.source}`} quotes={s.quotes} href={s.url} />
         ))}

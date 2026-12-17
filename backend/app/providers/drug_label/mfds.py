@@ -270,6 +270,11 @@ def _dur_label(drug: FetchedDrug) -> DrugLabel:
     )
 
 
+# 허가정보 다시 부르기: 뒤 단계(DUR·e약은요, 실측 1~2초)에 남길 시간과, 이보다 적게 남으면 다시 부르지 않는 시간(초)
+_RETRY_RESERVE = 5.0
+_RETRY_MIN = 5.0
+
+
 class MfdsDrugLabel(DrugLabelProvider):
     def __init__(
         self,
@@ -296,13 +301,14 @@ class MfdsDrugLabel(DrugLabelProvider):
         found = LabelList()
         if not self._key:
             return found
+        # 약 이름 후보가 여러 개여도 채팅이 너무 오래 멈추지 않도록 전체 시간을 제한한다
+        deadline = time.monotonic() + self._timeout * 2
         steps = (
-            lambda word: self._fetch(self._permit_url, {"item_name": word}, parse_permit, word),
+            # 허가정보만 시간 초과·연결 오류면 남은 시간 안에서 한 번 더 부른다 (retry_until)
+            lambda word: self._fetch(self._permit_url, {"item_name": word}, parse_permit, word, retry_until=deadline),
             self._fetch_dur,
             lambda word: self._fetch(self._e_drug_url, {"itemName": word}, parse_e_drug, word),
         )
-        # 약 이름 후보가 여러 개여도 채팅이 너무 오래 멈추지 않도록 전체 시간을 제한한다
-        deadline = time.monotonic() + self._timeout * 2
         for word in name_candidates(query):
             partial: list[list[DrugLabel]] = []  # 약은 찾았지만 물어본 항목이 모자란 자료
             for step in steps:
@@ -357,25 +363,39 @@ class MfdsDrugLabel(DrugLabelProvider):
             return None
         return PermitSearch(parse_permit(data, active_only=True), parse_cancelled(data))
 
-    def _fetch(self, url: str, params: dict, parse, word: str) -> list[DrugLabel] | None:
-        """실패(시간 초과 등)하면 None, 없는 약이면 빈 목록."""
+    def _fetch(
+        self, url: str, params: dict, parse, word: str, retry_until: float | None = None
+    ) -> list[DrugLabel] | None:
+        """실패(시간 초과 등)하면 None, 없는 약이면 빈 목록. retry_until을 주면 시간 초과·연결 오류일 때 한 번 더 부른다."""
         # 스레드마다 클라이언트를 따로 쓴다
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-            data = self._get(client, url, params)
+            data = self._get(client, url, params, retry_until)
         return None if data is None else rank(parse(data), word)
 
-    def _get(self, client: httpx.Client, url: str, params: dict) -> Any:
+    def _get(
+        self, client: httpx.Client, url: str, params: dict, retry_until: float | None = None,
+        timeout: float | None = None,
+    ) -> Any:
         """실패(키 미등록 403, 시간 초과, 형식 오류)하면 None — 다음 단계로 넘어간다.
 
-        시간 초과는 다시 시도하지 않는다 (공공데이터포털이 느릴 때 다시 기다리면 채팅이 두 배로 멈춘다).
+        시간 초과·연결 오류는 retry_until(전체 마감)을 받았을 때만 한 번 더 부른다 (2026-12-17 사용자 결정,
+        실측: 허가정보 한 번 시간 초과로 와파린+아스피린 답에 상호작용이 빠짐). 뒤 단계(DUR·e약은요)를 부를 시간
+        _RETRY_RESERVE를 남기고, 남은 시간이 _RETRY_MIN보다 적으면 다시 부르지 않는다. 403·형식 오류는 다시 불러도 같아서 그대로.
         """
         if not url:
             return None
         query = {"serviceKey": self._key, "type": "json", "numOfRows": 5, **params}
         try:
-            res = client.get(url, params=query)
+            res = client.get(url, params=query, timeout=timeout or self._timeout)
             res.raise_for_status()
             return res.json()
+        except httpx.TransportError as error:  # 시간 초과·연결 끊김
+            logger.warning("식약처 약 정보 조회 실패 (%s): %s", url.rsplit("/", 1)[-1], type(error).__name__)
+            left = (retry_until - time.monotonic() - _RETRY_RESERVE) if retry_until else 0
+            if left < _RETRY_MIN:
+                return None
+            logger.info("식약처 약 정보 다시 조회 (%s, 최대 %.0f초)", url.rsplit("/", 1)[-1], min(left, self._timeout))
+            return self._get(client, url, params, None, min(left, self._timeout))
         except (httpx.HTTPError, ValueError) as error:
             # 키가 URL에 들어가므로 예외 내용 전체를 남기지 않는다
             logger.warning("식약처 약 정보 조회 실패 (%s): %s", url.rsplit("/", 1)[-1], type(error).__name__)

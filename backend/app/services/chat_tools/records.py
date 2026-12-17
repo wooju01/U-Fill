@@ -4,10 +4,11 @@ import re
 from datetime import datetime
 
 from app.rules.chat_guard import drug_link
+from app.schemas.chat import RecordSource
 from app.services.chat_tools.base import ToolContext, ToolResult
 
 # 약마다 붙이는 효능 한 줄의 최대 길이 (약이 많아도 결과가 너무 길어지지 않게)
-_EFFICACY_LIMIT = 45
+_EFFICACY_LIMIT = 60
 
 
 # 효능을 식약처에서 찾을 때 전체 기다리는 시간 (약마다 동시에 부른다. 실측: 6개 2.1초)
@@ -26,10 +27,41 @@ def _core_name(name: str) -> str:
     return _STRENGTH.sub("", _plain_name(name)).strip()
 
 
+def _record_source(days: list[str], med_count: int) -> list[RecordSource]:
+    """답 아래 근거 카드: 이 목록은 내 정보 기록에서 왔다 (2026-12-17 사용자 요청, 근거에 다른 도구의 약 하나만 보여 헷갈림)."""
+    if not med_count:
+        return []
+    days = sorted(days)
+    if not days:  # 조제일자 없는 직접 등록 약만 있을 때
+        return [RecordSource(title="내 정보 · 내 약", detail=f"약 {med_count}개")]
+    when = _pretty_day(days[0]).split(" (")[0] if len(days) == 1 else (
+        f"{_pretty_day(days[0]).split(' (')[0]} ~ {_pretty_day(days[-1]).split(' (')[0]}")
+    return [RecordSource(title="내 정보 · 약 받은 기록", detail=f"{when} · 약 받은 날 {len(days)}번 · 약 {med_count}개")]
+
+
+def _short_item(line: str) -> str:
+    """효능 한 항목을 짧게: 번호·'이 약은'·'다음 질환에 사용할 수 있다.'·괄호·'~에 사용합니다'를 뗀다."""
+    line = re.sub(r"^\d+\s*[.)]\s*", "", line)
+    line = re.sub(r"^주\s*효능\s*[·ㆍ]?\s*효과\s*", "", line)
+    line = re.sub(r"^이\s*약은\s*", "", line)
+    line = re.sub(r"^다음\s*질환에\s*(?:사용할\s*수\s*있다|사용한다|사용합니다)\.?\s*", "", line)
+    line = re.sub(r"^다음\s*증상을\s*수반하는\s*", "", line)
+    line = re.sub(r"^다음\s*(?:질환|증상)(?:에서의|에\s*의한|에\s*대한|의|에)\s*", "", line)
+    line = _PAREN.sub("", line)
+    if "(" in line:  # 닫히지 않은 괄호는 그 앞까지
+        line = line[: line.index("(")]
+    line = re.split(r"(?<=[.!?。])\s", line, maxsplit=1)[0]
+    line = re.split(r"\s\d+\s*\)\s", line, maxsplit=1)[0]  # '뇌전증 1) 단독요법: …' → '뇌전증'
+    line = re.sub(r"\s*(?:에|의)\s*(?:사용합니다|사용한다|사용됩니다|쓰입니다)\.?$", "", line)
+    return re.sub(r"\s*:\s*", ": ", line).strip(" .,:")
+
+
 def _short_efficacy(body: str) -> str:
-    """설명서 효능 글에서 첫 줄을 짧게: 번호·'이 약은'·'다음 질환에 사용할 수 있다.'·괄호·'~에 사용합니다'를 뗀다.
+    """설명서 효능 글을 한 줄로 짧게 (_short_item).
 
     항생제처럼 '○ 유효균종 …' 다음 '○ 적응증 - 중이염 …'으로 적힌 글은 적응증 줄들을 쓴다 (균 이름은 효능이 아님).
+    (2026-12-17) 번호 항목이 여럿이면 앞 3개까지 잇고('위궤양, 위점막병변의 개선: 급성위염…'), ':'로 끝난 줄은 다음 줄과 잇는다
+    ('…알레르기 비염의 완화: 코막힘, 재채기…'). 실측: 첫 항목만 남아 무코레바정이 '위궤양'으로만 보여 AI가 그날을 위궤양으로 말함.
     """
     lines = [ln.strip() for ln in (body or "").splitlines() if ln.strip()]
     for i, ln in enumerate(lines):
@@ -37,17 +69,16 @@ def _short_efficacy(body: str) -> str:
             rest = [re.sub(r"^○?\s*적응증\s*[-:]?\s*", "", ln)] + [x for x in lines[i + 1 :] if not x.startswith("○")]
             lines = [", ".join(re.sub(r"^-\s*", "", x) for x in rest if x)]
             break
-    line = next((ln for ln in lines if not re.match(r"^○?\s*유효균종", ln)), "")
-    line = re.sub(r"^\d+\s*[.)]\s*", "", line)
-    line = re.sub(r"^이\s*약은\s*", "", line)
-    line = re.sub(r"^다음\s*질환에\s*(?:사용할\s*수\s*있다|사용한다|사용합니다)\.?\s*", "", line)
-    line = re.sub(r"^다음\s*(?:질환|증상)(?:에서의|에\s*의한|에\s*대한|의|에)\s*", "", line)
-    line = _PAREN.sub("", line)
-    if "(" in line:  # 닫히지 않은 괄호는 그 앞까지
-        line = line[: line.index("(")]
-    line = re.split(r"(?<=[.!?。])\s", line, maxsplit=1)[0]
-    line = re.sub(r"\s*(?:에|의)\s*(?:사용합니다|사용한다|사용됩니다|쓰입니다)\.?$", "", line)
-    line = re.sub(r"\s*:\s*", ": ", line).strip(" .,:")
+    lines = [ln for ln in lines if not re.match(r"^○?\s*유효균종", ln)]
+    joined: list[str] = []
+    for ln in lines:  # ':'로 끝난 줄은 다음 줄과 잇는다
+        if joined and joined[-1].endswith(":"):
+            joined[-1] += " " + ln
+        else:
+            joined.append(ln)
+    numbered = [ln for ln in joined if re.match(r"^\d+\s*[.)]", ln)]
+    items = [_short_item(ln) for ln in (numbered[:3] if len(numbered) > 1 and joined[0] in numbered else joined[:1])]
+    line = ", ".join(x for x in items if x)
     if len(line) > _EFFICACY_LIMIT:
         line = line[: _EFFICACY_LIMIT - 1].rsplit(" ", 1)[0].rstrip(",·:") + "…"
     return line
@@ -183,7 +214,8 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
         for m in past:
             by_day.setdefault(_parse_day(m.dispense_date), []).append(_with_efficacy(_plain_name(_med_name(m)), _efficacy_of(m, efficacies)))
         days = past_days
-        lines.append(f"[지난 약 · 약을 받은 날 {len(days)}일 중 최근 {min(len(days), _PAST_DATES_LIMIT)}일]")
+        # (2026-12-17) '최근 3일'을 AI가 '3일 이내'로 읽어 6월·4월 약을 '최근 3일 이내에 받은 약'이라고 답함 → 횟수로 적는다
+        lines.append(f"[지난 약 · 약을 받은 날 {len(days)}번 중 가장 최근 {min(len(days), _PAST_DATES_LIMIT)}번]")
         for day in days[:_PAST_DATES_LIMIT]:
             lines.append(f"- {_pretty_day(day)} 조제: {' / '.join(by_day[day])}")
             listing.append(_day_heading(day) + "\n" + "\n".join(_list_line(m, efficacies, ids) for m in past if _parse_day(m.dispense_date) == day))
@@ -195,6 +227,7 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
         "\n".join(lines),
         appendix="\n\n".join(listing),
         record_names=tuple(dict.fromkeys(_plain_name(_med_name(m)) for m in shown)),
+        record_sources=_record_source(sorted({d for m in shown if (d := _parse_day(m.dispense_date))}), len(shown)),
     )
 
 
@@ -360,6 +393,38 @@ def _visit_record_line(visit) -> str:
     return f"- 진찰: {visit.disease_name or '상병명 없음'}" + (f" ({where})" if where else "")
 
 
+# 기간으로 물었을 때 보여 줄 최대 날짜 수 (약 목록은 코드가 붙이므로 넉넉히, 효능 조회·AI 자료가 너무 길어지지 않게)
+_PERIOD_DAYS_LIMIT = 20
+
+# 기간 (2026-12-17 사용자 결정): '작년·3년치'를 날짜로 바꾸는 건 AI가 하고(오늘 날짜는 계획 프롬프트에 있음),
+# 코드는 AI가 검색어에 적은 기간만 읽는다. '2025-01-01~2025-12-31'·'20250101~20251231', 연도 '2025'·'2023~2026'
+_DAY_TEXT = r"(\d{4})[-./]?(\d{1,2})[-./]?(\d{1,2})"
+_PERIOD_DAYS = re.compile(rf"(?<!\d){_DAY_TEXT}\s*(?:~|부터|-{{1,2}}\s)\s*{_DAY_TEXT}(?!\d)")
+_NOT_MONTH = r"(?!\d)(?!\s*년?\s*\d{1,2}\s*월)(?![./-]\d)"
+_PERIOD_YEARS = re.compile(rf"(?<!\d)(20\d{{2}}){_NOT_MONTH}\s*년?\s*(?:~|부터|-)\s*(20\d{{2}}){_NOT_MONTH}")
+_YEAR_ONLY = re.compile(rf"(?<![\d./-])(20\d{{2}}){_NOT_MONTH}")
+
+
+def _parse_period(text: str) -> tuple[str, str] | None:
+    """글에서 기간(시작, 끝 YYYYMMDD)을 읽는다. 날짜 하나·달만 말한 것은 기간이 아니다."""
+    text = text or ""
+    match = _PERIOD_DAYS.search(text)
+    if match:
+        g = match.groups()
+        start = _parse_day(f"{g[0]}{int(g[1]):02d}{int(g[2]):02d}")
+        end = _parse_day(f"{g[3]}{int(g[4]):02d}{int(g[5]):02d}")
+        if start and end:
+            return (start, end) if start <= end else (end, start)
+    match = _PERIOD_YEARS.search(text)
+    if match:
+        first, last = sorted((match.group(1), match.group(2)))
+        return f"{first}0101", f"{last}1231"
+    years = _YEAR_ONLY.findall(text)
+    if len(years) == 1:
+        return f"{years[0]}0101", f"{years[0]}1231"
+    return None
+
+
 # 날짜를 말하지 않았을 때 보여 줄 최근 날짜 수
 _RECENT_DAYS = 3
 
@@ -367,15 +432,31 @@ _RECENT_DAYS = 3
 _RECORD_DATES_QUERY_LIMIT = 10
 
 
-def get_my_records_by_dates(ctx: ToolContext) -> ToolResult:
-    """고른 날짜(YYYYMMDD)의 복약·진찰·메모. 날짜 목록은 '내 기록 날짜 목록'으로 먼저 확인한다."""
+def get_my_records_by_dates(ctx: ToolContext, period: tuple[str, str] | None = None) -> ToolResult:
+    """고른 날짜(YYYYMMDD)의 복약·진찰·메모. 날짜 목록은 '내 기록 날짜 목록'으로 먼저 확인한다.
+
+    period(시작, 끝 YYYYMMDD)를 주면 그 기간에 약을 받거나 진찰한 날을 모두 보여 준다(최대 _PERIOD_DAYS_LIMIT번).
+    """
     if not ctx.user_id:
         return ToolResult("- 로그인하지 않아 내 기록을 볼 수 없습니다. 로그인한 뒤 '내 정보'에 기록을 저장하면 확인할 수 있어요.")
     meds = ctx.my_meds.list(ctx.user_id) if ctx.my_meds is not None else []
     visits = ctx.care_visits.list(ctx.user_id) if ctx.care_visits is not None else []
     memos = ctx.date_memos.list(ctx.user_id) if ctx.date_memos is not None else []
-    dates = _parse_dates(ctx.search_text) or _parse_dates(f"{ctx.question} {ctx.last_question}")
     note = ""
+    limit = _RECORD_DATES_QUERY_LIMIT
+    if period is not None:
+        start, end = period
+        label = f"{_pretty_day(start).split(' (')[0]}부터 {_pretty_day(end).split(' (')[0]}까지"
+        in_period = sorted({d for d in (
+            [_parse_day(m.dispense_date) for m in meds] + [_parse_day(v.visit_date) for v in visits]
+        ) if d and start <= d <= end}, reverse=True)
+        if not in_period:
+            return ToolResult(f"- {label}({start}~{end})에는 내 정보에 저장된 약·진찰 기록이 없어요.")
+        dates, limit = in_period, _PERIOD_DAYS_LIMIT
+        note = f"({label}({start}~{end}) 기록이 있는 날 {len(in_period)}번"
+        note += f" 중 가장 최근 {limit}번, 나머지는 '내 정보'에서 볼 수 있어요)\n" if len(in_period) > limit else ")\n"
+    else:
+        dates = _parse_dates(ctx.search_text) or _parse_dates(f"{ctx.question} {ctx.last_question}")
     if not dates:
         # 달만 말했으면('4월에 받은 약') 그 달에 기록이 있는 날들
         record_days = [d for d in (
@@ -394,8 +475,8 @@ def get_my_records_by_dates(ctx: ToolContext) -> ToolResult:
         if not days:
             return ToolResult("")
         dates = days[:_RECENT_DAYS]
-        note = f"(날짜를 말하지 않아 약을 받은 최근 {len(dates)}일을 보여 줘요)\n"
-    dates = dates[:_RECORD_DATES_QUERY_LIMIT]
+        note = f"(날짜를 말하지 않아 약을 받은 가장 최근 {len(dates)}번을 보여 줘요)\n"
+    dates = dates[:limit]
     shown = [m for m in meds if m.dispense_date in dates]
     ids: dict[str, int] = {}
     efficacies = _efficacies(ctx, shown, ids)
@@ -417,6 +498,7 @@ def get_my_records_by_dates(ctx: ToolContext) -> ToolResult:
         note + "\n".join(blocks),
         appendix="\n\n".join(listing),
         record_names=tuple(dict.fromkeys(_plain_name(_med_name(m)) for m in shown)),
+        record_sources=_record_source(sorted({m.dispense_date for m in shown}), len(shown)),
     )
 
 
@@ -431,6 +513,10 @@ _ASKS_NOW = re.compile(r"지금|현재|요즘|오늘")
 def get_my_records(ctx: ToolContext) -> ToolResult:
     """내 약·내 기록: 날짜를 말했으면 그날 기록, '언제'를 물으면 날짜 목록, 진찰·기록을 물으면 최근 기록, 아니면 내 약 목록."""
     text = f"{ctx.search_text} {ctx.question} {ctx.last_question}"
+    # 기간('2025-01-01~2025-12-31', '2025')은 날짜 하나보다 먼저 본다 — AI 검색어 먼저, 없으면 질문
+    period = _parse_period(ctx.search_text) or _parse_period(ctx.last_question or ctx.question or "")
+    if period is not None:
+        return get_my_records_by_dates(ctx, period)
     if _parse_dates(text) or _MONTH_ONLY.search(ctx.last_question or ctx.question or ""):
         return get_my_records_by_dates(ctx)
     asked = ctx.last_question or ctx.question

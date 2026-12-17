@@ -53,6 +53,8 @@ class ChatPrompts:
 
     # 화면에 보일 모델 이름 (나중에 사용자가 시험을 마친 모델 중에서 고를 때 쓴다)
     label: str = ""
+    # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
+    length_markdown: str = ""
 
     def answer(
         self,
@@ -80,7 +82,7 @@ def build_prompts(model: str, label: str, plan_observation_limit: int, **overrid
     """공통 프롬프트에 그 모델의 세부 프롬프트(다른 부분만)를 덮어써 묶음을 만든다.
 
     plan_observation_limit은 모델 문맥 크기에 따라 달라서 모델마다 꼭 정한다. answer_tail(도구 결과 뒤에 붙이는 끝 지시)은
-    작은 모델용이라 공통에 없고, 필요한 모델만 세부에 둔다. 없는 칸 이름을 쓰면 바로 오류를 낸다(오타로 공통이 그대로 쓰이지 않게).
+    공통 한 줄을 쓰고, 꼭 필요한 모델만 세부에서 바꾼다(2026-12-16). 없는 칸 이름을 쓰면 바로 오류를 낸다(오타로 공통이 그대로 쓰이지 않게).
     """
     from app.prompts.common import COMMON
 
@@ -88,5 +90,5 @@ def build_prompts(model: str, label: str, plan_observation_limit: int, **overrid
     unknown = set(overrides) - known
     if unknown:
         raise ValueError(f"프롬프트 칸 이름이 아님: {', '.join(sorted(unknown))}")
-    values = {"answer_tail": "", **COMMON, **overrides}
+    values = {**COMMON, **overrides}
     return ChatPrompts(model=model, label=label, plan_observation_limit=plan_observation_limit, **values)
