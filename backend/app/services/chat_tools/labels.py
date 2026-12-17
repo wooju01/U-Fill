@@ -131,11 +131,26 @@ def _section_lines(section_of: Callable[[str], str], question: str) -> tuple[lis
     return lines, shown
 
 
+# 마약류 구분 값(식약처 허가정보) → 사용자가 알아보는 말. 처방으로 받는 마약류는 대부분 '향정'
+_NARCOTIC_NAMES = {"향정": "향정신성의약품", "마약": "마약", "대마": "대마"}
+# 자료에 이 표시가 있으면 답 지시에 마약류 안내(narcotic_rule)를 붙인다
+NARCOTIC_MARK = "마약류("
+
+
+def narcotic_label(kind: str | None) -> str:
+    """'향정' → '마약류(향정신성의약품)'. 마약류가 아니거나 모르면 빈 글."""
+    kind = (kind or "").strip()
+    return f"{NARCOTIC_MARK}{_NARCOTIC_NAMES.get(kind, kind)})" if kind else ""
+
+
 def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     """찾은 약 설명서 중 첫 제품의, 질문에 맞는 항목만 AI에게 넘긴다. 물은 항목이 없으면 없다고 적는다."""
     label = labels[0]
     body_lines, shown = _section_lines(label.section, question)
     lines = [f"[{label.source}] {label.product_name} ({label.company_name})", *body_lines]
+    if narcotic := narcotic_label(label.narcotic):
+        # 식약처 허가정보의 마약류 구분 — 어떻게 말할지(의존성·같이 먹을 때 위험)는 AI가 판단한다
+        lines.insert(1, f"- 마약류 구분: {narcotic} (식약처 허가정보)")
     if len(labels) > 1:
         lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name + (f' (허가 {lb.cancelled})' if lb.cancelled else '') for lb in labels[1:])}")
     sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]

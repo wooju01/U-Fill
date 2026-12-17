@@ -144,6 +144,7 @@ def _summary(d: Drug) -> DrugSummary:
         id=d.id, kind=d.kind, product_name=d.product_name, company_name=d.company_name,
         item_code=d.item_code, image_url=d.image_url, ingredients=list(d.ingredients or []),
         efficacy_group=d.efficacy_group, etc_otc=d.etc_otc, permit_status=d.permit_status,
+        narcotic_kind=d.narcotic_kind,
     )
 
 
@@ -337,6 +338,8 @@ class SqlDrugsRepository:
             d.etc_otc = fetched.etc_otc[:20]
         if fetched.permit_status:
             d.permit_status = fetched.permit_status[:30]
+        if fetched.narcotic_kind is not None:  # 허가정보로 확인한 값만 ('' = 마약류 아님)
+            d.narcotic_kind = fetched.narcotic_kind[:20]
         self.session.flush()
 
         # 항목을 지우면 청크도 CASCADE로 지워진다

@@ -22,6 +22,7 @@ from app.rules.chat_guard import (
 )
 from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
 from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
+from app.services.chat_tools.labels import NARCOTIC_MARK
 from app.services.chat.plan import loose_rules, OFF_TOPIC, _Step, _answer_length, decide, is_overview
 from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 from app.services.chat.overview import _overview_reply, _overview_title
@@ -214,7 +215,7 @@ def _multi_drug_events(
                 yield from _deltas(part)
                 parts.append(with_notice(notice, part))
                 continue
-        system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web)
+        system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web, narcotic=NARCOTIC_MARK in context)
         system += prompts.multi_one.format(name=name)
         turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")
         text, blocked, flags = yield from _stream_reply(

@@ -76,10 +76,11 @@ COMMON: dict[str, str] = dict(
     # 실측(4B): '내가 복용했던 약좀'에 '6월 11일, 13일에 조제된 약들이에요. 위장 관련 약이나 감기약…'처럼 약 이름 없이 뭉뚱그림.
     # LFM3 끝 지시에만 '약 이름은 모두 적는다'가 있어 LFM3는 날짜별 약 이름을 다 말했다 → 모든 모델에 같게
     record_rule=(
-    "\n\n[When answering from my-records results] The drug name and efficacy list is attached separately below "
-    "the answer, grouped by date. So do not copy drug names one by one. "
-    "For each date, look at the efficacy in the results and group what kind of drugs they were "
-    "(예: 위장 약, 통증 약, 감기 약) in 1-2 sentences. Do not mention side effects or cautions not in the results. "
+    "\n\n[When answering from my-records results] The list of drug names, dates and efficacy is attached by the code "
+    "below your answer. Write only 2-3 sentences in total: do not write drug names or a per-date list. "
+    # (2026-12-17 실측 E4B) '날짜마다 묶어라'를 따라 날짜별 목록을 직접 쓰다가 6월 약을 12월 아래에 넣고 512토큰에서 잘림
+    "Say what kinds of drugs were most common (예: 감기·기관지 약, 위장 약, 통증 약) and anything worth noticing. "
+    "Do not mention side effects or cautions not in the results. "
     # (2026-12-17 실측 E4B) 효능을 사용자의 병으로 말함: '처방받으신 약들은 … 위궤양 … 증상들을 완화하기 위해 사용되었어요'
     "The efficacy is what each drug's label says it is for, not the user's illness: do not say the user had those "
     "conditions or that the drugs were prescribed for them."
@@ -195,11 +196,22 @@ COMMON: dict[str, str] = dict(
     "Read [자료 상태] below: it says why nothing was found and which similar names (if any) are shown as buttons under your answer.\n"
     "Rules:\n"
     "1. If you do not know this exact product, say so plainly instead of guessing what it is; "
-    "do not treat a similar-looking name as the same drug.\n"
+    "do not guess what it is used for, and do not name another drug it might be or that it resembles. "
+    "Do not treat a similar-looking name as the same drug.\n"
     "2. Do not write doses, frequencies, durations or any other numbers.\n"
     "3. Do not conclude with '괜찮다' or '안전하다'.\n"
     "4. Make clear this is general knowledge, not the official label, and suggest checking with a pharmacist.\n"
     "[자료 상태]\n"
+    ),
+    # (2026-12-17) 식약처 허가정보의 마약류 구분을 자료에 넣었을 때. 코드는 '마약류인지·몇 개인지'만 세고,
+    # 의존성·같이 먹을 때의 위험은 설명서와 모델 지식으로 AI가 판단해 말한다 (사용자 결정)
+    narcotic_rule=(
+    "\n\n[When the results mark a drug as 마약류 (향정신성의약품 etc.)] Tell the user it is a controlled drug "
+    "(마약류) in plain words, and mention what matters: it can cause dependence, take it only as prescribed, "
+    "do not stop it suddenly on your own, and do not share it with others. If several 마약류 drugs are listed "
+    "together, judge from the labels and your own knowledge whether taking them together adds risk "
+    "(for example stronger drowsiness or slowed breathing) and say so, and suggest checking with the doctor or pharmacist. "
+    "Do not invent numbers."
     ),
     # 4B에게 요약 글을 쓰게 하면 앞 답변을 거의 그대로 옮긴다(실측). 그래서 정해진 칸만 고르게 한다
     summary=(

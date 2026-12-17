@@ -6,6 +6,7 @@ from datetime import datetime
 from app.rules.chat_guard import drug_link
 from app.schemas.chat import RecordSource
 from app.services.chat_tools.base import ToolContext, ToolResult
+from app.services.chat_tools.labels import narcotic_label
 
 # 약마다 붙이는 효능 한 줄의 최대 길이 (약이 많아도 결과가 너무 길어지지 않게)
 _EFFICACY_LIMIT = 60
@@ -84,12 +85,18 @@ def _short_efficacy(body: str) -> str:
     return line
 
 
-def _efficacies(ctx: ToolContext, meds: list, ids: dict[str, int] | None = None) -> dict[str, str]:
+def _efficacies(
+    ctx: ToolContext,
+    meds: list,
+    ids: dict[str, int] | None = None,
+    narcotics: dict[str, str] | None = None,
+) -> dict[str, str]:
     """약마다 효능 한 줄 (키 = 찾기 이름). 우리 약 데이터(약 번호 → 이름) → 없으면 식약처 설명서를 동시에 찾는다.
 
     실측: 심평원에서 가져온 약은 약 번호가 거의 없고 우리 약 데이터에도 없어(16개 중 1개) 효능이 하나만 붙었다.
     식약처에서 찾은 설명서는 채팅의 다른 식약처 결과처럼 응답 뒤 우리 약 데이터에 저장된다(다음부터는 DB).
     ids를 주면 우리 약 데이터에서 찾은 약 번호를 담는다 (목록의 약 이름 링크, 식약처에서 방금 찾은 약은 아직 번호가 없음).
+    narcotics를 주면 마약류 구분(허가정보 '향정' 등)을 담는다 — 우리 약 데이터의 값 또는 방금 찾은 허가정보의 값.
     """
     out: dict[str, str] = {}
     repo = getattr(ctx, "drug_repo", None)
@@ -108,6 +115,8 @@ def _efficacies(ctx: ToolContext, meds: list, ids: dict[str, int] | None = None)
                 ids[key] = drug_id
             if drug_id is not None and repo is not None:
                 detail = repo.get_drug(drug_id)
+                if narcotics is not None and (kind := getattr(detail, "narcotic_kind", None)):
+                    narcotics[key] = kind
                 body = next((sec.body for sec in (detail.sections if detail else []) if sec.section_type == "효능"), "")
         except Exception:  # 효능은 덧붙이는 정보라 실패해도 약 목록은 그대로 보여 준다
             body = ""
@@ -130,6 +139,8 @@ def _efficacies(ctx: ToolContext, meds: list, ids: dict[str, int] | None = None)
             except Exception:
                 continue
             hit = next((lb for lb in labels if _core_name(lb.product_name).startswith(key) or key.startswith(_core_name(lb.product_name))), None)
+            if hit is not None and narcotics is not None and (kind := getattr(hit, "narcotic", None)):
+                narcotics[key] = kind
             if hit is not None and hit.section("효능"):
                 out[key] = _short_efficacy(hit.section("효능"))
                 ctx.found_labels.append(hit)
@@ -145,13 +156,37 @@ def _with_efficacy(name: str, efficacy: str) -> str:
     return f"{name} (효능: {efficacy})" if efficacy else name
 
 
-def _list_line(med, efficacies: dict[str, str], ids: dict[str, int] | None = None) -> str:
+def _marked(med, narcotics: dict[str, str] | None) -> str:
+    """약 이름 + 마약류 표시 ('스틸녹스정 [마약류(향정신성의약품)]'). 마약류가 아니거나 모르면 이름만."""
+    name = _plain_name(_med_name(med))
+    label = narcotic_label((narcotics or {}).get(_core_name(_med_name(med))))
+    return f"{name} [{label}]" if label else name
+
+
+def _narcotic_summary(title: str, meds: list, narcotics: dict[str, str]) -> str:
+    """'[지금 먹는 약 중 마약류 2개: 스틸녹스정(향정신성의약품), …]'. 없으면 빈 글.
+
+    마약류인지와 개수만 코드가 센다(식약처 허가정보 값). 같이 먹을 때 위험한지는 AI가 판단한다.
+    """
+    found = {}
+    for m in meds:
+        label = narcotic_label(narcotics.get(_core_name(_med_name(m))))
+        if label:
+            found.setdefault(_plain_name(_med_name(m)), label.removeprefix("마약류"))
+    if not found:
+        return ""
+    return f"[{title} 중 마약류 {len(found)}개: {', '.join(n + k for n, k in found.items())}]"
+
+
+def _list_line(med, efficacies: dict[str, str], ids: dict[str, int] | None = None, narcotics: dict[str, str] | None = None) -> str:
     """답 아래에 붙일 약 한 줄: 괄호 속을 뺀 이름 + 효능 ('- 타론캡슐 — 급성 경련성 동통').
 
     우리 약 데이터의 번호를 알면 이름을 링크로 ('- **[타론캡슐](drug:12)**', 화면이 누르면 약 상세 창).
     """
     efficacy = _efficacy_of(med, efficacies)
     name = drug_link(_plain_name(_med_name(med)), (ids or {}).get(_core_name(_med_name(med))))
+    if label := narcotic_label((narcotics or {}).get(_core_name(_med_name(med)))):
+        name = f"{name} · {label}"
     return f"- **{name}**" + (f" — {efficacy}" if efficacy else "")
 
 
@@ -186,7 +221,8 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
     past_days = sorted({_parse_day(m.dispense_date) for m in past}, reverse=True)
     shown_past = [m for m in past if _parse_day(m.dispense_date) in past_days[:_PAST_DATES_LIMIT]]
     ids: dict[str, int] = {}
-    efficacies = _efficacies(ctx, current + shown_past, ids)
+    narcotics: dict[str, str] = {}
+    efficacies = _efficacies(ctx, current + shown_past, ids, narcotics)
 
     lines = [f"[지금 먹는 약 · {len(current)}개]"]
     for m in current:
@@ -203,22 +239,24 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
             ]
             if part
         )
-        lines.append(f"- {_with_efficacy(_plain_name(_med_name(m)), _efficacy_of(m, efficacies))}" + (f" ({detail})" if detail else ""))
+        lines.append(f"- {_with_efficacy(_marked(m, narcotics), _efficacy_of(m, efficacies))}" + (f" ({detail})" if detail else ""))
     if not current:
         lines.append("- 오늘이 복용 기간인 약은 없어요")
+    elif summary := _narcotic_summary("지금 먹는 약", current, narcotics):
+        lines.append(summary)
 
     # 답 아래에 규칙이 붙일 약 목록 (모델마다 다르게 옮겨 적지 않게: 괄호 속을 빼고 줄마다 약 하나 + 효능)
-    listing = [f"**지금 먹는 약**\n" + "\n".join(_list_line(m, efficacies, ids) for m in current)] if current else []
+    listing = [f"**지금 먹는 약**\n" + "\n".join(_list_line(m, efficacies, ids, narcotics) for m in current)] if current else []
     if past:
         by_day: dict[str, list[str]] = {}
         for m in past:
-            by_day.setdefault(_parse_day(m.dispense_date), []).append(_with_efficacy(_plain_name(_med_name(m)), _efficacy_of(m, efficacies)))
+            by_day.setdefault(_parse_day(m.dispense_date), []).append(_with_efficacy(_marked(m, narcotics), _efficacy_of(m, efficacies)))
         days = past_days
         # (2026-12-17) '최근 3일'을 AI가 '3일 이내'로 읽어 6월·4월 약을 '최근 3일 이내에 받은 약'이라고 답함 → 횟수로 적는다
         lines.append(f"[지난 약 · 약을 받은 날 {len(days)}번 중 가장 최근 {min(len(days), _PAST_DATES_LIMIT)}번]")
         for day in days[:_PAST_DATES_LIMIT]:
             lines.append(f"- {_pretty_day(day)} 조제: {' / '.join(by_day[day])}")
-            listing.append(_day_heading(day) + "\n" + "\n".join(_list_line(m, efficacies, ids) for m in past if _parse_day(m.dispense_date) == day))
+            listing.append(_day_heading(day) + "\n" + "\n".join(_list_line(m, efficacies, ids, narcotics) for m in past if _parse_day(m.dispense_date) == day))
         if len(days) > _PAST_DATES_LIMIT:
             lines.append(f"- 그 전 {len(days) - _PAST_DATES_LIMIT}일치 기록은 '내 정보'에서 볼 수 있어요")
             listing.append(f"그 전 {len(days) - _PAST_DATES_LIMIT}일치 기록은 '내 정보'에서 볼 수 있어요.")
@@ -371,9 +409,9 @@ def list_my_record_dates(ctx: ToolContext) -> ToolResult:
     return ToolResult("[내 기록 날짜]\n" + "\n".join(lines))
 
 
-def _med_record_line(med, efficacy: str = "") -> str:
+def _med_record_line(med, efficacy: str = "", narcotics: dict[str, str] | None = None) -> str:
     """날짜별 조회에 보여 줄 약 한 줄."""
-    name = _with_efficacy(_plain_name(_med_name(med)), efficacy)
+    name = _with_efficacy(_marked(med, narcotics), efficacy)
     info = " ".join(
         part
         for part in [
@@ -479,7 +517,8 @@ def get_my_records_by_dates(ctx: ToolContext, period: tuple[str, str] | None = N
     dates = dates[:limit]
     shown = [m for m in meds if m.dispense_date in dates]
     ids: dict[str, int] = {}
-    efficacies = _efficacies(ctx, shown, ids)
+    narcotics: dict[str, str] = {}
+    efficacies = _efficacies(ctx, shown, ids, narcotics)
     # 약을 물었으면('먹은 약 종류') 진찰·메모는 넘기지 않는다 — 진찰·기록·병원을 물었거나 약 이야기가 없을 때만
     # (실측 LFM3: '내가 먹은 약 종류좀'에 '진찰 내용 양방: 상세불명 기원의 위장염…'을 옮겨 적음)
     asked = ctx.last_question or ctx.question or ""
@@ -487,13 +526,15 @@ def get_my_records_by_dates(ctx: ToolContext, period: tuple[str, str] | None = N
     blocks, listing = [], []
     for day in dates:
         day_meds = [m for m in meds if m.dispense_date == day]
-        lines = [_med_record_line(m, _efficacy_of(m, efficacies)) for m in day_meds]
+        lines = [_med_record_line(m, _efficacy_of(m, efficacies), narcotics) for m in day_meds]
         if with_visits:
             lines += [_visit_record_line(v) for v in visits if v.visit_date == day]
             lines += [f"- 메모: {memo.text}" for memo in memos if memo.memo_date == day and memo.text]
         blocks.append(f"[{_pretty_day(day)}]\n" + ("\n".join(lines) if lines else "- 기록 없음"))
         if day_meds:
-            listing.append(_day_heading(day) + "\n" + "\n".join(_list_line(m, efficacies, ids) for m in day_meds))
+            listing.append(_day_heading(day) + "\n" + "\n".join(_list_line(m, efficacies, ids, narcotics) for m in day_meds))
+    if summary := _narcotic_summary("이 기록의 약", shown, narcotics):
+        blocks.append(summary)
     return ToolResult(
         note + "\n".join(blocks),
         appendix="\n\n".join(listing),

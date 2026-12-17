@@ -56,6 +56,8 @@ class Drug(Base):
     ingredients: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")  # DUR 성분
     efficacy_group: Mapped[str | None] = mapped_column(String(200))  # 약효 분류 (DUR CLASS_NO)
     etc_otc: Mapped[str | None] = mapped_column(String(20))  # 전문의약품 / 일반의약품
+    # 마약류 구분 (허가정보 NARCOTIC_KIND_CODE: '향정'·'마약' 등). ''이면 확인했는데 마약류 아님, NULL이면 아직 확인 못 함 (0017)
+    narcotic_kind: Mapped[str | None] = mapped_column(String(20))
     # 동물용 약: '2023 허가 목록에 있음' / '2023 허가 목록에 없음'(허가 취소 가능성. 실제 취소 여부는 확인 못 함)
     permit_status: Mapped[str | None] = mapped_column(String(30))
     source: Mapped[str] = mapped_column(String(100))
