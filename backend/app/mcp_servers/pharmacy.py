@@ -1,4 +1,4 @@
-"""약국·병원 MCP 서버 — 국립중앙의료원 전국 약국 정보·병의원 찾기 API를 MCP 도구로 감싼다 (F13 병원/약국 찾기).
+"""약국·병원 MCP 서버 — 국립중앙의료원 전국 약국 정보·병의원 찾기 API를 MCP 도구로 감싼다 (F13 약국/병원 찾기).
 
 도구: search_nearby_pharmacies(lat, lng, limit) → {is_sample, items, error}
       get_pharmacy_detail(place_id)             → {is_sample, item, error}

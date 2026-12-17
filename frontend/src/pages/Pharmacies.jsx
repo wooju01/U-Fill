@@ -47,7 +47,7 @@ function currentPosition() {
   })
 }
 
-// F13 병원/약국 찾기: 내 위치(또는 찾은 주소) 주변 약국·병원을 지도와 목록으로. 고른 종류만 불러온다
+// F13 약국/병원 찾기: 내 위치(또는 찾은 주소) 주변 약국·병원을 지도와 목록으로. 고른 종류만 불러온다
 export default function Pharmacies() {
   const [center, setCenter] = useState(null) // {lat, lng, label, rough}
   const [kinds, setKinds] = useState(KIND_KEYS) // 고른 종류 (둘 다 고를 수 있음)
@@ -153,7 +153,7 @@ export default function Pharmacies() {
 
   return (
     <div>
-      <PageTitle feature="F13">병원/약국 찾기</PageTitle>
+      <PageTitle feature="F13">약국/병원 찾기</PageTitle>
 
       <div className="mb-4 space-y-3 rounded-lg border border-slate-200 bg-white p-4">
         <fieldset className="flex flex-wrap items-center gap-2 text-sm">

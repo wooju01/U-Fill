@@ -1,4 +1,4 @@
-"""F13 병원/약국 찾기 (약국 MCP 서버의 도구를 부른다)."""
+"""F13 약국/병원 찾기 (약국 MCP 서버의 도구를 부른다)."""
 
 from datetime import datetime
 
@@ -10,7 +10,7 @@ from app.rules.pharmacy_hours import KST
 from app.schemas.pharmacies import NearbyRequest, PharmaciesResponse, PharmacyDetailResponse
 from app.services import pharmacies as service
 
-router = APIRouter(prefix="/api/v1/pharmacies", tags=["F13 병원/약국 찾기"])
+router = APIRouter(prefix="/api/v1/pharmacies", tags=["F13 약국/병원 찾기"])
 
 
 # 내 위치가 주소(접속 로그)에 남지 않게 GET 대신 POST 본문으로 받는다

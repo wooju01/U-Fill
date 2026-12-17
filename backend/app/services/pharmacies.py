@@ -1,4 +1,4 @@
-"""F13 병원/약국 찾기. 약국·병원 중 무엇인지는 finder가 정한다."""
+"""F13 약국/병원 찾기. 약국·병원 중 무엇인지는 finder가 정한다."""
 
 from dataclasses import asdict
 from datetime import datetime
