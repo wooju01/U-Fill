@@ -77,3 +77,70 @@ def test_loose_summary_is_written_by_ai(client):
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["reply"] == "한 줄로 말하면 출혈을 조심해야 하는 약이에요."
     assert "[앞 답변]" in llm.systems[-1]
+
+
+def test_loose_no_source_is_answered_by_ai_with_mark(client):
+    # 도구가 다 빈손이면 정해진 '찾지 못했어요' 대신 AI가 자기 지식으로 답하고, 코드는 끝에 'AI 지식' 표시만 붙인다
+    from app.dependencies import drug_label_dep, web_search_dep
+    from app.main import app
+    from app.services.chat.flow import AI_KNOWLEDGE_NOTE
+    from tests.test_chat_cancelled import _Label
+    from tests.test_chat import _EmptyWeb
+
+    class KnowLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            self.systems.append(system)
+            return "가나정은 제가 정확히 아는 약이 아니에요. 약사에게 확인해 주세요."
+
+    llm = KnowLLM(("lookup_drug_label", "가나정"))
+    _use_llm(llm)
+    app.dependency_overrides[drug_label_dep] = lambda: _Label([])
+    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
+    try:
+        body = _ask(client, "가나정 부작용 알려줘")
+    finally:
+        app.dependency_overrides.pop(drug_label_dep, None)
+        app.dependency_overrides.pop(web_search_dep, None)
+    assert body["reply"].startswith("가나정은 제가 정확히 아는 약이 아니에요.")
+    assert body["reply"].endswith(AI_KNOWLEDGE_NOTE)
+    assert "찾지 못했어요" not in body["reply"]
+    assert "[찾은 자료 없음]" in llm.systems[-1]
+
+
+def test_loose_lookup_failure_is_a_fact_for_ai(client):
+    # 식약처가 답하지 않았으면 코드가 안내를 붙이지 않고, 자료에 사실로 적어 AI가 말한다
+    from app.dependencies import drug_label_dep, web_search_dep
+    from app.main import app
+    from app.providers.drug_label.base import LabelList
+    from app.rules.chat_guard import LOOKUP_FAILED_NOTE
+    from tests.test_chat_cancelled import _Label
+    from tests.test_chat import _EmptyWeb
+
+    failed = LabelList()
+    failed.failed = True
+    llm = _PlanningLLM(("lookup_drug_label", "가나정"))
+    _use_llm(llm)
+    app.dependency_overrides[drug_label_dep] = lambda: _Label(failed)
+    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
+    try:
+        body = _ask(client, "가나정 부작용 알려줘")
+    finally:
+        app.dependency_overrides.pop(drug_label_dep, None)
+        app.dependency_overrides.pop(web_search_dep, None)
+    assert LOOKUP_FAILED_NOTE not in body["reply"]
+    assert "[식약처 조회 실패]" in llm.systems[-1]
+
+
+def test_loose_correction_is_a_fact_not_a_fixed_line():
+    # 오타 교정: 코드가 '○○로 보고 답해요.'를 붙이지 않고 자료 맨 앞에 사실로 적는다
+    from types import SimpleNamespace
+
+    from app.services.chat.correct import correction_fact
+
+    step = SimpleNamespace(
+        by_rule=True,
+        thought="(규칙) 오타 교정 '타이네놀'을(를) '타이레놀'으로 보고 찾아요",
+        result=SimpleNamespace(observation="자료"),
+    )
+    assert correction_fact([step]) == "[이름 고침] '타이네놀'을(를) '타이레놀'으로 보고 찾음 (사용자가 적은 이름과 다름)"
+    assert correction_fact([]) == ""

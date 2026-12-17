@@ -54,6 +54,17 @@ def corrected_name(done) -> str | None:
     return None
 
 
+def correction_fact(done) -> str:
+    """(실험) 오타 교정을 AI에게 사실로 알리는 한 줄. 교정이 없으면 빈 글.
+
+    실험 모드에서는 '○○로 보고 답해요.'를 코드가 붙이지 않고, 이 줄을 자료 맨 앞에 넣어 AI가 말하게 한다.
+    """
+    for s in reversed(done):
+        if s.by_rule and s.thought.startswith(_CORRECTED_MARK) and s.result.observation:
+            return f"[이름 고침] {s.thought[len(_CORRECTED_MARK):].strip().removesuffix('찾아요').strip()} 찾음 (사용자가 적은 이름과 다름)"
+    return ""
+
+
 def _particle_wo(name: str) -> str:
     """'~으로/로 보고'의 조사 (받침 있으면 '으로')."""
     code = ord(name[-1]) - 0xAC00
