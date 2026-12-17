@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { getDrug } from '../../api'
 import { ROUTES } from '../../constants/routes.js'
+import { narcoticLabel } from '../../constants/drugs.js'
 import { useApi } from '../../hooks/useApi.js'
 import { ErrorMessage, Loading } from '../common/Status.jsx'
 import ComboTaboos from './ComboTaboos.jsx'
@@ -39,9 +40,15 @@ export default function DrugDetailModal({ id, onClose, fullLink = true }) {
             <p className="text-lg font-bold text-slate-900">{item?.product_name ?? '약 상세 정보'}</p>
             {item && (
               <p className="text-xs text-slate-500">
-                {[item.etc_otc, item.company_name, item.efficacy_group, item.item_code && `품목기준코드 ${item.item_code}`]
-                  .filter(Boolean)
-                  .join(' · ')}
+                {item.etc_otc}
+                {narcoticLabel(item.narcotic_kind) && (
+                  <>
+                    {item.etc_otc && ' · '}
+                    <span className="font-semibold text-red-600">{narcoticLabel(item.narcotic_kind)}</span>
+                  </>
+                )}
+                {(item.etc_otc || narcoticLabel(item.narcotic_kind)) && ' · '}
+                {[item.company_name, item.efficacy_group, item.item_code && `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
                 {item.ingredients.length > 0 && ` · 성분 ${item.ingredients.join(', ')}`}
               </p>
             )}

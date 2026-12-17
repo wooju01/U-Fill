@@ -19,8 +19,18 @@ _STRENGTH = re.compile(r"\s*\d+(?:\.\d+)?\s*(?:mg|밀리그람|밀리그램|그�
 
 
 def _plain_name(name: str) -> str:
-    """괄호 속(성분·규격)을 뺀 이름 ('타론캡슐(티로프라미드염산염)' → '타론캡슐')."""
-    return _PAREN.sub("", name or "").strip()
+    """괄호 속(성분·규격)을 뺀 이름 ('타론캡슐(티로프라미드염산염)' → '타론캡슐').
+
+    괄호가 겹쳐도 다 뗀다 ('스테린정(애엽95%에탄올연조엑스(20→1))' → '스테린정', 2026-12-17 실측: 한 겹만 떼서
+    '스테린정(애엽…)'으로 찾아 효능을 못 찾음). 짝이 안 맞아 남은 괄호도 그 뒤를 뗀다.
+    """
+    text = name or ""
+    while True:
+        stripped = _PAREN.sub("", text)
+        if stripped == text:
+            break
+        text = stripped
+    return re.sub(r"\s*[()].*$", "", text).strip()
 
 
 def _core_name(name: str) -> str:

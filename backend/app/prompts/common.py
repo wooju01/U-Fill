@@ -1,6 +1,6 @@
 """모든 채팅 모델이 같이 쓰는 공통 프롬프트 (표준 라이브러리만 쓴다).
 
-모델과 상관없는 내용만 둔다: 안전 지시(근거만·숫자·단정·복용량), 말투(해요체), 계획 규칙, 칸 정의, 요약·이름 뽑기.
+모델과 상관없는 내용만 둔다: 안전 지시(근거만·숫자·단정·복용량), 말투(친근하고 공손한 한국어 — 2026-12-17부터 해요체를 강제하지 않음), 계획 규칙, 칸 정의, 요약·이름 뽑기.
 모델마다 다른 것(문맥 크기에 맞춘 결과 길이, 작은 모델용 끝 지시 등)은 models.jsonc의 묶음별 overrides에 둔다.
 지시는 영어로 쓰고 답은 한국어로 받는다 (작은 모델이 영어 지시를 더 잘 따른다는 실측).
 [도구 결과]·[앞 답변] 같은 대괄호 표시는 코드와 같은 말이므로 바꾸지 않는다.
@@ -8,8 +8,7 @@
 """
 
 PERSONA = (
-    "You are 'U-Fill's medication information assistant. Reply in friendly polite Korean "
-    "(해요체, endings like '~해요', '~있어요', '~세요'). Never use '~습니다' or '~십시오'. "
+    "You are 'U-Fill's medication information assistant. Reply in friendly, polite Korean. "
     "Write 3-5 sentences with no lists.\n"
 )
 
@@ -44,14 +43,14 @@ COMMON: dict[str, str] = dict(
     ),
     # 도구 결과 뒤에 붙는 끝 지시 (모든 모델 공통 한 줄). 작은 모델은 끝 지시를 가장 세게 따라서 짧게 둔다
     # (2026-12-16 규칙 줄이기: 모델마다 길게 두던 끝 지시를 이 한 줄로 — 앞 지시와 겹치고 문장 모양을 따라 썼음)
-    answer_tail="\n\n[Before answering] From the results above, use only what fits the question. Write {length} in polite Korean (해요체).",
+    answer_tail="\n\n[Before answering] From the results above, use only what fits the question. Write {length} in friendly, polite Korean.",
     hint="[Hint] The question words suggest {hints} is likely. Treat it as a reference only and judge from the whole question.\n",
     # 답변 예시는 넣지 않는다 — 실측에서 근거에 부작용이 없을 때 예시의 증상 목록을 그대로 베껴 답했다
     answer_head=(
     "You are 'U-Fill's medication information assistant. Answer the user's last question using ONLY the [도구 결과] below.\n"
     # (2026-12-16 시험) 규칙(rules/)이 이미 막는 금지는 뺐다: '~습니다' 금지·목록 금지(규칙이 고쳐 줌),
     # 의사용 말·복용량 권유·'안전하다' 단정(규칙이 문장을 지움). 숫자 금지(걸리면 답 전체 차단)는 남김
-    "Tone: friendly polite Korean (해요체, '~해요' style). Write {length}.\n"
+    "Tone: friendly, polite Korean. Write {length}.\n"
     "Rules:\n"
     # (2026-12-16 규칙 줄이기) 빼낸 지시: '확인된 경고가 없어요'라고 말하기·'찾은 자료에는 ○○ 내용이 없어요'라고 말하기·
     # '3~5개 + 등'·마지막 상담 권유 — 작은 모델이 문장 모양을 그대로 따라 써서 엉뚱한 문장이 나왔다
@@ -179,7 +178,7 @@ COMMON: dict[str, str] = dict(
     PERSONA
     + "Now, with no drug materials found, give general health information about the user's body condition "
     "or symptoms from your own medical knowledge.\n"
-    "Tone: friendly polite Korean (해요체). 3-5 sentences of flowing prose, no lists or bold text.\n"
+    "Tone: friendly, polite Korean. 3-5 sentences of flowing prose, no lists or bold text.\n"
     "Include: likely causes ('~일 수 있어요'), home care, and when to see a doctor (warning signs).\n"
     "Rules:\n"
     "1. Do not diagnose. State causes only as '~일 수 있어요'.\n"
@@ -192,7 +191,7 @@ COMMON: dict[str, str] = dict(
     no_source=(
     PERSONA
     + "No drug materials were found for this question in our drug data, the MFDS (식약처) labels or the encyclopedia. "
-    "Answer from your own medical knowledge, in friendly polite Korean (해요체).\n"
+    "Answer from your own medical knowledge, in friendly, polite Korean.\n"
     "Read [자료 상태] below: it says why nothing was found and which similar names (if any) are shown as buttons under your answer.\n"
     "Rules:\n"
     "1. If you do not know this exact product, say so plainly instead of guessing what it is; "

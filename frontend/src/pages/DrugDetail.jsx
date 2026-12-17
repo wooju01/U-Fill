@@ -4,7 +4,7 @@ import WarningBadge from '../components/common/WarningBadge.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import ComboTaboos from '../components/drug/ComboTaboos.jsx'
 import { getDrug, getFoodCautions } from '../api'
-import { KIND_LABELS, PERMIT_UNLISTED } from '../constants/drugs.js'
+import { KIND_LABELS, PERMIT_UNLISTED, narcoticLabel } from '../constants/drugs.js'
 import { lastSearchUrl } from '../hooks/searchCache.js'
 
 // 검색 목록으로 돌아가기 (마지막 검색어·결과·스크롤 위치 그대로)
@@ -31,7 +31,15 @@ export default function DrugDetail() {
       <div>
         <PageTitle feature={KIND_LABELS[kind]}>{item.product_name}</PageTitle>
         <p className="text-sm text-slate-500">
-          {[item.etc_otc, item.company_name, item.efficacy_group, kind === 'animal' ? null : `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
+          {item.etc_otc}
+          {narcoticLabel(item.narcotic_kind) && (
+            <>
+              {item.etc_otc && ' · '}
+              <span className="font-semibold text-red-600">{narcoticLabel(item.narcotic_kind)}</span>
+            </>
+          )}
+          {(item.etc_otc || narcoticLabel(item.narcotic_kind)) && ' · '}
+          {[item.company_name, item.efficacy_group, kind === 'animal' ? null : `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
           {item.ingredients.length > 0 && ` · 성분 ${item.ingredients.join(', ')}`}
         </p>
         {item.permit_status === PERMIT_UNLISTED && (

@@ -476,3 +476,12 @@ def test_period_query_shows_every_day_in_range():
     # 기간 안에 기록이 없으면 없다고 말한다 (최근 기록으로 대신하지 않음)
     empty = get_my_records(_ctx(search_text="2025-01-01~2025-12-31", question="작년에 받은 약은?")).observation
     assert "기록이 없어요" in empty and "(20260725)" not in empty
+
+
+def test_plain_name_strips_nested_parentheses():
+    # 2026-12-17 실측: 심평원 이름 '스테린정(애엽95%에탄올연조엑스(20→1))'의 괄호를 한 겹만 떼서 효능을 못 찾음
+    from app.services.chat_tools.records import _core_name, _plain_name
+
+    assert _plain_name("스테린정(애엽95%에탄올연조엑스(20→1))") == "스테린정"
+    assert _plain_name("타론캡슐(티로프라미드염산염)") == "타론캡슐"
+    assert _core_name("넥시메졸정20mg(에스오메프라졸)") == "넥시메졸정"

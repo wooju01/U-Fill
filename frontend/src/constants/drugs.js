@@ -22,3 +22,10 @@ export const MAX_COMBO_DRUGS = 10
 
 // 한 질문에 함께 물을 수 있는 약 이름 수 (AI 채팅 사진에서 고른 약). 서버 backend/app/schemas/chat.py의 MAX_DRUG_NAMES와 같게
 export const MAX_DRUG_NAMES = 20
+
+// 마약류 구분 (식약처 허가정보 NARCOTIC_KIND_CODE, 서버 drugs.narcotic_kind). ''·null이면 표시하지 않음
+const NARCOTIC_NAMES = { 향정: '향정신성의약품', 마약: '마약', 대마: '대마' }
+export function narcoticLabel(kind) {
+  if (!kind) return ''
+  return `마약류(${NARCOTIC_NAMES[kind] ?? kind})`
+}
