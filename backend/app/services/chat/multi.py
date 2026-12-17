@@ -22,7 +22,7 @@ from app.rules.chat_guard import (
 )
 from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
 from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
-from app.services.chat.plan import OFF_TOPIC, _Step, _answer_length, decide, is_overview
+from app.services.chat.plan import _Step, _answer_length, decide, is_overview
 from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply
 from app.services.chat.overview import _overview_reply
 
@@ -33,14 +33,14 @@ _EXTRACT_SCHEMA = {
     "properties": {"drugs": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 6}},
     "required": ["drugs"],
 }
-# 병용·음식·내 약·날짜별 기록 질문은 여러 약이 나와도 그 도구가 맡는다 ('타이레놀이랑 와파린 같이 먹어도 돼?' → 병용 확인)
-_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_records", "find_drugs_by_symptom"}
+# 약 이름 같은 낱말이 2개 이상이면 AI에게 약 이름을 뽑게 할지 묻는다.
+# 병용 확인 질문은 판단 모델의 route가 가린다 (flow에서 multi 진입 전에 병용이면 단일 경로로 감)
 _JOINER_END = re.compile(r"(이랑|랑|하고|이나)$")
 
 
 def _may_ask_several(own_words: list[str], hints: list[str]) -> bool:
     """여러 약을 물었을 수 있는 질문인지 (AI에게 약 이름을 뽑게 할지). 약 이름 같은 낱말이 하나면 묻지 않는다."""
-    return len(own_words) >= 2 and not (_SEVERAL_SKIP_HINTS & set(hints))
+    return len(own_words) >= 2
 
 
 def extract_drug_names(llm: LLMProvider, prompts: ChatPrompts, question: str) -> list[str]:
@@ -124,7 +124,7 @@ def _search_one_drug(
     for _ in range(_DRUG_MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
         action, query, thought, by_rule = yield from decide(llm, prompts, drug_turns, done, hints, name)
-        if action == ANSWER or action == OFF_TOPIC:
+        if action == ANSWER:
             break
         label = TOOLS[action].label
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule, anchor=name)

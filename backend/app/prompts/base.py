@@ -29,6 +29,8 @@ class ChatPrompts:
     symptom_rule: str
     # 내 약·내 기록 결과로 답할 때 맨 끝에 붙이는 지시 (작은 모델은 끝 지시를 잘 따른다)
     record_rule: str
+    # 내 기록 조회 결과가 비었을 때 맨 끝에 붙이는 지시 (버전 실험 중 — 가장 나은 하나로 둔다)
+    record_empty_rule: str
     # 질문한 음식(우유 등)이 찾은 자료에 없을 때 맨 끝에 붙이는 지시 ({foods}, 자료에 술 주의가 있으면 {alcohol})
     missing_food_rule: str
     missing_food_alcohol: str
@@ -48,6 +50,10 @@ class ChatPrompts:
     capability: str
     # 자료를 못 찾은 몸 상태·증상 질문: 모델 자신의 의학 지식으로 일반 건강 정보 (약 이름·숫자 없이)
     general_health: str
+    # 모호할 때만 묻는 판단: 질문이 약·건강 질문인지 (증거가 있어도 엉뚱하면 관련 없음으로)
+    judge: str
+    # 약·건강 밖의 해롭지 않은 질문에 짧게 답한다 (철벽 대신). 정치·길찾기는 관련 없음으로
+    general: str
     summary: str
     extract: str
 
@@ -73,6 +79,20 @@ class ChatPrompts:
             text += self.missing_food_rule.format(alcohol=alcohol, **fill)
         if records:
             text += self.record_rule
+        return text
+
+    def answer_empty_records(
+        self,
+        context: str,
+        length: str,
+    ) -> str:
+        # 빈 기록은 근거-찾기 답이 아니라 그 자체가 답이다 — 결과 전제 규칙(answer_head)을 빼고 짧게 답한다
+        head = (
+            "You are 'U-Fill's medication information assistant. Answer the user's last question "
+            "in polite Korean (해요체), {length}.\n\n"
+        )
+        text = (head + "[도구 결과]\n{context}").format(context=context, length=length)
+        text += self.record_empty_rule
         return text
 
 

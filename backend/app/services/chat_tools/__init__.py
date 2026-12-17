@@ -45,6 +45,8 @@ from app.services.chat_tools.our_drugs import (  # noqa: F401
     _rank,
     _find_drugs,
     has_our_drug,
+    long_drug_match,
+    solid_our_drug,
     _drug_section,
     _our_drug_result,
     search_our_drugs,

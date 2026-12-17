@@ -36,7 +36,8 @@ SYMPTOMS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"변비", "변비"),
         (r"멀미", "멀미"),
         (r"어지러|어지럽|어질어질|현기증", "어지러움"),
-        (r"근육통|몸살|삐었|타박상|결림", "근육통"),
+        (r"근육통|몸살|삐었|타박상", "근육통"),
+    (r"결리|결려|결림|뻐근", "결림"),
         (r"가려|가렵|두드러기|벌레\s*물", "가려움"),
         (r"피곤|피로", "피로"),
         (r"입\s*냄새|구취", "구취"),
@@ -409,97 +410,31 @@ def drop_unlisted_drugs(reply: str, names: list[str]) -> str:
 
 
 
-# ---------- 할 수 있는 일을 묻는 질문 ('뭘 할 수 있어?', '뭘 할수있다고?') ----------
-# 약 이름도 증상도 없이 서비스가 무엇을 도와주는지 묻는 말이다. 도구를 부르지 않고 정해진 안내로 답한다.
-# (실측: '뭘 할수있다고?'가 약 검색으로 가서 관련 없는 약을 근거로 달고 두루뭉술하게 답함)
+# ---------- 할 수 있는 일을 묻는 질문: 판단 모델의 verdict(capability)가 가른다 ----------
 CAPABILITY_REPLY = (
     "U-Fill은 약 이름이나 성분을 물어보시면 효능·용법·부작용·주의사항을 설명서 기준으로 정리해 드려요. "
     "같이 먹어도 되는 약인지 확인하고, 내 약 목록과 복용 기록 조회, 약 봉투 사진으로 약 찾기, 증상에 쓰는 약 찾기도 도와드려요. "
     "동물 약은 사람 약과 달라 수의사 상담을 안내해 드려요. "
     "궁금한 약이 있으면 '○○ 효능 알려줘'처럼 물어봐 주세요."
 )
-# AI 비서·서비스를 가리키는 말 ('너 뭐야?'의 '너'처럼 앞뒤가 붙은 낱말과 구분되도록 앞 경계를 둔다)
-_CAPABILITY_SELF = re.compile(r"(^|[\s.,?!])(너|넌|니|당신|자네|U-?Fill|유필|어시스턴트|비서|챗봇|이\s*앱|이\s*서비스)")
-# 앱 자체를 가리키는 말 ('U-Fill이 뭐야?'는 정체 질문이 아니라 할 수 있는 일 안내로 답한다)
-_CAPABILITY_APP = re.compile(r"U-?Fill|유필|이\s*앱|이\s*서비스")
-# 할 수 있는 일을 묻는 말 ('도와줘' 단독 포함 — 약·증상 질문은 아래에서 먼저 거른다)
-_CAPABILITY_VERB = re.compile(r"할\s*수\s*있|도와줘|도와줄|도울|해줄\s*수|자기\s*소개|소개해|어떻게\s*(써|사용|이용|물어)|물어봐")
-# '기능'은 문장 맨 앞·서비스 지칭과 함께 있을 때만 할 수 있는 일 질문으로 본다
-# ('판콜 기능이 뭐야?'처럼 약 이야기에 딸린 기능은 약 질문이다)
-_CAPABILITY_FUNC = re.compile(r"기능")
-_CAPABILITY_START = re.compile(r"^\s*(뭘|뭐|무엇|어떤|어떻게|도와|기능)")
-# '이 약 기능 알려줘'처럼 앞 대화를 잇는 약 지칭 — 약 질문이지 할 수 있는 일 질문이 아니다
-_CAPABILITY_PRONOUN = re.compile(r"^\s*(이|그|저)\s*(약|거|것|게)\b")
+
+# 앱 사용법 질문도 판단 모델의 verdict(capability)가 가른다.
 
 
-def capability_question(text: str) -> bool:
-    """서비스가 할 수 있는 일을 묻는 질문인지. 약·증상·동물 이야기가 있으면 아니다."""
-    if _CAPABILITY_PRONOUN.match(text):
-        return False
-    if _NOT_SYMPTOM.search(text) or ANIMAL_WORDS.search(text) or _VAGUE.search(text) or symptom_terms(text):
-        return False
-    if re.search(r"도와주는|도움", text):
-        return False
-    if _CAPABILITY_APP.search(text) and re.search(r"뭐야|뭐니|뭔데|기능|할\s*수\s*있|도와|소개", text):
-        return True
-    # 영어 기능 질문 ('what can you do?' — 한국어 낱말이 없어 관련 없음으로 빠지지 않게)
-    if re.search(r"what\s+can\s+you\s+do|what\s+do\s+you\s+do|how\s+(do\s+i|to)\s+use\s+(you|this|the\s+app|ufill)", text, re.IGNORECASE):
-        return True
-    has_verb = bool(_CAPABILITY_VERB.search(text))
-    has_func = bool(_CAPABILITY_FUNC.search(text)) and bool(
-        re.match(r"^\s*(기능|뭘|뭐|무엇|어떤|어떻게)", text)
-        or _CAPABILITY_SELF.search(text)
-        or _CAPABILITY_APP.search(text)
-    )
-    if _CAPABILITY_SELF.search(text):
-        return bool(has_verb or has_func or re.search(r"뭐하는|몇\s*살", text))
-    return bool(_CAPABILITY_START.match(text) and (has_verb or has_func))
-# 앱 사용법을 묻는 질문 ('어떻게 등록해?') — 약 질문이 아니라 서비스 기능 쓰는 법을 묻는 말이다.
-# 약 이름이 있어도 사용법 안내가 답이다 ('타이레놀 어떻게 등록해?'도 등록 방법이 답 — 약 검색으로 가면 사용법을 놓친다).
-# '어떻게 먹어?'처럼 먹는 법(약 용법)을 묻는 말은 약 질문이라 걸리지 않는다.
-_USAGE_VERB = re.compile(r"등록|추가|넣기|넣어|올리기|올려")
-_USAGE_HOW = re.compile(r"어떻게|어떡해|방법|어디서|어디에")
-# 영어 사용법 질문 ('how to add my pill?' — 한국어 낱말이 없어 관련 없음으로 빠지지 않게)
-_USAGE_VERB_EN = re.compile(r"add|register|registration|save|upload|enroll", re.IGNORECASE)
-_USAGE_HOW_EN = re.compile(r"how\s+(to|do\s+i|can\s+i)|where\s+(do\s+i|can\s+i|to)", re.IGNORECASE)
-
-
-def usage_question(text: str) -> bool:
-    """앱 기능 쓰는 법을 묻는 질문인지. 약·증상·동물 이야기가 있으면 아니다."""
-    if _CAPABILITY_PRONOUN.match(text):
-        return False
-    # '내 약'은 빼지 않는다 ('내 약 어떻게 등록해?'도 사용법 질문이다)
-    if ANIMAL_WORDS.search(text) or _VAGUE.search(text) or symptom_terms(text):
-        return False
-    if _USAGE_HOW_EN.search(text) and _USAGE_VERB_EN.search(text):
-        return True
-    return bool(_USAGE_VERB.search(text) and _USAGE_HOW.search(text))
-
-
-# AI가 '관련 없음(none)'으로 봤고, 아래 낱말이 하나도 없고, 우리 약 DB에도 그 이름의 약이 없을 때만 검색 없이 안내한다.
-# 낱말 목록은 넉넉하게 잡는다 — 걸리면 예전처럼 약 정보를 찾을 뿐이라 틀려도 안전한 쪽
-# (실측: '이번 대통령 선거 누구 뽑아야 돼?'에 AI는 관련 없다고 봤는데 규칙이 약 검색으로 돌려 우리 약·식약처·백과사전('선거')까지 찾음)
-_HEALTH_WORDS = re.compile(
-    r"약|먹|마시|마셔|복용|부작용|효능|효과|용법|용량|처방|병원|의사|약사|진료|진단|증상|통증|열|기침|감기|"
-    r"임신|임산|수유|알레르기|건강|몸|병|치료|수술|주사|혈압|혈당|당뇨|영양|비타민|피|잠|수면|다이어트|살|"
-    r"술|음식|성분|캡슐|정제|시럽|연고|파스|안약|백신|접종|검사|흡연|담배|운동|스트레스|우울|불안"
-)
-# 앞 대화를 잇는 말 ('그럼 어떻게 해야 돼?') — 앞 답변이 약 이야기였을 수 있다
-_FOLLOW_UP = re.compile(r"그럼|그러면|그거|그건|그게|그걸|이거|이건|이게|이걸|그\s*약|아까|위에|방금|그래서|왜|어떻게|어때|다시")
+# 관련 없음 선별은 판단 모델의 verdict(refuse)가 한다. 규칙 낱말 선별은 삭제함.
 OFF_TOPIC_REPLY = (
-    "U-Fill은 약과 건강 정보만 도와드릴 수 있어요. "
-    "약 이름을 물으신 거라면 '○○ 효능 알려줘'처럼 다시 물어봐 주세요. 몸 상태를 말씀해 주셔도 찾아 드릴게요."
+    "이 질문은 약·건강 쪽이 아니라서 답을 못 드리겠어요. U-Fill이 아는 건 약과 건강 정보뿐이라, "
+    "그 밖의 일은 도와드리기 어려워요. 약이 궁금하시면 '○○ 효능 알려줘'처럼 물어봐 주시고, "
+    "몸이 불편하시면 증상을 말씀해 주세요."
 )
+_TRANSIT_WORDS = re.compile(r"[가-힣]+역|버스|지하철|택시|노선|환승|어떻게\s*가|가는\s*법")
 
 
-def off_topic_question(text: str, first: bool) -> bool:
-    """약·건강 낱말이 하나도 없는 질문 (규칙의 1차 판단 — AI 판단·우리 약 DB 확인과 함께 쓴다).
-
-    first: 대화의 첫 질문인지. 이어지는 질문이면 '그럼·왜' 같은 잇는 말이 있을 때 아니라고 본다.
-    """
-    if _HEALTH_WORDS.search(text) or ANIMAL_WORDS.search(text) or _VAGUE.search(text) or symptom_terms(text):
-        return False
-    return first or not _FOLLOW_UP.search(text)
+def off_topic_extra(text: str) -> str:
+    """관련 없음 안내에 덧붙이는 다음 행동. 길 찾기면 교통 앱을 안내한다."""
+    if _TRANSIT_WORDS.search(text):
+        return " 길 찾기(역·버스)는 지하철·지도 앱에서 바로 확인하실 수 있어요."
+    return ""
 
 
 # 진료정보(심평원 PDF)를 내 정보에 넣고 싶다는 요청: 채팅에서 가져오지 않고 가져오기 화면으로 안내한다.

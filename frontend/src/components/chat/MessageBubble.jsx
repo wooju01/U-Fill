@@ -148,6 +148,8 @@ function BlockSegments({ message, typing, working }) {
     else if (b.kind === 'tool') items.push({ kind: 'tools', steps: [b.step] })
     else items.push({ kind: 'answer', text: b.text })
   }
+  // blocks에 답 토막이 없으면(예전 저장 답) content를 보여 준다. 없으면 pill만 남아 빈 말풍선이 된다
+  if (message.content && !items.some((it) => it.kind === 'answer')) items.push({ kind: 'answer', text: message.content })
   const steps = (message.blocks ?? []).filter((b) => b.kind === 'tool').map((b) => b.step)
   return (
     <>

@@ -57,10 +57,10 @@ class LlamaCppLLM(LLMProvider):
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
             raise AppError("LLM_BAD_RESPONSE", "AI 서버 응답 형식이 올바르지 않습니다.", 502) from exc
 
-    def _json_payload(self, system: str, turns: list[ChatTurn], schema: dict, tokens: int) -> dict:
+    def _json_payload(self, system: str, turns: list[ChatTurn], schema: dict, tokens: int, thinking: bool = False) -> dict:
         messages = [{"role": "system", "content": system}]
         messages += [{"role": t.role, "content": t.content} for t in turns]
-        return {
+        payload = {
             "model": self.model,
             "messages": messages,
             # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
@@ -68,6 +68,10 @@ class LlamaCppLLM(LLMProvider):
             "temperature": 0,
             "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
         }
+        if thinking:
+            # llama-server 요청별 생각 켜기: 생각은 reasoning_content로 따로 오고 답 토큰 예산을 함께 쓴다
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
+        return payload
 
     def chat_json_stream(
         self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
@@ -82,6 +86,23 @@ class LlamaCppLLM(LLMProvider):
             if piece:
                 yield piece
 
+    def chat_json_stream_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[str]:
+        # 계획 호출용: 생각을 켜면 생각 토큰이 content가 아닌 reasoning_content 조각으로 먼저 온다.
+        # 생각 조각은 화면에 보이지 않지만(부분 JSON이 아니므로) 받는 글자로 세어 시간 초과 오진을 막는다.
+        # 생각+답이 예산을 함께 쓰므로 기본 768 (실측: 생각 약 600 + JSON 약 150)
+        url = f"{self.base_url}/chat/completions"
+        for data in stream_events(
+            url, self._json_payload(system, turns, schema, max_tokens or 768, thinking=True), self.timeout, self.transport
+        ):
+            try:
+                piece = data["choices"][0]["delta"].get("content")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if piece:
+                yield piece
+
     def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
         # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
         # 스트리밍이 아니라 다 만들어질 때까지 기다리므로, 출력을 길게 요청하면 그만큼 더 기다린다
@@ -89,6 +110,21 @@ class LlamaCppLLM(LLMProvider):
         tokens = max_tokens or 192
         timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
         data = post_json(f"{self.base_url}/chat/completions", self._json_payload(system, turns, schema, tokens), timeout, self.transport)
+        try:
+            parsed = json.loads(data["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    def chat_json_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> dict | None:
+        # 판단 호출용: 생각+답이 예산을 함께 쓰므로 기본 768. 타임아웃은 토큰 비례로 자동 연장된다
+        tokens = max_tokens or 768
+        timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
+        data = post_json(
+            f"{self.base_url}/chat/completions", self._json_payload(system, turns, schema, tokens, thinking=True), timeout, self.transport
+        )
         try:
             parsed = json.loads(data["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError):

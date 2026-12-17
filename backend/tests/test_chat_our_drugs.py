@@ -43,6 +43,8 @@ DRUGS = [
     _drug(106, "예시응고정20밀리그램(예시반)", item_code="900000002"),
     _drug(201, "하트가드플러스츄어블", kind="animal", sections=[DrugSection(section_type="허가정보", body="구분: 동물용의약품.", source=ANIMAL)]),
     _drug(202, "힘백 뉴캣슬 생백신", kind="animal", sections=[DrugSection(section_type="허가정보", body="구분: 동물용의약품.", source=ANIMAL)]),
+    # 2글자+제형 매칭용: '추천' 두 글자로 시작하지만 일반 요청말일 수 있음
+    _drug(107, "추천과립(갈근탕가천궁신이엑스)", sections=_full("추천과립")),
 ]
 BY_ID = {d.id: d for d in DRUGS}
 
@@ -99,6 +101,16 @@ def test_typo_match_is_not_used_as_evidence():
     # 오타 허용으로 걸린 다른 약으로 답하지 않는다 → 다음 자료(식약처 → 백과사전·이름 제안)로
     assert _find_drugs(_ctx("타이레롤 뭐야")) == []
     assert search_our_drugs(_ctx("타이레롤 뭐야")).observation == ""
+
+
+def test_solid_our_drug_needs_long_or_full_name():
+    # 3글자 이상 낱말 매칭만 약으로 본다 — 2글자+제형('추천'→추천과립)은 판단 모델에게 맡긴다
+    from app.services.chat_tools.our_drugs import solid_our_drug
+
+    assert solid_our_drug(_ctx("타이레놀 뭐야?"))
+    assert solid_our_drug(_ctx("추천과립 뭐야?"))
+    assert not solid_our_drug(_ctx("요즘 애니 추천좀"))
+    assert not solid_our_drug(_ctx("판콜"))
 
 
 def test_moves_on_when_db_lacks_asked_section():

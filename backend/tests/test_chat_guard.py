@@ -689,31 +689,11 @@ def test_soften_ungrounded_bans_follows_label_wording():
     assert soften_ungrounded_bans("가나정과 함께 복용하면 안 돼요.", consult) == "가나정과 함께 복용하면 안 돼요."
 
 
-def test_missing_food_is_not_answered_with_alcohol_caution():
-    # 실측: '콜라랑 졸피뎀이랑 같이 먹어도 돼?'에 설명서의 알코올 주의를 보고 '콜라랑 졸피뎀이랑 같이 먹으면 안 돼요'
-    from app.rules.chat_guard import drop_missing_food_claims, missing_foods
+def test_missing_foods_detects_unlisted_question_foods():
+    # 프롬프트 경로(missing_food_rule)가 쓰는 감지. 후처리 삭제 규칙은 삭제함.
+    from app.rules.chat_guard import missing_foods
 
     ctx = "졸피드정10밀리그램\n- 상호작용: 알코올과 병용하면 진정 효과가 증가하므로 병용하지 않는다."
-    reply = "콜라랑 졸피뎀이랑 같이 먹으면 안 돼요. 알코올과 함께 복용하면 진정 효과가 증가할 수 있어요."
-    out = drop_missing_food_claims(reply, "콜라랑 졸피뎀이랑 같이먹어도돼?", ctx)
-    assert "콜라랑 졸피뎀이랑 같이 먹으면 안 돼요" not in out
-    assert "알코올과 함께 복용하면" in out
-    # '없다'가 먼저, 그다음 '대신' 설명서의 술 주의, 마지막에 약사 확인
-    assert out.startswith("찾은 약 설명서에는 콜라에 대한 내용이 없어요. 대신 설명서에는 술(알코올)에 대한 주의가 있어요.")
-    assert out.endswith("콜라와 같이 먹어도 되는지는 약사에게 확인해 주세요.")
-    # AI가 지시대로 '없다'·약사 확인을 이미 말했으면 그 문장은 남기고 다시 붙이지 않는다
-    good = (
-        "찾은 약 설명서에는 우유에 대한 내용이 없어요. 대신 설명서에는 술(알코올)에 대한 주의가 있어요. "
-        "술과 함께 먹으면 졸음이 심해질 수 있어요. 우유와 같이 먹어도 되는지는 약사에게 확인해 주세요."
-    )
-    assert drop_missing_food_claims(good, "우유랑 졸피뎀 같이먹으면 안돼?", ctx) == good
-    # 실측(커피): '괜찮아요' 문장이 빠지고 남은 '하지만'·겹치는 안전 안내는 뗀다
-    from app.rules.chat_guard import SAFETY_NOTE
-
-    cut = f"하지만 알코올은 주의해야 해요.\n\n{SAFETY_NOTE}"
-    out = drop_missing_food_claims(cut, "커피랑 졸피뎀 같이 먹어도 돼?", ctx)
-    assert "하지만" not in out and SAFETY_NOTE not in out
-    assert "알코올은 주의해야 해요." in out and out.endswith("약사에게 확인해 주세요.")
     # 술 종류는 설명서의 알코올·음주 주의로 답한 것이 맞다
     assert missing_foods("소주랑 졸피뎀 먹어도 돼?", ctx) == []
     # 자료에 있으면, 또는 낱말 일부(콜라겐)면 건드리지 않는다
@@ -955,3 +935,42 @@ def test_oral_administration_becomes_patient_words():
     from app.rules.chat_guard import to_patient_voice
 
     assert to_patient_voice("취침 바로 직전에 경구투여해야 효과가 빨라요.") == "취침 바로 직전에 복용해야 효과가 빨라요."
+
+
+def test_unasked_food_advice_is_dropped_from_records_answer():
+    """질문에 음식이 없는데 내 기록 답에 붙은 음식 조언은 뺀다 (실측: '리스트업 해서 자세하게'에
+    앞 대화 어디에도 없는 '술과 같이 먹어도 되는지는 약사에게 확인해 주세요'가 붙음)."""
+    from app.rules.chat_guard import drop_unasked_food_advice
+
+    reply = "알겠어요. 술과 같이 먹어도 되는지는 약사에게 확인해 주세요."
+    assert "술" not in drop_unasked_food_advice(reply, "이 약들 리스트업 해서 자세하게 알려줘")
+    # 질문에 술이 있으면 그대로 둔다
+    assert drop_unasked_food_advice(reply, "술이랑 같이 먹어도 돼?") == reply
+    # 음식과 무관한 문장은 남긴다
+    plain = "7월 25일에는 위장 약과 통증 약이 처방됐어요."
+    assert drop_unasked_food_advice(plain, "리스트업 해줘") == plain
+
+
+def test_unasked_wine_advice_is_dropped_from_records_answer():
+    """와인 대화 뒤 내 기록 답에 붙은 와인·음주 조언도 뺀다 (실서버 재현).
+    질문에 와인이 있으면 그대로 둔다."""
+    from app.rules.chat_guard import drop_unasked_food_advice
+
+    reply = "알겠어요. 주의사항: 와인: 와인은 간 손상을 일으킬 수 있으니 주의해야 해요."
+    out = drop_unasked_food_advice(reply, "이 약들 리스트업 해서 자세하게 알려줘")
+    assert "와인" not in out and "알겠어요." in out
+    assert drop_unasked_food_advice(reply, "와인이랑 같이 먹어도 돼?") == reply
+
+
+def test_surgery_does_not_count_as_alcohol():
+    """'수술' 속 '술'을 음식으로 보지 않는다 (실측: '수술 후의 부종'에 술이 있다고 보고
+    '술에 대한 내용이 없어요'가 붙고, 다음 답이 그 술을 이어받음)."""
+    from app.rules.chat_guard import _food_in, missing_foods
+
+    assert not _food_in("술", "외상 또는 수술 후의 부종")
+    assert not _food_in("술", "기술이나 예술")
+    assert _food_in("술", "술이랑 같이 먹어도 돼?")
+    assert _food_in("술", "술 마시면 안 돼?")
+    assert missing_foods("무코스타정 수술 후 부종", "주의사항 내용") == []
+    # 자료에 '수술'만 있고 술 이야기가 없으면 술 질문으로 다룬다 (자료 경계도 본다)
+    assert missing_foods("술이랑 같이 먹어도 돼?", "수술 후 주의사항") == ["술"]

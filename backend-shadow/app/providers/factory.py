@@ -1,0 +1,135 @@
+"""부분별 mock 설정(MOCK_*)에 따라 mock 또는 실제 구현을 고른다."""
+
+from app.core.config import Settings
+from app.providers.drug_label.base import DrugLabelProvider
+from app.providers.drug_label.mfds import MfdsDrugLabel
+from app.providers.drug_label.mock import MockDrugLabel
+from app.providers.embedding.base import EmbeddingProvider
+from app.providers.embedding.llamacpp import LlamaCppEmbedding
+from app.providers.embedding.mock import MockEmbedding
+from app.providers.llm.base import LLMProvider
+from app.providers.llm.llamacpp import LlamaCppLLM
+from app.providers.llm.mock import MockLLM
+from app.providers.ocr.base import OCRProvider
+from app.providers.ocr.mock import MockEnvelopeOCR, MockOCR
+from app.providers.ocr.surya import SuryaOCR
+from app.providers.public_data.base import PublicDataClient
+from app.providers.public_data.animal_api import AnimalApiClient
+from app.providers.public_data.dur import DurApiClient
+from app.providers.public_data.e_drug import EDrugApiClient
+from app.providers.public_data.mock import MockPublicDataClient
+from app.providers.web_search.base import WebSearchProvider
+from app.providers.web_search.mock import MockWebSearch
+from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
+from app.mcp_servers.encyclopedia import TOOL_NAME as ENCYCLOPEDIA_TOOL
+from app.prompts.loader import model_defaults
+from app.providers.web_search.mcp_client import MCPWebSearch, encyclopedia_server_params
+
+
+def make_llm(settings: Settings, model: str | None = None) -> LLMProvider:
+    """채팅 모델 연결. model을 비우면 models.jsonc의 기본 채팅 모델."""
+    if settings.is_mock("llm"):
+        return MockLLM()
+    return LlamaCppLLM(
+        settings.llm_base_url, model or model_defaults()[0],
+        settings.request_timeout_seconds, settings.chat_max_tokens,
+    )
+
+
+def make_planner_llm(settings: Settings) -> LLMProvider | None:
+    """섀도 플래너용 LLM. 기존 LlamaCppLLM을 재사용하고 새 HTTP 클라이언트는 만들지 않는다.
+
+    think 예산은 0이다: 호출 쪽에서 chat_json_stream(생각 없음)만 쓰고
+    chat_json_stream_think는 쓰지 않는다. 플래그가 꺼져 있거나 주소가 비면
+    None을 돌려주고 호출하지 않는다 (기존 동작과 완전히 동일).
+    """
+    if not settings.planner_shadow_enabled:
+        return None
+    base_url = settings.planner_base_url or settings.llm_base_url
+    if not base_url:
+        return None
+    if settings.is_mock("llm"):
+        return MockLLM()
+    return LlamaCppLLM(
+        base_url, settings.planner_model or model_defaults()[0],
+        settings.request_timeout_seconds, settings.chat_max_tokens,
+    )
+
+
+def make_embedding(settings: Settings) -> EmbeddingProvider:
+    """임베딩 연결. models.jsonc의 기본 임베딩 모델을 쓴다."""
+    if settings.is_mock("embedding"):
+        return MockEmbedding(settings.embedding_dim)
+    return LlamaCppEmbedding(
+        settings.llm_base_url, model_defaults()[1], settings.embedding_dim, settings.request_timeout_seconds
+    )
+
+
+def make_ocr(settings: Settings) -> OCRProvider:
+    """채팅 사진 첨부(약 이름 찾기)용 OCR: 약 봉투 분석과 같은 Surya 2.5 서버 (MOCK_OCR=true면 mock)."""
+    if settings.is_mock("ocr"):
+        return MockOCR()
+    return make_envelope_ocr(settings)
+
+
+def make_envelope_ocr(settings: Settings) -> OCRProvider:
+    """약 봉투 사진 분석(F05)용 OCR: MOCK_OCR=false면 8080 라우터의 Surya 2.5. 채팅 사진 첨부는 make_ocr를 그대로 쓴다."""
+    if settings.is_mock("ocr"):
+        return MockEnvelopeOCR()
+    # OCR_BASE_URL을 비우면 라우터(LLM_BASE_URL)를 쓴다 — Surya가 8080에 함께 있어서 따로 적지 않아도 된다
+    return SuryaOCR(settings.ocr_base_url or settings.llm_base_url, settings.ocr_model, settings.ocr_timeout_seconds)
+
+
+def make_public_data(settings: Settings) -> PublicDataClient:
+    """건강기능식품(F04, 화면 탭은 뺌)만 쓰는 예시 데이터. 실제 공공 API는 약마다 따로 연결했다
+    (e약은요·DUR·허가정보·검역본부 — providers/public_data, drug_label). 건강기능식품 실제 연동은 아직 없다."""
+    return MockPublicDataClient()
+
+
+def make_web_search(settings: Settings) -> WebSearchProvider:
+    if settings.is_mock("web"):
+        return MockWebSearch()
+    # 백과사전 MCP 서버(app/mcp_servers/encyclopedia.py)를 요청마다 stdio로 띄워 search_encyclopedia 도구를 부른다
+    # (네이버·위키백과 중 무엇을 쓸지는 MCP 서버가 WEB_SEARCH_PROVIDER로 고른다)
+    return MCPWebSearch(
+        encyclopedia_server_params(), ENCYCLOPEDIA_TOOL, settings.request_timeout_seconds, suggest_tool=SUGGEST_TOOL_NAME
+    )
+
+
+def make_drug_label(settings: Settings) -> DrugLabelProvider:
+    if settings.is_mock("web"):
+        return MockDrugLabel()
+    # 공공데이터 API용 타임아웃을 따로 둔다 (LLM용 긴 타임아웃을 그대로 쓰지 않는다)
+    return MfdsDrugLabel(
+        settings.e_drug_api_url,
+        settings.drug_permit_api_url,
+        settings.data_go_kr_api_key,
+        settings.drug_label_timeout_seconds,
+    )
+
+
+def make_permit_search(settings: Settings) -> MfdsDrugLabel:
+    """식약처 의약품 제품 허가정보 (약 봉투 분석의 실시간 조회용). mock 여부와 상관없이 실제 API를 부른다."""
+    return MfdsDrugLabel(
+        settings.e_drug_api_url,
+        settings.drug_permit_api_url,
+        settings.data_go_kr_api_key,
+        settings.drug_label_timeout_seconds,
+    )
+
+
+def make_e_drug_client(settings: Settings) -> EDrugApiClient:
+    """식약처 e약은요 API (적재 스크립트용). mock 여부와 상관없이 실제 API를 부른다."""
+    return EDrugApiClient(settings.e_drug_api_url, settings.data_go_kr_api_key, settings.request_timeout_seconds)
+
+
+def make_dur_client(settings: Settings) -> DurApiClient:
+    """식약처 DUR 품목정보 API (적재 스크립트·제품명 즉시 조회용)."""
+    return DurApiClient(settings.dur_api_url, settings.dur_api_key, settings.request_timeout_seconds)
+
+
+def make_animal_client(settings: Settings) -> AnimalApiClient:
+    """농림축산검역본부 동물의약품 허가 현황 API (제품명 실시간 조회용)."""
+    return AnimalApiClient(
+        settings.animal_api_url, settings.animal_api_path, settings.animal_api_key, settings.request_timeout_seconds
+    )

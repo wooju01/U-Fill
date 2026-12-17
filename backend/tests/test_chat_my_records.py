@@ -163,15 +163,11 @@ def test_copied_record_lines_are_dropped():
     assert strip_tool_echo("6월 13일에 받은 약은 타론캡슐이에요.") != ""
 
 
-def test_record_hints():
-    """'지금 먹는 약'·날짜를 적은 질문은 내 정보 도구를 힌트로 준다."""
-    from app.services.chat.plan import keyword_hints
+def test_plan_prompt_routes_record_questions_to_my_records():
+    """'지금 먹는 약'·날짜 질문은 규칙 힌트 없이 계획 프롬프트가 내 정보 도구로 이끈다."""
+    from app.prompts.common import COMMON
 
-    assert keyword_hints("지금 먹는 약은 뭐야?") == ["get_my_records"]
-    assert keyword_hints("최근에 먹은 약 알려줘") == ["get_my_records"]
-    assert keyword_hints("최근에 내가 먹은 약은 뭐야?") == ["get_my_records"]
-    assert keyword_hints("2026년 6월 13일에 복용한거 약 목록 알려줘") == ["get_my_records"]
-    assert keyword_hints("타이레놀 부작용 알려줘") == []
+    assert "get_my_records" in COMMON["plan"]
 
 
 def test_my_meds_adds_efficacy_from_our_db():

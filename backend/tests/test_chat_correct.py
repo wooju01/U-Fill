@@ -193,7 +193,10 @@ def test_agent_corrects_typo_and_retries_with_fixed_name(client):
     app.dependency_overrides[retriever_dep] = lambda: _FuzzyRetriever()
     app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
     try:
-        _use_llm(_PlanningLLM(("search_our_drugs", "해열진퉁정")))
+        _use_llm(_PlanningLLM(
+            ("search_our_drugs", "해열진퉁정"), ("lookup_drug_label", "해열진퉁정"),
+            ("search_encyclopedia", "해열진퉁정"),
+        ))
         body = _ask(client, "해열진퉁정 뭐야?")
     finally:
         app.dependency_overrides.pop(retriever_dep, None)

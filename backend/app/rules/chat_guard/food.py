@@ -2,8 +2,7 @@
 
 import re
 
-from app.rules.chat_guard.text import _has_batchim
-from app.rules.chat_guard.safety import SAFETY_NOTE, _LEADING_JOIN, _SENTENCE_GAP, _drop_sentences
+from app.rules.chat_guard.safety import _drop_sentences
 
 
 # ---------- 질문한 음식이 자료에 없을 때 ----------
@@ -15,7 +14,12 @@ _ALCOHOL_IN_LABEL = re.compile(r"알코올|알콜|음주|(?<![가-힣])술(?=[�
 
 
 def _food_in(word: str, text: str) -> bool:
-    return bool(re.search(rf"{word}(?=[을를이가은는과와랑도의에\s·,.)]|이랑|$)", text))
+    # '술'은 한 글자라 낱말 속 음절과 겹친다 (수술·기술·예술). 앞이 한글이면 낱말 속이므로 제외한다.
+    # ('캔커피'처럼 앞 음절이 붙는 두 글자 이상 음식은 그대로 둔다 — 술만 한 글자다)
+    # 실측: '외상 또는 수술 후의 부종'에 술이 있다고 보고 '찾은 약 설명서에는 술에 대한 내용이 없어요'가
+    # 붙고, 다음 답이 그 술을 이어받아 '술과 같이 먹어도 되는지는 약사에게 확인해 주세요'가 됨
+    head = r"(?<![가-힣])" if len(word) < 2 else ""
+    return bool(re.search(rf"{head}{word}(?=[을를이가은는과와랑도의에\s·,.)]|이랑|$)", text))
 
 
 def missing_foods(question: str, context: str) -> list[str]:
@@ -25,7 +29,8 @@ def missing_foods(question: str, context: str) -> list[str]:
     """
     out = []
     for word in sorted(FOOD_WORDS - {"음식"}):
-        if not _food_in(word, question) or word in context:
+        # 자료 쪽도 경계 검사로 본다 ('수술'뿐인 설명서를 술 자료로 보지 않게)
+        if not _food_in(word, question) or _food_in(word, context):
             continue
         if word in _ALCOHOL_FOODS and _ALCOHOL_IN_LABEL.search(context):
             continue
@@ -41,46 +46,40 @@ def label_mentions_alcohol(context: str) -> bool:
     return bool(_ALCOHOL_IN_LABEL.search(context))
 
 
-# AI가 음식을 말해도 남겨 두는 문장: '자료에 없다'는 말, 약사에게 확인하라는 말
+
+
+# AI가 음식을 말해도 남겨 두는 문장: '자료에 없다'는 말 (drop_unasked_food_advice가 씀)
 _FOOD_NO_INFO = re.compile(r"(?:내용|정보|이야기|언급)[이은가는]?\s*(?:없|나와\s*있지|적혀\s*있지)|(?:나와|적혀)\s*있지\s*않")
-_FOOD_ASK = re.compile(r"(?:약사|의사).*(?:확인|상의|상담|물어)")
 _ALCOHOL_IN_REPLY = re.compile(r"알코올|알콜|음주|(?<![가-힣])술(?=[을이은과와에도\s·,(]|$)")
+_ALCOHOL_EXTRA = re.compile(r"와인|막걸리")
 
 
-def _josa_wa(word: str) -> str:
-    last = word[-1]
-    return "과" if "가" <= last <= "힣" and _has_batchim(last) else "와"
+def _mentions_alcohol_or_food(text: str) -> bool:
+    return (
+        any(_food_in(w, text) for w in FOOD_WORDS)
+        or bool(_ALCOHOL_IN_REPLY.search(text))
+        or bool(_ALCOHOL_EXTRA.search(text))
+    )
 
 
-def drop_missing_food_claims(reply: str, question: str, context: str) -> str:
-    """자료에 없는 음식(콜라 등)을 말한 문장은 빼고, 맨 앞에 '자료에 그 음식 이야기가 없다'를 둔다.
+def drop_unasked_food_advice(reply: str, question: str) -> str:
+    """질문에 음식이 없는데 답이 음식·술 조언을 하면 그 문장을 뺀다 (내 기록 답용).
 
-    AI에게는 미리 '없어요 → 대신 설명서의 술 주의' 순서로 쓰라고 알리고(prompts.missing_food_rule), 이건 지키지 않았을 때의 안전망.
-    실측: '콜라랑 졸피뎀이랑 같이 먹어도 돼?'에 설명서의 알코올 주의를 보고 '콜라랑 졸피뎀이랑 같이 먹으면 안 돼요'.
+    내 기록의 근거(복약 목록·효능)에는 음식 정보가 있을 수 없으니, 모델이 꺼낸 음식 이야기는
+    앞 대화에서 옮겨 왔거나 지어낸 것이다. 실측: '이 약들 리스트업 해서 자세하게'에
+    '술과 같이 먹어도 되는지는 약사에게 확인해 주세요'가 붙음. 와인 대화 뒤 같은 질문에는
+    '와인은 간 손상을 일으킬 수 있으니 주의해야 해요'가 붙음 (실서버 재현).
+    질문에 음식·술이 있으면 그대로 둔다.
     """
-    foods = missing_foods(question, context)
-    if not foods:
+    if _mentions_alcohol_or_food(question):
         return reply
 
-    def claims(sentence: str) -> bool:
-        if not any(_food_in(f, sentence) for f in foods):
+    def advises(sentence: str) -> bool:
+        if not _mentions_alcohol_or_food(sentence):
             return False
-        return not (_FOOD_NO_INFO.search(sentence) or _FOOD_ASK.search(sentence))
+        if _FOOD_NO_INFO.search(sentence):
+            return False
+        return bool(re.search(r"같이|함께|먹어도|마셔도|드셔도|주의|조심|피하세요|금주|음주", sentence))
 
-    reply, _ = _drop_sentences(reply, claims)
-    joined = "·".join(foods)
-    sentences = _SENTENCE_GAP.split(reply)[::2]
-    said_none = any(_FOOD_NO_INFO.search(x) and any(_food_in(f, x) for f in foods) for x in sentences)
-    said_ask = any(_FOOD_ASK.search(x) and any(_food_in(f, x) for f in foods) for x in sentences)
-    head = ""
-    if not said_none:
-        head = f"찾은 약 설명서에는 {joined}에 대한 내용이 없어요."
-        if label_mentions_alcohol(context) and _ALCOHOL_IN_REPLY.search(reply) and not set(foods) & _ALCOHOL_FOODS:
-            head += " 대신 설명서에는 술(알코올)에 대한 주의가 있어요."
-    tail = "" if said_ask else f"{joined}{_josa_wa(joined)} 같이 먹어도 되는지는 약사에게 확인해 주세요."
-    if head:
-        # 앞 문장('커피랑 같이 먹어도 괜찮아요')이 빠져 남은 이음말('하지만 알코올은…')을 뗀다
-        reply = _LEADING_JOIN.sub("", reply, count=1)
-    # '괜찮다' 단정을 빼며 붙은 안내는 음식 안내(약사 확인)와 겹치므로 뺀다
-    reply = reply.replace(SAFETY_NOTE, "").strip()
-    return "\n\n".join(x for x in [head, reply, tail] if x)
+    dropped, _ = _drop_sentences(reply, advises)
+    return dropped.strip()

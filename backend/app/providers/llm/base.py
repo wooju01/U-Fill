@@ -39,6 +39,19 @@ class LLMProvider(ABC):
         result = self.chat_json(system, turns, schema, max_tokens)
         yield json.dumps(result, ensure_ascii=False) if result is not None else ""
 
+    def chat_json_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> dict | None:
+        """chat_json과 같지만 모델의 생각 기능(reasoning)을 켜고 받는다 (계획·판단처럼 판단이 필요한 호출용).
+        생각은 답 토큰을 함께 쓰므로 기본 예산이 크다 (768). 지원하지 않으면 그냥 chat_json으로."""
+        return self.chat_json(system, turns, schema, max_tokens)
+
+    def chat_json_stream_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[str]:
+        """chat_json_stream과 같지만 생각 기능을 켠다. 지원하지 않으면 그냥 chat_json_stream으로."""
+        yield from self.chat_json_stream(system, turns, schema, max_tokens)
+
     def generate(self, system: str, user: str) -> str:
         """대화 기록 없이 한 번 묻고 답을 받는다."""
         return self.chat(system, [ChatTurn("user", user)])

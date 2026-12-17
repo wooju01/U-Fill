@@ -41,7 +41,7 @@ TOOLS: dict[str, Tool] = {
         Tool(
             "find_drugs_by_symptom",
             "증상으로 약 찾기",
-            "When symptoms (headache, sleepiness, heartburn, etc.) are described without a drug name and the user looks for a drug to take. Drugs whose label efficacy mentions the symptom.",
+            "When symptoms are described without a drug name and the user looks for a drug to take. A category word without a product name counts as no drug name: use the condition it names as the symptom. Drugs whose label efficacy mentions the symptom.",
             find_drugs_by_symptom,
         ),
     )

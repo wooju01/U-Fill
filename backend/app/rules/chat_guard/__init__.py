@@ -247,9 +247,5 @@ from app.rules.chat_guard.food import (  # noqa: F401
     _food_in,
     missing_foods,
     label_mentions_alcohol,
-    _FOOD_NO_INFO,
-    _FOOD_ASK,
-    _ALCOHOL_IN_REPLY,
-    _josa_wa,
-    drop_missing_food_claims,
+    drop_unasked_food_advice,
 )

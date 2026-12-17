@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -10,14 +10,11 @@ from app.core.exceptions import error_stage
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import soften_endings
-from app.rules.symptoms import capability_question, usage_question
+from app.rules.symptoms import symptom_terms
 from app.providers.web_search.text import clean_query, keywords
 from app.schemas.chat import ChatEvent, ChatMessage
 from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
 from app.services.chat_tools.records import _parse_dates
-
-# 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
-OFF_TOPIC = "off_topic"
 
 # 한 질문에 부를 수 있는 도구 수
 MAX_STEPS = 4
@@ -36,6 +33,9 @@ _PLAN_SCHEMA = {
 
 # '뭐야·알려줘'처럼 약 전체를 묻는 말
 _OVERVIEW_WORDS = re.compile(r"뭐야|뭔가요|뭐예요|뭐에요|무슨\s*약|어떤\s*약|알려|설명|정보")
+
+
+# 약 질문 모양 선별은 판단 모델의 verdict(drugs)가 한다. 규칙 함수는 삭제함.
 
 
 def is_overview(question: str) -> bool:
@@ -75,32 +75,8 @@ _SUMMARY_SCHEMA = {
 }
 # '쉽게·다시 알려줘'는 요약이 아니라 다시 묻는 말일 수 있어 넣지 않는다 (요약·간략하게처럼 줄여 달라는 말만)
 _REWRITE_REQUEST = re.compile(r"요약|간략|짧게|간단(?:히|하게)|한\s*줄로|줄여|핵심만|다시\s*정리|정리해")
-# 요청 낱말을 뺀 뒤 남는 동사 조각 ('해서', '해줘')은 약 이름이 아니다
-_VERB_PIECE = re.compile(r"(?:해|줘|요|서|게|고)$")
+# 앞 답변 요약 도구의 표시 이름
 REWRITE_TOOL = "앞 답변 요약"
-# 요약 요청에 같이 쓰는 말 — 약 이름이 아니다 ('대신 요약해줘'·'이거 요약해줘'·'위에 내용 요약해줘')
-# (실측: '대신'을 앞 답변에 없는 새 약 이름으로 보고 처음부터 다시 찾아 답함)
-_REWRITE_FILLER = {
-    "대신", "그럼", "그냥", "다시", "한번", "한번만", "좀", "조금", "방금", "아까", "지금",
-    "이거", "이것", "그거", "그것", "저거", "저것", "위", "위에", "앞", "앞에", "내용", "답변", "대답", "설명", "정보", "말",
-    "각각", "둘다", "셋다", "모두", "전부", "다들", "약들", "이것들", "그것들", "모든", "전체",
-}
-
-
-def rewrite_target(messages: list[ChatMessage]) -> str | None:
-    """마지막 질문이 앞 답변을 다시 정리해 달라는 요청이면 그 앞 답변, 아니면 None.
-
-    '타이레놀 요약해 줘'처럼 앞 답변에 없는 약 이름이 있으면 새 질문으로 보고 찾는다.
-    """
-    question = messages[-1].content
-    previous = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant"), None)
-    if not previous or not _REWRITE_REQUEST.search(question):
-        return None
-    rest = [
-        w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5)
-        if not _VERB_PIECE.search(w) and w not in _REWRITE_FILLER
-    ]
-    return previous if all(w in previous for w in rest) else None
 
 
 # 약 이름이 아닌 사람·음식 낱말 ('임산부도 먹어도 돼?'·'커피는?'은 앞 질문의 약을 이어서 묻는 질문이다)
@@ -114,67 +90,9 @@ _NOT_DRUG_WORDS = {
 # 검색에 쓸 최근 사용자 질문 수 ("그럼 술은?" 같은 이어지는 질문도 앞 질문의 약 이름으로 찾도록)
 _SEARCH_TURNS = 3
 
-FOOD_HINT = "lookup_drug_label"
 RECORDS_BY_DATE = "get_my_records"  # 실험: 내 정보 도구 하나
-# 내 정보(내 약·내 기록)를 보는 도구 — 약 이름 도구가 못 찾았을 때 힌트에 있으면 이쪽으로 (아래 decide 안전망)
+# 내 정보(내 약·내 기록)를 보는 도구
 _RECORD_TOOLS = (RECORDS_BY_DATE,)
-# 힌트 키워드 (결정하지 않고 AI에게 알려만 준다). 맞는 것을 모두 알려 준다
-_KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
-    (r"같이|함께|병용|겹치|중복", "check_interactions"),
-    # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 찾는다
-    (r"술|음주|자몽|우유|커피|콜라|주스|녹차|음식", FOOD_HINT),
-    # '지금 먹는 약은 뭐야?'처럼 '내'가 없어도 내 약을 묻는 말 (실측: 힌트가 없어 '지금'으로 우리 약·식약처·백과사전을 찾음)
-    # '최근에 먹은 약'은 약을 받은 최근 날짜의 기록(1회·1일·일수까지)을 보는 게 맞다 — 내 약 목록은 오늘 먹는 약 위주
-    (r"최근\s*에?\s*(?:내가\s*|제가\s*)?(먹은|먹었|받은|받았|처방|복용한)", RECORDS_BY_DATE),
-    (r"내\s*약|내가\s*(먹는|먹고|먹은|먹었|복용)|복용\s*중|등록한|(지금|요즘|현재)\s*(먹는|먹고|복용)|먹고\s*있는\s*약", RECORDS_BY_DATE),
-    (r"날짜|기록|내역|메모|진찰|진료|며칠|언제|기간", RECORDS_BY_DATE),
-    # '4월에 받은 약'·'처방받은 약' (실측: 힌트가 없어 우리 약·식약처·백과사전을 찾고 '찾지 못했어요')
-    (r"(?:받은|받았던|받았는|처방\s*받|조제\s*받)\s*약|\d{1,2}\s*월\s*(?:에|달|쯤)", RECORDS_BY_DATE),
-    (r"^\s*(안녕|고마워|고맙|감사|반가|ㅎㅇ|하이|수고|잘\s*가|ㅋㅋ|ㅎㅎ)|누구(야|세요|니)\s*\??\s*$", NO_TOOL),
-    # 일상 잡담 ('오늘 너 뭐했어?'를 약 이름으로 찾지 않게. '아니, 이 약 이름이 뭐야?'처럼
-    # 약 질문에 딸려 오는 말과 구분되도록 둘째·셋째 묶음은 너/오늘로 시작하거나 단독 낱말만 본다)
-    (r"(^|[\s.,?!])(너|넌|니|당신|자네)[\s.,?!].*(뭐해|뭐했|뭐하|뭐야|뭐니|누구야|누구니|몇\s*살)"
-     r"|^(오늘|지금|요즘)\s*(너|니|당신)?\s*(뭐해|뭐했|뭐하)"
-     r"|심심|날씨\s*어때|배고파|배고프|졸려($|[\s?.!])|놀자", NO_TOOL),
-    # 놀이 ('끝말잇기 ㄱ?'가 약 검색 3개를 돌고 빈손으로 끝남 — 모델 판단 없이 잡담으로 답한다)
-    (r"끝말잇기|가위바위보|묵찌빠", NO_TOOL),
-)
-
-
-# 내 정보 질문에서 약 이름이 아닌 말 ('최근에 먹은 약' → '최근', '무슨약이있어?' → '무슨약')
-_RECORD_FILLER = re.compile(
-    r"(?:최근|요즘|지금|현재|오늘|어제|무슨|어떤|이름|목록|날짜|언제|내|나|제|복용|처방|조제|정보|기록)?"
-    r"(?:무슨|어떤|먹은|먹는|받은)?약?(?:들|이름|목록)?"
-)
-
-
-def _record_filler_only(text: str) -> bool:
-    """검색어·질문의 낱말이 모두 내 정보 질문의 말인지 (약 이름이 없음)."""
-    words = keywords(text, limit=5)
-    return bool(words) and all(_RECORD_FILLER.fullmatch(w) for w in words)
-
-
-def record_follow_up_hints(question: str, earlier: list[str]) -> list[str]:
-    """'무슨약이있어?'처럼 약 이름 없이 이어 묻는 말이면 바로 앞 질문의 내 정보 힌트를 이어받는다.
-
-    실측(4B): '최근에 내가 먹은 약은 뭐야?' 다음 '무슨약이있어?'에 힌트가 없어 우리 약·식약처·백과사전을 찾고
-    백과사전 '어린이 감기약' 글로 답하다 숫자 검사에 막힘.
-    """
-    if not earlier or not _record_filler_only(question):
-        return []
-    return [t for t in keyword_hints(earlier[-1]) if t in _RECORD_TOOLS]
-
-
-def keyword_hints(question: str) -> list[str]:
-    """질문 키워드로 맞을 가능성이 높은 행동들 (순서 = 규칙 순서)."""
-    hints = [tool for pattern, tool in _KEYWORD_HINTS if re.search(pattern, question)]
-    # 날짜를 적었으면 그날 기록을 바로 본다 ('2026년 6월 13일에 복용한 약 목록 알려줘' — 실측: 약 이름 검색으로 감)
-    if _parse_dates(question):
-        hints.insert(0, RECORDS_BY_DATE)
-    # '같이 먹으면 안 되는 음식'처럼 음식 낱말이 있으면 '같이'는 음식 이야기다
-    if FOOD_HINT in hints and "check_interactions" in hints:
-        hints.remove("check_interactions")
-    return list(dict.fromkeys(hints))
 
 
 @dataclass(frozen=True)
@@ -216,12 +134,13 @@ def _has_result(done: list[_Step]) -> bool:
     return any(s.result.observation for s in done)
 
 
-def rule_next(done: list[_Step], hints: list[str]) -> str:
+def rule_next(done: list[_Step], hints: list[str], question: str = "") -> str:
     """AI 대신 규칙이 다음 행동을 정한다.
 
     결과가 하나라도 있으면 답하기. 첫 단계면 힌트(없으면 우리 약 검색).
     결과가 없으면 약 정보 순서(우리 데이터 → 식약처 → 백과사전)에서 아직 안 쓴 것.
     약 정보 순서로도 못 찾았으면 힌트의 특별 도구(병용·내 기록·증상) 중 안 쓴 것을 태운다.
+    그래도 없고 질문에 사전 증상 낱말이 있으면 증상으로 한 번 찾는다 (제품명 없는 카테고리 질문용).
     """
     if _has_result(done):
         return ANSWER
@@ -238,7 +157,14 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
         return nxt
     # 약 정보 순서로도 못 찾았으면 힌트에 있던 특별 도구를 태운다 (실측: '양주랑 타이네놀 같이 먹을려고'에
     # AI 계획이 깨지자 약 정보만 돌고 '같이' 힌트의 병용 확인을 한 번도 안 씀)
-    return next((t for t in hints if t in _SPECIAL_TOOLS and t not in used), ANSWER)
+    nxt = next((t for t in hints if t in _SPECIAL_TOOLS and t not in used), None)
+    if nxt is not None:
+        return nxt
+    # 제품 검색이 전부 비었는데 질문에 사전 증상 낱말이 있으면 증상으로 한 번 찾는다
+    # ('감기약 먹고 운전해도 돼?'처럼 제품명 없는 카테고리는 제품 검색에 안 걸린다)
+    if SYMPTOM_ACTION not in used and symptom_terms(question):
+        return SYMPTOM_ACTION
+    return ANSWER
 
 
 # 생각(thought)은 검사 없이 화면에 바로 보이므로 결론처럼 보이는 말은 내보내지 않는다
@@ -360,33 +286,16 @@ def decide(
     done: list[_Step],
     hints: list[str],
     default_query: str,
-    off_topic: Callable[[], bool] | None = None,
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
 
-    off_topic: AI가 잡담(none)을 골랐을 때 약·건강과 관련 없는 질문인지 규칙으로 확인 (맞으면 OFF_TOPIC).
+    무엇을 찾을지는 모델이 정한다. 규칙은 형식이 깨졌을 때만 폴백 사슬(rule_next)로 잇는다.
 
     계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
     """
     # 안전망: 도구는 AI가 고르고, 규칙은 AI가 고른 길이 막혔을 때만 나선다 (규칙이 먼저 정하지 않는다).
-    # 증상 질문인데 약 이름으로 찾는 도구가 결과 없이 끝나면 다음은 증상으로 약 찾기
-    # (실측: '기침이 안멈춰'에 우리 약 검색을 두 번 부르고 식약처·백과사전까지 갔다가 '찾지 못했어요')
+    # 막힌 뒤 다음 자료는 아래 폴백 사슬이 정한다 (rule_next) — 무엇을 찾을지는 모델이 정한다
     last = done[-1] if done else None
-    if (
-        last is not None
-        and last.action in _NAME_TOOLS
-        and not last.result.observation
-        and SYMPTOM_ACTION in hints
-        and not any(s.action == SYMPTOM_ACTION for s in done)
-    ):
-        return SYMPTOM_ACTION, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 증상으로 약 찾기", True
-    # 내 약·내 기록 질문인데 약 이름 도구가 결과 없이 끝나면 힌트의 내 정보 도구로
-    # (실측: '지금 먹는 약은 뭐야?'에 '지금'으로 우리 약·식약처·백과사전을 찾고 백과사전 '지금' 글로 답하다 숫자 검사에 막힘)
-    if last is not None and last.action in _NAME_TOOLS and not last.result.observation:
-        used = {s.action for s in done}
-        record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
-        if record is not None:
-            return record, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 내 정보에서 찾기", True
 
     system = (
         prompts.plan.replace("{tools}", _TOOL_LINES)
@@ -400,7 +309,7 @@ def decide(
     for attempt in range(2):
         sys = system if attempt == 0 else system + _repair_suffix()
         raw, shown, stopped = "", "", False
-        for piece in _staged(llm.chat_json_stream(sys, turns, _PLAN_SCHEMA), f"{len(done) + 1}단계 계획"):
+        for piece in _staged(llm.chat_json_stream_think(sys, turns, _PLAN_SCHEMA), f"{len(done) + 1}단계 계획"):
             raw += piece
             if stopped:
                 continue
@@ -421,17 +330,8 @@ def decide(
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
     query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
-    # 내 정보 질문인데 AI가 '최근에'처럼 약 이름이 아닌 말로 약 이름 도구를 고르면 힌트의 내 정보 도구로
-    # (실측 LFM3: '최근에 내가 먹은 약은 뭐야?'에 '최근에'로 우리 약 검색부터 부름)
-    if action in _NAME_TOOLS and _record_filler_only(query):
-        used = {s.action for s in done}
-        record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
-        if record is not None:
-            return record, _rule_query(done, default_query), "(규칙) 약 이름이 없는 내 정보 질문이라 내 정보에서 찾기", True
     if action in _NAME_TOOLS and _invented_query(query, turns):
-        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 관련 없는 질문이면 안내, 아니면 원래 질문으로 찾음
-        if not done and off_topic is not None and off_topic():
-            return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
+        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않고 원래 질문으로 찾는다 (관련 여부는 모델이 정한다)
         query = default_query
     # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
@@ -439,40 +339,19 @@ def decide(
     reason = None
     if action not in TOOLS and action not in (ANSWER, NO_TOOL):
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
-    elif action == NO_TOOL and done:
-        action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
-    elif action == NO_TOOL and NO_TOOL not in hints and off_topic is not None and off_topic():
-        # AI도 관련 없다고 보고, 규칙도 약·건강 낱말이 없고 우리 약 DB에 그 이름이 없다고 봄 → 찾지 않고 안내
-        return OFF_TOPIC, "", "(규칙) 약·건강과 관련 없는 질문이라 찾지 않음", True
-    elif (
-        action == NO_TOOL
-        and NO_TOOL not in hints
-        and not capability_question(turns[-1].content if turns else "")
-        and not usage_question(turns[-1].content if turns else "")
-    ):
-        # 인사·감사 표현이 없는데 잡담으로 보면 근거 없이 답하게 된다 (실측: '타이레놀 하루에 몇 개?'를 잡담으로 봄)
-        # 할 수 있는 일·사용법을 묻는 말('뭘 할수있다고?'·'어떻게 등록해?')은 잡담으로 두어 약 검색으로 가지 않게 한다
-        reason = "인사·감사 표현이 없어 잡담 대신 약 정보를 찾음"
-    elif action == ANSWER and not _has_result(done):
-        reason = "아직 찾은 자료가 없어 다음 자료를 찾음"
+    elif action == NO_TOOL:
+        action = ANSWER  # 도구가 필요 없다고 보면 답하기로 본다 (빈손이면 빈손 분기가 판단 모델로 다시 묻는다)
     elif action in TOOLS and (action, _search_key(query)) in previous:
-        reason = "같은 검색을 반복해서 규칙으로 진행"
+        if _has_result(done):
+            # 같은 검색 반복인데 찾을 게 있으면 그만 찾고 답한다
+            action = ANSWER
+        else:
+            # 빈손 반복이면 다음 자료로 잇는다 (같은 빈 검색을 돌지 않게)
+            reason = "같은 빈 검색을 반복해서 다음 자료로 이동"
     elif action in _ONCE_TOOLS and any(s.action == action for s in done):
-        # 병용·내 약·음식 도구는 검색어가 아니라 질문 전체를 보므로 다시 불러도 결과가 같다
-        # (실측: '엘리퀴스랑 같이 먹으면 안되는거있어?'에 검색어만 바꿔 병용 확인을 세 번 부름)
-        reason = "같은 확인을 반복해서 규칙으로 진행"
+        # 병용·내 기록·증상 도구는 검색어가 아니라 질문 전체를 보므로 다시 불러도 결과가 같다
+        reason = "같은 확인을 반복해서 다음 자료로 이동"
 
-    # 증상 표현이 없는 질문에 AI가 증상으로 약 찾기를 고르고 질문에 없는 낱말로 찾으면 막는다
-    # (실측 LFM3: '졸피뎀은 어떤 약이야?'에 '졸음'으로 찾아 카페인 졸음약을 소개함 — 수면제를 물었는데)
-    if (
-        reason is None
-        and action == SYMPTOM_ACTION
-        and SYMPTOM_ACTION not in hints
-        and turns
-        and _WHAT_DRUG.search(turns[-1].content)
-        and not _in_question(query, turns)
-    ):
-        reason = "질문에 증상 표현이 없어 약 이름으로 찾음"
     # 내 정보를 이미 찾았고 약 효능·부작용 같은 항목을 묻지 않았으면 약 이름으로 더 찾지 않는다
     # (실측 LFM3: '4월 8일에 받은약은 뭐가있어?'에 내 기록을 찾은 뒤 우리 약 검색을 두 번 더 불러 섞인 자료로 답하다 약 목록이 빠짐)
     if (
@@ -488,7 +367,7 @@ def decide(
         reason = "내 정보 질문이라 백과사전은 찾지 않음"
     if reason is None:
         return action, query, _clean_thought(thought, action), False
-    nxt = rule_next(done, hints)
+    nxt = rule_next(done, hints, turns[-1].content if turns else "")
     if nxt == ENCYCLOPEDIA and _record_question(done, hints):
         nxt = ANSWER
     return nxt, _rule_query(done, default_query), f"(규칙) {reason}", True

@@ -34,8 +34,8 @@ def test_registered_models_have_labels():
     assert "bge-m3" not in PROMPTS
     assert "surya" not in PROMPTS
     # 기본 모델과 미리 받기 순서는 models.jsonc 맨 위에서 정한다
-    assert model_defaults() == ("medgemma", "bge-m3")
-    assert preload_order() == ["bge-m3", "medgemma2", "surya", "medgemma"]
+    assert model_defaults() == ("medgemma2", "bge-m3")
+    assert preload_order() == ["bge-m3", "medgemma2", "surya"]
 
 
 def test_jsonc_allows_comments_and_trailing_commas():
@@ -102,3 +102,9 @@ def test_bad_pack_is_an_error(tmp_path):
     bad.write_text('{"models": {"x": {"label": "엑스"}}}', encoding="utf-8")
     with pytest.raises(ValueError, match="plan_observation_limit"):
         load_prompts(bad)
+
+
+def test_records_answer_does_not_carry_over_alcohol_topic():
+    # 내 기록 목록 답에 앞 대화의 술 이야기가 옮지 않게 (실측: '리스트업 해서 자세하게'에
+    # '술과 같이 먹어도 되는지는 약사에게 확인해 주세요'가 붙음)
+    assert "unless the user's last question asks about them" in COMMON["record_rule"]

@@ -1,0 +1,399 @@
+"""다음 행동 고르기: 키워드 힌트, 요약 요청, 규칙 안전망, AI 계획(생각 스트리밍), 단계 이름 붙이기."""
+
+import json
+import re
+from collections.abc import Generator, Iterable, Iterator
+from dataclasses import dataclass
+from typing import TypeVar
+
+from app.core.exceptions import error_stage
+from app.providers.llm.base import ChatTurn, LLMProvider
+from app.prompts.base import ChatPrompts
+from app.rules.chat_guard import soften_endings
+from app.providers.web_search.text import clean_query, keywords
+from app.schemas.chat import ChatEvent, ChatMessage
+from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
+from app.services.chat_tools.records import _parse_dates
+
+# 한 질문에 부를 수 있는 도구 수
+MAX_STEPS = 4
+_QUERY_LIMIT = 40
+
+_PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        # 생각을 먼저 쓰게 해서 행동을 고르기 전에 판단하도록 한다 (출력 순서 = 속성 순서)
+        "thought": {"type": "string", "maxLength": 120},
+        "action": {"type": "string", "enum": [*TOOLS, ANSWER, NO_TOOL]},
+        "query": {"type": "string", "maxLength": _QUERY_LIMIT},
+    },
+    "required": ["thought", "action", "query"],
+}
+
+# '뭐야·알려줘'처럼 약 전체를 묻는 말
+_OVERVIEW_WORDS = re.compile(r"뭐야|뭔가요|뭐예요|뭐에요|무슨\s*약|어떤\s*약|알려|설명|정보")
+
+
+# 약 질문 모양 선별은 판단 모델의 verdict(drugs)가 한다. 규칙 함수는 삭제함.
+
+
+def is_overview(question: str) -> bool:
+    """약 이름만 묻거나 약 전체·효능을 묻는 질문인지 (부작용 등 다른 항목을 콕 집어 물으면 아님)."""
+    asked = asked_topics(question)
+    if asked == ["효능"]:
+        # 효능(효과)만 물어도 효능·부작용 등을 항목별로 (labels.whole_drug_question과 같은 기준)
+        return True
+    if asked:
+        return False
+    return len(question.split()) == 1 or bool(_OVERVIEW_WORDS.search(question))
+
+
+def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = False) -> str:
+    if not is_overview(question):
+        return prompts.length_short
+    return prompts.length_overview_one if one_of_many else prompts.length_overview
+
+
+# 계획 프롬프트의 {tools} 자리: 도구 목록 + answer·none
+_TOOL_LINES = (
+    "".join(f"- {t.name}: {t.description}\n" for t in TOOLS.values())
+    + f"- {ANSWER}: When the results under [What has been done so far] can answer the question\n"
+    f"- {NO_TOOL}: Small talk like greetings or thanks that needs no drug information (first step only)\n"
+)
+
+# '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
+# AI는 정해진 칸(대표 부작용·조심할 사람)만 고르고, 규칙이 앞 답변의 같은 주제 문장에 있는 항목인지 확인한 뒤 문장을 만든다.
+# 못 고르면 규칙이 앞 답변을 줄인다.
+_SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "side_effects": {"type": "array", "items": {"type": "string", "maxLength": 20}, "maxItems": 3},
+        "avoid": {"type": "array", "items": {"type": "string", "maxLength": 30}, "maxItems": 2},
+    },
+    "required": ["side_effects", "avoid"],
+}
+# '쉽게·다시 알려줘'는 요약이 아니라 다시 묻는 말일 수 있어 넣지 않는다 (요약·간략하게처럼 줄여 달라는 말만)
+_REWRITE_REQUEST = re.compile(r"요약|간략|짧게|간단(?:히|하게)|한\s*줄로|줄여|핵심만|다시\s*정리|정리해")
+# 앞 답변 요약 도구의 표시 이름
+REWRITE_TOOL = "앞 답변 요약"
+
+
+# 약 이름이 아닌 사람·음식 낱말 ('임산부도 먹어도 돼?'·'커피는?'은 앞 질문의 약을 이어서 묻는 질문이다)
+_NOT_DRUG_WORDS = {
+    "임산부", "임신", "임신부", "수유", "수유부", "어린이", "아이", "아기", "노인", "고령자",
+    *FOOD_WORDS,
+    # 여러 약을 가리키는 말 ('각각 부작용은 뭐야?'는 앞 질문의 약들을 묻는다)
+    "각각", "둘다", "셋다", "모두", "전부", "다들", "약들", "이것들", "그것들",
+}
+
+# 검색에 쓸 최근 사용자 질문 수 ("그럼 술은?" 같은 이어지는 질문도 앞 질문의 약 이름으로 찾도록)
+_SEARCH_TURNS = 3
+
+RECORDS_BY_DATE = "get_my_records"  # 실험: 내 정보 도구 하나
+# 내 정보(내 약·내 기록)를 보는 도구
+_RECORD_TOOLS = (RECORDS_BY_DATE,)
+
+
+@dataclass(frozen=True)
+class _Step:
+    action: str
+    query: str
+    ai_query: str  # AI가 처음 적은 검색어 (못 찾아 원래 질문으로 다시 찾았으면 query와 다르다)
+    thought: str
+    by_rule: bool
+    result: ToolResult
+
+
+def _search_key(query: str) -> frozenset[str] | str:
+    return frozenset(keywords(query, limit=5)) or query
+
+
+def _invented_query(query: str, turns: list[ChatTurn]) -> bool:
+    """AI가 적은 검색어의 낱말이 대화 어디에도 없는지 (앞 3글자로 본다: '타이레놀정' ↔ '타이레놀', '타이레놀 정 500mg').
+
+    실측: '파이썬으로 정렬 코드 짜줘'에 MedGemma 4B가 계획 프롬프트의 예시 '타이레놀'을 검색어로 적어 타이레놀 설명을 답함.
+    """
+    words = keywords(query, limit=5)
+    said = re.sub(r"\s+", "", " ".join(t.content for t in turns))
+    return bool(words) and not any(re.sub(r"\s+", "", w)[:3] in said for w in words)
+
+
+# 약이 무엇인지 묻는 말 ('졸피뎀은 어떤 약이야?') — 증상에 쓸 약을 찾는 말('기운이 없어서 먹을 약 추천해줘')과 다르다
+_WHAT_DRUG = re.compile(r"(?:어떤|무슨)\s*약\s*(?:이야|이에요|예요|인가|이니|이지|일까|이죠)|뭐(?:야|예요|에요|임)\s*[?？]?\s*$")
+
+
+def _in_question(query: str, turns: list[ChatTurn]) -> bool:
+    """AI가 적은 검색어 낱말이 마지막 질문에 그대로 있는지 ('눈이 침침' → '침침'은 있음, '졸피뎀' → '졸음'은 없음)."""
+    asked = re.sub(r"\s+", "", turns[-1].content) if turns else ""
+    words = [re.sub(r"\s+", "", w) for w in keywords(query, limit=5)]
+    return bool(words) and any(w in asked for w in words)
+
+
+def _has_result(done: list[_Step]) -> bool:
+    return any(s.result.observation for s in done)
+
+
+def rule_next(done: list[_Step], hints: list[str]) -> str:
+    """AI 대신 규칙이 다음 행동을 정한다.
+
+    결과가 하나라도 있으면 답하기. 첫 단계면 힌트(없으면 우리 약 검색).
+    결과가 없으면 약 정보 순서(우리 데이터 → 식약처 → 백과사전)에서 아직 안 쓴 것.
+    약 정보 순서로도 못 찾았으면 힌트의 특별 도구(병용·내 기록·증상) 중 안 쓴 것을 태운다.
+    """
+    if _has_result(done):
+        return ANSWER
+    if not done:
+        return hints[0] if hints else SEARCH_CHAIN[0]
+    used = {s.action for s in done}
+    if SYMPTOM_ACTION in hints and SYMPTOM_ACTION not in used:
+        return SYMPTOM_ACTION
+    # 병용 규칙에서 못 찾았으면 식약처 설명서의 상호작용·주의사항을 먼저 본다 (우리 약 검색엔 병용 정보가 없음)
+    if "check_interactions" in used and "lookup_drug_label" not in used:
+        return "lookup_drug_label"
+    nxt = next((tool for tool in SEARCH_CHAIN if tool not in used), None)
+    if nxt is not None:
+        return nxt
+    # 약 정보 순서로도 못 찾았으면 힌트에 있던 특별 도구를 태운다 (실측: '양주랑 타이네놀 같이 먹을려고'에
+    # AI 계획이 깨지자 약 정보만 돌고 '같이' 힌트의 병용 확인을 한 번도 안 씀)
+    return next((t for t in hints if t in _SPECIAL_TOOLS and t not in used), ANSWER)
+
+
+# 생각(thought)은 검사 없이 화면에 바로 보이므로 결론처럼 보이는 말은 내보내지 않는다
+# (실측: 찾기도 전에 "정보가 없습니다. 따라서 안전하다고…")
+_THOUGHT_CONCLUSION = re.compile(r"없습니다|없어요|없다\b|안전|괜찮|문제\s*없|(먹어|드셔|복용해)도\s*(됩|돼)")
+_THOUGHT_LIMIT = 60
+
+
+# 생각에는 '무엇을 왜 찾는지'만 보인다. 찾는다는 말이 없으면 사실을 단정한 말일 수 있다
+# (실측: '프라네어캡슐은 탁센의 한 종류예요' — 틀린 말이 그대로 화면에 보임)
+_THOUGHT_INTENT = re.compile(r"찾|검색|확인|알아보|살펴|조회|봐야|본다|볼게|보겠")
+
+
+def _clean_thought(thought: str, action: str) -> str:
+    label = TOOLS[action].label if action in TOOLS else ""
+    # '탁센은 나프록센의 약칭이에요. 나프록센을 찾을게요'처럼 단정이 섞이면 찾는다는 문장만 남긴다
+    thought = " ".join(x for x in re.split(r"(?<=[.?!])\s+", thought) if _THOUGHT_INTENT.search(x))
+    if not thought or _THOUGHT_CONCLUSION.search(thought):
+        return f"'{label}' 도구로 찾아볼게요" if label else ""
+    thought = soften_endings(thought)
+    return thought if len(thought) <= _THOUGHT_LIMIT else thought[: _THOUGHT_LIMIT - 1] + "…"
+
+
+def _rule_query(done: list[_Step], default_query: str) -> str:
+    """규칙이 정한 단계의 검색어: AI가 앞에서 적은 약 이름이 있으면 그것, 없으면 질문 문장.
+
+    문장 전체로 찾으면 '음식' 같은 낱말 때문에 관련 없는 백과사전 글이 걸린다 (실측: '겨울철 감기에 좋은 음식').
+    """
+    return next((s.ai_query for s in reversed(done) if s.ai_query and s.ai_query != default_query), default_query)
+
+
+def _hint_text(prompts: ChatPrompts, hints: list[str]) -> str:
+    return prompts.hint.replace("{hints}", ", ".join(hints)) if hints else ""
+
+
+def _done_text(done: list[_Step], limit: int) -> str:
+    if not done:
+        return "(nothing yet)\n"
+    lines = []
+    for i, s in enumerate(done, 1):
+        obs = s.result.observation[:limit] or "결과 없음"
+        lines.append(f"{i}. {s.action}(query='{s.query}') → {obs}")
+    return "\n".join(lines) + "\n"
+
+
+# 계획 JSON이 만들어지는 동안 생각(thought) 칸의 글자를 꺼낸다 (스키마 순서상 thought가 먼저 나온다)
+_PARTIAL_THOUGHT = re.compile(r'"thought"\s*:\s*"((?:[^"\\]|\\.)*)(")?')
+
+
+def _partial_thought(raw: str) -> tuple[str, bool] | None:
+    """만들어지는 중인 JSON에서 (생각 글자, 칸이 닫혔는지). 아직 생각 칸이 없으면 None."""
+    m = _PARTIAL_THOUGHT.search(raw)
+    if not m:
+        return None
+    body = m.group(1)
+    if body.endswith("\\") and not body.endswith("\\\\"):
+        body = body[:-1]  # 반쯤 온 이스케이프는 다음 조각에서
+    try:
+        text = json.loads(f'"{body}"')
+    except ValueError:
+        text = body.replace('\\"', '"')
+    return text, m.group(2) is not None
+
+
+def _visible_thought(text: str, closed: bool) -> str | None:
+    """스트리밍 중 화면에 보여도 되는 생각. 결론처럼 보이는 말이 나오면 None(더 보내지 않음).
+
+    최종 생각은 _clean_thought가 따로 다듬는다. 여기서는 같은 규칙을 조각마다 적용한다:
+    끝나지 않은 마지막 낱말은 기다리고(결론 말이 반쯤 보이지 않게), 끝난 문장 중 찾는다는 말이 없는 문장은 뺀다.
+    """
+    if not closed:
+        text = text.rsplit(" ", 1)[0] if " " in text else ""
+    text = text.strip()
+    if _THOUGHT_CONCLUSION.search(text):
+        return None
+    parts = re.split(r"(?<=[.?!])\s+", text)
+    finished, last = (parts, "") if closed else (parts[:-1], parts[-1])
+    keep = [x for x in finished if _THOUGHT_INTENT.search(x)]
+    shown = " ".join(keep + ([last] if last else []))
+    return shown if len(shown) <= _THOUGHT_LIMIT else shown[: _THOUGHT_LIMIT - 1] + "…"
+
+
+def _plan_json(raw: str) -> dict:
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+_T = TypeVar("_T")
+
+
+def _staged(pieces: Iterable[_T], stage: str) -> Iterator[_T]:
+    """AI 스트림을 넘겨주며, 받다가 난 오류에 단계 이름을 붙인다 (예: '2단계 계획', '답변 쓰기')."""
+    with error_stage(stage):
+        yield from pieces
+
+
+def _repair_suffix() -> str:
+    """계획 JSON이 깨졌을 때 고쳐 묻는 덧붙임. 작은 모델도 지키게 세 칸과 행동 목록을 자세히 적는다."""
+    actions = ", ".join([*TOOLS, ANSWER, NO_TOOL])
+    return (
+        "\n[Fix the format] Your previous plan had the wrong format, so it could not be used. "
+        "Answer again with a single JSON object filling the three fields below. Do not write any other characters.\n"
+        "- thought: what you are looking for and why, within 30 characters "
+        "(예: 타이레놀 부작용을 찾으려고). "
+        "Do not write conclusions like '없다', '안전하다', or '먹어도 된다'.\n"
+        f"- action: copy exactly one of the following ({actions}). Do not add explanations after it.\n"
+        "- query: copy the drug name exactly as it appears in the last question (empty string when there is none). "
+        "Do not change or add anything."
+    )
+
+
+def _build_system(prompts: ChatPrompts, done: list[_Step], hints: list[str]) -> str:
+    """계획 프롬프트 본문을 만든다 (본 결정·섀도 플래너가 같은 문장을 쓴다)."""
+    return (
+        prompts.plan.replace("{tools}", _TOOL_LINES)
+        .replace("{hint}", _hint_text(prompts, hints))
+        .replace("{done}", _done_text(done, prompts.plan_observation_limit))
+    )
+
+
+def _stream_plan_call(
+    llm: LLMProvider, system: str, turns: list[ChatTurn], schema: dict, think: bool
+) -> Generator[str, None, None]:
+    """모델 호출부만 분리한 계획 스트림. 본 결정은 think=True, 섀도 플래너는 think=False(예산 0)로 부른다.
+
+    검증·안전망 로직은 decide()에 그대로 있고, 여기서는 호출 방식만 갈린다.
+    """
+    if think:
+        yield from llm.chat_json_stream_think(system, turns, schema)
+    else:
+        yield from llm.chat_json_stream(system, turns, schema)
+
+
+def decide(
+    llm: LLMProvider,
+    prompts: ChatPrompts,
+    turns: list[ChatTurn],
+    done: list[_Step],
+    hints: list[str],
+    default_query: str,
+) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
+    """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
+
+    무엇을 찾을지는 모델이 정한다. 규칙은 형식이 깨졌을 때만 폴백 사슬(rule_next)로 잇는다.
+
+    계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
+    """
+    # 안전망: 도구는 AI가 고르고, 규칙은 AI가 고른 길이 막혔을 때만 나선다 (규칙이 먼저 정하지 않는다).
+    # 막힌 뒤 다음 자료는 아래 폴백 사슬이 정한다 (rule_next) — 무엇을 찾을지는 모델이 정한다
+    last = done[-1] if done else None
+
+    system = _build_system(prompts, done, hints)
+    # 계획 JSON이 깨지면 자세한 형식 지시와 함께 한 번만 고쳐 묻는다 (작은 모델은 형식을 자주 틀림).
+    # 그래도 틀리면 아래 reason에서 규칙으로 진행한다.
+    decision: dict = {}
+    action = None
+    for attempt in range(2):
+        sys = system if attempt == 0 else system + _repair_suffix()
+        raw, shown, stopped = "", "", False
+        for piece in _staged(_stream_plan_call(llm, sys, turns, _PLAN_SCHEMA, think=True), f"{len(done) + 1}단계 계획"):
+            raw += piece
+            if stopped:
+                continue
+            partial = _partial_thought(raw)
+            if partial is None:
+                continue
+            visible = _visible_thought(*partial)
+            if visible is None:
+                stopped = True  # 결론 말이 나왔으면 그 뒤 생각은 보이지 않는다 (도구 단계에서 다듬은 생각으로 바뀜)
+                continue
+            if visible != shown:
+                shown = visible
+                yield ChatEvent(type="thought", text=visible)
+        decision = _plan_json(raw)
+        action = decision.get("action")
+        if action in TOOLS or action in (ANSWER, NO_TOOL):
+            break
+    thought = str(decision.get("thought") or "").strip()
+    # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
+    query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
+    if action in _NAME_TOOLS and _invented_query(query, turns):
+        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않고 원래 질문으로 찾는다 (관련 여부는 모델이 정한다)
+        query = default_query
+    # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
+    previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
+
+    reason = None
+    if action not in TOOLS and action not in (ANSWER, NO_TOOL):
+        reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
+    elif action == NO_TOOL:
+        action = ANSWER  # 도구가 필요 없다고 보면 답하기로 본다 (빈손이면 빈손 분기가 판단 모델로 다시 묻는다)
+    elif action in TOOLS and (action, _search_key(query)) in previous:
+        if _has_result(done):
+            # 같은 검색 반복인데 찾을 게 있으면 그만 찾고 답한다
+            action = ANSWER
+        else:
+            # 빈손 반복이면 다음 자료로 잇는다 (같은 빈 검색을 돌지 않게)
+            reason = "같은 빈 검색을 반복해서 다음 자료로 이동"
+    elif action in _ONCE_TOOLS and any(s.action == action for s in done):
+        # 병용·내 기록·증상 도구는 검색어가 아니라 질문 전체를 보므로 다시 불러도 결과가 같다
+        reason = "같은 확인을 반복해서 다음 자료로 이동"
+
+    # 내 정보를 이미 찾았고 약 효능·부작용 같은 항목을 묻지 않았으면 약 이름으로 더 찾지 않는다
+    # (실측 LFM3: '4월 8일에 받은약은 뭐가있어?'에 내 기록을 찾은 뒤 우리 약 검색을 두 번 더 불러 섞인 자료로 답하다 약 목록이 빠짐)
+    if (
+        reason is None
+        and action in _NAME_TOOLS
+        and any(s.action in _RECORD_TOOLS and s.result.observation for s in done)
+        and not asked_topics(turns[-1].content if turns else "")
+    ):
+        return ANSWER, "", "(규칙) 내 정보에서 찾아서 답함", True
+    # 내 정보 질문은 백과사전으로 가지 않는다: 식약처에도 없으면 내 정보에서 가져온 것만으로 답한다
+    # (백과사전 요약은 확인되지 않은 정보이고, 실측: '지금 먹는 약'에 백과사전 '지금' 글을 근거로 씀)
+    if reason is None and action == ENCYCLOPEDIA and _record_question(done, hints):
+        reason = "내 정보 질문이라 백과사전은 찾지 않음"
+    if reason is None:
+        return action, query, _clean_thought(thought, action), False
+    nxt = rule_next(done, hints)
+    if nxt == ENCYCLOPEDIA and _record_question(done, hints):
+        nxt = ANSWER
+    return nxt, _rule_query(done, default_query), f"(규칙) {reason}", True
+
+
+ENCYCLOPEDIA = "search_encyclopedia"
+
+
+def _record_question(done: list[_Step], hints: list[str]) -> bool:
+    """내 약·내 기록을 묻는 질문인지 (내 정보 도구를 이미 썼거나 힌트에 있음)."""
+    return any(s.action in _RECORD_TOOLS for s in done) or any(t in _RECORD_TOOLS for t in hints)
+
+
+# 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다
+_ONCE_TOOLS = frozenset({"check_interactions", RECORDS_BY_DATE, "find_drugs_by_symptom"})
+SYMPTOM_ACTION = "find_drugs_by_symptom"
+# 약 이름으로 찾는 도구
+_NAME_TOOLS = frozenset({"search_our_drugs", "lookup_drug_label", "search_encyclopedia"})
+# 약 정보 순서(SEARCH_CHAIN) 바깥의 특별 도구 — 힌트에만 있을 때 폴백 끝에서 태운다
+_SPECIAL_TOOLS = ("check_interactions", RECORDS_BY_DATE, SYMPTOM_ACTION)

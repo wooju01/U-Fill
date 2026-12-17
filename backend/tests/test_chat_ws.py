@@ -106,6 +106,22 @@ def test_ws_answer_continues_after_disconnect_and_can_be_resumed(client, auth_he
 
 def test_ws_follow_up_uses_saved_history(client, auth_headers, token):
     # 같은 대화방에 이어서 묻는다 (대화 기록은 화면이 아니라 서버가 DB에서 읽는다)
+    from app.dependencies import llm_dep
+    from app.main import app
+    from app.providers.llm.mock import MockLLM
+
+    class _WsRouterLLM(MockLLM):
+        def chat_json(self, system, turns, schema, max_tokens=None):
+            props = schema.get("properties", {})
+            if "verdict" in props:
+                question = turns[-1].content
+                return {"thought": "판단", "verdict": "rewrite" if "요약" in question else "drugs"}
+            if "action" in props:
+                return {"thought": "찾아본다", "action": "answer", "query": ""}
+            return {}
+
+    old = app.dependency_overrides.get(llm_dep)
+    app.dependency_overrides[llm_dep] = lambda: _WsRouterLLM()
     ws, conn = _connect(client, token)
     try:
         conn.send_json({"type": "ask", "content": "해열진통정 뭐야?"})
@@ -117,6 +133,10 @@ def test_ws_follow_up_uses_saved_history(client, auth_headers, token):
         events = _until_done(conn)
     finally:
         ws.__exit__(None, None, None)
+        if old is None:
+            app.dependency_overrides.pop(llm_dep, None)
+        else:
+            app.dependency_overrides[llm_dep] = old
     assert again["conversation_id"] == started["conversation_id"]
     # 앞 답변을 대화 기록에서 읽어 요약했다 (도구 없이)
     assert events[-1]["response"]["tools_used"] == ["앞 답변 요약"]

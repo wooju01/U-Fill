@@ -198,8 +198,9 @@ def stream_events(
 
 
 def _content_len(event: Any) -> int:
-    """스트림 조각에 든 글자 수 (choices[0].delta.content). 모양이 다르면 0."""
+    """스트림 조각에 든 글자 수 (choices[0].delta.content + reasoning_content). 모양이 다르면 0."""
     try:
-        return len(event["choices"][0]["delta"].get("content") or "")
+        delta = event["choices"][0]["delta"]
+        return len(delta.get("content") or "") + len(delta.get("reasoning_content") or "")
     except (KeyError, IndexError, TypeError, AttributeError):
         return 0

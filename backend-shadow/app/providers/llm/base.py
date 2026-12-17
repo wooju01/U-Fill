@@ -1,0 +1,57 @@
+"""LLM 인터페이스. 판정은 규칙 엔진이 하고, AI는 근거를 설명하는 문장만 만든다."""
+
+import json
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """대화 한 턴."""
+
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class LLMProvider(ABC):
+    @abstractmethod
+    def chat(self, system: str, turns: list[ChatTurn]) -> str:
+        """지난 대화를 포함해 다음 답변을 만든다. 마지막 턴은 사용자 질문이다."""
+
+    def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:
+        """chat()과 같지만 답변을 만들어지는 대로 조각(토큰)으로 돌려준다. 지원하지 않으면 한 조각으로."""
+        yield self.chat(system, turns)
+
+    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
+        """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기, 칸 채우기). max_tokens를 비우면 짧은 답(192토큰).
+
+        지원하지 않거나 형식이 틀리면 None — 호출하는 쪽이 규칙 기반으로 대신 정한다.
+        """
+        return None
+
+    def chat_json_stream(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[str]:
+        """chat_json과 같지만 JSON 글을 만들어지는 대로 조각으로 돌려준다 (AI 생각을 실시간으로 보여 줄 때).
+        지원하지 않으면 chat_json 결과를 한 조각으로 (형식이 틀리면 빈 조각)."""
+        result = self.chat_json(system, turns, schema, max_tokens)
+        yield json.dumps(result, ensure_ascii=False) if result is not None else ""
+
+    def chat_json_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> dict | None:
+        """chat_json과 같지만 모델의 생각 기능(reasoning)을 켜고 받는다 (계획·판단처럼 판단이 필요한 호출용).
+        생각은 답 토큰을 함께 쓰므로 기본 예산이 크다 (768). 지원하지 않으면 그냥 chat_json으로."""
+        return self.chat_json(system, turns, schema, max_tokens)
+
+    def chat_json_stream_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
+    ) -> Iterator[str]:
+        """chat_json_stream과 같지만 생각 기능을 켠다. 지원하지 않으면 그냥 chat_json_stream으로."""
+        yield from self.chat_json_stream(system, turns, schema, max_tokens)
+
+    def generate(self, system: str, user: str) -> str:
+        """대화 기록 없이 한 번 묻고 답을 받는다."""
+        return self.chat(system, [ChatTurn("user", user)])

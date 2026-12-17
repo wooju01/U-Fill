@@ -101,7 +101,7 @@ def test_agent_finds_drugs_for_symptom_and_rules_add_evidence(client):
     _use_llm(llm)
     body = _ask(client, "술마시고 잠깨는약 뭐잇어?")
     assert body["tools_used"] == [SYMPTOM_TOOL]
-    assert "[증상으로 약 찾기]" in llm.systems[0] and "8. The [증상으로 약 찾기]" in llm.systems[0]
+    assert "[증상으로 약 찾기]" in llm.systems[0] and "9. The [증상으로 약 찾기]" in llm.systems[0]
     reply = body["reply"]
     assert reply.startswith("졸음방지정은 졸음에 쓰는 약이에요.")
     assert "타이레놀정" not in reply  # 찾은 목록에 없는 약
@@ -116,11 +116,11 @@ def test_agent_finds_drugs_for_symptom_and_rules_add_evidence(client):
     ]
 
 
-def test_agent_follows_symptom_hint_when_plan_is_broken(client):
-    # AI 형식이 틀리면 규칙이 힌트(증상으로 약 찾기)를 따르고, 검색어는 질문을 사전으로 본다
+def test_agent_broken_format_then_health_answer(client):
+    # AI 형식이 틀리면 고쳐 묻고, 그래도 틀리면 모델 답이 선다 (증상 질문은 일반 건강 정보로)
     _use_llm(_SymptomLLM("두통진통정은 두통에 써요.", "잘못된행동"))
     body = _ask(client, "머리 아픈데 약 뭐 있어?")
-    assert body["tools_used"] == [SYMPTOM_TOOL] and "두통진통정 (예시)" in body["reply"]
+    assert body["tools_used"] == [] and "두통진통정" not in body["reply"]
 
 
 def test_agent_symptom_phrase_from_ai(client):
@@ -131,8 +131,9 @@ def test_agent_symptom_phrase_from_ai(client):
 
 
 def test_chat_clarifies_vague_symptom_then_finds(client):
+    # 찾을 말이 없는 막연한 증상에는 고정 되묻기를 하지 않는다 — 모델이 판단하고 답한다
     body = _ask(client, "아픈데 무슨 약 먹어?")
-    assert body["reply"] == CLARIFY_REPLY
+    assert body["reply"] != CLARIFY_REPLY
     _use_llm(_SymptomLLM("두통진통정이 있어요.", ("find_drugs_by_symptom", "두통")))
     body = _ask(client, "아픈데 무슨 약 먹어?", CLARIFY_REPLY, "머리가 지끈거려서 일을 못하겠어요")
     assert "두통진통정 (예시)" in body["reply"]
@@ -140,7 +141,10 @@ def test_chat_clarifies_vague_symptom_then_finds(client):
 
 def test_symptom_without_results_does_not_name_made_up_drugs(client):
     # 증상으로 약을 못 찾으면 AI가 다른 자료를 고른다. 어느 자료로 답하든 자료에 없는 제품명 문장은 뺀다
-    _use_llm(_SymptomLLM("변비정을 드세요. 약사와 상의하세요.", ("find_drugs_by_symptom", "변비")))
+    _use_llm(_SymptomLLM(
+        "변비정을 드세요. 약사와 상의하세요.",
+        ("find_drugs_by_symptom", "변비"), ("find_drugs_by_symptom", "변비"),
+    ))
     body = _ask(client, "변비약 추천해줘")
     assert "변비정" not in body["reply"]
     # 자료가 하나도 없으면 일반 건강 정보로 답하려다 남는 문장이 없어 '찾지 못했어요'
@@ -183,13 +187,13 @@ def test_symptom_evidence_groups_same_alcohol_quotes_and_warns_painkillers():
     assert ALCOHOL_PAINKILLER_NOTE not in symptom_evidence(["두통"], drugs, "머리 아플때 먹는 약", [])
 
 
-def test_symptom_safety_net_after_name_tool_finds_nothing(client):
-    # 도구는 AI가 고른다. AI가 약 이름 도구를 골라 못 찾으면 그때 규칙이 증상으로 약 찾기를 한다 (안전망)
-    llm = _SymptomLLM("두통진통정은 두통에 써요.", ("lookup_drug_label", "두통"))
+def test_symptom_tool_picked_by_model(client):
+    # 도구는 AI가 고른다. AI가 약 이름 도구에 이어 증상 도구를 고르면 그대로 찾는다 (규칙 안전망 없음)
+    llm = _SymptomLLM("두통진통정은 두통에 써요.", ("lookup_drug_label", "두통"), ("find_drugs_by_symptom", "두통"))
     _use_llm(llm)
     body = _ask(client, "술마시고 머리 아플때 먹는 약")
     assert body["tools_used"] == ["식약처 약 설명서", SYMPTOM_TOOL]
-    assert not body["steps"][0]["by_rule"] and body["steps"][1]["by_rule"]
+    assert not any(s["by_rule"] for s in body["steps"])
     assert "두통진통정 (예시)" in body["reply"]
 
 
@@ -226,13 +230,14 @@ def test_general_health_answer_when_no_source(client):
     assert any("general health information" in x for x in llm.systems)
 
 
-def test_drug_question_without_source_still_does_not_use_ai_knowledge(client):
-    # 약 이름일 수 있는 낱말이 있으면 근거 없이 답하지 않는다 (지금처럼 '찾지 못했어요'·이름 제안)
+def test_drug_question_without_source_strips_ai_knowledge(client):
+    # 약 이름일 수 있는 낱말이 있으면 AI를 불러도 근거 없는 약 이름·숫자는 규칙이 뺀다
     _no_web()
     llm = _GeneralLLM()
     _use_llm(llm)
     body = _ask(client, "프리네어캡슐 먹었는데 기침이 안 멈춰")
-    assert GENERAL_HEALTH_NOTE not in body["reply"] and llm.systems == []
+    assert GENERAL_HEALTH_NOTE not in body["reply"]
+    assert "기침약정" not in body["reply"] and "3주" not in body["reply"]
 
 
 def test_symptom_answer_introduces_without_recommending():

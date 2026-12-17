@@ -1,6 +1,7 @@
 """우리 약 데이터(DB) 검색: 질문 낱말·제형으로 약 고르기, 항목을 설명서 형식으로."""
 
 import re
+from collections.abc import Sequence
 
 from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
@@ -20,6 +21,17 @@ def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
         any(len(w) >= 2 and w.replace(" ", "") in name for w in words)
         or (len(head) >= 2 and head in text)
         or any(len(i) >= 2 and i in text for i in drug.ingredients)
+    )
+
+
+def long_drug_match(question: str, names: Sequence[str]) -> bool:
+    """질문의 4글자 이상 낱말이 찾은 제품명 앞에 그대로 있으면 약 질문으로 본다 (정확 매칭, 단어 목록 없음).
+
+    DB에 없어도 설명서에서 정확히 찾은 약('듀피젠트')이나 제품명을 직접 물은 질문('추천과립 뭐야?')을 살린다.
+    """
+    words = [w.replace(" ", "") for w in keywords(question, limit=5) if len(w) >= 4]
+    return any(
+        re.sub(r"\(.*?\)", "", name).replace(" ", "").startswith(w) for name in names for w in words
     )
 
 
@@ -76,6 +88,24 @@ def _find_drugs(ctx: ToolContext) -> list[DrugDetail]:
     # 제형을 말하지 않았으면 가장 흔한 정제를 먼저 ('타이레놀 뭐야?' → 이름 길이가 같은 타이레놀산보다 타이레놀정)
     form = asked_form(ctx.last_question or "") or asked_form(text) or "정"
     return sorted(drugs, key=lambda d: (animal and d.kind != "animal", *_rank(d, words, form)))[: ctx.top_k]
+
+
+def solid_our_drug(ctx: ToolContext) -> bool:
+    """우리 약 DB에 약 이름 같은 낱말(3글자 이상)이 앞에 그대로 있는 약이 있는지.
+
+    루프 전 판단에서만 쓴다 — 2글자+제형 매칭('추천'→추천과립)은 판단 모델에게 맡긴다.
+    """
+    text = ctx.search_text.replace(" ", "")
+    words = [w.replace(" ", "") for w in keywords(ctx.search_text, limit=5) if len(w) >= 3]
+    with ctx.db_lock:
+        drugs = _find_drugs(ctx)
+    for drug in drugs:
+        name = re.sub(r"\(.*?\)", "", drug.product_name).replace(" ", "")
+        if name and name in text:
+            return True
+        if any(name.startswith(w) for w in words):
+            return True
+    return False
 
 
 def has_our_drug(ctx: ToolContext) -> bool:
