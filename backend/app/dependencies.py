@@ -68,7 +68,7 @@ from app.services import drug_loader
 from app.services.ocr import is_front_match
 from app.services.interactions import DurLookups
 
-# 약국 조회 결과를 잠깐 기억 (F13, 서버 메모리)
+# 약국·병원 조회 결과를 잠깐 기억 (F13, 서버 메모리)
 _pharmacy_cache = PharmacyCache()
 
 # mock 저장소 (서버 재시작 시 초기화)
@@ -133,6 +133,10 @@ def public_data_dep(settings: Settings = Depends(get_settings)) -> PublicDataCli
 
 def pharmacy_finder_dep(settings: Settings = Depends(get_settings)) -> PharmacyFinder:
     return factory.make_pharmacy_finder(settings, _pharmacy_cache)
+
+
+def hospital_finder_dep(settings: Settings = Depends(get_settings)) -> PharmacyFinder:
+    return factory.make_pharmacy_finder(settings, _pharmacy_cache, "hospital")
 
 
 def web_search_dep(settings: Settings = Depends(get_settings)) -> WebSearchProvider:

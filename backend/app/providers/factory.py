@@ -13,6 +13,7 @@ from app.providers.llm.mock import MockLLM
 from app.providers.ocr.base import OCRProvider
 from app.providers.ocr.mock import MockEnvelopeOCR, MockOCR
 from app.providers.ocr.surya import SuryaOCR
+from app.providers.pharmacy.base import PlaceKind
 from app.providers.pharmacy.mcp_client import McpPharmacyFinder, PharmacyCache, pharmacy_server_params
 from app.providers.public_data.base import PublicDataClient
 from app.providers.public_data.animal_api import AnimalApiClient
@@ -82,11 +83,11 @@ def make_web_search(settings: Settings) -> WebSearchProvider:
     )
 
 
-def make_pharmacy_finder(settings: Settings, cache: PharmacyCache) -> McpPharmacyFinder:
-    """약국검색(F13): 약국 MCP 서버를 부른다. 예시 데이터일 때도 같은 MCP 도구를 거친다 (프로세스는 띄우지 않고 메모리에서)."""
+def make_pharmacy_finder(settings: Settings, cache: PharmacyCache, kind: PlaceKind = "pharmacy") -> McpPharmacyFinder:
+    """병원/약국 찾기(F13): 약국·병원 MCP 서버를 부른다. 예시 데이터일 때도 같은 MCP 도구를 거친다 (프로세스는 띄우지 않고 메모리에서)."""
     server = make_pharmacy_server(settings) if settings.is_mock("pharmacy") else pharmacy_server_params()
     # MCP 서버를 띄우는 시간(몇 초)까지 더해 기다린다
-    return McpPharmacyFinder(server, settings.pharmacy_timeout_seconds + 10, cache)
+    return McpPharmacyFinder(server, settings.pharmacy_timeout_seconds + 10, cache, kind)
 
 
 def make_drug_label(settings: Settings) -> DrugLabelProvider:

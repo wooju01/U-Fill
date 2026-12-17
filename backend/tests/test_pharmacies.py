@@ -1,4 +1,4 @@
-"""F13 약국검색: MCP 서버·클라이언트(메모리), 국립중앙의료원 응답 읽기(가짜 응답), 영업 중 판정."""
+"""F13 병원/약국 찾기: MCP 서버·클라이언트(메모리), 국립중앙의료원 응답 읽기(가짜 응답), 영업 중 판정."""
 
 from datetime import datetime
 
@@ -33,10 +33,10 @@ DETAIL_XML = _xml(
 NOT_REGISTERED = "<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>"
 
 
-def _finder(handler, key="k"):
+def _finder(handler, key="k", kind="pharmacy"):
     """실제 자료 자리에 가짜 HTTP 응답을 넣은 MCP 서버 + 클라이언트."""
-    source = NmcPharmacySource("https://x/api", key, 5, transport=httpx.MockTransport(handler))
-    return McpPharmacyFinder(create_server(source, MockPharmacySource(1)), 10)
+    source = NmcPharmacySource("https://x/api", key, 5, transport=httpx.MockTransport(handler), kind=kind)
+    return McpPharmacyFinder(create_server({kind: (source, MockPharmacySource(1, kind))}), 10, kind=kind)
 
 
 def test_nearby_api_returns_sorted_samples(client, auth_headers):
@@ -79,6 +79,33 @@ def test_real_source_through_mcp_rounds_location_and_caches():
 def test_detail_keeps_only_days_with_both_times():
     item = _finder(lambda r: httpx.Response(200, text=DETAIL_XML)).detail("A0031802").item
     assert [(h.day, h.open_time, h.close_time) for h in item.hours] == [(1, "0900", "2100")]
+
+
+def test_hospital_api(client, auth_headers):
+    body = assert_ok(client.post("/api/v1/hospitals/nearby", json=SEOUL, headers=auth_headers))
+    assert body["is_sample"] is True and body["items"][0]["kind_name"] == "의원"
+    # 화면이 약국과 병원을 한 목록에 섞으므로 번호가 겹치면 안 된다
+    pharmacies = assert_ok(client.post("/api/v1/pharmacies/nearby", json=SEOUL, headers=auth_headers))
+    assert not {i["id"] for i in body["items"]} & {i["id"] for i in pharmacies["items"]}
+    detail = assert_ok(client.get(f"/api/v1/hospitals/{body['items'][0]['id']}", headers=auth_headers))
+    assert detail["departments"] == ["내과", "가정의학과"] and detail["hours"]
+    assert_error(client.get("/api/v1/hospitals/MOCKH9999", headers=auth_headers), 404, "NOT_FOUND")
+    assert client.post("/api/v1/hospitals/nearby", json=SEOUL).status_code == 401
+
+
+def test_hospital_source_reads_kind_and_departments():
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path.rsplit("/", 1)[-1])
+        if len(paths) == 1:
+            return httpx.Response(200, text=NEARBY_XML.replace("<hpid>A0031802", "<dutyDivName>의원</dutyDivName><hpid>A0031802"))
+        return httpx.Response(200, text=DETAIL_XML.replace("<hpid>", "<dgidIdName>내과, 소아청소년과</dgidIdName><hpid>"))
+
+    finder = _finder(handler, kind="hospital")
+    assert finder.nearby(37.5, 127.0, 10).items[0].kind_name == "의원"
+    assert finder.detail("A0031802").item.departments == ["내과", "소아청소년과"]
+    assert paths == ["getHsptlMdcncLcinfoInqire", "getHsptlBassInfoInqire"]
 
 
 @pytest.mark.parametrize(

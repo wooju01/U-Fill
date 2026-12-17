@@ -1,4 +1,4 @@
-"""약국 MCP 클라이언트 — 약국 MCP 서버(app/mcp_servers/pharmacy.py)의 도구를 부른다.
+"""약국·병원 MCP 클라이언트 — 약국 MCP 서버(app/mcp_servers/pharmacy.py)의 도구를 부른다.
 
 서버는 요청마다 stdio로 띄운다(백과사전 MCP와 같은 방식). 채팅 보충 검색과 달리 실패를 빈 목록으로 숨기지 않고
 AppError로 알린다 — '주변에 약국이 없음'과 '조회 실패'를 화면이 구분해야 하기 때문.
@@ -19,14 +19,16 @@ from mcp.client.stdio import StdioServerParameters
 from mcp.server.mcpserver import MCPServer
 
 from app.core.exceptions import AppError
-from app.mcp_servers.pharmacy import DETAIL_TOOL_NAME, NEARBY_TOOL_NAME
+from app.mcp_servers.pharmacy import TOOL_NAMES
 from app.providers.pharmacy.base import (
+    PLACE_NAMES,
     DayHours,
     DetailResult,
     NearbyResult,
     Pharmacy,
     PharmacyDetail,
     PharmacyFinder,
+    PlaceKind,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,7 +77,11 @@ def _to_detail(data: dict) -> DetailResult:
 
 
 class McpPharmacyFinder(PharmacyFinder):
-    def __init__(self, server: StdioServerParameters | MCPServer, timeout: float, cache: PharmacyCache | None = None) -> None:
+    def __init__(
+        self, server: StdioServerParameters | MCPServer, timeout: float, cache: PharmacyCache | None = None, kind: PlaceKind = "pharmacy"
+    ) -> None:
+        self._nearby_tool, self._detail_tool = TOOL_NAMES[kind]
+        self._name = PLACE_NAMES[kind]
         self._server = server  # 실제: stdio 서버 설정 / 테스트·mock: 메모리 안의 MCP 서버
         self._timeout = timeout
         self._cache = cache or PharmacyCache()
@@ -83,10 +89,10 @@ class McpPharmacyFinder(PharmacyFinder):
     def nearby(self, lat: float, lng: float, limit: int) -> NearbyResult:
         # 좌표를 소수 셋째 자리(약 100m)로 줄여 보낸다: 가까운 위치끼리 결과를 같이 쓰고, 정확한 위치를 밖에 보내지 않는다
         args = {"lat": round(lat, 3), "lng": round(lng, 3), "limit": limit}
-        return self._ask(NEARBY_TOOL_NAME, args, _to_nearby)
+        return self._ask(self._nearby_tool, args, _to_nearby)
 
     def detail(self, pharmacy_id: str) -> DetailResult:
-        return self._ask(DETAIL_TOOL_NAME, {"pharmacy_id": pharmacy_id}, _to_detail)
+        return self._ask(self._detail_tool, {"place_id": pharmacy_id}, _to_detail)
 
     def _ask(self, tool: str, args: dict, build: Callable[[dict], Any]) -> Any:
         """기억해 둔 결과가 있으면 그것을, 없으면 도구를 불러 결과로 바꾼다."""
@@ -100,7 +106,7 @@ class McpPharmacyFinder(PharmacyFinder):
         try:
             result = build(data)
         except (KeyError, TypeError):
-            raise AppError("PHARMACY_MCP_ERROR", "약국 정보 형식이 맞지 않아요.", 502) from None
+            raise AppError("PHARMACY_MCP_ERROR", f"{self._name} 정보 형식이 맞지 않아요.", 502) from None
         # 예시 데이터는 기억하지 않는다 (활용신청이 끝나면 바로 실제 약국이 보이게)
         if not result.is_sample:
             self._cache.put(key, result)
@@ -119,5 +125,5 @@ class McpPharmacyFinder(PharmacyFinder):
             logger.warning("약국 MCP 호출 실패 (도구: %s)", tool, exc_info=True)
             data = None
         if not isinstance(data, dict):
-            raise AppError("PHARMACY_MCP_ERROR", "약국 정보를 가져오지 못했어요. 잠시 뒤 다시 시도해 주세요.", 502)
+            raise AppError("PHARMACY_MCP_ERROR", f"{self._name} 정보를 가져오지 못했어요. 잠시 뒤 다시 시도해 주세요.", 502)
         return data

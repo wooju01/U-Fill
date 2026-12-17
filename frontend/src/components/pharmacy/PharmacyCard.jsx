@@ -1,17 +1,22 @@
 import { useEffect, useRef } from 'react'
-import { getPharmacyDetail } from '../../api'
+import { getPlaceDetail } from '../../api'
 import { useApi } from '../../hooks/useApi.js'
 import { ErrorMessage, Loading } from '../common/Status.jsx'
-import { DAY_LABELS, STATUS, distanceText, hoursText } from './pharmacyFormat.js'
+import { DAY_LABELS, KINDS, STATUS, distanceText, hoursText, statusText } from './pharmacyFormat.js'
 
-// 요일별 운영 시간 (카드를 펼칠 때 불러온다)
-function WeekHours({ id }) {
-  const { data, error, loading } = useApi(() => getPharmacyDetail(id), [id])
+// 요일별 운영 시간, 병원은 진료과목도 (카드를 펼칠 때 불러온다)
+function PlaceDetail({ kind, id }) {
+  const { data, error, loading } = useApi(() => getPlaceDetail(kind, id), [kind, id])
   if (loading) return <Loading />
   if (error) return <ErrorMessage error={error} />
-  if (data.hours.length === 0) return <p className="text-sm text-slate-500">등록된 운영 시간이 없어요.</p>
   return (
     <>
+      {data.departments.length > 0 && (
+        <p className="mb-2 text-sm">
+          <span className="text-slate-500">진료과목</span> {data.departments.join(', ')}
+        </p>
+      )}
+      {data.hours.length === 0 && <p className="text-sm text-slate-500">등록된 {KINDS[kind].hours}이 없어요.</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         {data.hours.map((h) => (
           <div key={h.day} className="contents">
@@ -20,15 +25,15 @@ function WeekHours({ id }) {
           </div>
         ))}
       </dl>
-      <p className="mt-2 text-xs text-slate-400">표시되지 않은 요일은 쉬거나 등록된 시간이 없는 날이에요.</p>
+      {data.hours.length > 0 && <p className="mt-2 text-xs text-slate-400">표시되지 않은 요일은 쉬거나 등록된 시간이 없는 날이에요.</p>}
     </>
   )
 }
 
-// 약국 한 줄. 누르면 지도에서 고르고 요일별 운영 시간을 펼친다
+// 약국·병원 한 줄. 누르면 지도에서 고르고 자세한 정보를 펼친다
 export default function PharmacyCard({ item, selected, isSample, onSelect }) {
   const ref = useRef(null)
-  const status = STATUS[item.status]
+  const kind = KINDS[item.kind]
   const today = hoursText(item.open_time, item.close_time)
 
   // 지도에서 고르면 목록에서도 보이게 (목록 안에서만 스크롤)
@@ -49,17 +54,18 @@ export default function PharmacyCard({ item, selected, isSample, onSelect }) {
         className="w-full rounded-lg p-3 text-left hover:bg-slate-50"
       >
         <span className="flex items-start gap-2">
+          <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-medium ${kind.badge}`}>{item.kind_name || kind.label}</span>
           <span className="min-w-0 flex-1 font-semibold">{item.name}</span>
-          <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${status.badge}`}>{status.label}</span>
+          <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${STATUS[item.status].badge}`}>{statusText(item)}</span>
         </span>
         <span className="mt-1 block text-sm text-slate-600">
-          <b className="font-semibold text-slate-800">{distanceText(item.distance_m)}</b> · {today ? `오늘 ${today}` : '오늘 운영 시간 정보 없음'}
+          <b className="font-semibold text-slate-800">{distanceText(item.distance_m)}</b> · {today ? `오늘 ${today}` : `오늘 ${kind.hours} 정보 없음`}
         </span>
         <span className="mt-0.5 block text-sm text-slate-500">{item.address}</span>
       </button>
       {selected && (
         <div className="border-t border-slate-100 p-3">
-          <WeekHours id={item.id} />
+          <PlaceDetail kind={item.kind} id={item.id} />
           {!isSample && (
             <div className="mt-3 flex flex-wrap gap-2 text-sm">
               {item.tel && (

@@ -1,4 +1,4 @@
-"""F13 약국검색 모델."""
+"""F13 병원/약국 찾기 모델 (약국과 병원이 같은 모양을 쓴다)."""
 
 from typing import Literal
 
@@ -24,6 +24,7 @@ class PharmacyItem(BaseModel):
     open_time: str  # 오늘 운영 시간 HHMM, 모르면 빈 글자
     close_time: str
     status: Literal["open", "before", "closed", "unknown"]
+    kind_name: str = ""  # 병원 종류 (의원·종합병원 등), 약국은 빈 글자
 
 
 class PharmaciesResponse(ApiResponse):
@@ -44,4 +45,5 @@ class PharmacyDetailResponse(ApiResponse):
     address: str
     tel: str
     hours: list[PharmacyDayHours]
+    departments: list[str] = []  # 진료과목 (병원만)
     is_sample: bool
