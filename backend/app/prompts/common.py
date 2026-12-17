@@ -79,7 +79,10 @@ COMMON: dict[str, str] = dict(
     "\n\n[When answering from my-records results] The drug name and efficacy list is attached separately below "
     "the answer, grouped by date. So do not copy drug names one by one. "
     "For each date, look at the efficacy in the results and group what kind of drugs they were "
-    "(예: 위장 약, 통증 약, 감기 약) in 1-2 sentences. Do not mention side effects or cautions not in the results."
+    "(예: 위장 약, 통증 약, 감기 약) in 1-2 sentences. Do not mention side effects or cautions not in the results. "
+    # (2026-12-17 실측 E4B) 효능을 사용자의 병으로 말함: '처방받으신 약들은 … 위궤양 … 증상들을 완화하기 위해 사용되었어요'
+    "The efficacy is what each drug's label says it is for, not the user's illness: do not say the user had those "
+    "conditions or that the drugs were prescribed for them."
     ),
     symptom_rule=(
     "6. The [증상으로 약 찾기] results are a list of drugs whose label efficacy mentions the symptom. "
@@ -96,19 +99,28 @@ COMMON: dict[str, str] = dict(
     missing_food_alcohol=" Only describe the alcohol caution found in the results, in easy words, in 1-2 sentences.",
     # (2026-12-14) 2~4문장이면 4B가 두 문장으로 끝내 조건·이유가 빠짐 — LFM3에서 3~5문장 + 구체적으로 쓰라는 지시가 잘 맞아 모두 같게
     length_short="3-5 sentences of flowing prose",
+    # (실험 브랜치, 2026-12-17) 글 답도 markdown으로 — 화면(MessageBubble)은 굵은 글씨·'- ' 목록·'## '만 그리므로 그것만 쓰게 한다.
+    # 목록을 쓸지 글을 쓸지는 AI가 정한다 (위 PERSONA의 'no lists'를 이 답에서는 덮어씀)
+    length_markdown=(
+    "a short answer in markdown (this replaces the 'no lists' note above): a sentence or two first, then, when there are "
+    "several things (side effects, cautions, drugs to avoid, steps), put each on its own '- ' line; otherwise 3-5 sentences. "
+    "You may bold drug names and key warnings with **…**. Use only **bold** and '- ' lists: no tables, no numbered lists, "
+    "no headings"
+    ),
     # 실측: '프라네어캡슐'만 물었을 때 짧은 지시로 효능·부작용 두 문장만 나와 요약처럼 보였다
     # (실험 브랜치, 2026-12-16) 약을 통째로 물으면 코드가 칸을 맞추지 않고 AI가 markdown 목록으로 쓴다
+    # (2026-12-17 실측 E4B) 와파린 설명서의 '치명적인 출혈'을 '흔한 부작용: 과량 투여 시 출혈'로 넣어서 심한 부작용 칸을 지시함
     length_overview=(
     "a markdown list, since the whole drug was asked about: first line '**<drug name>** — <one short sentence on what it is>', "
     "then one line per item found in the results, in this order: '- **효능**: …', '- **용법**: …', "
     "'- **먹으면 안 되는 사람**: …', '- **조심할 사람**: …', '- **흔한 부작용**: …', '- **심한 부작용**: …', "
-    "'- **같이 먹을 때 주의**: …'. Skip items not in the results. Keep each line short; pick what matters most to a patient"
+    "'- **같이 먹을 때 주의**: …'. Skip items not in the results. Keep each line short; pick what matters most to a patient. Anything the results call fatal, life-threatening or serious (for example bleeding, shock, anaphylaxis) goes under '심한 부작용' and is never moved to '흔한 부작용' or softened"
     ),
     length_overview_one=(
     "a markdown list, since the whole drug was asked about: one line per item found in the results, in this order: "
     "'- **효능**: …', '- **용법**: …', '- **먹으면 안 되는 사람**: …', '- **조심할 사람**: …', "
     "'- **흔한 부작용**: …', '- **심한 부작용**: …', '- **같이 먹을 때 주의**: …'. "
-    "Skip items not in the results. Keep each line short; pick what matters most to a patient"
+    "Skip items not in the results. Keep each line short; pick what matters most to a patient. Anything the results call fatal, life-threatening or serious (for example bleeding, shock, anaphylaxis) goes under '심한 부작용' and is never moved to '흔한 부작용' or softened"
     ),
     multi_one=(
     "\n\n[This answer] The user asked about several drugs; write only about '{name}' now. "

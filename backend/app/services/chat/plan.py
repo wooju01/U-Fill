@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import datetime
 from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TypeVar
@@ -57,8 +58,9 @@ def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = Fals
         # (실험 브랜치) 목록으로 쓸지 글로 쓸지 코드가 질문을 보고 정하지 않고 AI가 정한다
         # (실측: '머리가 너무 아파 무슨 약 먹어?'의 '무슨 약'을 통째로 묻는 말로 보고 증상 질문에 목록을 시킴)
         listed = prompts.length_overview_one if one_of_many else prompts.length_overview
+        # (2026-12-17 사용자 요청) 글 답도 markdown(굵은 글씨·'- ' 목록)으로, 쓸지는 AI가 정한다
         return (
-            f"{prompts.length_short}. But if the user asked about one specific drug as a whole "
+            f"{prompts.length_markdown or prompts.length_short}. But if the user asked about one specific drug as a whole "
             f"(only its name, what it is, or what it is for — not a symptom or a single topic), write instead {listed}"
         )
     if not is_overview(question):
@@ -409,7 +411,8 @@ def decide(
             return record, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 내 정보에서 찾기", True
 
     system = (
-        prompts.plan.replace("{tools}", _TOOL_LINES)
+        # (실험 브랜치, 2026-12-17) 오늘 날짜를 알려 줘야 AI가 '작년·3년치'를 기간(2025-01-01~2025-12-31)으로 바꿔 적는다
+        prompts.plan.replace("{tools}", _TOOL_LINES + (f"(Today is {datetime.now():%Y-%m-%d}.)\n" if loose_rules() else ""))
         .replace("{hint}", _hint_text(prompts, hints))
         .replace("{done}", _done_text(done, prompts.plan_observation_limit))
     )
@@ -440,7 +443,12 @@ def decide(
             break
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
-    query = clean_query(str(decision.get("query") or ""))[:_QUERY_LIMIT] or default_query
+    raw_query = str(decision.get("query") or "").strip()
+    query = clean_query(raw_query)[:_QUERY_LIMIT] or default_query
+    # (2026-12-17) 내 기록 도구는 AI가 적은 날짜·기간('2025-01-01~2025-12-31')을 읽어야 하는데, 검색어 정리는 숫자를 모두 지운다
+    # (실측: 기간이 빈 글자가 돼 질문 전체로 찾고 최근 기록을 보여 줌) → 내 기록 도구에는 AI 검색어를 그대로 넘긴다
+    if action in _RECORD_TOOLS and raw_query:
+        query = raw_query[:_QUERY_LIMIT]
     # 내 정보 질문인데 AI가 '최근에'처럼 약 이름이 아닌 말로 약 이름 도구를 고르면 힌트의 내 정보 도구로
     # (실측 LFM3: '최근에 내가 먹은 약은 뭐야?'에 '최근에'로 우리 약 검색부터 부름)
     if not loose_rules() and action in _NAME_TOOLS and _record_filler_only(query):
@@ -461,6 +469,10 @@ def decide(
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
     elif action == NO_TOOL and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
+    elif loose_rules() and action == ANSWER and not done:
+        # (실험 브랜치, 2026-12-17) 도구 없이 바로 답하기를 고르면 AI가 자유롭게 답한다(잡담 답)
+        # 실측: '현재시간 몇시야?'에 answer를 골라 자료 없음 → '약 정보를 찾지 못했어요' 고정 안내
+        action = NO_TOOL
     elif (
         not loose_rules()
         and action == NO_TOOL

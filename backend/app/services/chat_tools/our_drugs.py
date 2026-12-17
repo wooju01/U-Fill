@@ -162,9 +162,14 @@ def _clearly_named(drug: DrugDetail, query: str) -> bool:
     """(실험 브랜치) 검색어가 이 약을 분명히 가리키는지: 제품명 그대로, 검색어 뒤에 제형·함량만 붙은 이름
     ('타이레놀' → 타이레놀정500밀리그람), 또는 성분 이름. 아니면 후보만 보여 주고 AI가 고른다."""
     name = re.sub(r"\(.*?\)", "", drug.product_name).replace(" ", "")
+    # 성분 칸이 비어 있고 이름 괄호 속에만 성분이 있는 약이 많다 (실측: '제일와파린정(와파린나트륨)' — 채팅·검색으로 들어온 약).
+    # 성분은 세 글자 이상 낱말이 성분 이름 앞부분과 같을 때만 본다 ('와파린' → 와파린나트륨 O, 두 글자 '아세' → 아세트아미노펜 X)
+    ingredients = [i.replace(" ", "") for i in [*drug.ingredients, *re.findall(r"\(([^()]+)\)", drug.product_name)]]
     words = [w.replace(" ", "") for w in dict.fromkeys([query.strip(), *keywords(query, limit=5)]) if len(w) >= 2]
     return any(
-        name == w or (name.startswith(w) and _BASIC_REST.fullmatch(name[len(w) :])) or any(w in i for i in drug.ingredients)
+        name == w
+        or (name.startswith(w) and _BASIC_REST.fullmatch(name[len(w) :]))
+        or (len(w) >= 3 and any(i.startswith(w) for i in ingredients))
         for w in words
     )
 

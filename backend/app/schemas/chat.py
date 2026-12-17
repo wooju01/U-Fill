@@ -84,6 +84,13 @@ class WebSource(BaseModel):
     url: str
 
 
+class RecordSource(BaseModel):
+    """답변 근거로 쓴 내 정보 기록 (내 약·진찰). 목록이 어디서 왔는지 보여 주는 카드 한 장 (2026-12-17)."""
+
+    title: str
+    detail: str
+
+
 class ChatLink(BaseModel):
     """답 아래에 붙는 화면 이동 버튼. page는 화면 이름(경로는 프론트 constants/routes.js가 정함)."""
 
@@ -137,6 +144,8 @@ class ChatResponse(ApiResponse):
     label_sources: list[LabelSource] = []
     # 우리 데이터·식약처 모두 없어 백과사전으로 보충했을 때만 채워진다
     web_sources: list[WebSource] = []
+    # 내 약·내 기록 도구로 답했을 때 (내 정보 기록에서 가져온 목록)
+    record_sources: list[RecordSource] = []
     # 에이전트가 이번 답변에 쓴 도구 이름 (화면 표시용)
     tools_used: list[str] = []
     # 에이전트가 단계마다 생각한 것과 부른 도구

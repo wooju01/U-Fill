@@ -43,3 +43,37 @@ def test_loose_does_not_use_overview_cells(client):
     _use_llm(llm)
     body = _ask(client, "항응고정 뭐야?")
     assert "정리했어요" not in body["reply"] and "확인해 드릴게요." in body["reply"]
+
+
+def test_loose_adds_no_consult_line_and_keeps_ai_wording(client):
+    # 상담 한 줄·해요체 바꾸기도 코드가 하지 않는다 (겉모양은 AI가 정함)
+    class PlainLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            self.systems.append(system)
+            return "항응고정은 출혈에 주의해야 합니다."
+
+    _use_llm(PlainLLM(("search_our_drugs", "항응고정")))
+    body = _ask(client, "항응고정 먹을 때 조심할 거 있어?")
+    assert "주의해야 합니다" in body["reply"]
+    assert "상담하세요" not in body["reply"]
+
+
+def test_loose_summary_is_written_by_ai(client):
+    # '요약해 줘'도 코드가 줄이지 않고 AI가 앞 답변을 보고 쓴다 (도구는 다시 부르지 않음)
+    class SummaryLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            self.systems.append(system)
+            return "한 줄로 말하면 출혈을 조심해야 하는 약이에요."
+
+    llm = SummaryLLM()
+    _use_llm(llm)
+    messages = [
+        {"role": "user", "content": "항응고정 뭐야?"},
+        {"role": "assistant", "content": "항응고정은 피가 굳지 않게 하는 약이에요. 출혈에 주의해야 해요."},
+        {"role": "user", "content": "요약해줘"},
+    ]
+    from tests.conftest import assert_ok
+
+    body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
+    assert body["reply"] == "한 줄로 말하면 출혈을 조심해야 하는 약이에요."
+    assert "[앞 답변]" in llm.systems[-1]

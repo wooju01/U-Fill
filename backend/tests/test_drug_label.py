@@ -168,7 +168,7 @@ def test_lookup_goes_on_when_a_step_fails():
     error = AppError("PUBLIC_API_ERROR", "DUR API 호출 실패", 502)
     provider, calls = _ordered(TimeoutError, E_DRUG, dur_error=error)
     assert provider.lookup("해열정")[0].source == "식약처 e약은요"
-    assert calls == ["permit", "dur", "e_drug"]  # 시간 초과는 다시 시도하지 않는다
+    assert calls == ["permit", "dur", "e_drug"]  # 남은 시간이 모자라면(타임아웃 1초) 다시 부르지 않는다
     found = _ordered(TimeoutError)[0].lookup("해열정")
     assert found == [] and found.failed
     assert not _ordered(EMPTY)[0].lookup("해열정").failed
@@ -312,3 +312,31 @@ def test_lookup_goes_on_when_asked_section_is_missing():
     # 앞 자료에 다 있으면 거기서 멈춘다
     provider, calls = _ordered(PERMIT, E_DRUG)
     assert provider.lookup("와파린", need=["부작용"]) and calls == ["permit"]
+
+
+def test_lookup_retries_permit_once_on_timeout():
+    # 허가정보가 시간 초과면 남은 시간 안에서 한 번만 다시 부른다 (2026-12-17 사용자 결정)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/permit" and calls.count("/permit") == 1:
+            raise httpx.ReadTimeout("느림", request=request)
+        return httpx.Response(200, json=PERMIT if request.url.path == "/permit" else EMPTY)
+
+    provider = MfdsDrugLabel(E_URL, P_URL, "k", 20, transport=httpx.MockTransport(handler))
+    assert provider.lookup("와파린 부작용 있어?")[0].source == "식약처 의약품 제품 허가정보"
+    assert calls == ["/permit", "/permit"]
+
+    # 두 번째도 실패하면 더 부르지 않고 다음 단계로
+    calls.clear()
+
+    def always_slow(request):
+        calls.append(request.url.path)
+        if request.url.path == "/permit":
+            raise httpx.ReadTimeout("느림", request=request)
+        return httpx.Response(200, json=EMPTY)
+
+    provider = MfdsDrugLabel(E_URL, P_URL, "k", 20, transport=httpx.MockTransport(always_slow))
+    assert provider.lookup("와파린").failed
+    assert calls == ["/permit", "/permit", "/e-drug"]

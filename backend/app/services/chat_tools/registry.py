@@ -34,7 +34,8 @@ TOOLS: dict[str, Tool] = {
             "내 약·내 기록",
             "The user's own drugs and records: 'my drugs', 'drugs I took recently', 'drugs I was prescribed', "
             "'drugs I take now', dated records, checkups, memos. Use this even without a drug name. "
-            "Put dates in the query when given.",
+            "Put dates in the query when given; for a period (last year, the past 3 years, last month) "
+            "put a date range like 2025-01-01~2025-12-31.",
             get_my_records,
         ),
         Tool("check_interactions", "같이 먹어도 되는지 확인", "Whether several drugs may be taken together and whether any overlap (decided by rules, not by the model).", check_interactions),

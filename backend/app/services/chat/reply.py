@@ -169,14 +169,17 @@ def _stream_reply(
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
 
-    def sentences(final: bool) -> Iterator[str]:
-        nonlocal buffer
+    new_line = True  # 다음 문장 앞에 줄바꿈이 있었는지 (같은 줄이면 목록 항목에 이어 붙인다)
+
+    def sentences(final: bool) -> Iterator[tuple[str, bool]]:
+        nonlocal buffer, new_line
         while m := _SENTENCE_END.search(buffer):
             sentence, buffer = buffer[: m.start()], buffer[m.end() :]
-            yield sentence
+            before, new_line = new_line, "\n" in m.group()
+            yield sentence, before
         if final and buffer.strip():
             sentence, buffer = buffer, ""
-            yield sentence
+            yield sentence, new_line
 
     stream = _staged(llm.chat_stream_parts(system, turns, think), f"'{names[0]}' 답변 쓰기" if len(names) == 1 else "답변 쓰기")
     try:
@@ -189,12 +192,13 @@ def _stream_reply(
             if piece is not None:
                 raw += piece
                 buffer += piece
-            for sentence in sentences(final=piece is None):
+            for sentence, on_new_line in sentences(final=piece is None):
                 if not loose_rules() and is_fabricated_turn(sentence):
                     # AI가 사용자 말을 지어내거나 설명서 원문을 붙여 넣기 시작함 — 그 뒤는 받지 않는다
                     return "".join(sent), False, flags
                 key = re.sub(r"\s+", "", sentence)
-                if key in seen:
+                # (실험 브랜치) 겉모양은 AI에게 맡긴다 — 되풀이 문장도 빼지 않는다 (출력 한도가 끝을 정한다)
+                if key in seen and not loose_rules():
                     # 되풀이된 문장은 보내지 않고, 계속 되풀이하면 그만 받는다
                     repeats += 1
                     if repeats >= _REPEAT_STOP:
@@ -203,18 +207,20 @@ def _stream_reply(
                 seen.add(key)
                 # 내 약 목록(이름·효능)은 답 아래에 규칙이 붙이므로 AI가 약 이름을 옮겨 적은 문장은 보내지 않는다 (목록이 두 번 보임)
                 # (실측 4B: '옮겨 적지 않는다'를 어기고 '타론캡슐: 급성 경련성 동통.'처럼 약마다 한 문장씩 다시 씀)
-                if record_names and any(n in re.sub(r"\s+", "", sentence) for n in _plain_keys(record_names)):
+                # (실험 브랜치, 2026-12-17) 지우지 않는다 — 이름·효능을 지우면 '[날짜] 위궤양'·'특히,'처럼 깨진 조각이 남아 오히려 틀린 정보가 됨
+                if not loose_rules() and record_names and any(n in re.sub(r"\s+", "", sentence) for n in _plain_keys(record_names)):
                     continue
                 # 효능을 옮겨 적은 문장도 같은 이유로 보내지 않는다
                 # (실측: 4B·E4B·LFM3 모두 '6월 13일에는 급성 경련성 동통, 위궤양 … 약을 드셨어요'처럼 목록의 효능을 그대로 나열)
-                if efficacy_keys and any(k in re.sub(r"\s+", "", sentence) for k in efficacy_keys):
+                if not loose_rules() and efficacy_keys and any(k in re.sub(r"\s+", "", sentence) for k in efficacy_keys):
                     continue
                 if not sentence or _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
                     skipped = True
                     continue  # 출력 한도에서 잘린 마지막 조각
                 # (2026-12-16 규칙 줄이기) 목록·굵은 글씨는 그대로 두고(화면이 그려 줌), 나열을 5개로 자르지 않고,
                 # 의사용 말은 바꿀 수 있으면 바꾸되 못 바꿔도 문장을 지우지 않는다
-                plain, item = _list_item(soften_endings(sentence.strip()))
+                # (실험 브랜치) 말투(해요체)도 AI가 쓴 그대로 둔다
+                plain, item = _list_item(sentence.strip() if loose_rules() else soften_endings(sentence.strip()))
                 text = to_patient_voice(plain) or plain
                 if prescription:
                     text = no_self_stop(text)
@@ -247,13 +253,21 @@ def _stream_reply(
                 if skipped:
                     text, skipped = drop_leading_join(text), False
                 # 목록 항목은 줄을 바꿔 '- '로, 제목('## ')과 목록 다음 문장은 문단을 띄운다 (그 밖은 문단 나누기 규칙)
+                joined = False
                 if item:
                     delta = ("\n- " if sent else "- ") + text
+                elif loose_rules() and sent and prev_item and not on_new_line:
+                    # (실험 브랜치) 목록 항목과 같은 줄에 이어 쓴 문장은 그 항목 끝에 붙인다
+                    # (실측 4B: '- **용법**: …복용해요. 1일 최대 8정…'의 둘째 문장이 문단으로 떨어져 목록이 끊김)
+                    delta, joined = " " + text, True
                 elif sent and (prev_item or text.startswith("#")):
                     delta = "\n\n" + text
+                elif loose_rules():
+                    # (실험 브랜치) 문단은 규칙이 나누지 않고 AI가 줄을 바꾼 자리에서만 나눈다
+                    delta = (("\n\n" if on_new_line else " ") if sent else "") + text
                 else:
                     delta = breaker.gap_before(text) + text
-                prev_item = item
+                prev_item = item or joined
                 sent.append(delta)
                 yield ChatEvent(type="delta", text=delta)
     finally:

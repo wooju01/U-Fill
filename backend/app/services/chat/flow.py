@@ -2,6 +2,7 @@
 
 import re
 import time
+from datetime import datetime
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from typing import Literal
@@ -60,6 +61,7 @@ from app.services.chat_tools import (
     missing_topics,
     run_tool,
 )
+from app.services.chat_tools.records import _pretty_day
 from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_note
 from app.services.chat.plan import (
     loose_rules,
@@ -235,6 +237,21 @@ def _chat_events(
 
     # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
     previous = rewrite_target(messages)
+    if previous is not None and loose_rules():
+        # (실험 브랜치) 요약·다시 정리도 코드가 줄이지 않고 AI가 앞 답변을 보고 사용자가 원한 대로 쓴다 (도구는 다시 부르지 않음)
+        step = AgentStep(thought="앞 답변을 다시 정리해요", tool=REWRITE_TOOL, query="", found=True, by_rule=True)
+        yield ChatEvent(type="answering", message="앞 답변을 다시 정리하는 중")
+        # 앞 답변이 내 약 목록이면 효능을 사용자의 병으로 말하지 않게 (실측: '요약해줘'에 '…증상들을 완화하기 위해 사용되었어요')
+        system = prompts.answer(
+            f"[앞 답변]\n{previous}",
+            "what the user asked for (for example shorter, simpler, or as a list). If the previous answer lists the user's "
+            "own drugs, the efficacy next to each drug is what its label says it is for, not the user's illness: do not say "
+            "the user had those conditions or that the drugs were prescribed for them",
+        )
+        text, blocked, flags = yield from _stream_reply(llm, system, [ChatTurn(m.role, m.content) for m in messages], previous)
+        reply = _guard_reply(text, blocked, previous, UNGROUNDED_REPLY, flags=flags)
+        yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=[REWRITE_TOOL], steps=[step]))
+        return
     if previous is not None:
         step = AgentStep(thought="앞 답변에서 중요한 것만 골라요", tool=REWRITE_TOOL, query="", found=True, by_rule=True)
         yield ChatEvent(type="answering", message="앞 답변에서 중요한 것을 고르는 중")
@@ -280,18 +297,24 @@ def _chat_events(
     # 약 효능·복용량은 잡담 지시문(small_talk)이 말하지 말라고 하고, 약 이름이 든 질문은 약 정보 찾기로 간다
     def _small_talk() -> Iterator[ChatEvent]:
         yield ChatEvent(type="answering", message="답변을 쓰는 중")
-        raw, _, _ = yield from _stream_reply(llm, prompts.small_talk, turns, "", think=False, check_numbers=False)
-        reply = soften_endings(flatten_markdown(raw))
-        yield _done(ChatResponse(reply=paragraphize(reply), sources=[], emergency=False))
+        system = prompts.small_talk
+        if loose_rules():
+            # (실험 브랜치, 2026-12-17) 모델은 시계가 없어 '지금 몇 시야?'에 답하지 못함 → 지금 날짜·요일·시각을 알려 준다(화면에는 안 보임).
+            # 서버 시계(한국) 기준. 잡담 답은 숫자 검사를 하지 않아 시각을 말해도 막히지 않는다
+            system += f"\n(Now: {datetime.now():%Y-%m-%d %A %H:%M}, Korea time.)"
+        raw, _, _ = yield from _stream_reply(llm, system, turns, "", think=False, check_numbers=False)
+        # (실험 브랜치) 말투·목록·문단은 AI가 쓴 그대로
+        reply = raw.strip() if loose_rules() else paragraphize(soften_endings(flatten_markdown(raw)))
+        yield _done(ChatResponse(reply=reply, sources=[], emergency=False))
 
     # 할 수 있는 일을 물으면 AI가 기능 소개로 답한다 (도구 없음). 답이 비거나 막히면 정해진 안내로 대신 답한다
     def _capability_talk(links: Sequence[ChatLink] | None = None) -> Iterator[ChatEvent]:
         yield ChatEvent(type="answering", message="답변을 쓰는 중")
         raw, blocked, _ = yield from _stream_reply(llm, prompts.capability, turns, "", think=False)
-        reply = soften_endings(flatten_markdown(raw))
+        reply = raw.strip() if loose_rules() else soften_endings(flatten_markdown(raw))
         if not reply.strip() or blocked or ungrounded_numbers(reply, ""):
             reply = CAPABILITY_REPLY
-        yield _done(ChatResponse(reply=paragraphize(reply), sources=[], emergency=False, links=list(links or [])))
+        yield _done(ChatResponse(reply=reply if loose_rules() else paragraphize(reply), sources=[], emergency=False, links=list(links or [])))
 
     # 약 이름이 있으면 약 질문으로 본다
     if capability_question(question) and not has_our_drug(replace(base_ctx, search_text=question)):
@@ -426,6 +449,10 @@ def _chat_events(
 
     # 4) 모은 도구 결과로 답변
     context = _answer_context(done)
+    if loose_rules() and context:
+        # (실험 브랜치, 2026-12-17) AI가 오늘 날짜를 몰라 6월에 받은 약을 '최근 3일 이내'라고 함 → 자료 맨 앞에 오늘을 적는다(화면에는 안 보임).
+        # 시스템 지시가 아니라 자료에 넣어야 AI가 답에 날짜를 써도 숫자 검사(근거에 있는 숫자만)에 걸리지 않는다
+        context = f"[오늘] {_pretty_day(datetime.now().strftime('%Y%m%d'))}\n\n{context}"
     used = [s for s in done if s.result.observation]
     # 물은 항목(부작용 등)이 찾은 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
     lacking = [] if loose_rules() else missing_topics(question, context)
@@ -436,6 +463,7 @@ def _chat_events(
                 sources=[src for s in used for src in s.result.sources],
                 label_sources=[src for s in used for src in s.result.label_sources],
                 web_sources=[src for s in used for src in s.result.web_sources],
+                record_sources=[src for s in used for src in s.result.record_sources],
                 emergency=False,
                 tools_used=tools_used,
                 steps=steps,
@@ -470,8 +498,11 @@ def _chat_events(
         record_steps = [s for s in done if s.action in _RECORD_TOOLS and s.result.appendix]
         record_names = [n for s in record_steps for n in s.result.record_names]
         system = prompts.answer(
-            _hide_record_names(context, record_names, question),
-            _answer_length(prompts, question),
+            # (실험 브랜치, 2026-12-17) 약 이름을 가리지 않는다 — 가리면 AI가 '(효능: 위궤양)'만 보고 그날을 위궤양으로 말함
+            context if loose_rules() else _hide_record_names(context, record_names, question),
+            # (실험 브랜치, 2026-12-17) AI가 내 기록 도구를 골랐으면 목록은 코드가 붙이므로 '통째로 물으면 목록' 지시를 빼고 글 지시만
+            # 실측(E4B '내가 최근에 먹은 약 알려줘'): 목록 지시를 따라 이름 없는 '- **효능**: 위궤양' 목록을 만들어 코드 목록과 겹침
+            prompts.length_short if from_records and loose_rules() else _answer_length(prompts, question),
             from_web,
             symptom=bool(symptom_steps),
             records=from_records,
@@ -492,7 +523,8 @@ def _chat_events(
         reply = _guard_reply(text, blocked, context, WEB_NUMBER_REPLY if from_web else UNGROUNDED_REPLY, prescription, flags=flags)
         # (2026-12-16) 상담 권유는 AI에게 시키지 않고(코드 안내와 겹쳐 서너 번 나왔음), 답에 의사·약사 이야기가 없을 때만 한 줄 붙인다
         # 화면은 delta로 쌓은 블록을 그리므로 붙인 줄도 delta로 보낸다
-        if not blocked and reply and not re.search(r"의사|약사", reply):
+        # (실험 브랜치) 상담 한 줄도 코드가 붙이지 않는다 — AI가 정한다
+        if not loose_rules() and not blocked and reply and not re.search(r"의사|약사", reply):
             reply = f"{reply}\n\n{SUMMARY_CONSULT}"
             yield ChatEvent(type="delta", text="\n\n" + SUMMARY_CONSULT)
         # (2026-12-16) 자료에 없는 음식 문장 고치기(drop_missing_food_claims)는 뺐다 — 규칙 줄이기
@@ -528,6 +560,7 @@ def _chat_events(
             sources=[src for s in used for src in s.result.sources],
             label_sources=[src for s in used for src in s.result.label_sources],
             web_sources=[src for s in used for src in s.result.web_sources],
+                record_sources=[src for s in used for src in s.result.record_sources],
             emergency=False,
             tools_used=tools_used,
             steps=steps,

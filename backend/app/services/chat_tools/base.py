@@ -15,7 +15,7 @@ from app.repositories.date_memos import DateMemosRepository
 from app.repositories.drugs import DrugsRepository, compact_name, has_inserted_letters
 from app.repositories.medications import MedicationsRepository
 from app.rules.chat_guard import ANIMAL_WORDS
-from app.schemas.chat import ChatSource, LabelSource, WebSource
+from app.schemas.chat import ChatSource, LabelSource, RecordSource, WebSource
 
 # (실험 브랜치 experiment/loosen-code-rules) AI가 판단하고 코드는 돕는다:
 # 도구 고르기 안전망은 'AI 형식 오류'와 '같은 검색·확인 반복'만 남기고, 나머지는 AI가 고른 대로 따른다.
@@ -84,6 +84,7 @@ class ToolResult:
     sources: list[ChatSource] = field(default_factory=list)
     label_sources: list[LabelSource] = field(default_factory=list)
     web_sources: list[WebSource] = field(default_factory=list)
+    record_sources: list[RecordSource] = field(default_factory=list)
     # 찾은 약이 전문의약품인지 (식약처 허가정보) — 답변에서 '복용을 중단하세요'를 바꾸는 데 쓴다
     prescription: bool = False
     # 병용 규칙이 찾은 경고: ((약마다 이름 후보들), 사용자에게 보여 줄 경고 문장). AI가 빠뜨려도 답에 넣는다

@@ -53,6 +53,8 @@ class ChatPrompts:
 
     # 화면에 보일 모델 이름 (나중에 사용자가 시험을 마친 모델 중에서 고를 때 쓴다)
     label: str = ""
+    # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
+    length_markdown: str = ""
 
     def answer(
         self,
