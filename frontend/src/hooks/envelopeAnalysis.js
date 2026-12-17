@@ -39,6 +39,8 @@ function load() {
 let state = load()
 // 분석을 새로 시작하거나 지우면 늘어난다. 끝난 분석의 번호가 다르면 결과를 버린다
 let run = 0
+// 진행 중인 분석 요청을 끊을 때 쓴다 ('분석 취소')
+let controller = null
 const listeners = new Set()
 
 function persist() {
@@ -68,6 +70,9 @@ export function useEnvelopeAnalysis() {
 
 export async function startAnalysis(file) {
   const mine = ++run
+  controller?.abort()
+  controller = new AbortController()
+  const { signal } = controller
   set({ ...EMPTY, loading: true })
   const onProgress = (event) => {
     if (mine !== run) return
@@ -76,7 +81,7 @@ export async function startAnalysis(file) {
     else set({ progress: { ...p, step: event.step, readSince: event.step === 'read' ? Date.now() : p.readSince } })
   }
   try {
-    const data = await analyzeEnvelopeStream(file, onProgress)
+    const data = await analyzeEnvelopeStream(file, onProgress, signal)
     if (mine === run) set({ data, loading: false })
   } catch (error) {
     if (mine === run) set({ error, loading: false })
@@ -111,8 +116,10 @@ export function clearNameCheck(index) {
 
 export const setDispenseDate = (date) => set({ dispenseDate: date })
 
-// 로그인·로그아웃 때 부른다. 진행 중인 분석은 결과를 버린다
+// '분석 취소'와 로그인·로그아웃 때 부른다. 진행 중인 분석 요청을 끊고, 사진을 넣기 전 상태로 되돌린다 (사용자 요청)
 export function clearEnvelopeAnalysis() {
   run++
+  controller?.abort()
+  controller = null
   set({ ...EMPTY })
 }

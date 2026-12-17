@@ -6,7 +6,7 @@ import { MAX_DRUG_NAMES } from '../../constants/drugs'
 import DrugName, { Unread } from '../envelope/DrugName.jsx'
 import { useDialog } from '../envelope/dialog.jsx'
 import DrugEditor from '../envelope/DrugEditor.jsx'
-import { applyEdit, canEditName, dosageText, fromInput, linkName, sameKey, toInput, toMedication } from '../envelope/drugFields.js'
+import { LOOKUP_FAILED_NOTE, MISSING_NOTE, applyEdit, canEditName, dosageText, fromInput, isConfirmed, isFound, linkName, sameKey, toInput, toMedication } from '../envelope/drugFields.js'
 
 function todayKey() {
   const now = new Date()
@@ -20,7 +20,10 @@ function AddToMine({ items, readDate, added, onAdded }) {
   const [dateEdited, setDateEdited] = useState(false)
   const [ask, dialog] = useDialog()
   const [state, setState] = useState({ phase: 'idle' }) // idle | busy | dup | done
-  const picked = items.filter((it) => it.checked && it.name.trim())
+  // 약 데이터에서 확인된 약(제안을 고른 것 포함)만 넣는다. 확인 안 된 약은 알려 주고 뺀다 (사용자 결정, 약 봉투 화면과 같음)
+  const checkedItems = items.filter((it) => it.checked && it.name.trim() && isFound(it.drug, it.chosen))
+  const picked = checkedItems.filter((it) => isConfirmed(it.drug, it.chosen))
+  const unconfirmed = checkedItems.filter((it) => !picked.includes(it))
   const rows = picked.map((it) => ({
     key: it.key,
     name: (it.linkName ?? it.name).trim(),
@@ -46,9 +49,10 @@ function AddToMine({ items, readDate, added, onAdded }) {
     const count = targets.length - failed.length
     if (count) onAdded?.()
     const skipped = noTimes.length ? ` 하루 횟수를 읽지 못해 뺀 약: ${noTimes.map((r) => r.name).join(', ')}.` : ''
+    const left = unconfirmed.length ? ` 약 데이터에서 확인되지 않아 뺀 약: ${unconfirmed.map((it) => it.name).join(', ')}.` : ''
     setState({
       phase: 'done',
-      message: (failed.length ? `${count}개를 넣었어요. 넣지 못한 약: ${failed.join(', ')}.` : `${count}개를 내 정보에 넣었어요.`) + skipped,
+      message: (failed.length ? `${count}개를 넣었어요. 넣지 못한 약: ${failed.join(', ')}.` : `${count}개를 내 정보에 넣었어요.`) + skipped + left,
     })
   }
 
@@ -126,10 +130,15 @@ function AddToMine({ items, readDate, added, onAdded }) {
             ? `${ready.length}개 약을 내 정보에 추가`
             : picked.length
               ? "하루 횟수가 없어요. '수정'에서 골라 주세요"
-              : '넣을 약을 골라 주세요'}
+              : unconfirmed.length
+                ? '약 데이터에서 확인된 약만 넣을 수 있어요'
+                : '넣을 약을 골라 주세요'}
       </button>
       {ready.length > 0 && noTimes.length > 0 && (
         <p className="text-xs text-amber-700">하루 횟수가 없는 약은 빼고 넣어요 (&lsquo;수정&rsquo;에서 고를 수 있어요): {noTimes.map((r) => r.name).join(', ')}</p>
+      )}
+      {unconfirmed.length > 0 && (
+        <p className="text-xs text-amber-700">약 데이터에서 확인되지 않은 약은 빼고 넣어요 (제안을 고르거나 &lsquo;수정&rsquo;에서 이름을 고쳐 주세요): {unconfirmed.map((it) => it.name).join(', ')}</p>
       )}
       {state.error && <p className="text-xs text-red-600">{state.error}</p>}
     </div>
@@ -178,6 +187,8 @@ function Row({ item, canEdit, onChange, onRecheck, drugId }) {
   const [editing, setEditing] = useState(false)
   const view = viewOf(item)
   const { drug, chosen, name } = view
+  // 약 데이터에서 못 찾은 글자는 고를 수 없다 (이름을 고쳐 찾으면 고를 수 있음)
+  const selectable = canEdit && !!name && isFound(drug, chosen)
   const set = (patch) => onChange(item.key, patch)
   // 화면에 보이는 이름으로 다시 찾은 것만
   const check = item.check?.name === drug.name ? item.check : null
@@ -191,8 +202,8 @@ function Row({ item, canEdit, onChange, onRecheck, drugId }) {
     }
     const back = next === (item.original.name ?? '').trim()
     set({ edit: values, chosen: null, checked: true, check: null })
-    // 이름을 실제로 바꿨으면 약 데이터를 다시 찾는다. 허가 목록에 없는 약은 안내를 그대로 둔다 (약 봉투 화면과 같음)
-    if (!back && !item.original.not_found) onRecheck(item.key, next)
+    // 이름을 실제로 바꿨으면 약 데이터를 다시 찾는다. 있으면 '찾은 약'으로 올라간다 (약 봉투 화면과 같음)
+    if (!back) onRecheck(item.key, next)
   }
 
   return (
@@ -200,8 +211,8 @@ function Row({ item, canEdit, onChange, onRecheck, drugId }) {
       <div className="flex items-start gap-2 text-sm">
         <input
           type="checkbox"
-          checked={item.checked}
-          disabled={!canEdit || !name}
+          checked={item.checked && isFound(drug, chosen)}
+          disabled={!selectable}
           onChange={(e) => set({ checked: e.target.checked })}
           className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600"
           aria-label={`${name} 선택`}
@@ -246,7 +257,11 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
   const views = items.map(viewOf)
   // 질문한 뒤에도 내 정보에 넣기 전이면 체크(넣을 약 고르기)와 복용방법을 고칠 수 있게 둔다 (사용자 결정)
   const canEdit = !disabled || !photo.added
-  const picked = views.filter((v) => v.checked && v.name.trim()).map((v) => v.name.trim())
+  // 못 찾은 글자로는 질문하지 않는다 (사용자 결정: 잘못 읽은 이름으로 엉뚱한 답이 나오지 않게)
+  const picked = views.filter((v) => v.checked && v.name.trim() && isFound(v.drug, v.chosen)).map((v) => v.name.trim())
+  // DB나 식약처에서 찾은 약. 못 찾은 글자는 보여 주지 않는다 (사용자 결정, 약 봉투 화면과 같음)
+  const found = items.filter((it, i) => isFound(it.original, it.chosen) || isFound(views[i].drug, views[i].chosen))
+  const lookupFailed = items.some((it) => !found.includes(it) && it.original.lookup_failed)
   const tooMany = picked.length > MAX_DRUG_NAMES
 
   // 약 이름 → 우리 약 번호 (이름을 누르면 상세 창). 못 찾은 이름은 null로 기억해 다시 묻지 않는다
@@ -282,14 +297,22 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
     )
   }
 
+  const rowsOf = (list) => (
+    <ul className="space-y-1.5">
+      {list.map((it) => (
+        <Row key={it.key} item={it} drugId={drugIds[viewOf(it).linkName]} canEdit={canEdit} onChange={change} onRecheck={recheck} />
+      ))}
+    </ul>
+  )
+
   return (
     <div className="space-y-2">
-      <p className="text-sm text-slate-700">사진에서 이 약들을 찾았어요. 맞는 약만 골라 주세요.</p>
-      <ul className="space-y-1.5">
-        {items.map((it, i) => (
-          <Row key={it.key} item={it} drugId={drugIds[views[i].linkName]} canEdit={canEdit} onChange={change} onRecheck={recheck} />
-        ))}
-      </ul>
+      <p className="text-sm text-slate-700">
+        {found.length ? `찾은 약 ${found.length}개예요. 맞는 약만 골라 주세요.` : '약 데이터에서 찾은 약이 없어요.'}
+      </p>
+      {found.length > 0 && rowsOf(found)}
+      <p className="text-xs text-amber-700">{MISSING_NOTE}</p>
+      {lookupFailed && <p className="text-xs text-amber-700">{LOOKUP_FAILED_NOTE}</p>}
       {views.some((v) => v.drug.name || v.drug.read_text) && (
         <p className="text-xs text-slate-500">글자를 잘못 읽었을 수 있어요. 봉투와 꼭 비교해 보세요.</p>
       )}

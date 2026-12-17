@@ -41,7 +41,8 @@ _CATEGORY_WORD = re.compile(r"[\[【]\s*[가-힣]{2,}")
 # 이름 끝의 함량 ('액사딘캡슐150mg' → 제형 확인은 '액사딘캡슐'로)
 # '…그람·그램' 앞 글자는 OCR이 틀리게 읽어도 함량으로 본다 (실측: '2밀리그람'을 '2일리그람'으로 읽음)
 # 칸이 좁아 함량 단위가 잘려 인쇄돼도('500밀', '500밀리') 함량으로 본다 (실측: '종근당아목시실린캡슐500밀')
-_STRENGTH = re.compile(r"\s*\d+(?:[.,]\d+)*\s*(?:mg|[가-힣]{0,2}그[램람]|밀리?|ml|mL|g|mcg|μg|iu)$", re.IGNORECASE)
+# 복합제 함량은 '/'로 이어진다 ('타진서방정10/5mg')
+_STRENGTH = re.compile(r"\s*\d+(?:[.,/]\d+)*\s*(?:mg|[가-힣]{0,2}그[램람]|밀리?|ml|mL|g|mcg|μg|iu)$", re.IGNORECASE)
 _PAREN = re.compile(r"\([^)]*\)")
 # 약 이름의 끝(제형). OCR이 '캅셀·칼셀·갑낼'처럼 읽는 경우도 받는다
 # 실측: Surya가 '캡슐'을 '캡슬'로, '캡 술'(띄어쓰기까지)로 읽음 — 제형은 띄어쓰기를 빼고 본다(_form_base)
@@ -78,7 +79,8 @@ _NUMBER_DOSAGE = re.compile(r"\|\s*(\d+(?:\.\d+)?)(?:\s*\|\s*|\s+)(\d{1,2})(?:\s
 # 표 제목 줄. 이 줄 위(영수증·환자 정보)는 약을 찾지 않는다
 _HEADER = re.compile(r"약품명|" + _DOSAGE_HEADER.pattern)
 # 약 이름 바로 아래 괄호로만 된 약 종류 줄 ('(당뇨병 치료제)'). 이 줄 다음부터 복용방법 숫자까지는 성분·설명 줄이다
-_CATEGORY_LINE = re.compile(r"^\s*\(.+\)\s*$")
+# 닫는 괄호를 ']'로 읽어도 같은 줄로 본다 (사용자 결정, 실측: '(당뇨병 치료제)'를 '(1선노별 한 치료제]'로 읽어 성분 줄이 약 이름으로 나옴)
+_CATEGORY_LINE = re.compile(r"^\s*\(.+[)\]]\s*$")
 # 표 제목이 여러 줄로 나뉘어 읽힌 나머지 줄 ('투약량 | 1 일', '투여량수 | 투 약', '일 수'). 약 이름 찾기에서 건너뛴다
 _HEADER_REST = re.compile(r"^[\s|1회일투약여량횟수복용법및]+$")
 # Surya가 그림을 보고 지어낸 영어 설명 줄 ('An illustration showing a white capsule ...')
@@ -129,10 +131,17 @@ def _trim_edges(text: str) -> str:
     return text
 
 
+# 이름 앞의 한 글자 표시 ('(비)푸링정'의 비급여 표시, 여는 괄호를 못 읽은 '비)푸링정')와, 닫히지 않고 잘린 끝 괄호 ('타진서방정10/5mg_(1정').
+# 붙어 있으면 DB·식약처에서 이름을 찾지 못해 뗀다 (사용자 결정)
+_LEAD_MARK = re.compile(r"^\(?[가-힣]\)\s*")
+_OPEN_TAIL = re.compile(r"[\s_]*\([^()]*$")
+
+
 def _name_from_cell(cell: str) -> str | None:
     """칸 하나가 약 이름이면 이름을 돌려준다."""
     # 괄호 앞 '_'도 뗀다 (실측: '*코푸시럽_(0.2g,3mg)')
-    name = re.sub(r"_+(?=\()", "", _trim_edges(_CATEGORY.sub("", cell)))
+    name = _OPEN_TAIL.sub("", _LEAD_MARK.sub("", _trim_edges(_CATEGORY.sub("", cell))))
+    name = re.sub(r"_+(?=\()", "", name)
     if len(name) < 2 or not _HANGUL_OR_ALPHA.search(name) or _NOT_NAME.search(name):
         return None
     # 숫자로 시작하는 칸은 이름이 아니다 (표의 '1정' 칸이 '정'으로 끝나도)
@@ -1005,6 +1014,58 @@ def _whole_terms(name: str) -> list[str]:
 REREAD_SIMILARITY = 0.5
 
 
+def _reread_similarity(a: str, b: str) -> float:
+    """처음 읽은 이름과 크게 다시 읽은 이름이 같은 약인지 볼 때의 비슷함. 짧은 이름('부팅정'·'푸밍정')은 이름 전체를 자음·모음으로 견준다."""
+    if score := letter_similarity(_base_or_full(a), _base_or_full(b)):
+        return score
+    x, y = _form_base(a), _form_base(b)
+    if min(len(x), len(y)) > SHORT_NAME:
+        return 0.0
+    return SequenceMatcher(None, unicodedata.normalize("NFD", x), unicodedata.normalize("NFD", y), autojunk=False).ratio()
+
+
+# 제형까지 이 글자 수 이하면 짧은 이름 (letter_similarity가 견주지 않는 길이: 제형 빼고 2글자)
+SHORT_NAME = 3
+
+
+def blank_pattern(reading: OcrReading, name: str) -> tuple[str, re.Pattern[str]] | None:
+    """흐린 글자가 딱 하나인 이름에서 그 글자를 빈칸으로 둔 모양과, 찾을 또렷한 글자 ('푸밍정'의 '밍'이 흐림 → '푸', '푸○정') (사용자 결정).
+
+    실측: 뭉개진 '푸링정'은 어떻게 키워도 '링'을 못 읽지만(점수 0.04~0.29), '푸○정'인 약은 식약처에 푸링정 하나다.
+    빈칸이 둘 이상이면 맞는 약이 너무 많고, 제형만 또렷하면('○정') 찾을 글자가 없어 쓰지 않는다.
+    """
+    scored = _name_scores(reading, _base_name(name)) or []
+    blank = [i for i, (_, p) in enumerate(scored) if p is not None and p < UNCLEAR_CONFIDENCE]
+    if len(blank) != 1:
+        return None
+    text = "".join(c for c, _ in scored)
+    front, back = text[: blank[0]], text[blank[0] + 1 :]
+    parts = [t for t in (front, back) if t and _FORM_END.sub("", t)]
+    if not parts:
+        return None
+    return max(parts, key=len), re.compile(re.escape(front) + "." + re.escape(back))
+
+
+def is_blank_match(pattern: re.Pattern[str], product: str) -> bool:
+    """제품명(괄호·함량·띄어쓰기 뺌)이 빈칸 모양과 맞는지."""
+    return bool(pattern.fullmatch(_form_base(product)))
+
+
+def _blank_matches(catalog: DrugsRepository, name: str, blank: tuple[str, re.Pattern[str]]) -> list[str]:
+    """빈칸 모양과 맞는 약이 3개 이하일 때만 (많으면 어느 약인지 알 수 없음). 함량 숫자를 읽었으면 함량도 같은 약만."""
+    term, pattern = blank
+    numbers = re.findall(r"\d+", _PAREN.sub("", name))
+    found = [
+        n for n in catalog.names_containing("human", term, BLANK_SCAN)
+        if is_blank_match(pattern, n) and (not numbers or re.findall(r"\d+", _PAREN.sub("", match_name(n))) == numbers)
+    ]
+    return found if len(found) <= PART_MATCH_LIMIT else []
+
+
+# 빈칸 모양을 약 데이터에서 이만큼까지 견줘 본다
+BLANK_SCAN = 1000
+
+
 def reread_missing(
     drugs: list[EnvelopeDrug],
     ocr: OCRProvider,
@@ -1031,12 +1092,13 @@ def reread_missing(
     names = list(dict.fromkeys(d.name for d, _ in _extract_any(reading.lines, other_names) if d.name))
     pairs: dict[int, str] = {}
     for i in missing:
-        scored = [(letter_similarity(_base_or_full(drugs[i].name), _base_or_full(n)), n) for n in names]
+        scored = [(_reread_similarity(drugs[i].name, n), n) for n in names]
         best = max(scored, default=(0.0, ""))
         if best[0] >= REREAD_SIMILARITY:
             pairs[i] = best[1]
     if not pairs:
         return drugs
+    blanks = {i: b for i, n in pairs.items() if (b := blank_pattern(reading, n))}
     result = list(drugs)
     for attempt in range(2):
         # 처음엔 DB만, 못 찾은 약이 남았으면 공공 API에서 찾아 넣고 한 번 더
@@ -1047,10 +1109,22 @@ def reread_missing(
             terms = [t for i in left for t in _whole_terms(pairs[i])]
             if not lookup or not terms:
                 break
-            lookup(list(dict.fromkeys(terms)))
+            terms = list(dict.fromkeys(terms))
+            near: dict[str, list] = {}
+            for i in left:
+                if i in blanks and blanks[i][0] not in terms:
+                    near.setdefault(blanks[i][0], []).append(blanks[i][1])
+            if near:
+                lookup([*terms, *near], near)
+            else:
+                lookup(terms)
         for i in left:
             found = catalog.names_by_letters("human", _base_or_full(pairs[i]), SUGGEST_LIMIT)
-            if found := [n for n in found if not has_inserted_letters(pairs[i], n)]:
+            found = [n for n in found if not has_inserted_letters(pairs[i], n)]
+            # 흐린 글자를 빈칸으로 둔 이름은 식약처까지 찾은 뒤에만 견준다 (우리 DB에는 일부 약만 있어 하나뿐인지 알 수 없음)
+            if not found and i in blanks and (attempt or not lookup):
+                found = _blank_matches(catalog, pairs[i], blanks[i])
+            if found:
                 result[i] = result[i].model_copy(update={"suggestions": found})
     return result
 
@@ -1131,7 +1205,7 @@ def check_edited_name(
 
     우리 약 데이터에 똑같은 약 → 확인됨, 없으면 공공 API(lookup, e약은요·DUR·허가정보)에서 찾아 넣고 다시 견준다.
     그래도 없으면 이름(괄호·함량 뺌)이 그대로 들어간 약 3개 이하, 그다음 앞·뒤 한 글자 뺀 검색어로 한 번 더.
-    직접 친 이름은 흐린 글자가 없으니 이름 전체를 잘 읽은 부분으로 본다. 아무것도 없으면 '현재 허가 목록에 없는 약'.
+    직접 친 이름은 흐린 글자가 없으니 이름 전체를 잘 읽은 부분으로 본다. 아무것도 없으면 '약 데이터에서 찾지 못했어요'.
     """
     name = name.strip()
     d = check_names([EnvelopeDrug(name=name)], catalog)[0]
@@ -1292,7 +1366,8 @@ def analyze_envelope(
     drugs = add_suggestion_units(hide_unclear_dosage(drugs, sources, per_line))
     if progress:
         progress("finish", None)
-    names = [d.name for d in drugs if d.name]
+    # 약 데이터(DB·식약처)에서 확인된 이름만 찾은 약으로 기록한다. '정'으로 끝나는 글자라고 약으로 보지 않는다 (사용자 결정)
+    names = [d.name for d in drugs if d.name and (d.verified or d.cancelled)]
     # 약 이름을 하나도 못 읽었어도 사진 전체를 오류로 내지 않고, 약마다 '읽을 수 없어요'로 보여 준다 (사용자 결정)
     job = OcrJobRecord(job_id=uuid.uuid4().hex, status="done", extracted_names=tuple(names))
     repo.save(job)

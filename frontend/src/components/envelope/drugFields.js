@@ -88,8 +88,8 @@ export function dosageText(drug, chosen) {
 
 // '수정'으로 고친 칸을 분석 결과의 약에 덮어쓴다 (화면·저장·내 약 목록이 모두 고친 값을 쓰게).
 // 고친 칸은 '읽지 못했어요'에서 빼고, 이름을 실제로 바꿨을 때만 '직접 고침'으로 본다(흐림·잘림 표시는 지움).
-// '현재 허가 목록에 없는 약이에요.'(not_found)는 사진에서 읽은 이름으로 찾은 결과라 고쳐도 그대로 둔다 (사용자 결정).
-// 그 밖의 약은 고친 이름으로 약 데이터를 다시 찾은 결과(check)로 확인됨·'혹시 이 약인가요?'·허가 목록 안내를 바꾼다 (사용자 결정)
+// 고친 이름으로 약 데이터를 다시 찾은 결과(check)로 확인됨·'혹시 이 약인가요?'·못 찾음 안내를 바꾼다.
+// 사진에서 읽은 이름을 못 찾은 글자(not_found)도 고치면 다시 찾아, 있으면 '찾은 약'으로 올린다 (사용자 결정)
 export function applyEdit(drug, edit, check) {
   if (!edit) return drug
   const text = (v) => String(v ?? '').trim() || null
@@ -105,8 +105,8 @@ export function applyEdit(drug, edit, check) {
   out.unclear_fields = (drug.unclear_fields ?? []).filter((k) => out[k] == null)
   const name = edit.name?.trim()
   if (name && name !== (drug.name ?? '').trim()) {
-    Object.assign(out, { name, edited: true, unclear: false, truncated: false, verified: false, cancelled: null, cancelled_date: null, lookup_failed: false })
-    const found = !drug.not_found && check?.name === name && check.status === 'done' ? check.result : null
+    Object.assign(out, { name, edited: true, unclear: false, truncated: false, verified: false, cancelled: null, cancelled_date: null, lookup_failed: false, not_found: false })
+    const found = check?.name === name && check.status === 'done' ? check.result : null
     if (found)
       Object.assign(out, {
         verified: found.verified,
@@ -120,6 +120,17 @@ export function applyEdit(drug, edit, check) {
   }
   return out
 }
+
+// 약 데이터(DB·식약처)에서 확인된 약인지: 똑같은 약이 있음·식약처에 허가가 끝난 약으로 있음·사용자가 제안을 고름.
+// 글자 모양('정'으로 끝남 등)으로는 정하지 않는다 (사용자 결정). 확인된 약만 내 약 목록에 넣는다
+export const isConfirmed = (drug, chosen) => Boolean(chosen || drug.verified || drug.cancelled)
+
+// '찾은 약' 아래 안내: 잘못 읽어 못 찾은 약이 말없이 빠지지 않게 (글자 자체는 보여 주지 않음)
+export const MISSING_NOTE = '봉투에 있는 약이 빠졌으면 직접 추가해 주세요.'
+export const LOOKUP_FAILED_NOTE = '식약처가 답하지 않아 확인하지 못한 글자가 있어요. 잠시 뒤 다시 분석해 주세요.'
+
+// '찾은 약' 칸에 둘지: 확인된 약 + 비슷한 약이 있어 사용자가 고를 수 있는 약. 나머지 글자는 화면에 보여 주지 않는다 (사용자 결정)
+export const isFound = (drug, chosen) => isConfirmed(drug, chosen) || drug.suggestions?.length > 0
 
 // 이름을 직접 고칠 수 있는 약: '혹시 이 약인가요?' 버튼도 없고 확인됨도 아닌 약 (사용자 결정. 복용방법은 모든 약을 고칠 수 있음)
 export const canEditName = (drug) => !drug.verified && !(drug.suggestions?.length > 0)

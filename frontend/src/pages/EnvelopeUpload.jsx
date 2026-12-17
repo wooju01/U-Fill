@@ -3,10 +3,11 @@ import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
 import DrugName, { Unread } from '../components/envelope/DrugName.jsx'
 import DrugEditor from '../components/envelope/DrugEditor.jsx'
 import { OK, useDialog } from '../components/envelope/dialog.jsx'
-import { applyEdit, canEditName, dosageText, fromInput, linkName, sameKey, toInput, toMedication } from '../components/envelope/drugFields.js'
+import { LOOKUP_FAILED_NOTE, MISSING_NOTE, applyEdit, canEditName, dosageText, fromInput, isConfirmed, isFound, linkName, sameKey, toInput, toMedication } from '../components/envelope/drugFields.js'
 import { addMedication, findHumanDrugIds, listMedications } from '../api'
 import {
   chooseName,
+  clearEnvelopeAnalysis,
   clearNameCheck,
   editDrug,
   recheckName,
@@ -132,27 +133,51 @@ export default function EnvelopeUpload() {
   // 분석 결과를 바로 내 약 목록에 넣는다 (저장한 기록 표의 '내 약 목록에 추가'와 같은 순서·같은 값, 저장 기록에는 넣지 않음)
   async function addToMedications() {
     setAdding({ busy: false, error: null })
-    const rows = drugs.map((d, i) => ({ index: i, ...recordOf(d, chosen[i]) }))
-    // 고쳐야 할 것: 이름(흐림·없음)과 하루 횟수. 이름은 고칠 수 있는 약이면 '수정', 아니면 '혹시 이 약인가요?'에서 고르기
-    const problems = rows
-      .map((r) => {
-        const why = []
-        if (r.status === 'unclear' || !r.name)
-          why.push(canEditName(original[r.index]) ? "약 이름 ('수정')" : "약 이름 ('혹시 이 약인가요?'에서 고르기)")
-        if (!r.times_per_day) why.push("하루 횟수 ('수정')")
-        return [r, why]
-      })
-      .filter(([, why]) => why.length)
-    setNeedFix(problems.map(([r]) => r.index))
+    setNeedFix([])
+    // '찾은 약'에서 아직 제안을 고르지 않은 약은 알려 주고 뺀다 (사용자 결정)
+    const found = foundRows.map((i) => ({ index: i, ...recordOf(drugs[i], chosen[i]) }))
+    const rows = found.filter((r) => isConfirmed(drugs[r.index], chosen[r.index]))
+    const waiting = found.filter((r) => !rows.includes(r))
+    if (waiting.length) {
+      const names = (
+        <ul className="mt-2 space-y-0.5 text-left text-xs text-slate-600">
+          {waiting.map((r) => (
+            <li key={r.index}>· {r.name ?? '흐린 이름'}</li>
+          ))}
+        </ul>
+      )
+      if (!rows.length) {
+        await ask(
+          <>
+            <p>'혹시 이 약인가요?'에서 맞는 약을 먼저 골라 주세요.</p>
+            {names}
+          </>,
+          OK,
+        )
+        return
+      }
+      const pick = await ask(
+        <>
+          <p>'혹시 이 약인가요?'에서 아직 고르지 않은 약이 있어요. 이 약은 빼고 추가할까요?</p>
+          {names}
+        </>,
+        [
+          { label: '취소', value: null },
+          { label: '빼고 추가', tone: 'primary', value: 'ok' },
+        ],
+      )
+      if (pick !== 'ok') return
+    }
+    // 고쳐야 할 것: 하루 횟수 (이름은 위에서 확인된 약만 남김)
+    const problems = rows.filter((r) => !r.times_per_day)
+    setNeedFix(problems.map((r) => r.index))
     if (problems.length) {
       await ask(
         <>
           <p>아래 약을 먼저 고쳐 주세요.</p>
           <ul className="mt-2 space-y-0.5 text-left text-xs text-slate-600">
-            {problems.map(([r, why]) => (
-              <li key={r.index}>
-                · {r.status === 'unclear' ? '흐린 이름' : (r.name ?? '이름 없음')}: {why.join(', ')}
-              </li>
+            {problems.map((r) => (
+              <li key={r.index}>· {r.name}: 하루 횟수 ('수정')</li>
             ))}
           </ul>
         </>,
@@ -233,9 +258,20 @@ export default function EnvelopeUpload() {
     startAnalysis(file)
   }
 
+  // '분석 취소': 분석을 멈추고 고른 사진까지 지워 사진을 넣기 전 화면으로 되돌린다 (사용자 요청)
+  function cancel() {
+    clearEnvelopeAnalysis()
+    setFile(null)
+    if (fileInput.current) fileInput.current.value = ''
+  }
+
   // 분석 결과 원본과, '수정'으로 고친 칸을 덮어쓴 약 (화면·저장·내 약 목록은 고친 약을 쓴다)
   const original = state.data?.drugs ?? []
   const drugs = original.map((d, i) => applyEdit(d, state.edits[i], state.checks[i]))
+  // DB나 식약처에서 찾은 약의 줄 번호. 못 찾은 글자는 화면에 보여 주지 않는다 (사용자 결정).
+  // 보이던 약은 이름을 고쳐 다시 찾는 동안에도 사라지지 않게 원래 결과도 본다
+  const foundRows = drugs.map((_, i) => i).filter((i) => isFound(original[i], chosen[i]) || isFound(drugs[i], chosen[i]))
+  const missedRows = drugs.map((_, i) => i).filter((i) => !foundRows.includes(i))
   // 화면에 보이는 이름으로 다시 찾은 것만 (이름을 원래대로 되돌렸으면 보이지 않음)
   const checkOf = (i) => (state.checks[i] && state.checks[i].name === drugs[i].name ? state.checks[i] : null)
 
@@ -254,6 +290,76 @@ export default function EnvelopeUpload() {
       .catch(() => {})
   }, [missingKey])
 
+  // 약 이름·복용방법·'수정' 표
+  const drugTable = (rows) => (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="border-b border-slate-200 text-left text-slate-500">
+          <th className="py-2 pr-4 font-medium">약 이름</th>
+          <th className="py-2 font-medium">복용방법</th>
+          <th className="py-2" aria-label="수정" />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((i) => {
+          const drug = drugs[i]
+          return (
+          <Fragment key={i}>
+            <tr className={`border-b border-slate-100 last:border-0 ${needFix.includes(i) ? 'bg-amber-50' : ''}`}>
+              <td className="py-2 pr-4">
+                <DrugName
+                  drug={drug}
+                  chosen={chosen[i]}
+                  onChoose={(name) => chooseName(i, name)}
+                  drugId={drugIds[linkName(drug, chosen[i])]}
+                  check={checkOf(i)}
+                  onRecheck={() => recheckName(i, drug.name)}
+                />
+              </td>
+              <td className="py-2">{dosageText(drug, chosen[i]) ?? <Unread />}</td>
+              <td className="py-2 pl-2 text-right align-top">
+                {editing !== i && (
+                  <button
+                    type="button"
+                    onClick={() => setEditing(i)}
+                    className="whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                  >
+                    수정
+                  </button>
+                )}
+              </td>
+            </tr>
+            {editing === i && (
+              <tr>
+                <td colSpan={3} className="pb-3">
+                  <DrugEditor
+                    drug={drug}
+                    chosen={chosen[i]}
+                    nameEditable={canEditName(original[i])}
+                    onSave={(values) => {
+                      editDrug(i, values)
+                      // 이름을 실제로 바꿨으면 고친 이름으로 약 데이터를 다시 찾는다. 있으면 '찾은 약'으로 올라간다 (사용자 결정)
+                      const name = values.name?.trim()
+                      if (name !== undefined) {
+                        const prev = state.checks[i]
+                        if (!name || name === (original[i].name ?? '').trim()) clearNameCheck(i)
+                        else if (prev?.name !== name || prev.status === 'error') recheckName(i, name)
+                      }
+                      setEditing(null)
+                      setNeedFix((list) => list.filter((n) => n !== i))
+                    }}
+                    onCancel={() => setEditing(null)}
+                  />
+                </td>
+              </tr>
+            )}
+          </Fragment>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+
   return (
     // 오른쪽 '저장한 기록' 표는 화면에서 뺐다 (사용자 결정, 서버의 저장 기록 API는 그대로)
     <div className="max-w-2xl">
@@ -261,7 +367,8 @@ export default function EnvelopeUpload() {
         <PageTitle>약 봉투 사진 분석</PageTitle>
         <p className="text-sm text-slate-500">사진은 서버에 저장하지 않고, 약 이름과 복용방법만 보여줍니다.</p>
         <form onSubmit={submit} className="flex items-center gap-2">
-          <input ref={fileInput} type="file" accept="image/*" required onChange={(e) => setFile(e.target.files[0])} className="text-sm" />
+          {/* 분석 중에는 다른 사진을 고를 수 없다 (사용자 요청) */}
+          <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={(e) => setFile(e.target.files[0])} className="text-sm disabled:opacity-50" />
           <button
             type="button"
             onClick={() => fileInput.current?.click()}
@@ -270,7 +377,17 @@ export default function EnvelopeUpload() {
           >
             사진 업로드
           </button>
-          <button className={buttonClass} disabled={!file || state.loading}>분석</button>
+          {state.loading ? (
+            <button
+              type="button"
+              onClick={cancel}
+              className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              분석 취소
+            </button>
+          ) : (
+            <button className={buttonClass} disabled={!file}>분석</button>
+          )}
         </form>
         {state.loading && <Progress step={progress.step} lines={progress.lines} readSince={progress.readSince} />}
         <ErrorMessage error={state.error} />
@@ -285,75 +402,17 @@ export default function EnvelopeUpload() {
         )}
         {state.data && (
           <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-            <p className="font-semibold">찾은 약 {drugs.length}개</p>
-            {drugs.length > 0 ? (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-left text-slate-500">
-                    <th className="py-2 pr-4 font-medium">약 이름</th>
-                    <th className="py-2 font-medium">복용방법</th>
-                    <th className="py-2" aria-label="수정" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {drugs.map((drug, i) => (
-                    <Fragment key={i}>
-                      <tr className={`border-b border-slate-100 last:border-0 ${needFix.includes(i) ? 'bg-amber-50' : ''}`}>
-                        <td className="py-2 pr-4">
-                          <DrugName
-                            drug={drug}
-                            chosen={chosen[i]}
-                            onChoose={(name) => chooseName(i, name)}
-                            drugId={drugIds[linkName(drug, chosen[i])]}
-                            check={checkOf(i)}
-                            onRecheck={() => recheckName(i, drug.name)}
-                          />
-                        </td>
-                        <td className="py-2">{dosageText(drug, chosen[i]) ?? <Unread />}</td>
-                        <td className="py-2 pl-2 text-right align-top">
-                          {editing !== i && (
-                            <button
-                              type="button"
-                              onClick={() => setEditing(i)}
-                              className="whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
-                            >
-                              수정
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                      {editing === i && (
-                        <tr>
-                          <td colSpan={3} className="pb-3">
-                            <DrugEditor
-                              drug={drug}
-                              chosen={chosen[i]}
-                              nameEditable={canEditName(original[i])}
-                              onSave={(values) => {
-                                editDrug(i, values)
-                                // 허가 목록에 없는 약이 아니면, 이름을 실제로 바꿨을 때 고친 이름으로 약 데이터를 다시 찾는다 (사용자 결정)
-                                const name = values.name?.trim()
-                                if (name !== undefined && !original[i].not_found) {
-                                  const prev = state.checks[i]
-                                  if (!name || name === (original[i].name ?? '').trim()) clearNameCheck(i)
-                                  else if (prev?.name !== name || prev.status === 'error') recheckName(i, name)
-                                }
-                                setEditing(null)
-                                setNeedFix((list) => list.filter((n) => n !== i))
-                              }}
-                              onCancel={() => setEditing(null)}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
+            <p className="font-semibold">찾은 약 {foundRows.length}개</p>
+            {foundRows.length > 0 ? (
+              drugTable(foundRows)
+            ) : missedRows.length > 0 ? (
+              <p className="text-sm text-slate-500">약 데이터에서 찾은 약이 없어요.</p>
             ) : (
               <p className="text-sm text-slate-500">사진에서 약 이름이나 복용방법을 찾지 못했어요. 봉투가 잘 보이게 다시 찍어 주세요.</p>
             )}
-            {drugs.length > 0 && (
+            {drugs.length > 0 && <p className="text-xs text-amber-700">{MISSING_NOTE}</p>}
+            {missedRows.some((i) => drugs[i].lookup_failed) && <p className="text-xs text-amber-700">{LOOKUP_FAILED_NOTE}</p>}
+            {foundRows.length > 0 && (
               <>
                 <label className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-slate-600">조제일자</span>

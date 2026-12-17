@@ -191,7 +191,7 @@ class PhotoDrug(BaseModel):
     # 이름에 흐린 글자가 있어 읽을 수 없음 (text는 흐린 글자를 '?'로 바꾼 글자)
     unclear: bool = False
     truncated: bool = False  # 봉투에 이름이 잘려 인쇄됨 ('이름이 잘려 있어요')
-    not_found: bool = False  # 약 데이터·공공 API에 없음 ('현재 허가 목록에 없는 약이에요.')
+    not_found: bool = False  # 약 데이터·공공 API에 없음 ('약 데이터에서 찾지 못했어요.')
     cancelled: str | None = None  # 식약처 허가가 끝난 약의 상태 ('취하' 등)와 날짜 ('YYYYMMDD'). 확인됨으로 보지 않는다
     cancelled_date: str | None = None
     lookup_failed: bool = False  # 식약처가 제때 답하지 않아 확인하지 못함

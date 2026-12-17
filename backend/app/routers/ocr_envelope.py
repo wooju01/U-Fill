@@ -3,7 +3,9 @@
 import logging
 import queue
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable
+
+import anyio
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -26,6 +28,10 @@ from app.services import ocr as service
 
 router = APIRouter(prefix="/api/v1/ocr", tags=["F05 약 봉투 분석"])
 logger = logging.getLogger(__name__)
+
+
+class _Cancelled(Exception):
+    """화면이 분석을 취소했다 (AppError가 아니어서 분석 안의 오류 처리에 잡히지 않는다)."""
 
 
 # async가 아닌 def: Surya 분석이 1분 안팎 걸려서 다른 요청을 막지 않게 스레드에서 돈다
@@ -63,18 +69,40 @@ def analyze_envelope_stream(
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
     request_id = get_request_id(request)
     events: queue.Queue[OcrEnvelopeEvent | None] = queue.Queue()
+    # 화면이 '분석 취소'로 연결을 끊으면 켜진다. 분석은 다음 단계로 넘어가기 전에 멈춘다 (사용자 요청: 취소한 사진은 분석하지 않음)
+    cancelled = threading.Event()
+
+    def check() -> None:
+        if cancelled.is_set():
+            raise _Cancelled
 
     def progress(kind: str, count: int | None) -> None:
+        # 글자를 읽는 중('lines')에 멈추면 OCR 서버와의 연결도 끊겨 서버도 읽기를 그만둔다
+        check()
         if kind == "lines":
             events.put(OcrEnvelopeEvent(type="lines", count=count))
         else:
             events.put(OcrEnvelopeEvent(type="step", step=kind))
 
+    checked_lookup = None
+    if lookup:
+
+        def checked_lookup(terms: list[str], *args) -> None:
+            # 공공 API 조회(최대 60초) 앞뒤에서도 취소를 본다
+            check()
+            lookup(terms, *args)
+            check()
+
+        checked_lookup.report = getattr(lookup, "report", None)  # type: ignore[attr-defined]
+
     def work() -> None:
         # 분석은 진행 상황을 함수로 알리므로 따로 돌리고, 알린 것을 차례로 보낸다
         try:
-            result = service.analyze_envelope(ocr, repo, catalog, data, lookup, progress)
+            result = service.analyze_envelope(ocr, repo, catalog, data, checked_lookup, progress)
+            check()
             events.put(OcrEnvelopeEvent(type="done", result=result))
+        except _Cancelled:
+            logger.info("약 봉투 분석을 취소함 (request_id=%s)", request_id)
         except AppError as exc:
             error = ErrorResponse(code=exc.code, message=exc.message, status=exc.status, request_id=request_id, details=exc.details)
             events.put(OcrEnvelopeEvent(type="error", error=error))
@@ -85,15 +113,19 @@ def analyze_envelope_stream(
         finally:
             events.put(None)
 
-    def lines() -> Iterator[str]:
+    async def lines() -> AsyncIterator[str]:
         worker = threading.Thread(target=work, daemon=True)
         worker.start()
         try:
-            while (event := events.get()) is not None:
+            # 기다리는 동안 연결이 끊기면 바로 여기서 멈추도록 (abandon_on_cancel). 남은 대기 스레드는 다음 알림을 받고 끝난다
+            while (event := await anyio.to_thread.run_sync(events.get, abandon_on_cancel=True)) is not None:
                 yield event.model_dump_json(exclude_none=True) + "\n"
         finally:
-            # 화면이 연결을 끊어도 분석이 끝날 때까지 기다린다 — 그래야 DB 세션(의존성)이 쓰는 도중에 닫히지 않는다
-            worker.join()
+            # 연결이 끊겼으면(취소) 분석을 멈추게 알리고, 분석 스레드가 끝날 때까지 기다린다 —
+            # 그래야 DB 세션(의존성)이 쓰는 도중에 닫히지 않는다
+            cancelled.set()
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(worker.join)
 
     # 프록시가 모아서 한꺼번에 보내지 않게
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}

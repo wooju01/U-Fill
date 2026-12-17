@@ -37,7 +37,7 @@ export default function DrugName({ drug, chosen, onChoose, drugId, check, onRech
         {!chosen && drug.edited && <span className="ml-2 text-xs text-sky-700">✎ 직접 고침</span>}
         {!chosen && drug.verified && <span className="ml-2 text-xs text-emerald-700">✔ {verifiedText}</span>}
       </p>
-      {!chosen && drug.not_found && <p className="text-xs text-slate-500">현재 허가 목록에 없는 약이에요.</p>}
+      {!chosen && drug.not_found && <p className="text-xs text-slate-500">약 데이터에서 찾지 못했어요.</p>}
       {!chosen && drug.cancelled && (
         <p className="text-xs text-amber-800">
           {cancelledText(drug.cancelled, drug.cancelled_date)} 지금 드시고 있다면 약사에게 확인해 주세요.

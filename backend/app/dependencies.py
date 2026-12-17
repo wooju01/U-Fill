@@ -1,6 +1,7 @@
 """FastAPI 의존성: 부분별 mock 설정(MOCK_*)에 맞는 프로바이더와 저장소를 골라 라우터에 넘긴다."""
 
 import logging
+import re
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -67,7 +68,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.search import SearchHit
 from app.services.chat_jobs import ChatJobs
 from app.services import drug_loader
-from app.services.ocr import is_front_match
+from app.services.ocr import is_blank_match, is_front_match
 from app.services.interactions import DurLookups
 
 # 약국·병원 조회 결과를 잠깐 기억 (F13, 서버 메모리)
@@ -292,6 +293,12 @@ ENVELOPE_WAIT_RESET = 10
 ENVELOPE_FETCH_LIMIT = 30
 # 앞글자('동광')로 찾을 때는 같은 글자로 시작하는 약이 많아 더 받는다 (저장은 읽은 이름과 닮은 약만)
 ENVELOPE_FRONT_LIMIT = 100
+# 흐린 글자를 빈칸으로 둔 이름('푸○정')은 또렷한 한두 글자로 찾아 결과가 많다 (실측: '푸' 440건, 4초. 저장은 모양이 맞는 약만)
+ENVELOPE_BLANK_LIMIT = 500
+
+
+def _near_match(read: str | re.Pattern[str], term: str, product: str) -> bool:
+    return is_blank_match(read, product) if isinstance(read, re.Pattern) else is_front_match(read, term, product)
 
 
 def envelope_lookup_dep(
@@ -319,8 +326,8 @@ def envelope_lookup_dep(
         deadline: list[float] = []  # 첫 조회부터 잰 마감 시각
         last_end: list[float] = [0.0]  # 마지막 조회가 끝난 시각
 
-        def lookup(terms: list[str], near: dict[str, list[str]] | None = None) -> None:
-            """near는 {앞글자: [읽은 이름]} — 그 검색어로 찾은 약은 읽은 이름과 닮은 것만 저장한다."""
+        def lookup(terms: list[str], near: dict[str, list] | None = None) -> None:
+            """near는 {앞글자: [읽은 이름 또는 빈칸 모양]} — 그 검색어로 찾은 약은 이름이 닮았거나 모양이 맞는 것만 저장한다."""
             near = near or {}
             # 사진을 크게 다시 읽고 온 조회(그 사이 오래 지남)는 새로 잰다 — 아니면 마감이 지나 하나도 찾지 못한다
             if not deadline or time.monotonic() - last_end[0] > ENVELOPE_WAIT_RESET:
@@ -340,12 +347,14 @@ def envelope_lookup_dep(
             def ask(step: int, term: str) -> None:
                 if step < len(apis):
                     limit = ENVELOPE_FRONT_LIMIT if term in near else ENVELOPE_FETCH_LIMIT
+                    if any(isinstance(n, re.Pattern) for n in near.get(term, [])):
+                        limit = ENVELOPE_BLANK_LIMIT
                     futures[pool.submit(drug_loader.quick_search, apis[step], term, limit)] = (step, term)
 
             def store(na: drug_loader.NameApi, term: str, fetched: list) -> bool:
                 """찾은 약을 저장하고, 다음 API를 부르지 않아도 되는지(찾았는지) 알려 준다."""
                 if term in near:
-                    fetched = [d for d in fetched if any(is_front_match(n, term, d.product_name) for n in near[term])]
+                    fetched = [d for d in fetched if any(_near_match(n, term, d.product_name) for n in near[term])]
                 _, new = drug_loader.save_fetched(na, fetched, repo)
                 ended = cancelled.get(term, []) if na.source == PERMIT_SOURCE else []
                 if report and na.source == PERMIT_SOURCE:

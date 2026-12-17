@@ -37,7 +37,7 @@ def _png(width: int, height: int) -> bytes:
 def test_envelope_extracts_names_and_dosage(client, auth_headers):
     files = {"image": ("envelope.jpg", b"fake-image", "image/jpeg")}
     body = assert_ok(client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers))
-    assert body["extracted_names"] == ["해열진통정500mg (예시)", "소화캡슐 (예시)"]
+    assert body["extracted_names"] == ["해열진통정500mg (예시)"]
     assert body["drugs"] == [
         # 약 데이터의 '해열진통정 500mg (예시)'와 띄어쓰기만 달라서 확인됨
         {"name": "해열진통정500mg (예시)", "amount": "1", "unit": "정", "times_per_day": 3, "days": 3, "timing": None,
@@ -667,7 +667,7 @@ def test_envelope_stream_sends_steps_then_result(client, auth_headers):
         ("step", "match", None), ("step", "finish", None)]
     done = events[-1]
     assert done["type"] == "done"
-    assert done["result"]["extracted_names"] == ["해열진통정500mg (예시)", "소화캡슐 (예시)"]
+    assert done["result"]["extracted_names"] == ["해열진통정500mg (예시)"]
     # 중간 줄에는 읽은 글자 내용이 없다 (개인정보)
     assert not any("홍길동" in json.dumps(e, ensure_ascii=False) for e in events[:-1])
 
@@ -778,6 +778,64 @@ def test_spaced_numbers_and_ingredient_lines():
     drugs = [(d.name, d.amount, d.times_per_day, d.days) for d in extract_envelope_drugs(INGREDIENT_LINES)]
     # 숫자 셋을 1회 양·하루 횟수·일수로 읽고, 성분 줄('…정 100mg')은 약 이름으로 보지 않는다
     assert drugs == [("해열진통정(예시)", "1", 3, 5), ("혈당강하서방정5/100", "1", 2, 7)]
+
+
+def test_ingredient_lines_when_category_closes_with_square_bracket():
+    # 약 종류 줄의 닫는 괄호를 ']'로 읽어도 그 아래 성분 줄은 약 이름으로 보지 않는다 (실측: '(1선노별 한 치료제]')
+    lines = ["(당뇨병 치료제]" if line == "(당뇨병 치료제)" else line for line in INGREDIENT_LINES]
+    assert extract_envelope_drugs(lines) == extract_envelope_drugs(INGREDIENT_LINES)
+
+
+def test_description_text_is_not_recorded_as_found_drug():
+    # '정'으로 끝나도 약 데이터에 없으면 찾은 약으로 기록하지 않는다. not_found로 돌려주고 화면은 보여 주지 않는다 (사용자 결정)
+    lines = ["약품명 | 복약안내 | 투약량 횟수 일수", "가나정 | 1 | 3 | 1", "원색 서방정 | 1 | 3 | 1"]
+    res = analyze_envelope(_ReadingOCR(OcrReading(lines=lines)), _Jobs(), _Catalog({"가나정": ["가나정"]}), b"")
+    assert res.extracted_names == ["가나정"]
+    assert [(d.name, d.verified, d.not_found, d.suggestions) for d in res.drugs] == [
+        ("가나정", True, False, []), ("원색 서방정", False, True, [])]
+
+
+def test_name_drops_lead_mark_and_cut_tail():
+    # 앞의 비급여 표시와 뒤의 잘린 괄호를 떼고, 찾을 때는 복합제 함량('10/5mg')도 뗀다 (사용자 결정)
+    from app.services.ocr import _name_from_cell, _whole_name, name_variants
+
+    assert _name_from_cell("▶비)푸링정") == _name_from_cell("(비)푸링정") == "푸링정"
+    name = _name_from_cell("▶다진서방정10/5mg_(1정")
+    assert name == "다진서방정10/5mg"
+    assert "진서방정" in name_variants(_whole_name(name))
+    # 짝이 맞는 괄호는 그대로
+    assert _name_from_cell("코푸시럽(0.2g,3mg)") == "코푸시럽(0.2g,3mg)"
+
+
+def _blurry_pair(first: str, again: str, low: str):
+    # 처음엔 first로, 크게 다시 읽으면 again으로 읽는다. low 글자는 흐림(0.2)
+    def reading(name):
+        return OcrReading(lines=["약품명", name], tokens=tuple((c, 0.2 if c in low else 0.99) for c in "약품명\n" + name))
+
+    class _Ocr(_ReadingOCR):
+        def read_larger(self, image, on_start=None):
+            return reading(again)
+
+    return _Ocr(reading(first))
+
+
+def test_one_blurry_letter_becomes_blank():
+    # 실측: '푸링정'을 처음엔 '부팅정', 크게 읽으면 '푸밍정'('밍'이 흐림) → '푸○정'인 약이 하나뿐이면 제안 (사용자 결정)
+    def run(added):
+        catalog, asked = _Catalog({}), []
+
+        def lookup(terms, near=None):
+            asked.append((terms, near))
+            if near and "푸" in near:
+                catalog.products += added
+
+        return analyze_envelope(_blurry_pair("부팅정", "푸밍정", "부밍"), _Jobs(), catalog, b"", lookup).drugs[0], asked
+
+    drug, asked = run(["푸링정(예시성분)", "푸링세미정", "푸로작정"])
+    assert drug.suggestions == ["푸링정(예시성분)"] and not drug.verified
+    assert any(near and near["푸"][0].pattern == "푸.정" for _, near in asked if near and "푸" in near)
+    # 맞는 약이 4개 이상이면 어느 약인지 알 수 없어 제안하지 않는다
+    assert run(["푸가정", "푸나정", "푸다정", "푸라정"])[0].suggestions == []
 
 
 def test_dispense_date_prefers_receipt():

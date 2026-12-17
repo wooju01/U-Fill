@@ -85,12 +85,14 @@ function httpError(res, body) {
 // 한 줄에 JSON 하나씩 오는 스트림(NDJSON)을 받는다. 줄마다 onLine(객체)을 부른다.
 // 시작 전 오류(검증 실패 등)는 일반 오류 응답으로 오므로 ApiError로 바꾼다.
 // 사진처럼 파일을 보내려면 json 대신 formData를 준다.
-export async function requestStream(path, { json, formData }, onLine) {
+// signal: AbortController.signal — 화면에서 요청을 끊을 때 (약 봉투 '분석 취소'). 끊으면 ABORTED 오류
+export async function requestStream(path, { json, formData, signal }, onLine) {
   const headers = formData ? authHeaders() : { 'Content-Type': 'application/json', ...authHeaders() }
   let res
   try {
-    res = await fetch(path, { method: 'POST', headers, body: formData ?? JSON.stringify(json) })
+    res = await fetch(path, { method: 'POST', headers, body: formData ?? JSON.stringify(json), signal })
   } catch {
+    if (signal?.aborted) throw new ApiError({ code: 'ABORTED', message: '요청을 취소했어요.', status: 0 })
     throw new ApiError({ code: 'NETWORK_ERROR', message: '서버에 연결할 수 없습니다.', status: 0 })
   }
   if (!res.ok || !res.body) {
@@ -102,7 +104,14 @@ export async function requestStream(path, { json, formData }, onLine) {
   const decoder = new TextDecoder()
   let buffer = ''
   for (;;) {
-    const { done, value } = await reader.read()
+    let chunk
+    try {
+      chunk = await reader.read()
+    } catch (e) {
+      if (signal?.aborted) throw new ApiError({ code: 'ABORTED', message: '요청을 취소했어요.', status: 0 })
+      throw e
+    }
+    const { done, value } = chunk
     buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
     const lines = buffer.split('\n')
     buffer = lines.pop() // 아직 덜 온 마지막 줄은 남겨 둔다
