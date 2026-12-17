@@ -1,9 +1,13 @@
 """부분별 mock 설정(MOCK_*)에 따라 mock 또는 실제 구현을 고른다."""
 
 from app.core.config import Settings
+from app.core.exceptions import NotImplementedYetError
 from app.providers.drug_label.base import DrugLabelProvider
 from app.providers.drug_label.mfds import MfdsDrugLabel
 from app.providers.drug_label.mock import MockDrugLabel
+from app.providers.drug_safety.base import DrugSafetyProvider
+from app.providers.drug_safety.mfds import MfdsDrugSafety
+from app.providers.drug_safety.mock import MockDrugSafety
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.embedding.llamacpp import LlamaCppEmbedding
 from app.providers.embedding.mock import MockEmbedding
@@ -124,6 +128,22 @@ def make_e_drug_client(settings: Settings) -> EDrugApiClient:
 def make_dur_client(settings: Settings) -> DurApiClient:
     """식약처 DUR 품목정보 API (적재 스크립트·제품명 즉시 조회용)."""
     return DurApiClient(settings.dur_api_url, settings.dur_api_key, settings.request_timeout_seconds)
+
+
+def make_drug_safety(settings: Settings) -> DrugSafetyProvider:
+    """내 정보 '복용 주의' 자료 (허가정보의 성분 양·마약류, DUR 성분정보의 기준). 약 데이터가 mock이면 예시 자료."""
+    if settings.is_mock("drug_db"):
+        return MockDrugSafety()
+    if not (settings.drug_permit_api_url and settings.data_go_kr_api_key and settings.dur_api_url and settings.dur_api_key):
+        raise NotImplementedYetError("복용 주의 확인은 DATA_GO_KR_API_KEY, DUR_API_URL, DUR_API_KEY 설정이 필요합니다.")
+    return MfdsDrugSafety(
+        settings.drug_permit_api_url,
+        settings.data_go_kr_api_key,
+        settings.dur_ingredient_api_url,
+        settings.dur_api_key,
+        make_dur_client(settings),
+        settings.drug_label_timeout_seconds,
+    )
 
 
 def make_animal_client(settings: Settings) -> AnimalApiClient:

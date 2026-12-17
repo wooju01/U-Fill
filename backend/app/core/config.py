@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     # 식약처 DUR 품목정보 (서비스 주소, 인증키는 data.go.kr에서 따로 받은 키)
     dur_api_url: str = ""
     dur_api_key: str = ""
+    # 식약처 DUR 성분정보 (내 정보 '복용 주의'의 하루 최대 용량·최대 투여기간 기준, 인증키는 DUR_API_KEY)
+    dur_ingredient_api_url: str = "https://apis.data.go.kr/1471000/DURIrdntInfoService03"
     # 농림축산검역본부 동물의약품 허가 현황 (odcloud). 경로를 비우면 3037261의 2019-09-30 자료
     animal_api_url: str = ""
     animal_api_path: str = ""

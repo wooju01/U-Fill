@@ -12,6 +12,7 @@ import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
 import { inputClass } from '../styles/classes.js'
 import { useDialog } from '../components/envelope/dialog.jsx'
 import HiraImport from './HiraImport.jsx'
+import CautionSection from '../components/medication/CautionSection.jsx'
 import MedCalendar from '../components/medication/MedCalendar.jsx'
 import DrugDetailModal from '../components/drug/DrugDetailModal.jsx'
 
@@ -419,6 +420,7 @@ export default function Medications() {
                   {leaveMsg && <p className="mt-1 text-xs font-semibold text-slate-600">{leaveMsg}</p>}
                 </div>
               )}
+              <CautionSection meds={meds.data} />
             </div>
           )}
         </div>

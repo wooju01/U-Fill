@@ -10,6 +10,8 @@ export const ENDPOINTS = {
   },
   medications: MEDICATIONS_BASE, // F01
   medicationsCurrent: `${MEDICATIONS_BASE}/current`, // F01 오늘 먹는 약만 (약 검색의 조합확인 목록)
+  medicationsCautions: `${MEDICATIONS_BASE}/cautions`, // F01 복용 주의 (최근 한 달: 하루 용량·기간·마약류·같은 성분)
+  medicationsCautionCombinations: `${MEDICATIONS_BASE}/cautions/combinations`, // F01 복용 주의 (병용금기·효능군, 오래 걸림)
   medicationOne: (id) => `${MEDICATIONS_BASE}/${id}`, // F01 한 건 수정·삭제
   medicationByDate: (date) => `${MEDICATIONS_BASE}/by-date/${date}`, // F01 일자 단위 삭제
   medicationsVisits: '/api/v1/medications/visits', // F01 진찰 기록

@@ -23,6 +23,7 @@
 | 번호 | 기능 | API | 상태 |
 |---|---|---|---|
 | F01 | 개인 복약 정보 등록·조회 | `GET/POST /api/v1/medications`, `POST /api/v1/medications/import` (엑셀 11컬럼·편집 행 JSON 저장, 해시·정체성 중복 방지), `POST /api/v1/medications/import-pdf` (심평원 내 진료정보 열람 PDF: 같은 약의 처방 행·조제 행은 하나로 합침(처방기관+조제기관·출처 합침), 같은 날짜·상병 진료도 하나로 합침(병원 행 우선), 화면은 마법사) | 로그인 필수 (사용자별 분리) |
+| F01 복용 주의 | 내 정보 왼쪽 '설정' 카드의 '위험 구역' 아래 칸(처음엔 접혀 있고 펼쳤을 때만 조회). 최근 30일 안에 하루라도 먹은 약에서 하루 최대 용량 초과·최대 투여기간 초과·마약류 구분·같은 성분, 이어서 병용금기·효능군 중복(같은 날 먹은 약끼리만)을 알림. AI 없이 규칙으로만 판정. 확인하지 못한 약과 기준이 없는 약은 이유와 함께 따로 보여 줌 | `GET /api/v1/medications/cautions`, `GET /api/v1/medications/cautions/combinations`(오래 걸려 따로) | 로그인 필수. 실제 (식약처 허가정보 `DATA_GO_KR_API_KEY` + DUR 품목정보·성분정보 `DUR_API_KEY`), `MOCK_DRUG_DB=true`면 예시 |
 | F02 | 사람 약 정보 (e약은요). 상세 화면에 병용금기(DUR, 조회한 약만 DB 저장) | `GET /api/v1/drugs/human[/{id}]`, `GET /api/v1/drugs/human/{id}/combo-taboos`, `POST /api/v1/drugs/human/ids`(약 이름 → 약 번호, 약 봉투 화면에서 이름을 누르면 상세 정보 창), `POST /api/v1/drugs/human/resolve`(약 이름 하나 → 약 번호, 우리 약 데이터에 없으면 공공 API에서 찾아 저장. 내 정보 화면에서 약 이름을 누르면 상세 정보 창) | 실제 (DB, 병용금기는 DUR API) |
 | F03 | 동물용 약 정보 (검역본부 허가 현황 CSV) | `GET /api/v1/drugs/animal[/{id}]` | 실제 (DB) |
 | F04 | 건강기능식품 정보 (약 검색 화면 탭은 뺌, API만 남음) | `GET /api/v1/supplements[/{id}]` | mock |
