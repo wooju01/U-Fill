@@ -32,6 +32,8 @@ def _record_source(days: list[str], med_count: int) -> list[RecordSource]:
     if not med_count:
         return []
     days = sorted(days)
+    if not days:  # 조제일자 없는 직접 등록 약만 있을 때
+        return [RecordSource(title="내 정보 · 내 약", detail=f"약 {med_count}개")]
     when = _pretty_day(days[0]).split(" (")[0] if len(days) == 1 else (
         f"{_pretty_day(days[0]).split(' (')[0]} ~ {_pretty_day(days[-1]).split(' (')[0]}")
     return [RecordSource(title="내 정보 · 약 받은 기록", detail=f"{when} · 약 받은 날 {len(days)}번 · 약 {med_count}개")]
