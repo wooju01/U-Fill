@@ -1,8 +1,9 @@
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { listCurrentMedications } from '../../api'
 import { MAX_COMBO_DRUGS } from '../../constants/drugs.js'
 import { ROUTES } from '../../constants/routes.js'
-import { addCombo, checkCombo, comboKey, removeCombo, setComboChecked, useComboList } from '../../hooks/comboList.js'
+import { addCombo, checkCombo, comboKey, keepChecked, removeCombo, setComboChecked, useComboList } from '../../hooks/comboList.js'
 import { useApi } from '../../hooks/useApi.js'
 import { buttonClass } from '../../styles/classes.js'
 import { ErrorMessage } from '../common/Status.jsx'
@@ -40,10 +41,11 @@ function currentItems(meds) {
   return [...byKey.values()]
 }
 
-function Row({ item, checked, onRemove }) {
+function Row({ item, checked, full, onRemove }) {
   return (
     <li className="flex items-start gap-2 py-1.5 text-sm">
       <input type="checkbox" className="mt-1" aria-label={`${item.name} 고르기`} checked={checked}
+        disabled={full && !checked} title={full && !checked ? `한 번에 ${MAX_COMBO_DRUGS}개까지 고를 수 있어요` : undefined}
         onChange={(e) => setComboChecked([item.key], e.target.checked)} />
       <span className="min-w-0 flex-1 break-words"><DrugNameLink id={item.id}>{item.name}</DrugNameLink></span>
       {onRemove && (
@@ -89,7 +91,14 @@ export default function ComboPanel() {
   const picked = added.filter((a) => !mineKeys.has(a.key))
   const selected = [...mine, ...picked].filter((m) => checked[m.key])
   const allMine = mine.length > 0 && mine.every((m) => checked[m.key])
+  const full = selected.length >= MAX_COMBO_DRUGS
   const tooMany = selected.length > MAX_COMBO_DRUGS
+  // 다 골랐거나 더 고를 수 없으면 '모두 해제'
+  const clearMine = allMine || (full && mine.some((m) => checked[m.key]))
+
+  useEffect(() => {
+    if (meds.data) keepChecked([...currentItems(meds.data.items), ...added].map((m) => m.key))
+  }, [meds.data, added])
 
   return (
     <>
@@ -103,14 +112,14 @@ export default function ComboPanel() {
     <aside id="combo-panel" aria-label="조합확인 목록"
       className="mt-6 mb-16 scroll-mt-60 rounded-lg border border-slate-200 bg-white p-4 md:sticky md:top-28 md:mb-0 md:mt-0 md:max-h-[calc(100dvh-8rem)] md:overflow-y-auto">
       <h2 className="font-semibold">조합확인</h2>
-      <p className="mt-1 text-xs text-slate-500">함께 먹어도 되는지 볼 약을 2개 이상 고르세요.</p>
+      <p className="mt-1 text-xs text-slate-500">함께 먹어도 되는지 볼 약을 2~{MAX_COMBO_DRUGS}개 고르세요.</p>
 
       <div className="mt-3 flex items-center justify-between">
         <h3 className="text-xs font-semibold text-slate-500">지금 먹는 약</h3>
         {mine.length > 1 && (
-          <button type="button" className="text-xs text-emerald-700 hover:underline"
-            onClick={() => setComboChecked(mine.map((m) => m.key), !allMine)}>
-            {allMine ? '모두 해제' : '모두 선택'}
+          <button type="button" className="text-xs text-emerald-700 hover:underline disabled:text-slate-400 disabled:no-underline"
+            disabled={full && !clearMine} onClick={() => setComboChecked(mine.map((m) => m.key), !clearMine)}>
+            {clearMine ? '모두 해제' : '모두 선택'}
           </button>
         )}
       </div>
@@ -121,17 +130,19 @@ export default function ComboPanel() {
           오늘 복용 기간인 약이 없어요. <Link to={ROUTES.medications} className="text-emerald-700 hover:underline">내 정보에서 등록</Link>
         </p>
       )}
-      <ul>{mine.map((m) => <Row key={m.key} item={m} checked={!!checked[m.key]} />)}</ul>
+      <ul>{mine.map((m) => <Row key={m.key} item={m} checked={!!checked[m.key]} full={full} />)}</ul>
 
       <h3 className="mt-3 text-xs font-semibold text-slate-500">검색에서 담은 약</h3>
       {picked.length === 0 && <p className="py-1 text-sm text-slate-500">검색 결과에서 ‘＋ 조합확인’을 누르면 여기에 담겨요.</p>}
-      <ul>{picked.map((m) => <Row key={m.key} item={m} checked={!!checked[m.key]} onRemove={() => removeCombo(m.key)} />)}</ul>
+      <ul>{picked.map((m) => <Row key={m.key} item={m} checked={!!checked[m.key]} full={full} onRemove={() => removeCombo(m.key)} />)}</ul>
 
       <button type="button" className={`${buttonClass} mt-3 w-full`} disabled={selected.length < 2 || tooMany || loading}
         onClick={() => checkCombo(selected)}>
         {loading ? '확인하는 중…' : `조합 확인 (${selected.length}개 선택)`}
       </button>
-      {tooMany && <p className="mt-1 text-xs text-amber-800">한 번에 {MAX_COMBO_DRUGS}개까지 확인할 수 있어요.</p>}
+      {full && (
+        <p className="mt-1 text-xs text-amber-800">한 번에 {MAX_COMBO_DRUGS}개까지 고를 수 있어요. 다른 약을 보려면 고른 약을 먼저 빼 주세요.</p>
+      )}
       {loading && <p className="mt-1 text-xs text-slate-500">처음 확인하는 약은 식약처에서 찾느라 1~2분 걸릴 수 있어요.</p>}
       <ErrorMessage error={error} />
       {result && <ComboResult result={result} />}

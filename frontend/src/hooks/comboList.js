@@ -54,11 +54,21 @@ export function useComboList() {
 // 약 번호를 알면 번호로, 모르면 이름으로 같은 약인지 본다
 export const comboKey = (id, name) => (id != null ? `d${id}` : `n${name}`)
 
-// 검색 결과에서 담기. 담은 약은 바로 확인하려는 약이라 고른 채로 넣는다
+// 고른 약에 keys를 앞에서부터 더한다. 한 번에 고를 수 있는 수를 넘으면 나머지는 고르지 않는다
+function withChecked(keys) {
+  const checked = { ...state.checked }
+  for (const key of keys) {
+    if (Object.keys(checked).length >= MAX_COMBO_DRUGS) break
+    checked[key] = true
+  }
+  return checked
+}
+
+// 검색 결과에서 담기. 담은 약은 바로 확인하려는 약이라 고른 채로 넣는다 (이미 다 골랐으면 담기만)
 export function addCombo(id, name) {
   const key = comboKey(id, name)
   const added = state.added.some((a) => a.key === key) ? state.added : [...state.added, { key, id, name }]
-  change({ added, checked: { ...state.checked, [key]: true } })
+  change({ added, checked: withChecked([key]) })
 }
 
 export function removeCombo(key) {
@@ -67,12 +77,16 @@ export function removeCombo(key) {
 }
 
 export function setComboChecked(keys, on) {
+  if (on) return change({ checked: withChecked(keys) })
   const checked = { ...state.checked }
-  keys.forEach((key) => {
-    if (on) checked[key] = true
-    else delete checked[key]
-  })
+  keys.forEach((key) => delete checked[key])
   change({ checked })
+}
+
+// 목록에서 사라진 약(복용이 끝난 내 약 등)이 고른 수에 들어가지 않게 지운다
+export function keepChecked(keys) {
+  const gone = Object.keys(state.checked).filter((key) => !keys.includes(key))
+  if (gone.length) setComboChecked(gone, false)
 }
 
 // 고른 약들의 조합 확인. 약 번호가 없는 내 약(심평원 가져오기·직접 입력)은 이름으로 약 번호를 먼저 찾는다
