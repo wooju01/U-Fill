@@ -19,6 +19,13 @@ const EMPTY = {
   checks: {},
   dispenseDate: null, // 직접 고른 조제일자 'YYYYMMDD' (없으면 봉투에서 읽은 날짜, 그것도 없으면 오늘)
   interrupted: false, // 분석 중에 새로고침해서 멈춤
+  // 분석한 사진의 브라우저 안 주소(blob:). 탭 메모리에만 두고 sessionStorage에는 넣지 않아 새로고침하면 사라진다 (사용자 결정 A)
+  photoUrl: null,
+}
+
+// 사진 주소를 바꾸거나 지울 때 전 주소를 풀어 메모리를 돌려준다
+function releasePhoto() {
+  if (state.photoUrl) URL.revokeObjectURL(state.photoUrl)
 }
 
 function load() {
@@ -73,7 +80,8 @@ export async function startAnalysis(file) {
   controller?.abort()
   controller = new AbortController()
   const { signal } = controller
-  set({ ...EMPTY, loading: true })
+  releasePhoto()
+  set({ ...EMPTY, loading: true, photoUrl: URL.createObjectURL(file) })
   const onProgress = (event) => {
     if (mine !== run) return
     const p = state.progress
@@ -121,5 +129,6 @@ export function clearEnvelopeAnalysis() {
   run++
   controller?.abort()
   controller = null
+  releasePhoto()
   set({ ...EMPTY })
 }
