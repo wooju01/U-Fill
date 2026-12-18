@@ -144,25 +144,21 @@ function groupItems(list, getDate) {
   return groups
 }
 
-// 카드 안 약들의 전체 복용기간 (가장 빠름~가장 늦음). 날짜·일수가 없는 약은 뺀다
-function maxPeriodLabel(meds) {
-  let start = null
-  let end = null
-  for (const m of meds) {
-    const s = parseDay(m.dispense_date)
-    const total = parseInt(m.days_total, 10)
-    if (!s || !(total >= 1 && total <= 3650)) continue
-    const e = new Date(s.getTime() + (total - 1) * DAY_MS)
-    if (!start || s < start) start = s
-    if (!end || e > end) end = e
-  }
-  if (!start || !end) return null
-  // 해를 넘기면 연도까지 적는다 (예: 25.12/30~26.1/5)
+// 기간 글자 (예: 12/15~12/17). 해를 넘기면 연도까지 적는다 (예: 25.12/30~26.1/5)
+function periodText(start, end) {
   if (start.getFullYear() !== end.getFullYear()) {
     const y = (d) => `${String(d.getFullYear()).slice(2)}.${d.getMonth() + 1}/${d.getDate()}`
     return `${y(start)}~${y(end)}`
   }
   return `${start.getMonth() + 1}/${start.getDate()}~${end.getMonth() + 1}/${end.getDate()}`
+}
+
+// 약 하나의 복용기간 (조제일부터 복용일수만큼). 날짜·일수가 없으면 null
+function medPeriodLabel(m) {
+  const start = parseDay(m.dispense_date)
+  const total = parseInt(m.days_total, 10)
+  if (!start || !(total >= 1 && total <= 3650)) return null
+  return periodText(start, new Date(start.getTime() + (total - 1) * DAY_MS))
 }
 
 // 날짜 쪽지 라벨. 여러 해가 섞이면 연도까지 적는다
@@ -620,7 +616,6 @@ function DateMemoBox({ memo, dateKey, onChanged }) {
 }
 
 function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoChanged, onDateChanged, deleteMode, flash, highlightIds, cardId }) {
-  const period = maxPeriodLabel(meds)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -677,12 +672,7 @@ function DateCard({ label, meds, visits, memo, dateKey, onMedsChanged, onMemoCha
       <DateMemoBox memo={memo} dateKey={dateKey} onChanged={onMemoChanged} />
       <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
         <div className="space-y-2">
-          <p className="text-xs font-bold text-slate-400">
-            💊 복용약
-            {period && (
-              <span className="ml-1 font-semibold text-slate-500">{period}</span>
-            )}
-          </p>
+          <p className="text-xs font-bold text-slate-400">💊 처방약</p>
           {meds.length > 0 ? (
             meds.map((m) => (
               <MedBox key={m.id} med={m} onChanged={onMedsChanged} highlight={!!highlightIds?.has(m.id)} />
@@ -723,6 +713,7 @@ function MedBox({ med, onChanged, highlight = false }) {
   const sub = [med.prescriber, med.dispenser].filter(Boolean).join('→')
   const total = parseInt(med.days_total, 10)
   const days = total >= 1 && total <= 3650 ? `${total}일분` : null
+  const period = medPeriodLabel(med)
 
   async function remove() {
     setBusy(true)
@@ -751,7 +742,7 @@ function MedBox({ med, onChanged, highlight = false }) {
         ))}
         {days && (
           <span className="rounded-full border border-slate-200 bg-white px-1.5 py-px text-[11px] font-bold text-slate-500">
-            📅 {days}
+            📅 {period ? `${period} (${days})` : days}
           </span>
         )}
       </div>
