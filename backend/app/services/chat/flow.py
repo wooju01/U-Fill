@@ -63,13 +63,25 @@ from app.services.chat_tools import (
 )
 from app.services.chat_tools.labels import NARCOTIC_MARK
 from app.services.chat_tools.records import _pretty_day
-from app.services.chat.correct import corrected_name, correction_attempts, correction_candidates, correction_due, correction_fact, correction_note
+from app.services.chat.correct import (
+    LOOSE_CANDIDATES,
+    candidates_fact,
+    corrected_name,
+    correction_attempts,
+    correction_candidates,
+    correction_due,
+    correction_fact,
+    correction_note,
+    loose_correction_fact,
+)
 from app.services.chat.plan import (
     loose_rules,
     _RECORD_TOOLS,
     FOOD_HINT,
     MAX_STEPS,
+    MAX_STEPS_LOOSE,
     OFF_TOPIC,
+    REWRITE_ACTION,
     REWRITE_TOOL,
     SYMPTOM_ACTION,
     _NOT_DRUG_WORDS,
@@ -89,6 +101,14 @@ from app.services.chat.plan import (
 from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 from app.services.chat.overview import _general_health_reply, _overview_reply, _overview_title
 from app.services.chat.multi import _may_ask_several, _multi_drug_events, extract_drug_names
+
+
+# '등록·내 약·추가' 같은 말이 있으면 '내 정보' 화면 버튼을 붙인다 (답은 AI가, 버튼만 코드가)
+_MED_LINK_WORDS = re.compile(r"등록|내 약|추가|넣|올리|add|register|save|upload|enroll", re.IGNORECASE)
+
+
+def _wants_med_link(question: str) -> bool:
+    return usage_question(question) and bool(_MED_LINK_WORDS.search(question))
 
 
 def _without_repeated_question(turns: list[ChatTurn]) -> list[ChatTurn]:
@@ -236,10 +256,9 @@ def _chat_events(
         yield _done(ChatResponse(reply=RECORD_IMPORT_REPLY, sources=[], emergency=False, steps=[step], links=links))
         return
 
-    # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
-    previous = rewrite_target(messages)
-    if previous is not None and loose_rules():
-        # (실험 브랜치) 요약·다시 정리도 코드가 줄이지 않고 AI가 앞 답변을 보고 사용자가 원한 대로 쓴다 (도구는 다시 부르지 않음)
+    # (실험 모드) 앞 답변 다시 정리 — 요약·다시 정리도 코드가 줄이지 않고 AI가 앞 답변을 보고 사용자가 원한 대로 쓴다 (도구는 다시 부르지 않음).
+    # (2026-12-18) 언제 이 길로 갈지도 낱말 규칙이 아니라 AI 계획(rewrite_previous)이 고른다
+    def _rewrite(previous: str) -> Iterator[ChatEvent]:
         step = AgentStep(thought="앞 답변을 다시 정리해요", tool=REWRITE_TOOL, query="", found=True, by_rule=True)
         yield ChatEvent(type="answering", message="앞 답변을 다시 정리하는 중")
         # 앞 답변이 내 약 목록이면 효능을 사용자의 병으로 말하지 않게 (실측: '요약해줘'에 '…증상들을 완화하기 위해 사용되었어요')
@@ -252,7 +271,10 @@ def _chat_events(
         text, blocked, flags = yield from _stream_reply(llm, system, [ChatTurn(m.role, m.content) for m in messages], previous)
         reply = _guard_reply(text, blocked, previous, UNGROUNDED_REPLY, flags=flags)
         yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=[REWRITE_TOOL], steps=[step]))
-        return
+
+    # 앞 답변을 요약·쉽게 다시 정리해 달라는 요청이면 도구 없이 앞 답변만 보고 정리한다 (같은 자료를 다시 찾지 않도록)
+    # (예전 규칙 모드만 낱말로 먼저 정한다)
+    previous = None if loose_rules() else rewrite_target(messages)
     if previous is not None:
         step = AgentStep(thought="앞 답변에서 중요한 것만 골라요", tool=REWRITE_TOOL, query="", found=True, by_rule=True)
         yield ChatEvent(type="answering", message="앞 답변에서 중요한 것을 고르는 중")
@@ -303,10 +325,14 @@ def _chat_events(
             # (실험 브랜치, 2026-12-17) 모델은 시계가 없어 '지금 몇 시야?'에 답하지 못함 → 지금 날짜·요일·시각을 알려 준다(화면에는 안 보임).
             # 서버 시계(한국) 기준. 잡담 답은 숫자 검사를 하지 않아 시각을 말해도 막히지 않는다
             system += f"\n(Now: {datetime.now():%Y-%m-%d %A %H:%M}, Korea time.)"
+            # (2026-12-18) 할 수 있는 일·사용법 질문인지 낱말 규칙으로 가르지 않는다 — 기능 소개 지시도 함께 주고 AI가 맞는 쪽으로 답한다
+            system += f"\n\nIf instead the user asks what you can do or how to use this app, follow this:\n{prompts.capability}"
         raw, _, _ = yield from _stream_reply(llm, system, turns, "", think=False, check_numbers=False)
         # (실험 브랜치) 말투·목록·문단은 AI가 쓴 그대로
         reply = raw.strip() if loose_rules() else paragraphize(soften_endings(flatten_markdown(raw)))
-        yield _done(ChatResponse(reply=reply, sources=[], emergency=False))
+        # '내 정보' 화면 버튼은 코드가 붙여 준다 (답을 정하는 게 아니라 화면으로 가는 길만)
+        links = [ChatLink(label="내 정보", page="medications")] if loose_rules() and _wants_med_link(question) else []
+        yield _done(ChatResponse(reply=reply, sources=[], emergency=False, links=links))
 
     # 할 수 있는 일을 물으면 AI가 기능 소개로 답한다 (도구 없음). 답이 비거나 막히면 정해진 안내로 대신 답한다
     def _capability_talk(links: Sequence[ChatLink] | None = None) -> Iterator[ChatEvent]:
@@ -317,13 +343,13 @@ def _chat_events(
             reply = CAPABILITY_REPLY
         yield _done(ChatResponse(reply=reply if loose_rules() else paragraphize(reply), sources=[], emergency=False, links=list(links or [])))
 
-    # 약 이름이 있으면 약 질문으로 본다
-    if capability_question(question) and not has_our_drug(replace(base_ctx, search_text=question)):
+    # 약 이름이 있으면 약 질문으로 본다. (실험 모드는 낱말로 먼저 정하지 않고 AI 계획이 고른다)
+    if not loose_rules() and capability_question(question) and not has_our_drug(replace(base_ctx, search_text=question)):
         yield from _capability_talk()
         return
 
     # 앱 사용법을 물으면 AI가 쓰는 법 안내로 답한다 (약 이름이 있어도 사용법이 답이다)
-    if usage_question(question):
+    if not loose_rules() and usage_question(question):
         want_link = bool(re.search(r"등록|내 약|추가|넣|올리|add|register|save|upload|enroll", question, re.IGNORECASE))
         links = [ChatLink(label="내 정보", page="medications")] if want_link else []
         yield from _capability_talk(links=links)
@@ -332,7 +358,8 @@ def _chat_events(
     # 잡담 신호만 있으면 도구 없이 바로 답한다. 약 이름은 '지금 질문'으로만 본다 —
     # 앞 질문을 합친 검색 문장으로 보면 약 대화 뒤의 잡담('흠, 심심한데')이 앞 약을 끌어와 찾는다 (실측).
     # 약 이름·다른 힌트가 있으면 이쪽으로 오지 않으므로 오타 교정('타이네놀 뭐야?')·이어 묻기는 그대로 간다
-    if hints == [NO_TOOL] and not has_our_drug(replace(base_ctx, search_text=question)):
+    # (실험 모드는 이것도 AI 계획이 고른다 — 잡담 낱말은 힌트로만 간다)
+    if not loose_rules() and hints == [NO_TOOL] and not has_our_drug(replace(base_ctx, search_text=question)):
         yield from _small_talk()
         return
 
@@ -343,7 +370,9 @@ def _chat_events(
     # (실측: 이어받지 않으면 한 번만 찾아 첫 약만 찾고, 나머지 약의 부작용은 AI가 지어냄)
     name_text = question if own_words or not earlier else earlier[-1]
     name_words = own_words or [w for w in keywords(name_text, limit=5) if w not in _NOT_DRUG_WORDS and not _REWRITE_REQUEST.search(w)]
-    if len(names) < 2 and _may_ask_several(name_words, hints):
+    # (실험 모드, 2026-12-18) 글로 친 질문은 나누지 않고 보통 흐름에서 AI가 약마다 찾는다 — 나누면 비교 질문에 비교를 못 함.
+    # 사진에서 고른 약(drug_names)은 그대로 약마다
+    if not loose_rules() and len(names) < 2 and _may_ask_several(name_words, hints):
         yield ChatEvent(type="status", message="질문에서 약 이름을 찾는 중")
         names = extract_drug_names(llm, prompts, name_text)
     if len(names) >= 2:
@@ -357,14 +386,25 @@ def _chat_events(
     def off_topic() -> bool:
         return not has_our_drug(base_ctx)
 
-    for _ in range(MAX_STEPS):
+    # (실험 모드) 오타일 수 있는 이름의 비슷한 약 이름 — 코드가 골라 찾지 않고 계획에 사실로 준다
+    typo_candidates: list[tuple[str, str]] = []
+    typo_fact = ""
+    typo_at = 0
+    for _ in range(MAX_STEPS_LOOSE if loose_rules() else MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
-        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic)
+        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic, facts=typo_fact)
         if action == ANSWER:
             break
+        if action == REWRITE_ACTION:
+            last_answer = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant" and m.content.strip()), None)
+            yield from (_rewrite(last_answer) if last_answer else _small_talk())
+            return
         if action == OFF_TOPIC:
             step = AgentStep(thought=thought, tool="관련 없는 질문", query="", found=False, by_rule=True)
             yield _done(ChatResponse(reply=OFF_TOPIC_REPLY, sources=[], emergency=False, steps=[step]))
+            return
+        if action == NO_TOOL and loose_rules():
+            yield from _small_talk()  # 기능 소개도 같은 답에서 (AI가 맞는 쪽으로)
             return
         if action == NO_TOOL:
             last_q = turns[-1].content if turns else ""
@@ -399,6 +439,12 @@ def _chat_events(
         )
         # 이름 찾기가 다 비었으면 오타 교정으로 한 번만 다시 찾는다 (예: '타이네놀' → '타이레놀')
         # (이름이 비슷한 다른 약을 찾았으면 고치지 않고 사용자에게 묻는다)
+        if not found and not base_ctx.unsure and loose_rules():
+            if not typo_fact and correction_due(done):
+                typo_candidates = correction_candidates(base_ctx, search_text, per_word=LOOSE_CANDIDATES, total=LOOSE_CANDIDATES)
+                typo_fact = candidates_fact(typo_candidates) or " "  # 후보가 없어도 다시 찾지 않게 표시만
+                typo_at = len(done)
+            continue
         if not found and not base_ctx.unsure and correction_due(done):
             candidates = correction_candidates(base_ctx, search_text)
             if candidates:
@@ -441,9 +487,11 @@ def _chat_events(
     # 도구 결과가 하나도 없으면 AI를 부르지 않는다. 약 이름이 오타일 수 있으니 비슷한 이름을 찾아 제안한다
     if not _has_result(done):
         yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
-        suggestions = unsure_suggestions(base_ctx.unsure) or [
-            NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)
-        ]
+        suggestions = (
+            unsure_suggestions(base_ctx.unsure)
+            or [NameSuggestion(original=w, name=n) for w, n in typo_candidates]
+            or [NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)]
+        )
         reply = None
         if loose_rules() and prompts.no_source:
             # (실험 브랜치, 2026-12-17) 정해진 '찾지 못했어요' 대신 AI가 자기 지식으로 답한다 — 무엇을 못 찾았는지는 사실로만 준다.
@@ -463,7 +511,8 @@ def _chat_events(
         # 시스템 지시가 아니라 자료에 넣어야 AI가 답에 날짜를 써도 숫자 검사(근거에 있는 숫자만)에 걸리지 않는다
         context = f"[오늘] {_pretty_day(datetime.now().strftime('%Y%m%d'))}\n\n{context}"
         # (실험 브랜치, 2026-12-17) 오타 교정·조회 실패도 코드가 문장을 붙이지 않고 자료 맨 앞에 사실로 적어 AI가 말한다
-        facts = "\n".join(x for x in (correction_fact(done), lookup_fact) if x)
+        name_fact = loose_correction_fact(done, typo_candidates, typo_at) if typo_candidates else correction_fact(done)
+        facts = "\n".join(x for x in (name_fact, lookup_fact) if x)
         if facts:
             context = f"{facts}\n\n{context}"
     used = [s for s in done if s.result.observation]

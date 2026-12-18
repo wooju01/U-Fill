@@ -142,9 +142,10 @@ def preload_order(path: Path = MODELS_FILE) -> list[str]:
     packs = load_packs(path)
     chat_default, embed_default = model_defaults(path)
     names = [embed_default]
-    names += [name for name, pack in packs.items() if pack.get("preload") and name not in names]
-    if chat_default not in names:
-        names.append(chat_default)
+    # 기본 채팅 모델은 preload가 있어도 맨 뒤에 둔다 — 한 번에 하나만 올라가서 마지막 모델이 메모리에 남아야 첫 질문을 바로 받는다
+    # (2026-12-18: 기본을 medgemma2로 바꾸자 preload가 있는 medgemma2가 가운데 들어가 surya가 마지막에 남았음)
+    names += [name for name, pack in packs.items() if pack.get("preload") and name not in names and name != chat_default]
+    names.append(chat_default)
     return names
 
 

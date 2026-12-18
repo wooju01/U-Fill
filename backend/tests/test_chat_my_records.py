@@ -485,3 +485,30 @@ def test_plain_name_strips_nested_parentheses():
     assert _plain_name("스테린정(애엽95%에탄올연조엑스(20→1))") == "스테린정"
     assert _plain_name("타론캡슐(티로프라미드염산염)") == "타론캡슐"
     assert _core_name("넥시메졸정20mg(에스오메프라졸)") == "넥시메졸정"
+
+
+def test_loose_records_default_to_last_year_and_all_on_request(monkeypatch):
+    """(실험 모드, 2026-12-18) 날짜를 말하지 않으면 최근 3번이 아니라 최근 1년, AI가 '전체'로 적으면 기록 전체.
+    최근 1년에 기록이 없으면 그 전 기록을 보여 준다 (사용자 결정: '내가 먹었던 감기약' 같은 질문이 최근 3번 밖을 놓침)."""
+    from dataclasses import replace
+
+    from app.services.chat_tools import base as switch
+    from app.services.chat_tools import get_my_records
+
+    monkeypatch.setattr(switch, "LOOSE_RULES", True)
+    today = datetime.now()
+    recent = (today.replace(day=1)).strftime("%Y%m%d")
+    meds = InMemoryMedicationsRepository([
+        _med(1, "1", recent, name="감기정"),
+        _med(2, "1", "20200105", name="옛감기정"),
+    ])
+    ctx = replace(_ctx(question="내가 먹었던 감기약 뭐 있었어?"), my_meds=meds)
+
+    year = get_my_records(ctx).observation
+    assert "감기정" in year and "옛감기정" not in year
+    everything = get_my_records(replace(ctx, search_text="전체")).observation
+    assert "감기정" in everything and "옛감기정" in everything
+
+    old_only = replace(ctx, my_meds=InMemoryMedicationsRepository([_med(2, "1", "20200105", name="옛감기정")]),
+                       care_visits=InMemoryCareVisitsRepository([]))
+    assert "옛감기정" in get_my_records(old_only).observation

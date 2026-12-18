@@ -25,6 +25,11 @@ OFF_TOPIC = "off_topic"
 
 # 한 질문에 부를 수 있는 도구 수
 MAX_STEPS = 4
+# (실험 모드, 2026-12-18) 여러 약을 글로 물어도 코드가 약마다 나누지 않고 AI가 한 흐름에서 찾는다 — 약마다 찾을 자리를 둔다
+MAX_STEPS_LOOSE = 6
+
+# (실험 모드, 2026-12-18) 앞 답변을 다시 정리해 달라는 말('요약해 줘')은 낱말 규칙이 아니라 AI 계획이 고른다
+REWRITE_ACTION = "rewrite_previous"
 _QUERY_LIMIT = 40
 
 _PLAN_SCHEMA = {
@@ -32,7 +37,7 @@ _PLAN_SCHEMA = {
     "properties": {
         # 생각을 먼저 쓰게 해서 행동을 고르기 전에 판단하도록 한다 (출력 순서 = 속성 순서)
         "thought": {"type": "string", "maxLength": 120},
-        "action": {"type": "string", "enum": [*TOOLS, ANSWER, NO_TOOL]},
+        "action": {"type": "string", "enum": [*TOOLS, ANSWER, NO_TOOL, REWRITE_ACTION]},
         "query": {"type": "string", "maxLength": _QUERY_LIMIT},
     },
     "required": ["thought", "action", "query"],
@@ -57,7 +62,7 @@ def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = Fals
     if loose_rules():
         # (실험 브랜치) 목록으로 쓸지 글로 쓸지 코드가 질문을 보고 정하지 않고 AI가 정한다
         # (실측: '머리가 너무 아파 무슨 약 먹어?'의 '무슨 약'을 통째로 묻는 말로 보고 증상 질문에 목록을 시킴)
-        listed = prompts.length_overview_one if one_of_many else prompts.length_overview
+        listed = prompts.length_whole_drug or (prompts.length_overview_one if one_of_many else prompts.length_overview)
         # (2026-12-17 사용자 요청) 글 답도 markdown(굵은 글씨·'- ' 목록)으로, 쓸지는 AI가 정한다
         return (
             f"{prompts.length_markdown or prompts.length_short}. But if the user asked about one specific drug as a whole "
@@ -74,6 +79,11 @@ _TOOL_LINES = (
     + f"- {ANSWER}: When the results under [What has been done so far] can answer the question\n"
     f"- {NO_TOOL}: Small talk or anything not about drugs or health (greetings, thanks, anime, food, weather, hobbies...) "
     "that needs no drug information (first step only)\n"
+)
+# (실험 모드) 앞 답변 다시 정리하기 — 실험 모드에서만 계획 목록에 보인다
+_REWRITE_LINE = (
+    f"- {REWRITE_ACTION}: The user asks you to redo your previous answer (shorter, simpler, as a list, a summary) "
+    "and needs no new information (first step only)\n"
 )
 
 # '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
@@ -288,14 +298,14 @@ def _hint_text(prompts: ChatPrompts, hints: list[str]) -> str:
     return prompts.hint.replace("{hints}", ", ".join(hints)) if hints else ""
 
 
-def _done_text(done: list[_Step], limit: int) -> str:
+def _done_text(done: list[_Step], limit: int, facts: str = "") -> str:
     if not done:
         return "(nothing yet)\n"
     lines = []
     for i, s in enumerate(done, 1):
         obs = s.result.observation[:limit] or "결과 없음"
         lines.append(f"{i}. {s.action}(query='{s.query}') → {obs}")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + (f"{facts}\n" if facts else "")
 
 
 # 계획 JSON이 만들어지는 동안 생각(thought) 칸의 글자를 꺼낸다 (스키마 순서상 thought가 먼저 나온다)
@@ -380,9 +390,11 @@ def decide(
     hints: list[str],
     default_query: str,
     off_topic: Callable[[], bool] | None = None,
+    facts: str = "",
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
 
+    facts: (실험 모드) 지금까지 한 일 아래에 덧붙일 사실 (예: 오타일 수 있는 이름의 비슷한 약 이름 후보).
     off_topic: 질문에 우리 약 이름이 없는지 (AI가 잡담(none)을 골랐을 때·지어낸 약 이름을 적었을 때만 부름).
     (2026-12-16) 약·건강과 관련 없는 질문도 정해진 안내 대신 AI가 잡담으로 답한다 — 무엇이 잡담인지는 AI가 정하고,
     규칙은 질문에 약 이름이나 규칙 힌트(증상·내 정보 등)가 있을 때만 약 정보 찾기로 되돌린다.
@@ -412,9 +424,11 @@ def decide(
 
     system = (
         # (실험 브랜치, 2026-12-17) 오늘 날짜를 알려 줘야 AI가 '작년·3년치'를 기간(2025-01-01~2025-12-31)으로 바꿔 적는다
-        prompts.plan.replace("{tools}", _TOOL_LINES + (f"(Today is {datetime.now():%Y-%m-%d}.)\n" if loose_rules() else ""))
+        prompts.plan.replace(
+            "{tools}", _TOOL_LINES + (_REWRITE_LINE + f"(Today is {datetime.now():%Y-%m-%d}.)\n" if loose_rules() else "")
+        )
         .replace("{hint}", _hint_text(prompts, hints))
-        .replace("{done}", _done_text(done, prompts.plan_observation_limit))
+        .replace("{done}", _done_text(done, prompts.plan_observation_limit, facts))
     )
     # 계획 JSON이 깨지면 자세한 형식 지시와 함께 한 번만 고쳐 묻는다 (작은 모델은 형식을 자주 틀림).
     # 그래도 틀리면 아래 reason에서 규칙으로 진행한다.
@@ -439,7 +453,7 @@ def decide(
                 yield ChatEvent(type="thought", text=visible)
         decision = _plan_json(raw)
         action = decision.get("action")
-        if action in TOOLS or action in (ANSWER, NO_TOOL):
+        if action in TOOLS or action in (ANSWER, NO_TOOL, REWRITE_ACTION):
             break
     thought = str(decision.get("thought") or "").strip()
     # 검색어에서 '상호작용' 같은 말을 떼고 약 이름만 남긴다
@@ -465,9 +479,11 @@ def decide(
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
 
     reason = None
-    if action not in TOOLS and action not in (ANSWER, NO_TOOL):
+    if action == REWRITE_ACTION and not loose_rules():
+        reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"  # 예전 규칙 모드는 요약 요청을 낱말로 따로 처리한다
+    elif action not in TOOLS and action not in (ANSWER, NO_TOOL, REWRITE_ACTION):
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
-    elif action == NO_TOOL and done:
+    elif action in (NO_TOOL, REWRITE_ACTION) and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
     elif loose_rules() and action == ANSWER and not done:
         # (실험 브랜치, 2026-12-17) 도구 없이 바로 답하기를 고르면 AI가 자유롭게 답한다(잡담 답)

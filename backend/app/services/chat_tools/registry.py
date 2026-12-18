@@ -35,7 +35,10 @@ TOOLS: dict[str, Tool] = {
             "The user's own drugs and records: 'my drugs', 'drugs I took recently', 'drugs I was prescribed', "
             "'drugs I take now', dated records, checkups, memos. Use this even without a drug name. "
             "Put dates in the query when given; for a period (last year, the past 3 years, last month) "
-            "put a date range like 2025-01-01~2025-12-31.",
+            "put a date range like 2025-01-01~2025-12-31. "
+            # (2026-12-18) 날짜를 말하지 않으면 코드가 최근 1년을 보여 준다. '총·전체·지금까지'는 AI가 '전체'로 적는다
+            "If the user asks about all their records ever (총, 전체, 지금까지), put 전체. "
+            "Without any time, leave dates out (the last year is shown).",
             get_my_records,
         ),
         Tool("check_interactions", "같이 먹어도 되는지 확인", "Whether several drugs may be taken together and whether any overlap (decided by rules, not by the model).", check_interactions),

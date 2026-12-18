@@ -5,7 +5,7 @@
   // "overrides"는 공통(common.py)과 다른 칸만. 없는 칸 이름·바꿀 문장이 없으면 읽을 때 바로 오류가 난다.
   // "server"는 llama-server 프리셋 옵션(ini 섹션 대신). "chat": false면 프롬프트 없이 서버 옵션만 둔다.
   // "preload": true면 백엔드 실행 전에 미리 받아 둔다 (기본 채팅 모델 말고도 같이 쓰는 모델).
-  "default_chat": "medgemma",
+  "default_chat": "medgemma2",
   "default_embedding": "bge-m3",
   "models": {
     "medgemma": {
@@ -15,7 +15,7 @@
       "label": "MedGemma 4B",
       "plan_observation_limit": 400,
       "server": {
-        "note": "채팅: MedGemma 4B (이미지 입력용 mmproj도 함께 받아짐)",
+        "note": "채팅(선택, 2026-12-18까지 기본): MedGemma 4B (이미지 입력용 mmproj도 함께 받아짐)",
         "options": {
           "hf-repo": "lmstudio-community/medgemma-4b-it-GGUF:Q4_K_M",
           "c": 4096,
@@ -44,14 +44,15 @@
       //   예산을 주면 생각을 그만큼에서 끝내고 답을 쓴다(40토큰 → 생각 100~140자, 답은 한국어)
       //   (2026-12-16) 384 → 1024, 문맥 4096 → 8192: 질문·자료(3,819토큰)에 생각이 더해져 4096이 차서 답이 비었음
       //   (록소페닌정, 서버 로그 truncated). 1024는 상한이라 생각이 끝나면 그 전에 멈춘다.
-      "think_budget": 1024,
+      //   (2026-12-18 시험) 1024 → 384: 질문 세트 v2에서 질문당 평균 136초 — 속도를 비교해 보기로 (사용자 결정)
+      "think_budget": 384,
       // (2026-12-16) 항목별 정리(칸 채우기)에도 생각을 켜고 상한을 준다. 생각을 꺼 둬도 자료가 길면 몰래 생각해
       //   1,600토큰을 다 쓰고 칸은 0자였음(클래신정). 생각 글은 답 쓰기처럼 'N초 동안 생각함'으로 보인다
       "overview_think_budget": 1024,
       "preload": true,
       "server": {
         "note": [
-          "채팅(선택): MedGemma 2 E4B (Gemma 4 기반, 2026-12). 쓰려면 models.jsonc 맨 위 default_chat을 medgemma2로",
+          "채팅(기본, 2026-12-18부터): MedGemma 2 E4B (Gemma 4 기반, 2026-12)",
           "- 약 5.65GB(Q4_K_M), M2에서 초당 약 20토큰. 생각(reasoning) 기능을 끄지 않으면 영어 생각 글이 출력 한도를 다 써서 답이 비거나 잘린다",
           "- 이미지 입력은 채팅에서 쓰지 않아 mmproj는 받지 않는다"
         ],

@@ -409,11 +409,12 @@ def test_preload_default_follows_models_jsonc(router):
     """목록을 비우면 models.jsonc 순서(임베딩 → 같이 쓰는 모델 → 기본 채팅)대로 받는다."""
     from app.prompts.loader import preload_order
 
-    assert preload_order() == ["bge-m3", "medgemma2", "surya", "medgemma"]
+    # 기본 채팅 모델(medgemma2, 2026-12-18부터)은 preload가 있어도 맨 뒤 — 메모리에 남아 첫 질문을 바로 받게
+    assert preload_order() == ["bge-m3", "surya", "medgemma2"]
     fake = router({"bge-m3": "unloaded", "medgemma": "unloaded", "medgemma2": "unloaded", "surya": "unloaded"})
     settings = _settings(mock_llm=False, mock_embedding=False)
-    assert llm_server.preload(settings) == "준비됨: bge-m3, medgemma2, surya, medgemma"
-    assert fake.loads == ["bge-m3", "medgemma2", "surya", "medgemma"]
+    assert llm_server.preload(settings) == "준비됨: bge-m3, surya, medgemma2"
+    assert fake.loads == ["bge-m3", "surya", "medgemma2"]
 
 
 def _tune_packs():
