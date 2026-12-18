@@ -18,6 +18,7 @@ os.environ.update(
         "MOCK_DRUG_DB": "true",
         "MOCK_OCR": "true",
         "MOCK_PHARMACY": "true",
+        "MOCK_VISION": "true",
         # 사용자·복약 저장소는 메모리
         "USE_MOCK_DB": "true",
         "EMBEDDING_DIM": "8",

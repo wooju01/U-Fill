@@ -8,6 +8,7 @@ import Search from '../pages/Search.jsx'
 import DrugDetail from '../pages/DrugDetail.jsx'
 import Medications from '../pages/Medications.jsx'
 import EnvelopeUpload from '../pages/EnvelopeUpload.jsx'
+import PillPhoto from '../pages/PillPhoto.jsx'
 import Interactions from '../pages/Interactions.jsx'
 import Schedule from '../pages/Schedule.jsx'
 import Chat from '../pages/Chat.jsx'
@@ -27,6 +28,7 @@ export default function AppRouter() {
           <Route path="drugs/:kind/:id" element={<DrugDetail />} />
           <Route path="medications" element={<Medications />} />
           <Route path="envelope" element={<EnvelopeUpload />} />
+          <Route path="pill" element={<PillPhoto />} />
           <Route path="interactions" element={<Interactions />} />
           <Route path="schedule" element={<Schedule />} />
           <Route path="chat" element={<Chat />} />
