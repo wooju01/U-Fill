@@ -13,6 +13,7 @@ import {
   editDrug,
   recheckName,
   setDispenseDate,
+  selectPhoto,
   startAnalysis,
   useEnvelopeAnalysis,
 } from '../hooks/envelopeAnalysis.js'
@@ -364,13 +365,17 @@ export default function EnvelopeUpload() {
   return (
     // 오른쪽 '저장한 기록' 표는 화면에서 뺐다 (사용자 결정, 서버의 저장 기록 API는 그대로).
     // 분석이 끝나면 오른쪽에 분석한 사진을 보여 준다 (사용자 요청, 좁은 화면에서는 결과 아래)
-    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-      <div className="w-full min-w-0 max-w-2xl space-y-4">
+    // 위쪽(제목·사진 고르기·진행 상황)은 한 줄로 두고, 아래에 '찾은 약' 칸과 분석한 사진 칸의 윗줄을 맞춘다 (사용자 요청)
+    <div className="space-y-4">
+      <div className="w-full max-w-2xl space-y-4">
         <PageTitle>약 봉투 사진 분석</PageTitle>
         <p className="text-sm text-slate-500">사진은 서버에 저장하지 않고, 약 이름과 복용방법만 보여줍니다.</p>
         <form onSubmit={submit} className="flex items-center gap-2">
           {/* 분석 중에는 다른 사진을 고를 수 없다 (사용자 요청) */}
-          <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={(e) => setFile(e.target.files[0])} className="text-sm disabled:opacity-50" />
+          <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={(e) => {
+            setFile(e.target.files[0])
+            selectPhoto(e.target.files[0])
+          }} className="text-sm disabled:opacity-50" />
           <button
             type="button"
             onClick={() => fileInput.current?.click()}
@@ -391,6 +396,10 @@ export default function EnvelopeUpload() {
             <button className={buttonClass} disabled={!file}>분석</button>
           )}
         </form>
+      </div>
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        {/* 왼쪽 칸: 진행 상황·오류·찾은 약. 분석 전·중·후 모두 오른쪽 사진의 윗줄이 이 칸과 맞는다 (사용자 요청) */}
+        <div className="w-full min-w-0 max-w-2xl space-y-4">
         {state.loading && <Progress step={progress.step} lines={progress.lines} readSince={progress.readSince} />}
         <ErrorMessage error={state.error} />
         {/* OCR 서버가 보낸 오류 문장 (사용자 결정: 원인을 볼 수 있게 작은 회색 글씨로) */}
@@ -463,8 +472,9 @@ export default function EnvelopeUpload() {
             )}
           </div>
         )}
+        </div>
+        {(state.data || state.photoUrl) && <AnalyzedPhoto url={state.photoUrl} />}
       </div>
-      {state.data && <AnalyzedPhoto url={state.photoUrl} />}
     </div>
   )
 }

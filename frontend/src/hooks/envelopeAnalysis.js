@@ -80,8 +80,9 @@ export async function startAnalysis(file) {
   controller?.abort()
   controller = new AbortController()
   const { signal } = controller
-  releasePhoto()
-  set({ ...EMPTY, loading: true, photoUrl: URL.createObjectURL(file) })
+  // 사진을 고를 때 이미 만든 주소가 있으면 그대로 쓴다 (고른 직후부터 오른쪽에 보여 줌)
+  const photoUrl = state.photoUrl ?? URL.createObjectURL(file)
+  set({ ...EMPTY, loading: true, photoUrl })
   const onProgress = (event) => {
     if (mine !== run) return
     const p = state.progress
@@ -94,6 +95,15 @@ export async function startAnalysis(file) {
   } catch (error) {
     if (mine === run) set({ error, loading: false })
   }
+}
+
+// 사진을 고르면 분석 전이라도 바로 오른쪽에 보여 준다 (사용자 요청). 새 사진을 고르면 전 사진의 결과는 지운다
+export function selectPhoto(file) {
+  run++
+  controller?.abort()
+  controller = null
+  releasePhoto()
+  set({ ...EMPTY, photoUrl: file ? URL.createObjectURL(file) : null })
 }
 
 export const chooseName = (index, name) => set({ chosen: { ...state.chosen, [index]: name } })
