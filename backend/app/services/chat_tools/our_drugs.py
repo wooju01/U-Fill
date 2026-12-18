@@ -6,7 +6,7 @@ from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
 from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
-from app.services.chat_tools.labels import _section_lines, _topics, asked_topics, narcotic_label, whole_drug_question
+from app.services.chat_tools.labels import OTHER_PRODUCTS, _section_lines, _topics, asked_topics, narcotic_label, whole_drug_question
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
     """약이 질문에 나왔는지: 질문 낱말이 제품명에 그대로 들어 있거나, 제품명 첫 낱말·성분 이름이 질문에 있다.
@@ -123,7 +123,7 @@ def _our_drug_result(drugs: list[DrugDetail], question: str) -> ToolResult:
             lines.append(f"- 허가 상태: {drug.permit_status}")
         lines.append("- 이 자료에는 효능·용법·부작용 항목이 없습니다.")
         if others:
-            lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(others)}")
+            lines.append(f"- {OTHER_PRODUCTS}: {', '.join(others)}")
         sources_out = [ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type="허가정보", source=sources[0])]
         return ToolResult("\n".join(lines), sources=sources_out)
 
@@ -134,8 +134,11 @@ def _our_drug_result(drugs: list[DrugDetail], question: str) -> ToolResult:
     lines, shown = _section_lines(lambda t: _drug_section(drug, t), question)
     if narcotic := narcotic_label(drug.narcotic_kind):
         lines.insert(0, f"- 마약류 구분: {narcotic} (식약처 허가정보)")
+    # (2026-12-18) 성분도 넘긴다 — 실측: 게보린에 카페인이 든 걸 몰라 '커피+게보린'·'타이레놀과 게보린 차이'에 성분을 말하지 못함
+    if drug.ingredients:
+        lines.insert(0, f"- 성분: {', '.join(drug.ingredients)}")
     if others:
-        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(others)}")
+        lines.append(f"- {OTHER_PRODUCTS}: {', '.join(others)}")
     section_source = {s.section_type: s.source for s in drug.sections}
     out = [
         ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type=t, source=section_source[t])

@@ -76,8 +76,11 @@ def correction_note(name: str) -> str:
     return f"'{name}'{_particle_wo(name)} 보고 답해요."
 
 
-def correction_candidates(ctx: ToolContext, search_text: str) -> list[tuple[str, str]]:
-    """(질문 낱말, 교정된 약 이름) 후보. 우리 약 데이터에서 오타처럼 보이는 실제 이름만 고른다."""
+def correction_candidates(ctx: ToolContext, search_text: str, per_word: int = 1, total: int = _CORRECT_CANDIDATES) -> list[tuple[str, str]]:
+    """(질문 낱말, 교정된 약 이름) 후보. 우리 약 데이터에서 오타처럼 보이는 실제 이름만 고른다.
+
+    per_word·total: 낱말마다·모두 합쳐 몇 개까지 (실험 모드는 AI가 고르도록 여럿을 준다).
+    """
     words = [w for w in keywords(search_text, limit=5) if len(w) >= 3]
     tried = {re.sub(r"\s+", "", w) for w in words} | {re.sub(r"\s+", "", search_text)}
     out: list[tuple[str, str]] = []
@@ -98,16 +101,45 @@ def correction_candidates(ctx: ToolContext, search_text: str) -> list[tuple[str,
                     pool += ctx.drug_repo.names_containing(kind, plain[:2], 50)
             except Exception:
                 pool = []
-            for name in _short_typo_names(plain, pool, limit=1):
+            for name in _short_typo_names(plain, pool, limit=per_word):
                 if re.sub(r"\s+", "", name) not in tried:
                     out.append((word, name))
         else:
-            for name in similar_names(plain, names, limit=1):
+            for name in similar_names(plain, names, limit=per_word):
                 if re.sub(r"\s+", "", name) not in tried:
                     out.append((word, name))
-        if len(out) >= _CORRECT_CANDIDATES:
+        if len(out) >= total:
             break
-    return out[:_CORRECT_CANDIDATES]
+    return out[:total]
+
+
+# (실험 모드, 2026-12-18) 오타 후보는 코드가 하나를 골라 찾지 않고 AI에게 사실로 준다 — 고를지, 되물을지는 AI가 정한다.
+# 실측: 코드가 첫 후보로 찾아 '게보링'에 게보린정이 아니라 게보린릴랙스연질캡슐로 답함
+LOOSE_CANDIDATES = 3
+
+
+def candidates_fact(candidates: Sequence[tuple[str, str]]) -> str:
+    """계획에 덧붙일 사실 한 줄: 못 찾은 낱말과 우리 약 데이터의 비슷한 이름들. 후보가 없으면 빈 글."""
+    if not candidates:
+        return ""
+    words = ", ".join(f"'{w}'" for w in dict.fromkeys(w for w, _ in candidates))
+    names = ", ".join(dict.fromkeys(n for _, n in candidates))
+    return (
+        f"[비슷한 이름] Nothing was found for {words}; it may be a typo. Similar drug names in our data: {names}. "
+        "If one of them is clearly what the user meant, search it by that exact name. If you are not sure which one, "
+        "choose answer (the user will be asked which drug they meant)."
+    )
+
+
+def loose_correction_fact(done, candidates: Sequence[tuple[str, str]], offered_at: int) -> str:
+    """(실험 모드) 후보를 준 뒤 AI가 다른 이름으로 찾아 결과가 나왔으면, 답할 때 알릴 사실 한 줄. 아니면 빈 글."""
+    if not candidates:
+        return ""
+    found = next((s for s in done[offered_at:] if s.result.observation), None)
+    if found is None:
+        return ""
+    words = ", ".join(f"'{w}'" for w in dict.fromkeys(w for w, _ in candidates))
+    return f"[이름 고침] 사용자가 적은 {words}(으)로는 찾지 못해 비슷한 이름 '{found.query}'(으)로 찾음 (사용자가 적은 이름과 다름)"
 
 
 def _short_typo_names(word: str, pool: Sequence[str], limit: int) -> list[str]:

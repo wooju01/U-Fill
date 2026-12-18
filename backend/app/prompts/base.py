@@ -59,6 +59,7 @@ class ChatPrompts:
     narcotic_rule: str = ""
     # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
     length_markdown: str = ""
+    length_whole_drug: str = ""  # 실험 모드: 약을 통째로 물을 때 (칸을 정하지 않음)
 
     def answer(
         self,

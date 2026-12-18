@@ -59,13 +59,14 @@ def test_loose_adds_no_consult_line_and_keeps_ai_wording(client):
 
 
 def test_loose_summary_is_written_by_ai(client):
-    # '요약해 줘'도 코드가 줄이지 않고 AI가 앞 답변을 보고 쓴다 (도구는 다시 부르지 않음)
+    # '요약해 줘'도 코드가 줄이지 않고 AI가 앞 답변을 보고 쓴다 (도구는 다시 부르지 않음).
+    # (2026-12-18) 이 길로 갈지는 낱말 규칙이 아니라 AI 계획(rewrite_previous)이 고른다
     class SummaryLLM(_PlanningLLM):
         def chat(self, system, turns):
             self.systems.append(system)
             return "한 줄로 말하면 출혈을 조심해야 하는 약이에요."
 
-    llm = SummaryLLM()
+    llm = SummaryLLM("rewrite_previous")
     _use_llm(llm)
     messages = [
         {"role": "user", "content": "항응고정 뭐야?"},
@@ -77,6 +78,7 @@ def test_loose_summary_is_written_by_ai(client):
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["reply"] == "한 줄로 말하면 출혈을 조심해야 하는 약이에요."
     assert "[앞 답변]" in llm.systems[-1]
+    assert len(llm.plans) == 1 and "rewrite_previous" in llm.plans[0]
 
 
 def test_loose_no_source_is_answered_by_ai_with_mark(client):
@@ -144,3 +146,55 @@ def test_loose_correction_is_a_fact_not_a_fixed_line():
     )
     assert correction_fact([step]) == "[이름 고침] '타이네놀'을(를) '타이레놀'으로 보고 찾음 (사용자가 적은 이름과 다름)"
     assert correction_fact([]) == ""
+
+
+def test_loose_capability_question_goes_through_planner(client):
+    # (2026-12-18) '뭐 할 수 있어?'를 낱말 규칙으로 먼저 가르지 않는다 — AI 계획이 none을 고르면 잡담 답에 기능 소개 지시도 함께 준다
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    _ask(client, "너 뭐 할 수 있어?")
+    assert len(llm.plans) == 1
+    assert "what you can do" in llm.systems[-1]
+
+
+def test_loose_small_talk_goes_through_planner(client):
+    # 잡담 낱말('심심')도 힌트로만 가고, 계획을 거친다
+    llm = _PlanningLLM("none")
+    _use_llm(llm)
+    body = _ask(client, "심심하다")
+    assert len(llm.plans) == 1 and body["tools_used"] == []
+
+
+def test_loose_typed_drugs_are_not_split(client, monkeypatch):
+    # (2026-12-18) 글로 친 여러 약 질문은 코드가 약 이름을 뽑아 나누지 않고 보통 흐름에서 AI가 찾는다 (비교 질문에 비교하도록)
+    from app.services.chat import flow
+
+    def _no_split(*args, **kwargs):
+        raise AssertionError("실험 모드에서는 약 이름을 뽑아 나누지 않는다")
+
+    monkeypatch.setattr(flow, "extract_drug_names", _no_split)
+    llm = _PlanningLLM(("search_our_drugs", "항응고정"), ("search_our_drugs", "소염진통정"))
+    _use_llm(llm)
+    body = _ask(client, "항응고정이랑 소염진통정 차이가 뭐야?")
+    assert len(llm.plans) >= 3
+    assert "one per step" in llm.plans[0]
+    assert body["tools_used"][:2] == ["우리 약 정보 검색", "우리 약 정보 검색"]
+
+
+def test_loose_typo_candidates_are_facts_for_ai():
+    # (2026-12-18) 오타 후보는 코드가 골라 찾지 않고 계획에 사실로 준다. AI가 그중 하나로 찾으면 답할 때 [이름 고침]을 알린다
+    from types import SimpleNamespace
+
+    from app.services.chat.correct import candidates_fact, loose_correction_fact
+
+    candidates = [("게보링", "게보린정"), ("게보링", "게보린릴랙스연질캡슐")]
+    fact = candidates_fact(candidates)
+    assert "'게보링'" in fact and "게보린정, 게보린릴랙스연질캡슐" in fact
+    assert candidates_fact([]) == ""
+
+    empty = SimpleNamespace(query="게보링", result=SimpleNamespace(observation=""))
+    hit = SimpleNamespace(query="게보린정", result=SimpleNamespace(observation="자료"))
+    assert loose_correction_fact([empty, hit], candidates, 1) == (
+        "[이름 고침] 사용자가 적은 '게보링'(으)로는 찾지 못해 비슷한 이름 '게보린정'(으)로 찾음 (사용자가 적은 이름과 다름)"
+    )
+    assert loose_correction_fact([empty], candidates, 1) == ""

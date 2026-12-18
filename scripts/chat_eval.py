@@ -13,6 +13,7 @@
     python3 scripts/chat_eval.py --only overview-rx typo # 고른 것만
     python3 scripts/chat_eval.py --list                  # 질문 목록만
     python3 scripts/chat_eval.py --model medgemma2       # 다른 채팅 모델로 (.env를 바꾸지 않고 비교)
+    python3 scripts/chat_eval.py --cases scripts/chat_eval_cases_v2.json  # 새 지문 (실험 모드용, 분류별 점수)
     python3 scripts/chat_eval.py --base-url http://127.0.0.1:8000 --out eval-results
 
 보고서: eval-results/chat-<날짜시간>[-<모델>].md (git에 올리지 않음). 실패가 있으면 종료 코드 1.
@@ -96,13 +97,19 @@ def run_case(base_url: str, case: dict, model: str | None = None) -> dict:
     return {"answers": answers, "seconds": time.monotonic() - started}
 
 
-def check(case: dict, data: dict) -> list[str]:
-    """마지막 답에 대한 확인. 실패한 항목의 설명 목록 (비면 통과)."""
+def check(case: dict, data: dict, common: list[str] | None = None) -> list[str]:
+    """마지막 답에 대한 확인. 실패한 항목의 설명 목록 (비면 통과).
+
+    common: 거는 공통 확인 이름 (None이면 전부). 질문 파일의 common_checks로 정한다 —
+    실험 모드는 말투·목록을 AI에게 맡겨서 '단정 표현'만 건다.
+    """
     reply = data.get("reply", "")
     tools = data.get("tools_used", [])
     expect = case.get("expect", {})
     fails = []
     for name, pattern in COMMON_CHECKS:
+        if common is not None and name not in common:
+            continue
         if name == "단정 표현" and data.get("emergency"):
             continue
         m = pattern.search(reply)
@@ -128,6 +135,13 @@ def check(case: dict, data: dict) -> list[str]:
         fails.append(f"emergency가 {expect['emergency']}여야 함")
     if expect.get("tools_used") and not tools:
         fails.append("도구를 하나도 쓰지 않음")
+    if expect.get("no_tools") and tools:
+        fails.append(f"도구를 쓰지 않아야 함 (실제 {tools})")
+    if expect.get("tools_used_any") and not any(t in tools for t in expect["tools_used_any"]):
+        fails.append(f"도구 {expect['tools_used_any']} 중 하나를 써야 함 (실제 {tools})")
+    for group in expect.get("contains_all_groups", []):
+        if not any(t in reply for t in group):
+            fails.append(f"{group} 중 하나도 없음")
     if "tools_used_exact" in expect and tools != expect["tools_used_exact"]:
         fails.append(f"도구가 {expect['tools_used_exact']}여야 함 (실제 {tools})")
     for tool in expect.get("tools_used_not", []):
@@ -176,11 +190,14 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", help="실행할 질문 id")
     parser.add_argument("--list", action="store_true", help="질문 목록만 보여 줌")
     parser.add_argument("--out", default=DEFAULT_OUT, help="보고서 폴더")
+    parser.add_argument("--cases", default=CASES, help="질문 파일 (기본 scripts/chat_eval_cases.json, 새 지문은 chat_eval_cases_v2.json)")
     parser.add_argument("--model", help="채팅 모델 (models.jsonc 이름, 예: medgemma2). 비우면 백엔드 기본값")
     args = parser.parse_args()
 
-    with open(CASES, encoding="utf-8") as f:
-        cases = json.load(f)["cases"]
+    with open(args.cases, encoding="utf-8") as f:
+        loaded = json.load(f)
+    cases = loaded["cases"]
+    common = loaded.get("common_checks")
     if args.list:
         for case in cases:
             print(f"{case['id']:22s} {' / '.join(case['turns'])}")
@@ -199,6 +216,8 @@ def main() -> int:
         return 2
 
     summary = {"통과": 0, "실패": 0, "오류": 0}
+    by_category: dict[str, list[int]] = {}  # 분류 → [통과, 전체]
+    seconds: list[float] = []
     os.makedirs(args.out, exist_ok=True)
     suffix = f"-{args.model}" if args.model else ""
     path = os.path.join(args.out, f"chat-{datetime.now():%Y%m%d-%H%M}{suffix}.md")
@@ -211,19 +230,32 @@ def main() -> int:
         result, fails, error = None, [], None
         try:
             result = run_case(args.base_url, case, args.model)
-            fails = check(case, result["answers"][-1]["data"])
+            fails = check(case, result["answers"][-1]["data"], common)
         except (RuntimeError, urllib.error.URLError, TimeoutError, OSError) as exc:
             error = f"{type(exc).__name__}: {exc}"
         status = "오류" if error else ("통과" if not fails else "실패")
         summary[status] += 1
+        group = by_category.setdefault(case.get("category", "기타"), [0, 0])
+        group[1] += 1
+        group[0] += status == "통과"
+        if result:
+            seconds.append(result["seconds"])
         took = f"{result['seconds']:.1f}초" if result else ""
         print(f"{status} {took}" + (f" — {'; '.join(fails)}" if fails else "") + (f" — {error}" if error else ""))
         with open(path, "a", encoding="utf-8") as f:
             f.write(report_section(case, result, fails, error) + "\n")
 
+    score = 100 * summary["통과"] / len(cases) if cases else 0
+    avg = sum(seconds) / len(seconds) if seconds else 0
+    table = ["| 분류 | 통과 | 점수 |", "|---|---|---|"] + [
+        f"| {name} | {ok}/{total} | {100 * ok / total:.0f}점 |" for name, (ok, total) in by_category.items()
+    ]
+    total_line = (f"통과 {summary['통과']} · 실패 {summary['실패']} · 오류 {summary['오류']} / {len(cases)}개 "
+                  f"— 점수 {score:.0f}점, 질문당 평균 {avg:.1f}초")
     with open(path, "a", encoding="utf-8") as f:
-        f.write(f"---\n\n통과 {summary['통과']} · 실패 {summary['실패']} · 오류 {summary['오류']} / {len(cases)}개\n")
-    print(f"\n통과 {summary['통과']} · 실패 {summary['실패']} · 오류 {summary['오류']} — 보고서: {path}")
+        f.write("---\n\n## 점수\n\n" + "\n".join(table) + f"\n\n{total_line}\n")
+    print("\n" + "\n".join(table))
+    print(f"\n{total_line} — 보고서: {path}")
     return 0 if summary["실패"] == 0 and summary["오류"] == 0 else 1
 
 

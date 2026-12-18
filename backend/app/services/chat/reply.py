@@ -222,7 +222,8 @@ def _stream_reply(
                 # (실험 브랜치) 말투(해요체)도 AI가 쓴 그대로 둔다
                 plain, item = _list_item(sentence.strip() if loose_rules() else soften_endings(sentence.strip()))
                 text = to_patient_voice(plain) or plain
-                if prescription:
+                # (2026-12-18) 실험 모드는 지시문(answer_head 9번)에 맡긴다 — 조건이 붙은 중단 문장이 어색하게 바뀌었음
+                if prescription and not loose_rules():
                     text = no_self_stop(text)
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답 아래에 안내 문장이 붙는다)

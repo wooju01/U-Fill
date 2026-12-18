@@ -174,6 +174,20 @@ def parse_cancelled(data: Any) -> list[CancelledPermit]:
     return found
 
 
+def permit_ingredients(material: str | None) -> tuple[str, ...]:
+    """허가정보 MATERIAL_NAME → 주성분 이름들 (순서 유지, 중복 제거).
+
+    '총량 : 1정 중|성분명 : 아세트아미노펜|분량 : 300|단위 : 밀리그램|…;총량 : …|성분명 : 카페인무수물|…' → ('아세트아미노펜', '카페인무수물')
+    """
+    names = []
+    for block in (material or "").split(";"):
+        for cell in block.split("|"):
+            key, _, value = cell.partition(":")
+            if key.strip() == "성분명" and value.strip():
+                names.append(value.strip())
+    return tuple(dict.fromkeys(names))
+
+
 def parse_permit(data: Any, active_only: bool = False) -> list[DrugLabel]:
     """허가정보 응답 → 설명서. active_only면 허가가 살아 있는 약만 (취소·취하·유효기간만료 뺌)."""
     labels = []
@@ -198,6 +212,7 @@ def parse_permit(data: Any, active_only: bool = False) -> list[DrugLabel]:
                     item_code=str(item.get("ITEM_SEQ") or ""),
                     etc_otc=clean_text(item.get("ETC_OTC_CODE")),
                     narcotic=clean_text(item.get("NARCOTIC_KIND_CODE")),
+                    ingredients=permit_ingredients(item.get("MATERIAL_NAME")),
                     cancelled=_cancel_state(item),
                     cancelled_date=_cancel_date(item) if _cancel_state(item) else None,
                 )
@@ -268,6 +283,7 @@ def _dur_label(drug: FetchedDrug) -> DrugLabel:
         prescription="전문" in (drug.etc_otc or ""),
         item_code=drug.item_code,
         etc_otc=drug.etc_otc or "",
+        ingredients=tuple(drug.ingredients or ()),
     )
 
 
@@ -361,6 +377,25 @@ class MfdsDrugLabel(DrugLabelProvider):
             items = _items(self._get(client, self._permit_url, {"item_seq": item_code, "numOfRows": 1}))
         item = next((i for i in items if str(i.get("ITEM_SEQ") or "") == item_code), None)
         return clean_text(item.get("NARCOTIC_KIND_CODE")) if item is not None else None
+
+    def ingredients_of(self, item_code: str) -> list[str] | None:
+        """품목기준코드로 주성분 이름들: 허가정보(MATERIAL_NAME) → 없으면 DUR 품목정보. 못 찾았거나 실패하면 None.
+
+        이미 저장된 약의 성분을 채우는 스크립트(scripts/backfill_ingredients)가 쓴다. e약은요에는 성분 칸이 없다.
+        """
+        if not self._key or not item_code:
+            return None
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            items = _items(self._get(client, self._permit_url, {"item_seq": item_code, "numOfRows": 1}))
+        item = next((i for i in items if str(i.get("ITEM_SEQ") or "") == item_code), None)
+        names = list(permit_ingredients(item.get("MATERIAL_NAME"))) if item is not None else []
+        if not names and self._dur is not None:
+            try:
+                names = self._dur.fetch_ingredients(item_code)
+            except Exception:
+                logger.warning("DUR 성분 조회 실패")
+                names = []
+        return names or None
 
     def search_permit(self, name: str, limit: int) -> PermitSearch | None:
         """의약품 제품 허가정보에서 제품명에 이 글자가 들어간 약: 살아 있는 약의 설명서 + 허가가 끝난 약의 이름.
