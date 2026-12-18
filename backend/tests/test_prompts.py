@@ -35,7 +35,7 @@ def test_registered_models_have_labels():
     assert "surya" not in PROMPTS
     # 기본 모델과 미리 받기 순서는 models.jsonc 맨 위에서 정한다
     assert model_defaults() == ("medgemma2", "bge-m3")  # 2026-12-18 기본 채팅 모델을 MedGemma 2 E4B로
-    assert preload_order() == ["bge-m3", "surya", "medgemma2"]
+    assert preload_order() == ["bge-m3", "surya", "qwen-vl", "medgemma2"]
 
 
 def test_jsonc_allows_comments_and_trailing_commas():

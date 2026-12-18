@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     mock_web: bool = Field(default=False, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
     # 사진 OCR(약 봉투 분석 F05·채팅 사진 첨부). false면 8080 라우터의 Surya 2.5로 읽는다
     mock_ocr: bool = False
+    # 알약 사진 읽기(Qwen2.5-VL 3B). false면 8080 라우터의 qwen-vl로 각인·모양·색을 읽는다
+    mock_vision: bool = False
     # 약국검색(F13). true면 늘 예시 약국. false여도 키가 없거나 활용신청 전이면 예시 약국으로 대신한다
     mock_pharmacy: bool = False
 
@@ -43,6 +45,12 @@ class Settings(BaseSettings):
     ocr_model: str = "datalab-to/surya-ocr-2.5"
     # 사진 한 장 최대 대기 시간(초). CPU에서 한 장에 1분 안팎 걸린다
     ocr_timeout_seconds: float = 300
+
+    # 알약 사진 읽기 모델 (models.jsonc의 qwen-vl 묶음 이름). 주소를 비우면 라우터(LLM_BASE_URL)
+    vision_base_url: str = ""
+    vision_model: str = "qwen-vl"
+    # 사진 한 장 최대 대기 시간(초). CPU에서 한 장에 약 90초 걸린다 (실측)
+    vision_timeout_seconds: float = 300
 
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
     # 쓸 모델(기본 채팅·임베딩·미리 받기)은 models.jsonc(저장소 맨 위)에 있다
@@ -76,6 +84,9 @@ class Settings(BaseSettings):
     dur_api_key: str = ""
     # 식약처 DUR 성분정보 (내 정보 '복용 주의'의 하루 최대 용량·최대 투여기간 기준, 인증키는 DUR_API_KEY)
     dur_ingredient_api_url: str = "https://apis.data.go.kr/1471000/DURIrdntInfoService03"
+    # 식약처 의약품 낱알식별 정보 (알약 사진으로 약 찾기). 키는 따로 활용신청한 키
+    pill_id_api_url: str = "https://apis.data.go.kr/1471000/MdcinGrnIdntfcInfoService03"
+    pill_id_api_key: str = ""
     # 농림축산검역본부 동물의약품 허가 현황 (odcloud). 경로를 비우면 3037261의 2019-09-30 자료
     animal_api_url: str = ""
     animal_api_path: str = ""
@@ -109,7 +120,7 @@ class Settings(BaseSettings):
     enable_plant: bool = False
 
     def is_mock(self, part: str) -> bool:
-        """part("llm", "embedding", "drug_db", "web", "ocr", "pharmacy")의 mock 여부. 적지 않으면 실제(False).
+        """part("llm", "embedding", "drug_db", "web", "ocr", "pharmacy", "vision")의 mock 여부. 적지 않으면 실제(False).
 
         임베딩은 따로 정하지 않았으면 MOCK_LLM을 따른다 (채팅과 같은 llama.cpp 라우터).
         """
@@ -124,7 +135,7 @@ class Settings(BaseSettings):
 
 
 # 부분별 mock 전환이 있는 부분 (MOCK_<이름>)
-MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr", "pharmacy")
+MOCK_PARTS = ("llm", "embedding", "drug_db", "web", "ocr", "pharmacy", "vision")
 
 
 @lru_cache

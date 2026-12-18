@@ -2,6 +2,7 @@
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -866,3 +867,51 @@ def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session
     if fetch is None:
         raise NotImplementedYetError("병용금기 조회는 DUR API 설정(DUR_API_URL, DUR_API_KEY)이 필요합니다.")
     return fetch
+
+
+# ─── 알약 사진으로 약 찾기 (식약처 낱알식별 정보 + Qwen2.5-VL) ───
+from app.providers.public_data.mock import MOCK_PILLS  # noqa: E402
+from app.providers.vision.base import VisionProvider  # noqa: E402
+from app.repositories.pill_identities import (  # noqa: E402
+    InMemoryPillIdentitiesRepository,
+    PillIdentitiesRepository,
+    SqlPillIdentitiesRepository,
+)
+
+_pills_memory = InMemoryPillIdentitiesRepository(MOCK_PILLS)
+# 전체 다시 받기는 한 번에 하나만 (두 사진이 겹쳐도 두 번 받지 않게)
+_pill_refresh_lock = threading.Lock()
+
+
+def vision_dep(settings: Settings = Depends(get_settings)) -> VisionProvider:
+    return factory.make_vision(settings)
+
+
+def pill_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[PillIdentitiesRepository]:
+    """낱알식별 정보. MOCK_DRUG_DB=false면 DB(pill_identities), 아니면 예시 알약."""
+    if settings.is_mock("drug_db"):
+        yield _pills_memory
+    else:
+        yield from (SqlPillIdentitiesRepository(s) for s in db_session_dep())
+
+
+def _refresh_pills(settings: Settings) -> None:
+    """뒤에서 낱알식별 정보를 전체로 다시 받는다 (1~2분). 이미 받는 중이면 하지 않는다."""
+    from app.services.pill_photo import refresh_all
+
+    if not _pill_refresh_lock.acquire(blocking=False):
+        return
+    try:
+        with get_sessionmaker()() as session:
+            refresh_all(factory.make_pill_id_client(settings), SqlPillIdentitiesRepository(session))
+    except Exception:
+        logging.getLogger(__name__).exception("낱알식별 정보 다시 받기 실패")
+    finally:
+        _pill_refresh_lock.release()
+
+
+def pill_refresher_dep(settings: Settings = Depends(get_settings)) -> Callable[[], None] | None:
+    """일치도가 낮을 때 뒤에서 전체를 다시 받는 함수. 약 데이터가 mock이거나 키가 없으면 None."""
+    if settings.is_mock("drug_db") or not settings.pill_id_api_key:
+        return None
+    return lambda: _refresh_pills(settings)

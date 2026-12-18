@@ -33,6 +33,7 @@ export const ENDPOINTS = {
   ocrEnvelope: '/api/v1/ocr/envelope', // F05
   ocrEnvelopeStream: '/api/v1/ocr/envelope/stream', // F05 진행 상황을 한 줄씩 (NDJSON)
   ocrEnvelopeCheckName: '/api/v1/ocr/envelope/check-name', // F05 직접 고친 약 이름 다시 찾기
+  pillIdentify: '/api/v1/pills/identify', // 알약 사진으로 약 찾기 (앞면 필수, 뒷면 선택)
   search: '/api/v1/search', // F06
   chat: '/api/v1/chat', // F07
   chatStream: '/api/v1/chat/stream', // F07 (진행 상황 실시간)

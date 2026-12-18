@@ -104,3 +104,26 @@ class MockPublicDataClient(PublicDataClient):
 
     def get_dur_rules(self) -> list[InteractionRule]:
         return list(MOCK_DUR_RULES)
+
+
+# ─── 낱알식별 정보 mock (실제 약이 아닌 예시) ───
+from app.providers.public_data.base import PillIdClient  # noqa: E402
+from app.schemas.pill import PillIdentity  # noqa: E402
+
+MOCK_PILLS = [
+    PillIdentity(item_seq="900000001", item_name="해열진통정 500mg (예시)", entp_name="예시제약", print_front="EX", print_back="500",
+                 drug_shape="장방형", color_front="하양", line_front="-", form_name="필름코팅정", chart="흰색의 장방형 필름코팅정"),
+    PillIdentity(item_seq="900000002", item_name="소화캡슐 (예시)", entp_name="예시제약", print_front="SOHWA",
+                 drug_shape="장방형", color_front="노랑", color_back="하양", form_name="경질캡슐", chart="상부 노랑, 하부 하양의 경질캡슐"),
+    PillIdentity(item_seq="900000003", item_name="비타민연질캡슐 (예시)", entp_name="예시제약", print_front="VT",
+                 drug_shape="타원형", color_front="주황", form_name="연질캡슐", chart="주황색의 타원형 연질캡슐"),
+    PillIdentity(item_seq="900000004", item_name="무각인정 (예시)", entp_name="예시제약",
+                 drug_shape="원형", color_front="하양", form_name="나정", chart="흰색의 원형 정제"),
+]
+
+
+class MockPillIdClient(PillIdClient):
+    """예시 알약 4개를 한 페이지로 준다."""
+
+    def fetch_page(self, page: int, rows: int = 500) -> tuple[int, list[PillIdentity]]:
+        return len(MOCK_PILLS), (list(MOCK_PILLS) if page == 1 else [])
