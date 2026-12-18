@@ -182,6 +182,7 @@ def label_to_fetched(label: DrugLabel) -> FetchedDrug:
         ],
         etc_otc=label.etc_otc or None,
         narcotic_kind=label.narcotic,
+        ingredients=list(label.ingredients),
     )
 
 

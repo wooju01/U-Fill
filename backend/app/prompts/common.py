@@ -119,11 +119,14 @@ COMMON: dict[str, str] = dict(
     missing_food_alcohol=" Only describe the alcohol caution found in the results, in easy words, in 1-2 sentences.",
     # (2026-12-14) 2~4문장이면 4B가 두 문장으로 끝내 조건·이유가 빠짐 — LFM3에서 3~5문장 + 구체적으로 쓰라는 지시가 잘 맞아 모두 같게
     length_short="3-5 sentences of flowing prose",
+    # (2026-12-18) 목록은 8줄 안팎 — 실측 '록소프로펜 부작용'이 기관별로 10줄 넘게 옮기다 답 한도에서 끊김
     # (실험 브랜치, 2026-12-17) 글 답도 markdown으로 — 화면(MessageBubble)은 굵은 글씨·'- ' 목록·'## '만 그리므로 그것만 쓰게 한다.
     # 목록을 쓸지 글을 쓸지는 AI가 정한다 (위 PERSONA의 'no lists'를 이 답에서는 덮어씀)
     length_markdown=(
     "a short answer in markdown (this replaces the 'no lists' note above): a sentence or two first, then, when there are "
-    "several things (side effects, cautions, drugs to avoid, steps), put each on its own '- ' line; otherwise 3-5 sentences. "
+    "several things (side effects, cautions, drugs to avoid, steps), put each on its own '- ' line, about 8 lines or fewer "
+    "with the ones that matter most to a patient (group similar ones instead of listing every organ system); "
+    "otherwise 3-5 sentences. "
     "You may bold drug names and key warnings with **…**. Use only **bold** and '- ' lists: no tables, no numbered lists, "
     "no headings"
     ),
@@ -144,9 +147,11 @@ COMMON: dict[str, str] = dict(
     ),
     # (2026-12-18 실험 모드) 약을 통째로 물을 때 칸 7개 목록(length_overview)을 시키면 칸을 채우려고 설명서를 옮기고
     # 아무 칸에나 넣고 '없음'을 썼다 — 칸·순서는 AI가 정하고 빠뜨리면 안 되는 내용만 준다
+    # (2026-12-18 실측 E4B) '록소프로펜 부작용'에 기관별 부작용을 10줄 넘게 옮기다 답 한도(512토큰)에서 끊김('유당을 함유하고 있으므로 갈락')
     length_whole_drug=(
     "an answer covering what the drug is for, how it is taken, and the cautions and side effects that matter most "
-    "to a patient (your choice of prose or '- ' lines; pick what matters, do not copy the whole label)"
+    "to a patient, in about 8 lines or fewer (your choice of prose or '- ' lines; pick what matters most, "
+    "do not list every organ system or copy the whole label)"
     ),
     multi_one=(
     "\n\n[This answer] The user asked about several drugs; write only about '{name}' now. "
@@ -220,9 +225,14 @@ COMMON: dict[str, str] = dict(
     "Answer from your own medical knowledge, in friendly, polite Korean.\n"
     "Read [자료 상태] below: it says why nothing was found and which similar names (if any) are shown as buttons under your answer.\n"
     "Rules:\n"
-    "1. If you do not know this exact product, say so plainly instead of guessing what it is; "
-    "do not guess what it is used for, and do not name another drug it might be or that it resembles. "
-    "Do not treat a similar-looking name as the same drug.\n"
+    # (2026-12-18 실측 E4B) 없는 약 '로미나필정'에 '특정 성분을 포함하는 의약품으로, 주로 특정 증상 완화에 사용', 오타 '게보링'에
+    # '게보린 계열은 근육통·관절 통증… 염증 반응 조절'(틀림) — 위의 '지식으로 답하라'를 따라 아는 척함
+    "1. A drug name that none of these sources has may not exist, or the name may be wrong. Start by saying plainly that "
+    "this name was not found in the official drug data, and ask the user to check the name (if similar names are shown "
+    "as buttons, ask them to pick the one they meant). Unless you really know this exact product, do not talk about it "
+    "as an existing drug or say what it is used for, not even vaguely ('특정 증상 완화'). Do not describe a similar-looking "
+    "name as if it were this drug. Your own knowledge is for general information (an ingredient or a kind of drug the "
+    "user named), not for guessing an unknown product.\n"
     "2. Do not write doses, frequencies, durations or any other numbers.\n"
     "3. Do not conclude with '괜찮다' or '안전하다'.\n"
     "4. Make clear this is general knowledge, not the official label, and suggest checking with a pharmacist.\n"

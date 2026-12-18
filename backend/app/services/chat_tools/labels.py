@@ -143,6 +143,11 @@ def narcotic_label(kind: str | None) -> str:
     return f"{NARCOTIC_MARK}{_NARCOTIC_NAMES.get(kind, kind)})" if kind else ""
 
 
+# 함께 찾은 다른 제품 줄의 이름표. (2026-12-18) '같은 이름으로 찾은 다른 제품'이라 적었더니
+# AI가 '베아제정은 닥터베아제정이라는 이름으로도 판매'처럼 따로 허가된 제품을 같은 약의 다른 이름으로 말함 (실측 E4B)
+OTHER_PRODUCTS = "따로 허가된 다른 제품(같은 약이 아니고, 위 설명서는 이 제품들 것이 아님)"
+
+
 def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     """찾은 약 설명서 중 첫 제품의, 질문에 맞는 항목만 AI에게 넘긴다. 물은 항목이 없으면 없다고 적는다."""
     label = labels[0]
@@ -151,8 +156,10 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     if narcotic := narcotic_label(label.narcotic):
         # 식약처 허가정보의 마약류 구분 — 어떻게 말할지(의존성·같이 먹을 때 위험)는 AI가 판단한다
         lines.insert(1, f"- 마약류 구분: {narcotic} (식약처 허가정보)")
+    if label.ingredients:
+        lines.insert(1, f"- 성분: {', '.join(label.ingredients)}")  # 허가정보·DUR만 (e약은요에는 성분 칸이 없음)
     if len(labels) > 1:
-        lines.append(f"- 같은 이름으로 찾은 다른 제품: {', '.join(lb.product_name + (f' (허가 {lb.cancelled})' if lb.cancelled else '') for lb in labels[1:])}")
+        lines.append(f"- {OTHER_PRODUCTS}: {', '.join(lb.product_name + (f' (허가 {lb.cancelled})' if lb.cancelled else '') for lb in labels[1:])}")
     sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
     notices = (cancelled_note(label.product_name, label.cancelled, label.cancelled_date),) if label.cancelled else ()
     return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription, notices=notices)

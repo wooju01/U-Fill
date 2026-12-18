@@ -35,6 +35,8 @@ class DrugLabel:
     etc_otc: str = ""  # 전문의약품 / 일반의약품 (허가정보)
     # 마약류 구분 (허가정보 NARCOTIC_KIND_CODE, 실측: 스틸녹스정 '향정'). ''이면 마약류 아님, None이면 모름(e약은요·DUR)
     narcotic: str | None = None
+    # 주성분 이름 (허가정보 MATERIAL_NAME·DUR 품목정보). e약은요에는 이 칸이 없어 비어 있다 (2026-12-18)
+    ingredients: tuple[str, ...] = ()
     updated_at: date | None = None  # e약은요 수정일
     cancelled: str = ""  # 허가가 살아 있지 않으면 그 상태 ('취하'·'취소'·'유효기간만료', 허가정보만)
     cancelled_date: str | None = None  # 그 날짜 'YYYYMMDD'
