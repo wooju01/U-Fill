@@ -1,17 +1,19 @@
 import { useState } from 'react'
+import { useDraggable } from '../../hooks/useDraggable.js'
 
 // 민감정보(건강정보) 동의서 창. 사진을 처음 분석하기 전에 띄운다 (동의 전에는 사진을 읽지 않음)
 // 제목·전문은 서버가 준 것(GET /api/v1/consents/health_info) 그대로 보여 준다:
 // intro는 크게, text는 '전체 전문 보기'로 접었다 펴고, caution_text(주의점)는 빨간 박스로 강조한다.
 // 동의 버튼은 처음부터 누를 수 있고(항목만 읽으면 자동 체크), '동의하고 계속하기'를 눌러야 전송된다.
 export default function ConsentDialog({ consent, busy, onAgree, onDecline }) {
+  const { boxProps, handleProps } = useDraggable() // 제목 줄을 끌어 창을 옮김 (사용자 요청)
   const [textOpen, setTextOpen] = useState(false)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={consent.title}>
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-xl">
+      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-xl" {...boxProps}>
         {/* 상단: 제목 + 크게 띄우는 요약 */}
-        <header className="border-b border-slate-100 px-6 py-4">
+        <header className="border-b border-slate-100 px-6 py-4" {...handleProps}>
           <h2 className="text-lg font-bold text-slate-800">{consent.title}</h2>
           {consent.intro && (
             <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm leading-relaxed font-medium text-emerald-900">

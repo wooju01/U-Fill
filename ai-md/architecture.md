@@ -40,7 +40,7 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 |---|---|
 | `api/` | 기능별 API 호출 함수. `client.js`가 fetch와 표준 오류(`ApiError`) 처리. 화면은 `../api`(index.js)에서 가져옴 |
 | `constants/` | `endpoints.js`(API 경로), `routes.js`(화면 경로·메뉴), `drugs.js`(약 종류·시간대), `disclaimer.js`, `holidays.js`(달력 공휴일) |
-| `hooks/` | `useApi`, `useTypewriter`(채팅 답변 타자 효과), `searchCache`(검색 결과 기억), `envelopeAnalysis`(약 봉투 분석 상태를 화면 밖에 두어 다른 화면에 갔다 와도 분석이 계속되고, 결과는 탭을 닫기 전까지 sessionStorage에 남음. 로그인·로그아웃 때 지움) 등 공통 훅 |
+| `hooks/` | `useApi`, `useTypewriter`(채팅 답변 타자 효과), `searchCache`(검색 결과 기억), `useDraggable`(가운데 창을 제목 줄로 끌어 옮기기, 두 번 누르면 가운데로. 모든 창이 같이 씀), `envelopeAnalysis`(약 봉투 분석 상태를 화면 밖에 두어 다른 화면에 갔다 와도 분석이 계속되고, 결과는 탭을 닫기 전까지 sessionStorage에 남음. 로그인·로그아웃 때 지움) 등 공통 훅 |
 | `router/` | 화면 라우팅 (`index.jsx`) |
 | `layouts/` | `MainLayout` (헤더 메뉴 + 안내 배너 + 본문) |
 | `components/common/` | 공통 UI: `DisclaimerBanner`, `Status`(Loading·ErrorMessage·PageTitle), `WarningBadge`, `Pagination`(검색 결과 번호형 쪽), `PagingControls`(`CountSelect`·`PageNav` — 내 정보 날짜 카드·심평원 가져오기 미리보기의 쪽 나누기) |

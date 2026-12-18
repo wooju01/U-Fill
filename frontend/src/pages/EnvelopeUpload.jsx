@@ -18,6 +18,7 @@ import {
   useEnvelopeAnalysis,
 } from '../hooks/envelopeAnalysis.js'
 import { buttonClass } from '../styles/classes.js'
+import { useDraggable } from '../hooks/useDraggable.js'
 
 // 분석 결과의 약 하나 → 저장할 기록 (사용자 결정: '혹시 이 약인가요?'에서 고른 이름이 있으면 그 이름,
 // 흐려서 못 읽은 약은 사진에서 읽은 글자('?래신정')로 저장). 사진과 읽은 글자 전체는 보내지 않는다
@@ -580,10 +581,7 @@ function PhotoModal({ url, onClose }) {
   const [natural, setNatural] = useState(null) // 원본 크기 {w, h}
   const [scale, setScale] = useState(null) // 원본 대비 배율 (null이면 창에 맞춤)
   const drag = useRef(null)
-  // 창 위치: 머리줄을 끌어 옮긴 만큼 (처음엔 가운데, 사용자 요청)
-  const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const move = useRef(null)
-  const downOnBackdrop = useRef(false)
+  const { boxProps, handleProps, backdropProps } = useDraggable() // 제목 줄을 끌어 창을 옮김 (사용자 요청)
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
@@ -668,55 +666,21 @@ function PhotoModal({ url, onClose }) {
     drag.current = null
   }
 
-  // 머리줄을 끌어 창을 옮긴다. 버튼·배율 칸을 누를 때는 옮기지 않고, 머리줄이 화면 밖으로 다 나가지 않게 막는다
-  const onHeaderDown = (e) => {
-    if (e.button !== 0 || e.target.closest('button, input, ul')) return
-    const rect = e.currentTarget.parentElement.getBoundingClientRect()
-    move.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y, rect }
-    e.currentTarget.setPointerCapture(e.pointerId)
-    e.preventDefault()
-  }
-  const onHeaderMove = (e) => {
-    const m = move.current
-    if (!m) return
-    const keep = 80 // 화면 안에 남길 창 너비(px)
-    const dx = Math.min(window.innerWidth - keep - m.rect.left, Math.max(keep - m.rect.right, e.clientX - m.x))
-    const dy = Math.min(window.innerHeight - 48 - m.rect.top, Math.max(-m.rect.top, e.clientY - m.y))
-    setOffset({ x: m.ox + dx, y: m.oy + dy })
-  }
-  const endMove = () => {
-    move.current = null
-  }
-
   const tool = 'rounded border border-slate-300 bg-white px-2.5 py-1 text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-40'
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      // 창을 끌다가 바깥에서 손을 떼도 닫히지 않게, 바깥에서 눌렀다 뗐을 때만 닫는다
-      onPointerDown={(e) => {
-        downOnBackdrop.current = e.target === e.currentTarget
-      }}
-      onClick={(e) => {
-        if (downOnBackdrop.current && e.target === e.currentTarget) onClose()
-      }}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" {...backdropProps(onClose)}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="분석한 사진"
         className="flex h-[90vh] w-full max-w-5xl flex-col rounded-lg bg-slate-50 shadow-xl"
-        style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}
+        {...boxProps}
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex cursor-move touch-none select-none flex-wrap items-center justify-between gap-3 rounded-t-lg border-b border-slate-200 bg-white px-5 py-3"
-          title="끌어서 창을 옮길 수 있어요 (두 번 누르면 가운데로)"
-          onPointerDown={onHeaderDown}
-          onPointerMove={onHeaderMove}
-          onPointerUp={endMove}
-          onPointerCancel={endMove}
-          onDoubleClick={(e) => !e.target.closest('button, input, ul') && setOffset({ x: 0, y: 0 })}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-t-lg border-b border-slate-200 bg-white px-5 py-3"
+          {...handleProps}
         >
           <p className="text-lg font-bold text-slate-900">분석한 사진</p>
           <div className="flex flex-wrap items-center gap-1.5">
