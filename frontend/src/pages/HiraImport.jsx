@@ -3,6 +3,7 @@ import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import { DOSE_PDF_FIELDS, HEALTH_INFO_CONSENT, VISIT_PDF_FIELDS, agreeConsent, checkHiraPdf, getConsent, hiraPdfToData, importHiraPdfData } from '../api'
 import { buttonClass, inputClass } from '../styles/classes.js'
+import { useDraggable } from '../hooks/useDraggable.js'
 
 // 심평원 내 진료정보 열람(PDF) 가져오기: 안내 → 파일 올리기 → 미리보기·고치기 → 결과
 const STEPS = ['파일 올리기', '미리보기', '결과 확인']
@@ -82,6 +83,11 @@ export default function HiraImport({ onImported } = {}) {
   const [result, setResult] = useState(null)
   const [consentOpen, setConsentOpen] = useState(false)
   const [textOpen, setTextOpen] = useState(false) // 동의서 '전체 전문 보기' 접힘 상태
+  // 동의서 창은 제목 줄을 끌어 옮기고, 다시 열면 가운데에서 시작 (사용자 요청)
+  const { boxProps: consentBox, handleProps: consentHandle, reset: resetConsentPos } = useDraggable()
+  useEffect(() => {
+    if (consentOpen) resetConsentPos()
+  }, [consentOpen, resetConsentPos])
   const [consentedVersion, setConsentedVersion] = useState(null)
   // 서버의 동의서(제목·전문·버전·동의 여부). 이미 지금 버전에 동의했으면 동의서 창을 건너뛴다
   const [consent, setConsent] = useState(null)
@@ -362,9 +368,9 @@ export default function HiraImport({ onImported } = {}) {
 
           {consentOpen && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={consent?.title}>
-              <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-xl">
+              <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-xl" {...consentBox}>
                 {/* 상단: 제목 + 크게 띄우는 요약 */}
-                <header className="border-b border-slate-100 px-6 py-4">
+                <header className="border-b border-slate-100 px-6 py-4" {...consentHandle}>
                   <h2 className="text-lg font-bold text-slate-800">{consent?.title}</h2>
                   {consent?.intro && (
                     <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm leading-relaxed font-medium text-emerald-900">

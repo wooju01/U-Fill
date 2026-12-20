@@ -13,7 +13,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def _no_mock_env(monkeypatch):
     """conftest가 넣은 MOCK_* 환경 변수를 빼고 기본값을 본다."""
-    for name in ("MOCK_LLM", "USE_MOCK_LLM", "MOCK_EMBEDDING", "MOCK_DRUG_DB", "MOCK_WEB", "USE_MOCK_WEB", "MOCK_OCR", "MOCK_PHARMACY", "USE_MOCK"):
+    for name in ("MOCK_LLM", "USE_MOCK_LLM", "MOCK_EMBEDDING", "MOCK_DRUG_DB", "MOCK_WEB", "USE_MOCK_WEB", "MOCK_OCR", "MOCK_PHARMACY", "MOCK_VISION", "USE_MOCK"):
         monkeypatch.delenv(name, raising=False)
 
 

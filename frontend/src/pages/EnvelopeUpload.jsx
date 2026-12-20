@@ -18,6 +18,7 @@ import {
   useEnvelopeAnalysis,
 } from '../hooks/envelopeAnalysis.js'
 import { buttonClass } from '../styles/classes.js'
+import { useDraggable } from '../hooks/useDraggable.js'
 
 // 분석 결과의 약 하나 → 저장할 기록 (사용자 결정: '혹시 이 약인가요?'에서 고른 이름이 있으면 그 이름,
 // 흐려서 못 읽은 약은 사진에서 읽은 글자('?래신정')로 저장). 사진과 읽은 글자 전체는 보내지 않는다
@@ -503,6 +504,7 @@ function AnalyzedPhoto({ url }) {
 
 // 사진 크게 보기 창: 줄이지 않은 원본 파일을 처음엔 창 크기에 맞춰 보여 준다. ✕·Esc·바깥 누르기로 닫힘 (DrugDetailModal과 같은 방식).
 // 확대·축소: ＋/－ 버튼, 마우스 휠, '창에 맞추기'·'원본 크기'. 확대하면 끌어서 옮긴다 (사용자 요청)
+// 창 자체는 머리줄을 끌어 옮기고, 머리줄을 두 번 누르면 가운데로 돌아간다 (사용자 요청)
 const ZOOM_MIN = 0.1 // 원본 대비 배율
 const ZOOM_MAX = 4
 
@@ -579,6 +581,7 @@ function PhotoModal({ url, onClose }) {
   const [natural, setNatural] = useState(null) // 원본 크기 {w, h}
   const [scale, setScale] = useState(null) // 원본 대비 배율 (null이면 창에 맞춤)
   const drag = useRef(null)
+  const { boxProps, handleProps, backdropProps } = useDraggable() // 제목 줄을 끌어 창을 옮김 (사용자 요청)
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
@@ -666,15 +669,19 @@ function PhotoModal({ url, onClose }) {
   const tool = 'rounded border border-slate-300 bg-white px-2.5 py-1 text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-40'
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" {...backdropProps(onClose)}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="분석한 사진"
         className="flex h-[90vh] w-full max-w-5xl flex-col rounded-lg bg-slate-50 shadow-xl"
+        {...boxProps}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-t-lg border-b border-slate-200 bg-white px-5 py-3"
+          {...handleProps}
+        >
           <p className="text-lg font-bold text-slate-900">분석한 사진</p>
           <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" className={tool} onClick={() => zoomTo(current / 1.25)} disabled={current <= ZOOM_MIN} aria-label="축소">－</button>
@@ -705,7 +712,7 @@ function PhotoModal({ url, onClose }) {
             className="m-auto shrink-0 select-none"
           />
         </div>
-        <p className="border-t border-slate-200 px-5 py-2 text-xs text-slate-500">마우스 휠로 확대·축소하고, 끌어서 옮길 수 있어요.</p>
+        <p className="border-t border-slate-200 px-5 py-2 text-xs text-slate-500">마우스 휠로 확대·축소하고, 사진을 끌어서 옮길 수 있어요. 창은 위 제목 줄을 끌어서 옮겨요.</p>
       </div>
     </div>,
     document.body,

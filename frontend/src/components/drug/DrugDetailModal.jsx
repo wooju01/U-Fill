@@ -4,6 +4,7 @@ import { getDrug } from '../../api'
 import { ROUTES } from '../../constants/routes.js'
 import { narcoticLabel } from '../../constants/drugs.js'
 import { useApi } from '../../hooks/useApi.js'
+import { useDraggable } from '../../hooks/useDraggable.js'
 import { ErrorMessage, Loading } from '../common/Status.jsx'
 import ComboTaboos from './ComboTaboos.jsx'
 
@@ -13,6 +14,7 @@ import ComboTaboos from './ComboTaboos.jsx'
 export default function DrugDetailModal({ id, onClose, fullLink = true }) {
   const drug = useApi(() => getDrug('human', id), [id])
   const item = drug.data?.item
+  const { boxProps, handleProps, backdropProps } = useDraggable() // 제목 줄을 끌어 창을 옮김 (사용자 요청)
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
@@ -27,15 +29,16 @@ export default function DrugDetailModal({ id, onClose, fullLink = true }) {
   }, [onClose])
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" {...backdropProps(onClose)}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={item?.product_name ?? '약 상세 정보'}
         className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg bg-slate-50 shadow-xl"
+        {...boxProps}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
+        <div className="flex items-start justify-between gap-3 rounded-t-lg border-b border-slate-200 bg-white px-5 py-3" {...handleProps}>
           <div className="min-w-0">
             <p className="text-lg font-bold text-slate-900">{item?.product_name ?? '약 상세 정보'}</p>
             {item && (

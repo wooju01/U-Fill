@@ -324,3 +324,42 @@ class ChatPhoto(Base):
     mime: Mapped[str] = mapped_column(String(30), default="image/jpeg")
     data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PillIdentityRow(Base):
+    """식약처 의약품 낱알식별 정보 한 건 (알약 사진으로 약 찾기). 품목일련번호(ITEM_SEQ)로 겹치지 않게 저장한다.
+
+    *_key는 각인을 비교용으로 다듬은 글(대문자, 글자·숫자만)이라 pg_trgm 유사도로 찾는다.
+    """
+
+    __tablename__ = "pill_identities"
+
+    item_seq: Mapped[str] = mapped_column(String(20), primary_key=True)
+    item_name: Mapped[str] = mapped_column(String(300), default="")
+    entp_name: Mapped[str] = mapped_column(String(200), default="")
+    print_front: Mapped[str] = mapped_column(String(200), default="")
+    print_back: Mapped[str] = mapped_column(String(200), default="")
+    print_front_key: Mapped[str] = mapped_column(String(200), default="")
+    print_back_key: Mapped[str] = mapped_column(String(200), default="")
+    drug_shape: Mapped[str] = mapped_column(String(50), default="", index=True)
+    color_front: Mapped[str] = mapped_column(String(50), default="", index=True)
+    color_back: Mapped[str] = mapped_column(String(50), default="")
+    line_front: Mapped[str] = mapped_column(String(50), default="")
+    line_back: Mapped[str] = mapped_column(String(50), default="")
+    form_name: Mapped[str] = mapped_column(String(100), default="")
+    chart: Mapped[str] = mapped_column(Text, default="")
+    image_url: Mapped[str] = mapped_column(String(500), default="")
+    etc_otc: Mapped[str] = mapped_column(String(50), default="")
+    class_name: Mapped[str] = mapped_column(String(200), default="")
+    change_date: Mapped[str] = mapped_column(String(20), default="")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class PillIdentityRefresh(Base):
+    """낱알식별 정보를 전체로 받은 기록 (다시 받을지 정할 때 마지막으로 끝난 시각을 본다)."""
+
+    __tablename__ = "pill_identity_refreshes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    total: Mapped[int] = mapped_column(Integer, default=0)

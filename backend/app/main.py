@@ -21,6 +21,7 @@ from app.routers import (
     interactions,
     medications,
     ocr_envelope,
+    pill_photo,
     pharmacies,
     schedule,
     search,
@@ -42,6 +43,7 @@ ROUTERS = [
     drugs_animal.router,  # F03
     supplements.router,  # F04
     ocr_envelope.router,  # F05
+    pill_photo.router,  # 알약 사진으로 약 찾기
     search.router,  # F06
     chat.router,  # F07
     interactions.router,  # F08, F09

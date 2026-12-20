@@ -19,11 +19,15 @@ from app.providers.ocr.mock import MockEnvelopeOCR, MockOCR
 from app.providers.ocr.surya import SuryaOCR
 from app.providers.pharmacy.base import PlaceKind
 from app.providers.pharmacy.mcp_client import McpPharmacyFinder, PharmacyCache, pharmacy_server_params
-from app.providers.public_data.base import PublicDataClient
+from app.providers.public_data.base import PillIdClient, PublicDataClient
 from app.providers.public_data.animal_api import AnimalApiClient
 from app.providers.public_data.dur import DurApiClient
 from app.providers.public_data.e_drug import EDrugApiClient
-from app.providers.public_data.mock import MockPublicDataClient
+from app.providers.public_data.mock import MockPillIdClient, MockPublicDataClient
+from app.providers.public_data.pill_id import PillIdApiClient
+from app.providers.vision.base import VisionProvider
+from app.providers.vision.mock import MockVision
+from app.providers.vision.qwen import QwenVision
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.mock import MockWebSearch
 from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
@@ -69,6 +73,20 @@ def make_envelope_ocr(settings: Settings) -> OCRProvider:
         return MockEnvelopeOCR()
     # OCR_BASE_URL을 비우면 라우터(LLM_BASE_URL)를 쓴다 — Surya가 8080에 함께 있어서 따로 적지 않아도 된다
     return SuryaOCR(settings.ocr_base_url or settings.llm_base_url, settings.ocr_model, settings.ocr_timeout_seconds)
+
+
+def make_vision(settings: Settings) -> VisionProvider:
+    """알약 사진 읽기: MOCK_VISION=false면 8080 라우터의 Qwen2.5-VL 3B."""
+    if settings.is_mock("vision"):
+        return MockVision()
+    return QwenVision(settings.vision_base_url or settings.llm_base_url, settings.vision_model, settings.vision_timeout_seconds)
+
+
+def make_pill_id_client(settings: Settings) -> PillIdClient:
+    """식약처 낱알식별 정보: 약 데이터가 mock이거나 키가 없으면 예시 알약."""
+    if settings.is_mock("drug_db") or not settings.pill_id_api_key:
+        return MockPillIdClient()
+    return PillIdApiClient(settings.pill_id_api_url, settings.pill_id_api_key, settings.drug_label_timeout_seconds)
 
 
 def make_public_data(settings: Settings) -> PublicDataClient:
