@@ -1,0 +1,55 @@
+{
+ "timings": {
+  "exp-09": {
+   "seconds": 13.6,
+   "attempts": 1
+  },
+  "exp-10": {
+   "seconds": 600.0,
+   "attempts": 2
+  },
+  "exp-11": {
+   "seconds": 257.4,
+   "attempts": 1
+  },
+  "exp-13": {
+   "seconds": 251.8,
+   "attempts": 1
+  },
+  "exp-15": {
+   "seconds": 119.6,
+   "attempts": 1
+  },
+  "exp-17": {
+   "seconds": 7.5,
+   "attempts": 1
+  },
+  "exp-29": {
+   "seconds": 6.1,
+   "attempts": 1
+  },
+  "day-04": {
+   "seconds": 8.1,
+   "attempts": 1
+  },
+  "day-05": {
+   "seconds": 6.8,
+   "attempts": 1
+  },
+  "day-08": {
+   "seconds": 8.3,
+   "attempts": 1
+  },
+  "day-30": {
+   "seconds": 7.5,
+   "attempts": 1
+  }
+ },
+ "failures": [
+  {
+   "id": "exp-10",
+   "error": "TimeoutError: timed out",
+   "attempts": 2
+  }
+ ]
+}

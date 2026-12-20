@@ -114,6 +114,7 @@ def _search_one_drug(
     name: str,
     vector: list[float],
     hints: list[str],
+    decision_llm: LLMProvider | None = None,
     planner_llm: LLMProvider | None = None,
     shadow_log_path: str | Path | None = None,
 ) -> Iterator[ChatEvent]:
@@ -127,12 +128,13 @@ def _search_one_drug(
     done: list[_Step] = []
     for _ in range(_DRUG_MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
-        # 섀도 배선 (flow와 같음): planner_llm이 None이면 decide()와 완전히 동일하다.
+        dec = decision_llm or llm
+        # planner_llm이 None이면 decide()와 완전히 동일하다.
         if planner_llm is None:
-            action, query, thought, by_rule = yield from decide(llm, prompts, drug_turns, done, hints, name)
+            action, query, thought, by_rule = yield from decide(dec, prompts, drug_turns, done, hints, name)
         else:
             action, query, thought, by_rule = yield from decide_with_shadow(
-                llm, prompts, drug_turns, done, hints, name, planner_llm, shadow_log_path
+                dec, prompts, drug_turns, done, hints, name, planner_llm, shadow_log_path
             )
         if action == ANSWER:
             break
@@ -159,6 +161,7 @@ def _multi_drug_events(
     question: str,
     names: list[str],
     hints: list[str],
+    decision_llm: LLMProvider | None = None,
     planner_llm: LLMProvider | None = None,
     shadow_log_path: str | Path | None = None,
 ) -> Iterator[ChatEvent]:
@@ -181,7 +184,8 @@ def _multi_drug_events(
             yield ChatEvent(type="delta", text="\n\n")
         yield ChatEvent(type="status", message=f"'{name}' 찾는 중 ({i + 1}/{len(names)})")
         done: list[_Step] = yield from _search_one_drug(
-            llm, prompts, base_ctx, turns, question, name, vectors[i], hints, planner_llm, shadow_log_path
+            llm, prompts, base_ctx, turns, question, name, vectors[i], hints,
+            decision_llm, planner_llm, shadow_log_path,
         )
         for s in done:
             steps.append(AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule, anchor=name))

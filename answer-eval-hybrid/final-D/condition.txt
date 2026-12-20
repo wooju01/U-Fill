@@ -1,0 +1,8 @@
+router-log-start:    80173
+start-utc: 2026-12-22T06:56:58Z
+prod: backend/ (D transplant, temp default 0, no PLANNER env)
+env: USE_MOCK_DB, LLM=8080, EMB=8082
+models.jsonc sha256: 4af3a352299843c67a2778c70eba9fccb7e3840e49e172fb9d5a9ee0e1622c79
+seed: payload seed 미지원
+timeout 120 retry 1 pause 2.0
+router-log-end: 83128

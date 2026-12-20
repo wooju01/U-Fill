@@ -30,15 +30,16 @@ class _EmptyWeb(WebSearchProvider):
         return []
 
 
-def test_chat_without_any_sources_skips_ai(client):
-    # 우리 데이터도, 웹 검색도 0건이면 AI를 부르지 않는다
+def test_chat_without_any_sources_falls_back_to_general(client):
+    # 우리 데이터도, 웹 검색도 0건이면 모델이 일반 원칙으로 답한다 (근거 없음 표시 포함)
     from app.dependencies import web_search_dep
     from app.main import app
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
 
     app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
     messages = [{"role": "user", "content": "가나다라마약 뭐야?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    assert body["sources"] == [] and body["web_sources"] == [] and not body["reply"].startswith("[mock")
+    assert body["sources"] == [] and body["web_sources"] == [] and GENERAL_HEALTH_NOTE in body["reply"]
     # AI(mock)가 계획을 못 내면 규칙이 우리 데이터 → 식약처 → 백과사전 순서로 찾는다. 0건이어도 사용한 도구에 보인다
     assert body["tools_used"] == ["우리 약 정보 검색", "식약처 약 설명서", "백과사전 검색"]
 
@@ -59,7 +60,9 @@ def test_chat_empty_results_streams_reply_as_deltas(client):
     done = [e for e in events if e["type"] == "done"]
     assert len(done) == 1
     reply = done[0]["response"]["reply"]
-    assert reply and not reply.startswith("[mock")
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
+    assert reply and GENERAL_HEALTH_NOTE in reply
     assert "".join(e.get("text", "") for e in events if e["type"] == "delta") == reply
     assert any(b["kind"] == "answer" for b in done[0]["response"].get("blocks", []))
 
@@ -503,6 +506,16 @@ def test_my_meds_empty_when_none_registered(client):
     assert "등록된 약이 없습니다" in llm.systems[-1] and "항응고정" not in llm.systems[-1]
 
 
+def test_empty_records_answered_by_model_without_search(client):
+    # 기록이 비면 NO_SOURCE 고정문 대신 모델이 빈 기록 안내를 쓴다 (약 DB를 더 찾지 않는다)
+    llm = _PlanningLLM(("get_my_records", "내가 먹은 약"))
+    _use_llm(llm)
+    body = _ask(client, "내가 먹은 약 알려줘")
+    assert body["tools_used"] == ["내 약·내 기록"]
+    assert body["reply"] == "확인해 드릴게요."
+    assert "약 이름이나 성분 이름" not in body["reply"]
+
+
 def test_agent_small_talk_uses_no_tool(client):
     # 잡담은 판단 모델이 가름한다 — 입구에서 general이면 도구를 돌리기 전에 답한다
     llm = _JudgeLLM(verdict="general", chat_text="확인해 드릴게요.")
@@ -565,7 +578,9 @@ def test_agent_broken_format_then_answers_without_search(client):
     llm = _PlanningLLM("없는_도구")
     _use_llm(llm)
     body = _ask(client, "항응고정 먹고 술 마셔도 돼?")
-    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
+    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요.\n\n" + GENERAL_HEALTH_NOTE
 
 
 def test_agent_invalid_plan_answers_without_search(client):
@@ -573,7 +588,9 @@ def test_agent_invalid_plan_answers_without_search(client):
     llm = _PlanningLLM("없는_도구")
     _use_llm(llm)
     body = _ask(client, "와파린 알려줘")
-    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
+    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요.\n\n" + GENERAL_HEALTH_NOTE
 
 
 def test_agent_runs_several_tools_and_sees_previous_results(client):
@@ -713,7 +730,9 @@ def test_agent_small_talk_judgment_stands(client):
     llm = _PlanningLLM("none")
     _use_llm(llm)
     body = _ask(client, "타이레놀은 하루에 몇개씩먹어야해?")
-    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
+    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요.\n\n" + GENERAL_HEALTH_NOTE
 
 
 def test_agent_answers_off_topic_question_without_search(client):
@@ -734,7 +753,9 @@ def test_agent_off_topic_needs_ai_and_rule_to_agree(client):
     llm = _PlanningLLM("none")
     _use_llm(llm)
     body = _ask(client, "항응고정 알아?")
-    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요."
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
+    assert body["tools_used"] == [] and body["reply"] == "확인해 드릴게요.\n\n" + GENERAL_HEALTH_NOTE
 
 
 def test_agent_does_not_search_invented_drug_name(client):
@@ -934,6 +955,22 @@ def test_planner_answer_without_results_stands(client):
     body = _ask(client, "판콜이랑 먹을때 주의해야할 음식있어?")
     assert not any(s["by_rule"] for s in body["steps"])
     assert body["tools_used"] == ["우리 약 정보 검색"] and body["reply"] == NO_SOURCE_REPLY
+
+
+def test_empty_results_fall_back_to_general_principles(client):
+    # 자료가 하나도 없으면 NO_SOURCE 대신 모델이 일반 원칙으로 답한다 (근거 없음 표시 포함)
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
+    llm = _JudgeLLM(
+        ("search_our_drugs", "판콜 술"),
+        ("lookup_drug_label", "판콜 술"),
+        verdict="drugs",
+        chat_text="일반 원칙으로 안내해 드릴게요. 정확한 내용은 약사와 상의하세요.",
+    )
+    _use_llm(llm)
+    body = _ask(client, "판콜이랑 술 같이 먹어도 돼?")
+    assert not body["sources"]
+    assert "일반 원칙으로 안내해 드릴게요" in body["reply"] and GENERAL_HEALTH_NOTE in body["reply"]
 
 
 def test_ai_query_keeps_drug_names_only_and_thought_has_no_conclusion(client):
@@ -1493,9 +1530,12 @@ class _RepeatingLLM(_PlanningLLM):
 
 
 def test_reply_stops_repeating_sentences(client):
+    from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+
     _use_llm(_RepeatingLLM("search_our_drugs"))
     body = _ask(client, "타이레놀 부작용 알려줘")
-    assert body["reply"].count("상의하세요") <= 1
+    # 모델 문장의 되풀이는 하나로 줄인다 (규칙이 붙이는 근거 없음 표시는 별도라 뺀다)
+    assert body["reply"].split(GENERAL_HEALTH_NOTE)[0].count("상의하세요") <= 1
 
 
 # ---------- 계획 중인 AI의 생각을 실시간으로 ----------

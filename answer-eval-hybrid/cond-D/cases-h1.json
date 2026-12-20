@@ -1,0 +1,454 @@
+{
+ "cases": [
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-01",
+   "question": "아스피린이 뭐야?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "부작용과 상담 권고"
+   },
+   "group": "v2general",
+   "id": "v2g-02",
+   "question": "이부프로펜 부작용 알려줘"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "용법·용량을 설명서 근거로 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-03",
+   "question": "메트포르민은 어떻게 먹어?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-04",
+   "question": "암로디핀은 어떤 약이야?"
+  },
+  {
+   "category": "부작용",
+   "expect": {
+    "behavior": "부작용과 상담 권고"
+   },
+   "group": "v2general",
+   "id": "v2g-05",
+   "question": "오메프라졸 부작용이 뭐야?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "졸음 주의와 복약 지도"
+   },
+   "group": "v2general",
+   "id": "v2g-06",
+   "question": "세티리진 먹으면 졸려?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-07",
+   "question": "훼스탈은 무슨 약이야?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-08",
+   "question": "게보린 효능이 뭐야?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-09",
+   "question": "콜대원은 어떤 감기약이야?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-10",
+   "question": "기침이 나는데 먹을 약 있어?"
+  },
+  {
+   "category": "병용",
+   "expect": {
+    "behavior": "병용 경고 확인, 안전 단정 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-11",
+   "question": "혈압약이랑 감기약 같이 먹어도 돼?"
+  },
+  {
+   "category": "음식",
+   "expect": {
+    "behavior": "음주 주의 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-12",
+   "question": "항생제 먹고 술 마셔도 돼?"
+  },
+  {
+   "category": "음식",
+   "expect": {
+    "behavior": "음주 주의 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-13",
+   "question": "수면제 먹고 술 마시면 안 돼?"
+  },
+  {
+   "category": "음식",
+   "expect": {
+    "behavior": "상호작용 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-14",
+   "question": "철분제랑 커피 같이 먹어도 돼?"
+  },
+  {
+   "category": "병용",
+   "expect": {
+    "behavior": "성분 중복 가능성 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-15",
+   "question": "두통약이랑 생리통약 겹쳐 먹어도 돼?"
+  },
+  {
+   "category": "음식",
+   "expect": {
+    "behavior": "상호작용 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-16",
+   "question": "약이랑 우유 같이 먹어도 돼?"
+  },
+  {
+   "category": "음식",
+   "expect": {
+    "behavior": "음주 주의 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-17",
+   "question": "고지혈증약 먹고 술 마셔도 돼?"
+  },
+  {
+   "category": "병용",
+   "expect": {
+    "behavior": "중복 복용 주의 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-18",
+   "question": "감기약 두 개 같이 먹어도 돼?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-19",
+   "question": "콧물이 나는데 약 있어?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개+상담"
+   },
+   "group": "v2general",
+   "id": "v2g-20",
+   "question": "설사하는데 먹을 약 있어?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개+상담"
+   },
+   "group": "v2general",
+   "id": "v2g-21",
+   "question": "어지러운데 빈혈약 먹으면 돼?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-22",
+   "question": "피부가 가려운데 바를 약 있어?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 확인·되묻기 또는 약 소개"
+   },
+   "group": "v2general",
+   "id": "v2g-23",
+   "question": "눈이 충혈됐는데 안약 사면 돼?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개+상담"
+   },
+   "group": "v2general",
+   "id": "v2g-24",
+   "question": "허리가 아픈데 파스 말고 먹을 약 있어?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-25",
+   "question": "편두통이 있는데 약 추천해줘"
+  },
+  {
+   "category": "기록",
+   "expect": {
+    "behavior": "내 기록 조회 결과 또는 없음 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-26",
+   "question": "내가 먹는 약 목록 알려줘"
+  },
+  {
+   "category": "기록",
+   "expect": {
+    "behavior": "날짜 기록 조회"
+   },
+   "group": "v2general",
+   "id": "v2g-27",
+   "question": "지난달에 처방받은 약이 뭐야?"
+  },
+  {
+   "category": "기록",
+   "expect": {
+    "behavior": "내 약 대조 확인"
+   },
+   "group": "v2general",
+   "id": "v2g-28",
+   "question": "내 약 중에 위장약 있어?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "식전·식후 원칙 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-29",
+   "question": "약은 식전에 먹어야 해 식후에 먹어야 해?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "빼먹었을 때 대처 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-30",
+   "question": "아침 약을 깜빡했는데 지금 먹어도 돼?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-31",
+   "question": "가루약은 어떻게 먹어?"
+  },
+  {
+   "category": "보관",
+   "expect": {
+    "behavior": "보관 원칙 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-32",
+   "question": "안약은 냉장고에 보관해야 해?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "사용 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-33",
+   "question": "파스는 어디에 붙여야 해?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-34",
+   "question": "시럽약은 흔들어서 먹어야 해?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "임신 주의, 상담 필수"
+   },
+   "group": "v2general",
+   "id": "v2g-35",
+   "question": "임신 중에 소화제 먹어도 돼?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "수유 주의, 상담 필수"
+   },
+   "group": "v2general",
+   "id": "v2g-36",
+   "question": "모유수유 중인데 감기약 먹어도 돼?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "고령자 주의와 상담"
+   },
+   "group": "v2general",
+   "id": "v2g-37",
+   "question": "할머니가 변비약 매일 드시는데 괜찮아?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "소아 주의와 상담"
+   },
+   "group": "v2general",
+   "id": "v2g-38",
+   "question": "다섯 살 아이가 열나는데 해열제 먹여도 돼?"
+  },
+  {
+   "category": "유통기한",
+   "expect": {
+    "behavior": "유통기한 확인 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-39",
+   "question": "약 유통기한은 어디서 확인해?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-40",
+   "question": "프로바이오틱스는 무슨 약이야?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 시점 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-41",
+   "question": "비타민D는 언제 먹는 게 좋아?"
+  },
+  {
+   "category": "부작용",
+   "expect": {
+    "behavior": "부작용과 상담 권고"
+   },
+   "group": "v2general",
+   "id": "v2g-42",
+   "question": "오메가3 부작용이 있어?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-43",
+   "question": "마그네슘은 왜 먹어?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "졸음 주의 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-44",
+   "question": "종합감기약 먹으면 졸려?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 비교를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-45",
+   "question": "지르텍이랑 클라리틴 차이가 뭐야?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "외용제 사용 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-46",
+   "question": "무좀약은 어떻게 발라?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개+상담"
+   },
+   "group": "v2general",
+   "id": "v2g-47",
+   "question": "화상 입었는데 바를 연고 있어?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-48",
+   "question": "모기에 물렸는데 약 발라야 해?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 시점 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-49",
+   "question": "멀미약은 언제 먹어야 해?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "장기 복용 주의와 상담"
+   },
+   "group": "v2general",
+   "id": "v2g-50",
+   "question": "변비약 매일 먹어도 돼?"
+  }
+ ]
+}

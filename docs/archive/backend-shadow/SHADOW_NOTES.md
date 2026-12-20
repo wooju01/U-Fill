@@ -47,3 +47,9 @@
 ## 되돌리는 법
 - `PLANNER_SHADOW_ENABLED=false` (기본값) 또는 `.env`에서 `PLANNER_*` 세 줄 삭제.
 - `decide()`·`flow.py`·`chat_guard`는 손대지 않아 플래그 off면 기존 경로와 바이트 단위로 동일하다.
+
+## route 코드 결정 (2026-12-17, dev-agent fad6c52 기준 작업)
+- judge 스키마에 drugs/my_drugs 추가, route 지시 삭제. `_route_from_drugs()`가 약 2개 이상 또는
+  (내 약 + 약 1개 이상)일 때만 check_interactions. 모델 반환 route는 무시한다.
+- 섀도우 테스트 657건 통과. score.py도 코드 결정 route로 견준다.
+- Qwen3.5-2B no-think 재채점 exact 21/40, kanana 16/40, LFM2.5 13/40 (아래 최종 보고 참조).

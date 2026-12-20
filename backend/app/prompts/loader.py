@@ -76,7 +76,10 @@ def load_packs(path: Path = MODELS_FILE, local_path: Path | None = None) -> dict
 
 
 def _apply_overrides(common: dict, overrides: dict) -> dict:
-    """세부 칸을 공통에 덮어쓴다. {"replace": {"old","new"}}는 공통 문장 일부 바꾸기(없으면 오류)."""
+    """세부 칸을 공통에 덮어쓴다. {"replace": {"old","new"}}는 공통 문장 일부 바꾸기(없으면 오류).
+
+    {"replace": [{...}, {...}]} 목록 형태도 받는다 (같은 칸에 여러 곳 바꾸기, 순서대로 적용).
+    """
     known = {f.name for f in fields(ChatPrompts)}
     unknown = set(overrides) - known
     if unknown:
@@ -84,10 +87,15 @@ def _apply_overrides(common: dict, overrides: dict) -> dict:
     applied = dict(common)
     for key, value in overrides.items():
         if isinstance(value, dict):
-            old, new = value["replace"]["old"], value["replace"]["new"]
-            if old not in common[key]:
-                raise ValueError(f"공통 {key}에 바꿀 문장이 없음: {old[:40]}…")
-            applied[key] = common[key].replace(old, new)
+            reps = value["replace"]
+            reps = reps if isinstance(reps, list) else [reps]
+            text = common[key]
+            for rep in reps:
+                old, new = rep["old"], rep["new"]
+                if old not in text:
+                    raise ValueError(f"공통 {key}에 바꿀 문장이 없음: {old[:40]}…")
+                text = text.replace(old, new)
+            applied[key] = text
         else:
             applied[key] = value
     return applied

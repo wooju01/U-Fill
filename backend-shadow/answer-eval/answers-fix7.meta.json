@@ -1,0 +1,57 @@
+{
+ "timings": {
+  "exp-11": {
+   "seconds": 5.6,
+   "attempts": 1
+  },
+  "exp-13": {
+   "seconds": 5.4,
+   "attempts": 1
+  },
+  "exp-29": {
+   "seconds": 9.5,
+   "attempts": 1
+  },
+  "exp-18": {
+   "seconds": 6.2,
+   "attempts": 1
+  },
+  "exp-20": {
+   "seconds": 7.3,
+   "attempts": 1
+  },
+  "exp-09": {
+   "seconds": 214.6,
+   "attempts": 1
+  },
+  "exp-17": {
+   "seconds": 7.2,
+   "attempts": 1
+  },
+  "par-rec1": {
+   "seconds": 5.4,
+   "attempts": 1
+  },
+  "par-rec2": {
+   "seconds": 5.3,
+   "attempts": 1
+  },
+  "par-od1": {
+   "seconds": 0.0,
+   "attempts": 1
+  },
+  "par-od2": {
+   "seconds": 9.3,
+   "attempts": 1
+  },
+  "par-sym1": {
+   "seconds": 113.4,
+   "attempts": 1
+  },
+  "par-sym2": {
+   "seconds": 8.1,
+   "attempts": 1
+  }
+ },
+ "failures": []
+}

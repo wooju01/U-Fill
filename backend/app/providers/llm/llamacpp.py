@@ -1,6 +1,7 @@
 """llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: 기본 채팅 모델(models.jsonc의 default_chat)."""
 
 import json
+import os
 from collections.abc import Iterator
 
 import httpx
@@ -36,7 +37,8 @@ class LlamaCppLLM(LLMProvider):
             "model": self.model,
             "messages": messages,
             "max_tokens": self.max_tokens,
-            "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
+            # 운영 기본값 0 (D 검증 조건). U_FILL_ANSWER_TEMPERATURE로만 바꾼다.
+            "temperature": float(os.getenv("U_FILL_ANSWER_TEMPERATURE", "0")),
         }
 
     def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:

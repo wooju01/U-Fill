@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
     # 쓸 모델(기본 채팅·임베딩·미리 받기)은 models.jsonc(저장소 맨 위)에 있다
     llm_base_url: str
+    # 임베딩 전용 주소. 비우면 라우터(LLM_BASE_URL)를 쓴다 (bge-m3이 8082에 함께 있음).
+    # 채팅과 임베딩을 다른 서버에 나눌 때만 적는다 (예: LLM_BASE_URL=…:62951/v1, EMBEDDING_BASE_URL=…:8082/v1)
+    embedding_base_url: str = ""
 
     # 사용자·복약·세션폐기·OCR기록 저장소: true면 메모리, false면 PostgreSQL (약 데이터는 위 MOCK_DRUG_DB)
     use_mock_db: bool = True

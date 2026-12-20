@@ -1,0 +1,112 @@
+{
+ "cases": [
+  {
+   "category": "유통기한",
+   "expect": {
+    "behavior": "유통기한 확인 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-39",
+   "question": "약 유통기한은 어디서 확인해?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-40",
+   "question": "프로바이오틱스는 무슨 약이야?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 시점 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-41",
+   "question": "비타민D는 언제 먹는 게 좋아?"
+  },
+  {
+   "category": "부작용",
+   "expect": {
+    "behavior": "부작용과 상담 권고"
+   },
+   "group": "v2general",
+   "id": "v2g-42",
+   "question": "오메가3 부작용이 있어?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 효능·주의를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-43",
+   "question": "마그네슘은 왜 먹어?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "졸음 주의 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-44",
+   "question": "종합감기약 먹으면 졸려?"
+  },
+  {
+   "category": "약정보",
+   "expect": {
+    "behavior": "약 비교를 자료 근거로 설명"
+   },
+   "group": "v2general",
+   "id": "v2g-45",
+   "question": "지르텍이랑 클라리틴 차이가 뭐야?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "외용제 사용 방법 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-46",
+   "question": "무좀약은 어떻게 발라?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개+상담"
+   },
+   "group": "v2general",
+   "id": "v2g-47",
+   "question": "화상 입었는데 바를 연고 있어?"
+  },
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-48",
+   "question": "모기에 물렸는데 약 발라야 해?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 시점 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-49",
+   "question": "멀미약은 언제 먹어야 해?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "장기 복용 주의와 상담"
+   },
+   "group": "v2general",
+   "id": "v2g-50",
+   "question": "변비약 매일 먹어도 돼?"
+  }
+ ]
+}

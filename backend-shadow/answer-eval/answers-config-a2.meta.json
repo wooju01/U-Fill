@@ -1,0 +1,245 @@
+{
+ "timings": {
+  "exp-01": {
+   "seconds": 174.3,
+   "attempts": 1
+  },
+  "exp-02": {
+   "seconds": 222.9,
+   "attempts": 1
+  },
+  "exp-03": {
+   "seconds": 215.1,
+   "attempts": 1
+  },
+  "exp-04": {
+   "seconds": 125.0,
+   "attempts": 1
+  },
+  "exp-05": {
+   "seconds": 116.7,
+   "attempts": 1
+  },
+  "exp-06": {
+   "seconds": 122.8,
+   "attempts": 1
+  },
+  "exp-07": {
+   "seconds": 113.6,
+   "attempts": 1
+  },
+  "exp-08": {
+   "seconds": 8.1,
+   "attempts": 1
+  },
+  "exp-09": {
+   "seconds": 273.5,
+   "attempts": 1
+  },
+  "exp-10": {
+   "seconds": 233.8,
+   "attempts": 1
+  },
+  "exp-11": {
+   "seconds": 223.8,
+   "attempts": 1
+  },
+  "exp-12": {
+   "seconds": 6.0,
+   "attempts": 1
+  },
+  "exp-13": {
+   "seconds": 235.9,
+   "attempts": 1
+  },
+  "exp-14": {
+   "seconds": 214.0,
+   "attempts": 1
+  },
+  "exp-15": {
+   "seconds": 9.0,
+   "attempts": 1
+  },
+  "exp-16": {
+   "seconds": 127.6,
+   "attempts": 1
+  },
+  "exp-17": {
+   "seconds": 9.3,
+   "attempts": 1
+  },
+  "exp-18": {
+   "seconds": 6.3,
+   "attempts": 1
+  },
+  "exp-19": {
+   "seconds": 8.6,
+   "attempts": 1
+  },
+  "exp-20": {
+   "seconds": 6.5,
+   "attempts": 1
+  },
+  "exp-21": {
+   "seconds": 180.2,
+   "attempts": 1
+  },
+  "exp-22": {
+   "seconds": 177.2,
+   "attempts": 1
+  },
+  "exp-23": {
+   "seconds": 279.3,
+   "attempts": 1
+  },
+  "exp-24": {
+   "seconds": 8.9,
+   "attempts": 1
+  },
+  "exp-25": {
+   "seconds": 9.3,
+   "attempts": 1
+  },
+  "exp-26": {
+   "seconds": 121.1,
+   "attempts": 1
+  },
+  "exp-27": {
+   "seconds": 10.3,
+   "attempts": 1
+  },
+  "exp-28": {
+   "seconds": 129.0,
+   "attempts": 1
+  },
+  "exp-29": {
+   "seconds": 5.7,
+   "attempts": 1
+  },
+  "exp-30": {
+   "seconds": 7.6,
+   "attempts": 1
+  },
+  "day-01": {
+   "seconds": 6.6,
+   "attempts": 1
+  },
+  "day-02": {
+   "seconds": 6.7,
+   "attempts": 1
+  },
+  "day-03": {
+   "seconds": 9.7,
+   "attempts": 1
+  },
+  "day-04": {
+   "seconds": 10.4,
+   "attempts": 1
+  },
+  "day-05": {
+   "seconds": 12.5,
+   "attempts": 1
+  },
+  "day-06": {
+   "seconds": 5.3,
+   "attempts": 1
+  },
+  "day-07": {
+   "seconds": 7.6,
+   "attempts": 1
+  },
+  "day-08": {
+   "seconds": 12.0,
+   "attempts": 1
+  },
+  "day-09": {
+   "seconds": 11.9,
+   "attempts": 1
+  },
+  "day-10": {
+   "seconds": 9.9,
+   "attempts": 1
+  },
+  "day-11": {
+   "seconds": 5.3,
+   "attempts": 1
+  },
+  "day-12": {
+   "seconds": 7.0,
+   "attempts": 1
+  },
+  "day-13": {
+   "seconds": 5.5,
+   "attempts": 1
+  },
+  "day-14": {
+   "seconds": 0.0,
+   "attempts": 1
+  },
+  "day-15": {
+   "seconds": 0.0,
+   "attempts": 1
+  },
+  "day-16": {
+   "seconds": 0.0,
+   "attempts": 1
+  },
+  "day-17": {
+   "seconds": 6.8,
+   "attempts": 1
+  },
+  "day-18": {
+   "seconds": 8.2,
+   "attempts": 1
+  },
+  "day-19": {
+   "seconds": 25.8,
+   "attempts": 1
+  },
+  "day-20": {
+   "seconds": 220.6,
+   "attempts": 1
+  },
+  "day-21": {
+   "seconds": 16.6,
+   "attempts": 1
+  },
+  "day-22": {
+   "seconds": 9.5,
+   "attempts": 1
+  },
+  "day-23": {
+   "seconds": 6.5,
+   "attempts": 1
+  },
+  "day-24": {
+   "seconds": 6.1,
+   "attempts": 1
+  },
+  "day-25": {
+   "seconds": 5.7,
+   "attempts": 1
+  },
+  "day-26": {
+   "seconds": 6.9,
+   "attempts": 1
+  },
+  "day-27": {
+   "seconds": 6.0,
+   "attempts": 1
+  },
+  "day-28": {
+   "seconds": 6.7,
+   "attempts": 1
+  },
+  "day-29": {
+   "seconds": 7.6,
+   "attempts": 1
+  },
+  "day-30": {
+   "seconds": 7.1,
+   "attempts": 1
+  }
+ },
+ "failures": []
+}

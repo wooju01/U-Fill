@@ -273,3 +273,30 @@ def test_to_introduction_drops_picking_one_drug():
     assert to_introduction("두통에는 크로낙정, 아나리바정 등이 적합해 보예요.") == ""
     keep = "사리돈에이정, 스파맥정 중 어떤 약이 적합한지 약사와 상담해 보세요."
     assert to_introduction(keep) == keep
+
+
+def test_force_symptom_first_when_plan_skips_tool(monkeypatch):
+    """증상 질문인데 계획이 증상 도구를 안 고르면 규칙이 한 번 끼운다 (실측 exp-09/10)."""
+    import app.services.chat.flow as flow
+
+    monkeypatch.setattr(flow, "has_our_drug", lambda ctx: False)
+    forced = flow._force_symptom_first([], "drugs", ["인후통", "발열"], "lookup_drug_label", [], object(), "search")
+    assert forced is not None
+    action, query, thought, by_rule = forced
+    assert action == "find_drugs_by_symptom"
+    assert by_rule is True
+
+
+def test_force_symptom_first_stays_out_of_the_way(monkeypatch):
+    import app.services.chat.flow as flow
+
+    monkeypatch.setattr(flow, "has_our_drug", lambda ctx: False)
+    base = ([], "drugs", ["인후통"], "lookup_drug_label", [], object(), "search")
+    # 이미 증상 도구를 고름 / 약 이름이 있음 / verdict가 drugs가 아님 / 흐릿한 되묻기 / 2단계 이후
+    assert flow._force_symptom_first(*base[:3], "find_drugs_by_symptom", *base[4:]) is None
+    assert flow._force_symptom_first(base[0], base[1], base[2], base[3], ["타이레놀"], base[5], base[6]) is None
+    assert flow._force_symptom_first(base[0], "general", base[2], base[3], base[4], base[5], base[6]) is None
+    assert flow._force_symptom_first(base[0], "drugs", [], base[3], base[4], base[5], base[6]) is None
+    assert flow._force_symptom_first(["x"], *base[1:]) is None
+    monkeypatch.setattr(flow, "has_our_drug", lambda ctx: True)
+    assert flow._force_symptom_first(*base) is None

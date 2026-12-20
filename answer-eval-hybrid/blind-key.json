@@ -1,0 +1,7 @@
+{
+  "note": "0~1단계 수집용 블라인드 키. 채점 합산 때만 연다.",
+  "cond-A": "backend(원본) temp0 베이스라인",
+  "cond-B": "backend-shadow temp0 베이스라인",
+  "cond-C": "backend-tourney temp0 베이스라인",
+  "cond-D": "backend-hybrid 1단계(안전조각)"
+}

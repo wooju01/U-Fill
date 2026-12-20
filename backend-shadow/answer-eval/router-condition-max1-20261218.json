@@ -1,0 +1,32 @@
+{
+  "action": "relay_only_no_restart_yet",
+  "change": "router --models-max 3 -> 1 (8080)",
+  "condition_evidence": {
+    "collection": "answers-config-a-8080int (60/60, failures 0)",
+    "last_write": "2026-12-18 15:37 KST",
+    "no_8002_connections_since": "16:19 KST 확인"
+  },
+  "decided": "2026-12-18 16:2x KST, 사용자 승인",
+  "effect": {
+    "behavior_safety_gates": "그대로 비교 가능",
+    "latency": "세 백엔드 모두 로딩 포함 수치로만 비교, 8080int(p50 약 3초)와 직접 비교 금지",
+    "reason": "max 1이면 단계마다 swap, p50/p95가 모델 로딩 시간에 지배됨"
+  },
+  "implication": "이 파일은 결정 기록이다. 실제 재시작은 측정 에이전트가 8002 종료 확인 후 수행",
+  "new_log": "/tmp/router-8080-max1.log",
+  "previous": {
+    "log": "/tmp/router-8080-max3.log",
+    "max": 3
+  },
+  "restart_command": "llama-server --models-preset /private/tmp/u-fill-backend-exp/scripts/llm-models.ini --models-max 1 --host 127.0.0.1 --port 8080 >>/tmp/router-8080-max1.log 2>&1",
+  "router_preset": "/private/tmp/u-fill-backend-exp/scripts/llm-models.ini",
+  "router_preset_sha256": "14c3b8863c56c19d2db02fa5e4074858527c12eb949f50e283af5e98f09b955c",
+  "rule_for_future_metas": "이후 수집분의 .meta.json에 router_models_max, router_preset(+sha256), condition_note를 반드시 포함",
+  "preset_change": {
+    "at": "2026-12-20",
+    "medgemma_ngl": "8 -> 999",
+    "new_preset_sha256": "14c3b8863c56c19d2db02fa5e4074858527c12eb949f50e283af5e98f09b955c",
+    "reason": "라우터 자식 medgemma가 CPU 688%로 동작 확인 -> GPU로 전환, 라우터 재시작",
+    "old_preset_sha256": "b7e1019dc23767268f12a1d986675ea61f070dd1fd15d1636f23c2daf"
+  }
+}

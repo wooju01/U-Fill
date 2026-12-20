@@ -151,6 +151,35 @@ def test_correction_skips_symptom_and_records_path():
     assert not correction_due(_all_failed() + [_failed_step("get_my_records")])
 
 
+def test_correction_skips_symptom_words():
+    # 증상 낱말은 오타가 아니라 교정 후보에서 뺀다 ('아프고' → 아프소겐정 오인용 방지)
+    from app.services.chat.correct import _is_symptom_word
+    assert _is_symptom_word("아프고")
+    assert _is_symptom_word("열나는데")
+    assert _is_symptom_word("졸려요")
+    assert not _is_symptom_word("타이네놀")
+    assert not _is_symptom_word("탁센")
+
+
+def test_correction_ignores_symptom_match_despite_hits():
+    # 검색에 증상 낱말이 들어간 약 이름이 걸려도 후보로 삼지 않는다
+    from app.services.chat.correct import correction_candidates
+    from app.schemas.search import SearchHit
+
+    class _SymptomHitRetriever:
+        def search_by_name(self, word, vector, limit=5):
+            if word == "아프고":
+                return [SearchHit(product_name="아프소겐정(파모티딘)", drug_id=9, kind="human",
+                                  section_type="효능", snippet="", score=0.9, source="test")]
+            return []
+
+    ctx = ToolContext(
+        retriever=_SymptomHitRetriever(), web=None, label=None, client=None, my_meds=None,
+        user_id="t", search_text="목 아프고 열나는데 먹을 약 있어?", query_vector=[],
+    )
+    assert correction_candidates(ctx, "목 아프고 열나는데 먹을 약 있어?") == []
+
+
 def test_correction_note_names_fixed_drug():
     # 교정한 이름으로 답한다는 한 줄 (받침 있으면 '으로', 없으면 '로')
     assert correction_note("타이레놀정500밀리그람") == "'타이레놀정500밀리그람'으로 보고 답해요."

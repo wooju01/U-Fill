@@ -1,0 +1,13 @@
+answer   : medgemma2 @ http://127.0.0.1:8080/v1
+extract  : unsloth/Qwen3.5-2B-GGUF:Q4_K_M @ http://127.0.0.1:8081/v1
+plan     : unsloth/Qwen3.5-2B-GGUF:Q4_K_M @ http://127.0.0.1:8081/v1
+judge    : medgemma2 @ http://127.0.0.1:8080/v1
+defaults : medgemma2
+U_FILL_ANSWER_TEMPERATURE: 0
+PLANNER_*: True http://127.0.0.1:8081/v1 unsloth/Qwen3.5-2B-GGUF:Q4_K_M
+judge sha256: 0534a992bf03062e6b8eae8463a202c2012df896bf2c95f572d5654eb397a200
+judge keys  : ['Return JSON only, keys in this order: thought, verdict, drugs, my_drugs.']
+override w4  : True
+no-route   : True
+models.jsonc: 
+4af3a352299843c67a2778c70eba9fccb7e3840f49e172fb9d5a9ee0e1622c79  models.jsonc

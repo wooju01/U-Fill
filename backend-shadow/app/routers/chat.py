@@ -222,8 +222,8 @@ class ChatAnswerer:
                 db.care_visits, db.date_memos, job.user_id, self.settings, found
             )
             messages = history_messages(db.history, job.conversation_id)
-            planner, shadow_log = _shadow_parts(self.settings)
-            events = service.chat_events(self.embedder, llm, prompts, ctx_factory, messages, drug_names, planner, shadow_log)
+            decision, _ = _shadow_parts(self.settings)
+            events = service.chat_events(self.embedder, llm, prompts, ctx_factory, messages, drug_names, decision)
             run_answer(job, events, db.history)
         # 답을 다 만든 뒤: 식약처에서 찾은 설명서를 우리 약 데이터에 저장·임베딩 (HTTP 채팅과 같음)
         save_chat_labels_in_background(found, self.settings)
@@ -286,8 +286,9 @@ def chat(
     ctx_factory: CtxFactory = Depends(ctx_factory_dep),
 ) -> ChatResponse:
     llm, prompts = _model_parts(body, settings, llm, prompts)
-    planner, shadow_log = _shadow_parts(settings)
-    return service.chat(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names, planner, shadow_log)
+    # 구성 A: 결정(judge·추출·plan)은 플래너가, 답변은 llm이 쓴다. 섀도 스레드는 돌리지 않는다.
+    decision, _ = _shadow_parts(settings)
+    return service.chat(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names, decision)
 
 
 @router.post(
@@ -306,8 +307,8 @@ def chat_stream(
 ) -> StreamingResponse:
     request_id = get_request_id(request)
     llm, prompts = _model_parts(body, settings, llm, prompts)
-    planner, shadow_log = _shadow_parts(settings)
-    events = service.chat_events(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names, planner, shadow_log)
+    decision, _ = _shadow_parts(settings)
+    events = service.chat_events(embedder, llm, prompts, ctx_factory, body.messages, body.drug_names, decision)
 
     def lines() -> Iterator[str]:
         # 응답을 이미 보내기 시작해서 HTTP 상태 코드로 오류를 알릴 수 없다 → 마지막 줄에 표준 오류 형식으로 보낸다

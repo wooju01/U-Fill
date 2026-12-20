@@ -1,6 +1,7 @@
 """llama.cpp llama-server 라우터(OpenAI 호환 API) 채팅 클라이언트. 모델: 기본 채팅 모델(models.jsonc의 default_chat)."""
 
 import json
+import os
 from collections.abc import Iterator
 
 import httpx
@@ -36,7 +37,9 @@ class LlamaCppLLM(LLMProvider):
             "model": self.model,
             "messages": messages,
             "max_tokens": self.max_tokens,
-            "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
+            # 측정 전용: U_FILL_ANSWER_TEMPERATURE=0으로 하면 답변 생성을 결정적으로 잰다.
+            # 비우면 운영 기본값 0.2 그대로라 기존 동작과 완전히 동일하다.
+            "temperature": float(os.getenv("U_FILL_ANSWER_TEMPERATURE", "0.2")),
         }
 
     def chat_stream(self, system: str, turns: list[ChatTurn]) -> Iterator[str]:
@@ -68,9 +71,10 @@ class LlamaCppLLM(LLMProvider):
             "temperature": 0,
             "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
         }
-        if thinking:
-            # llama-server 요청별 생각 켜기: 생각은 reasoning_content로 따로 오고 답 토큰 예산을 함께 쓴다
-            payload["chat_template_kwargs"] = {"enable_thinking": True}
+        # 생각 끄기도 명시한다: 서버 기본값(auto)은 모델 템플릿이 정해서, 끄지 않으면
+        # 생각 모델의 영어 생각이 토큰 예산을 다 쓰고 답이 비어 형식 오류가 난다 (실측 medgemma2 judge).
+        # plan처럼 생각이 필요한 호출만 True로 켠다.
+        payload["chat_template_kwargs"] = {"enable_thinking": thinking}
         return payload
 
     def chat_json_stream(

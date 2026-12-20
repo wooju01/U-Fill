@@ -41,7 +41,8 @@ def make_embedding(settings: Settings) -> EmbeddingProvider:
     if settings.is_mock("embedding"):
         return MockEmbedding(settings.embedding_dim)
     return LlamaCppEmbedding(
-        settings.llm_base_url, model_defaults()[1], settings.embedding_dim, settings.request_timeout_seconds
+        settings.embedding_base_url or settings.llm_base_url,
+        model_defaults()[1], settings.embedding_dim, settings.request_timeout_seconds
     )
 
 

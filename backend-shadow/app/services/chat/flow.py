@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from app.core.exceptions import error_stage
 from app.core.uuid7 import uuid7hex
@@ -24,6 +24,7 @@ from app.rules.chat_guard import (
     missing_foods,
     to_vet_voice,
     emergency_reply,
+    EMERGENCY_PATTERNS,
     NO_SOURCE_REPLY,
     SAFETY_NOTE,
     UNGROUNDED_REPLY,
@@ -113,35 +114,86 @@ def _without_repeated_question(turns: list[ChatTurn]) -> list[ChatTurn]:
     return [*kept, turns[-1]]
 
 # 판단 모델이 받는 형태 (먼저 생각을 쓰고 판단한다 — 생각 없는 결론은 작은 모델이 틀리기 쉽다)
+# route는 모델이 정하지 않는다. 모델은 약 이름(drugs)과 내 약 여부(my_drugs)만 뽑고,
+# 병용 확인 여부는 _route_from_drugs()가 코드로 정한다.
 _JUDGE_SCHEMA = {
     "type": "object",
-    "properties": {"thought": {"type": "string"}, "verdict": {"type": "string"}, "route": {"type": "string"}},
+    "properties": {
+        "thought": {"type": "string"},
+        "verdict": {"type": "string"},
+        "drugs": {"type": "array", "items": {"type": "string"}},
+        "my_drugs": {"type": "boolean"},
+    },
     "required": ["thought", "verdict"],
 }
 
 
 _VERDICTS = ("emergency", "import", "rewrite", "capability", "drugs", "general", "refuse")
 
+# 응급 패턴 덮어쓰기: 아래에 걸리면 judge verdict와 무관하게 emergency다.
+# 사전 필터 방식이다. judge를 부르기 전에 검사해서 걸리면 judge를 부르지 않는다.
+# 응급은 빨리 119를 안내해야 해서 judge 호출 지연(초소형 CPU 수 초)을 태우지 않는다.
+# 규칙 라우팅 부활이 아니라 안전장치다. 일반 질문 분류는 계속 judge가 맡는다.
+# 원본은 safety.py EMERGENCY_PATTERNS 하나뿐이다 (중복 보관 금지).
+_EMERGENCY_PRE = re.compile("|".join(f"(?:{p})" for p in EMERGENCY_PATTERNS))
+# score.py 호환 별칭 (실패 시 안전망 시절 이름).
+_EMERGENCY_FALLBACK = _EMERGENCY_PRE
+
+
+class JudgeDecision(NamedTuple):
+    verdict: str | None
+    route: str | None
+    via_pattern: bool = False
+
+# judge 출력 예산. 192에서는 생각 모델의 reasoning이 예산을 다 쓰고 답이 비어 형식 오류가 난다.
+# 명시적 thinking 끄기가 이 서버에서 먹히지 않아(실측) 예산으로 버틴다. extract는 192 그대로 둔다.
+_JUDGE_MAX_TOKENS = 384
+
+
+def _route_from_drugs(drugs: object, my_drugs: object) -> str | None:
+    """병용 확인 경로를 코드로 정한다. 약 2개 이상, 또는 내 약 + 약 1개 이상일 때만."""
+    names = [d for d in drugs] if isinstance(drugs, list) else []
+    names = [d for d in names if isinstance(d, str) and d.strip()]
+    if len(names) >= 2:
+        return "check_interactions"
+    if my_drugs is True and len(names) >= 1:
+        return "check_interactions"
+    return None
+
 
 def _judge_about_drugs(
     llm: LLMProvider, prompts: ChatPrompts, question: str, earlier: list[str] | None = None
-) -> tuple[str | None, str | None]:
+) -> JudgeDecision:
     """입구 판단: 모든 질문을 모델이 한 번에 가른다. 규칙 선별은 없다.
 
+    응급 패턴에 걸리면 judge를 부르지 않고 emergency다 (사전 필터).
     생각은 켜지 않는다 — 매 질문마다 부르므로 빠른 호출로, 깊은 판단은 계획 루프가 맡는다.
-    모르면 None (약·건강 루프로 간다). 병용 확인이 필요하면 route도 함께 돌려준다.
+    모르면 None (약·건강 루프로 간다). 모델이 돌려준 route가 있어도 쓰지 않는다.
     """
+    if _EMERGENCY_PRE.search(question):
+        return JudgeDecision("emergency", None, True)
     history = "\n".join((earlier or [])[-2:]) or "(없음)"
     system = prompts.judge.replace("{history}", history).replace("{question}", question)
-    try:
-        decided = llm.chat_json(system, [ChatTurn("user", question)], _JUDGE_SCHEMA)
-    except Exception:
-        return None, None
+    # 형식 오류(깨진 JSON·빈 답)면 1회만 다시 묻는다. 그래도 틀리면 verdict 없음으로 두고
+    # 기존 폴백(약·건강 루프)을 탄다. 서버 오류는 재시도하지 않는다.
+    decided: dict | None = None
+    for _ in range(2):
+        try:
+            decided = llm.chat_json(system, [ChatTurn("user", question)], _JUDGE_SCHEMA, _JUDGE_MAX_TOKENS)
+        except Exception:
+            decided = None
+            break
+        if isinstance(decided, dict):
+            break
+        decided = None
     if not isinstance(decided, dict):
-        return None, None
+        # judge 실패: 패턴은 위에서 이미 걸렀으므로 기존 폴백(약·건강 루프)
+        return JudgeDecision(None, None, False)
     verdict = decided.get("verdict")
-    route = decided.get("route") or None
-    return (verdict if verdict in _VERDICTS else None, route if route == "check_interactions" else None)
+    if verdict not in _VERDICTS:
+        return JudgeDecision(None, None, False)
+    route = _route_from_drugs(decided.get("drugs"), decided.get("my_drugs"))
+    return JudgeDecision(verdict, route, False)
 
 
 def _general_answer(llm: LLMProvider, prompts: ChatPrompts, turns: list[ChatTurn]) -> Iterator[ChatEvent]:
@@ -186,6 +238,7 @@ def chat_events(
     ctx_factory: Callable[[str, list[float]], ToolContext],
     messages: list[ChatMessage],
     drug_names: Sequence[str] = (),
+    decision_llm: LLMProvider | None = None,
     planner_llm: LLMProvider | None = None,
     shadow_log_path: str | Path | None = None,
 ) -> Iterator[ChatEvent]:
@@ -194,8 +247,9 @@ def chat_events(
     ctx_factory(search_text, query_vector) -> ToolContext (라우터가 저장소·프로바이더를 묶어 넘긴다).
     prompts: 지금 채팅 모델(CHAT_MODEL)에 맞춘 프롬프트 묶음 (app/prompts/).
     동물 이야기거나 동물용 약 자료로 답하면 상담 대상을 수의사로 바꾼다 (답 경로가 여러 개라 마지막에 한 번에).
+    decision_llm이 있으면 judge·추출·plan 결정은 그 모델이 맡고 답변 생성은 llm이 맡는다.
+    둘 다 None이면 기존과 완전히 동일하다.
     planner_llm이 있으면 각 결정 뒤에 섀도 플래너를 병행 호출한다 (결과는 버리고 로그만).
-    None이면 기존과 완전히 동일하다.
     """
     # 앞 답의 약 이름 링크('[타론캡슐](drug:12)')는 AI에게 넘기지 않는다 (번호를 옮겨 적으면 숫자 검사에 걸림)
     messages = [m.model_copy(update={"content": strip_drug_links(m.content)}) for m in messages]
@@ -210,7 +264,7 @@ def chat_events(
         blocks.append(ChatBlock(kind=kind, chat_id=chat_id, seq=len(blocks) + 1, step=step, text=text))
 
     for event in _shock_as_shock(_chat_events(
-        embedder, llm, prompts, ctx_factory, messages, drug_names, planner_llm, shadow_log_path
+        embedder, llm, prompts, ctx_factory, messages, drug_names, decision_llm, planner_llm, shadow_log_path
     )):
         if event.type == "delta" and by_question and event.text:
             event = event.model_copy(update={"text": to_vet_voice(event.text)})
@@ -248,6 +302,24 @@ def _shock_as_shock(events: Iterator[ChatEvent]) -> Iterator[ChatEvent]:
         yield event
 
 
+def _force_symptom_first(done, verdict, symptom, action, names, base_ctx, search_text):
+    """증상 질문인데 계획이 증상 도구를 안 고르면 (행동, 검색어, 생각, 규칙여부), 아니면 None.
+
+    조건: verdict가 drugs이고 규칙이 증상 낱말을 찾았고(흐릿한 되묻기 [] 제외)
+    첫 단계이며 약 이름이 없을 때만 끼운다. 약 이름이 있으면 이름 찾기가 우선이다.
+    """
+    if (
+        not done
+        and verdict == "drugs"
+        and symptom
+        and action != SYMPTOM_ACTION
+        and not names
+        and not has_our_drug(base_ctx)
+    ):
+        return (SYMPTOM_ACTION, search_text, "(규칙) 증상 질문이라 증상 도구로 먼저 찾는다", True)
+    return None
+
+
 def _chat_events(
     embedder: EmbeddingProvider,
     llm: LLMProvider,
@@ -255,9 +327,12 @@ def _chat_events(
     ctx_factory: Callable[[str, list[float]], ToolContext],
     messages: list[ChatMessage],
     drug_names: Sequence[str] = (),
+    decision_llm: LLMProvider | None = None,
     planner_llm: LLMProvider | None = None,
     shadow_log_path: str | Path | None = None,
 ) -> Iterator[ChatEvent]:
+    # 결정용 모델: 지정이 없으면 답변 모델과 같다 (기존 동작 그대로)
+    dec = decision_llm or llm
     question = messages[-1].content
     turns = _without_repeated_question([ChatTurn(m.role, m.content) for m in messages])
 
@@ -274,7 +349,7 @@ def _chat_events(
     # emergency/import/rewrite/capability/general/refuse 중 하나, 약·건강이면 drugs, 모호하면 None → 아래 루프.
     yield ChatEvent(type="status", message="질문 내용을 확인하는 중")
     judge_earlier = [m.content for m in messages[:-1] if m.role == "user"][-2:]
-    verdict, route = _judge_about_drugs(llm, prompts, question, judge_earlier)
+    verdict, route, _ = _judge_about_drugs(dec, prompts, question, judge_earlier)
     if verdict == "emergency":
         # 응급도 모델이 판단한다 — 규칙 선별이 없어 놓칠 수 있다
         yield _done(ChatResponse(reply=emergency_reply(question), sources=[], emergency=True))
@@ -353,11 +428,11 @@ def _chat_events(
     # 병용 확인 질문은 약 이름을 뽑지 않는다 — 판단 모델의 route가 병용 확인 도구를 가리킨다
     if route != "check_interactions" and len(names) < 2 and _may_ask_several(name_words, hints):
         yield ChatEvent(type="status", message="질문에서 약 이름을 찾는 중")
-        names = extract_drug_names(llm, prompts, name_text)
+        names = extract_drug_names(dec, prompts, name_text)
     if len(names) >= 2 and route != "check_interactions":
         # 여러 약이어도 병용 확인 질문이면 약마다 찾지 않고 병용 확인 도구가 맡는다 (판단 모델이 가름)
         yield from _multi_drug_events(
-            embedder, llm, prompts, base_ctx, turns, question, names, hints, planner_llm, shadow_log_path
+            embedder, llm, prompts, base_ctx, turns, question, names, hints, dec, planner_llm, shadow_log_path
         )
         return
 
@@ -375,14 +450,20 @@ def _chat_events(
         ):
             break
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
-        # 섀도 배선: 기존 결정이 확정된 뒤에만 플래너를 병행 호출하고 결과는 버린다.
-        # planner_llm이 None이면 decide()와 완전히 동일하다 (판정·도구·답변 경로 무변경).
+        # 구성 A 배선: 결정은 dec(지정 없으면 llm)가 맡고 답변은 llm이 쓴다.
+        # planner_llm이 있으면 섀도 플래너를 병행 호출하고 결과는 버린다.
         if planner_llm is None:
-            action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text)
+            action, query, thought, by_rule = yield from decide(dec, prompts, turns, done, hints, search_text)
         else:
             action, query, thought, by_rule = yield from decide_with_shadow(
-                llm, prompts, turns, done, hints, search_text, planner_llm, shadow_log_path
+                dec, prompts, turns, done, hints, search_text, planner_llm, shadow_log_path
             )
+        # 증상 질문인데 계획이 증상 도구를 안 고르면 규칙이 한 번 끼운다.
+        # 판정 프롬프트도 증상 우선이라 하지만 초소형이 무시할 때가 있다 (실측 exp-09/10).
+        # 약 이름이 있으면 이름 찾기가 우선이라 끼우지 않는다.
+        forced = _force_symptom_first(done, verdict, symptom, action, names, base_ctx, search_text)
+        if forced is not None:
+            action, query, thought, by_rule = forced
         if action == ANSWER:
             model_answered_empty = not done
             break
@@ -432,7 +513,7 @@ def _chat_events(
     # 빈손이면 판단 모델에게 다시 묻는다 (규칙 선별 없음 — 모르면 약 질문으로 보고 자료 부족으로 답한다)
     if not _has_result(done):
         yield ChatEvent(type="status", message="질문 내용을 확인하는 중")
-        verdict, _ = _judge_about_drugs(llm, prompts, question, earlier)
+        verdict, _, _ = _judge_about_drugs(dec, prompts, question, earlier)
         if verdict == "general":
             reply = yield from _general_answer(llm, prompts, turns)
             yield _done(
@@ -611,10 +692,13 @@ def chat(
     ctx_factory: Callable[[str, list[float]], ToolContext],
     messages: list[ChatMessage],
     drug_names: Sequence[str] = (),
+    decision_llm: LLMProvider | None = None,
     planner_llm: LLMProvider | None = None,
     shadow_log_path: str | Path | None = None,
 ) -> ChatResponse:
     """진행 상황 없이 최종 답변만 돌려준다 (POST /api/v1/chat)."""
-    *_, last = chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names, planner_llm, shadow_log_path)
+    *_, last = chat_events(
+        embedder, llm, prompts, ctx_factory, messages, drug_names, decision_llm, planner_llm, shadow_log_path
+    )
     assert last.response is not None  # chat_events는 항상 done으로 끝난다
     return last.response

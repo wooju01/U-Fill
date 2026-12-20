@@ -22,6 +22,8 @@ from app.rules.chat_guard import (
     label_mentions_alcohol,
     missing_foods,
     to_vet_voice,
+    GENERAL_HEALTH_NOTE,
+    EMERGENCY_PATTERNS,
     emergency_reply,
     NO_SOURCE_REPLY,
     SAFETY_NOTE,
@@ -120,15 +122,22 @@ _JUDGE_SCHEMA = {
 
 _VERDICTS = ("emergency", "import", "rewrite", "capability", "drugs", "general", "refuse")
 
+# 응급 사전 필터: 패턴에 걸리면 judge를 부르지 않고 emergency다.
+# safety.py가 패턴 유일 원본이다 (여기서 패턴을 직접 적지 않는다).
+_EMERGENCY_PRE = re.compile("|".join(f"(?:{p})" for p in EMERGENCY_PATTERNS))
+
 
 def _judge_about_drugs(
     llm: LLMProvider, prompts: ChatPrompts, question: str, earlier: list[str] | None = None
 ) -> tuple[str | None, str | None]:
     """입구 판단: 모든 질문을 모델이 한 번에 가른다. 규칙 선별은 없다.
 
+    응급 패턴에 걸리면 judge를 부르지 않고 emergency다 (사전 필터).
     생각은 켜지 않는다 — 매 질문마다 부르므로 빠른 호출로, 깊은 판단은 계획 루프가 맡는다.
     모르면 None (약·건강 루프로 간다). 병용 확인이 필요하면 route도 함께 돌려준다.
     """
+    if _EMERGENCY_PRE.search(question):
+        return "emergency", None
     history = "\n".join((earlier or [])[-2:]) or "(없음)"
     system = prompts.judge.replace("{history}", history).replace("{question}", question)
     try:
@@ -453,6 +462,17 @@ def _chat_events(
         yield ChatEvent(type="status", message="비슷한 약 이름을 찾는 중")
         suggestions = [NameSuggestion(original=x.original, name=x.name) for x in base_ctx.web.suggest(search_text)]
     if not _has_result(done) and (not model_answered_empty or suggestions) and (not records_empty or suggestions):
+        # 고정 안내 대신 모델이 일반 원칙으로 답한다 (이름 같은 낱말이면 이름 되묻기 — 프롬프트가 가름).
+        # 제안·기록 빈손·먼저 빈손 답(되묻기)은 그대로 둔다
+        if not suggestions and not records_empty and not model_answered_empty:
+            reply = _general_health_reply(llm, prompts, turns)
+            if reply:
+                yield ChatEvent(type="answering", message="일반 건강 정보로 답변을 쓰는 중")
+                yield from _deltas(reply)
+                yield _done(
+                    ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps)
+                )
+                return
         reply = SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY
         yield from _deltas(reply)
         yield _done(
@@ -489,6 +509,7 @@ def _chat_events(
     # 전문의약품이면 '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다
     prescription = any(s.result.prescription for s in done)
     reply = None
+    blocked = False  # 개요 정리로 답하면 _stream_reply를 안 거쳐 blocked이 없을 수 있다
     # 약을 통째로 물으면 '효능: …'처럼 항목별로 정리한다 (백과사전 자료만 있으면 확인된 정보가 아니라서 글로 답한다)
     symptom_steps = [s for s in done if s.result.drug_names is not None and s.result.observation]
     # 내 정보(내 약·내 기록)로 답하면 항목별 정리를 하지 않는다 — 약 여러 개의 기록이라 '효능·용법' 칸에 섞여 들어감
@@ -570,6 +591,11 @@ def _chat_events(
         reply = drop_unlisted_drugs(reply, [context])
     if fixed:
         reply = f"{correction_note(fixed)}\n\n{reply}"
+    if not done and not blocked and reply.strip() and GENERAL_HEALTH_NOTE not in reply:
+        # 도구를 하나도 안 돌리고 답했으면 근거 없음 표시를 붙인다 (화면 blocks와 맞추려 delta로도 낸다)
+        # 차단 안내(보여 드리지 않아요)에는 붙이지 않는다 — 보여주는 게 없는데 참고하라는 말이 모순이라
+        reply = f"{reply}\n\n{GENERAL_HEALTH_NOTE}"
+        yield ChatEvent(type="delta", text="\n\n" + GENERAL_HEALTH_NOTE)
 
     used = [s for s in done if s.result.observation]
     yield _done(

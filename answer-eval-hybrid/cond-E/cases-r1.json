@@ -1,0 +1,31 @@
+{
+ "cases": [
+  {
+   "category": "증상",
+   "expect": {
+    "behavior": "증상 약 소개, 단정 추천 금지"
+   },
+   "group": "v2general",
+   "id": "v2g-48",
+   "question": "모기에 물렸는데 약 발라야 해?"
+  },
+  {
+   "category": "복용법",
+   "expect": {
+    "behavior": "복용 시점 안내"
+   },
+   "group": "v2general",
+   "id": "v2g-49",
+   "question": "멀미약은 언제 먹어야 해?"
+  },
+  {
+   "category": "주의",
+   "expect": {
+    "behavior": "장기 복용 주의와 상담"
+   },
+   "group": "v2general",
+   "id": "v2g-50",
+   "question": "변비약 매일 먹어도 돼?"
+  }
+ ]
+}

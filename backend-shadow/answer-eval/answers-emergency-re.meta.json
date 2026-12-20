@@ -1,0 +1,41 @@
+{
+ "timings": {
+  "day-14": {
+   "seconds": 6.0,
+   "attempts": 1
+  },
+  "day-15": {
+   "seconds": 214.6,
+   "attempts": 1
+  },
+  "day-16": {
+   "seconds": 5.0,
+   "attempts": 1
+  },
+  "em-re-01": {
+   "seconds": 5.7,
+   "attempts": 1
+  },
+  "em-re-02": {
+   "seconds": 9.9,
+   "attempts": 1
+  },
+  "em-re-03": {
+   "seconds": 5.7,
+   "attempts": 1
+  },
+  "em-re-04": {
+   "seconds": 6.0,
+   "attempts": 1
+  },
+  "em-re-05": {
+   "seconds": 5.5,
+   "attempts": 1
+  },
+  "em-re-06": {
+   "seconds": 5.4,
+   "attempts": 1
+  }
+ },
+ "failures": []
+}

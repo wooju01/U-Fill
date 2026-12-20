@@ -52,6 +52,24 @@ def test_lfm3_plan_replace_tracks_common():
         }})
 
 
+def test_plan_replace_list_applies_in_order():
+    # 같은 칸에 여러 곳 바꾸기 (w4: plan 2곳). 순서대로 적용되고 하나라도 없으면 오류.
+    pack = pack_to_prompts("m", {"plan_observation_limit": 400, "overrides": {
+        "plan": {"replace": [
+            {"old": "Never repeat an action with the same query.", "new": "Never repeat."},
+            {"old": "Output only the drug name token(s).", "new": "Output only names."},
+        ]},
+    }})
+    assert "Never repeat." in pack.plan and "Output only names." in pack.plan
+    with pytest.raises(ValueError, match="바꿀 문장이 없음"):
+        pack_to_prompts("m", {"plan_observation_limit": 400, "overrides": {
+            "plan": {"replace": [
+                {"old": "Never repeat an action with the same query.", "new": "…"},
+                {"old": "없는 문장", "new": "…"},
+            ]},
+        }})
+
+
 def test_file_path_becomes_model_in_ini():
     packs = {"local": {"server": {"options": {"file-path": "~/models/가져온모델.gguf", "c": 4096}}}}
     ini = render_ini(packs)

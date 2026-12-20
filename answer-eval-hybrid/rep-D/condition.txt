@@ -1,0 +1,9 @@
+router-log-start: 69823
+start-utc: 2026-12-22T03:43:43Z
+backend: D wiring (stage-1 only; 2-stage judge/planner reverted, verified by diff)
+env: PLANNER_SHADOW_ENABLED=false, TEMP=0, MOCK_DB, LLM=8080, EMB=8082
+models.jsonc sha256: 4af3a352299843c67a2778c70eba9fccb7e3840f49e172fb9d5a9ee0e1622c79
+seed: payload seed 없음(수집기 미지원)
+timeout 300 retry 1 pause 2.0
+rep-D router: 69823-71602
+rep-F router: 71723-73132

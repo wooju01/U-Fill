@@ -1,0 +1,13 @@
+FAILED tests/test_chat_correct.py::test_rule_next_falls_back_to_hinted_special_tool
+FAILED tests/test_chat_symptoms.py::test_drug_question_without_source_strips_ai_knowledge
+FAILED tests/test_chat_symptoms.py::test_symptom_after_clarify_needs_no_drug_words
+FAILED tests/test_chat_symptoms.py::test_symptom_request[\ub450\ud1b5\uc774 \ubb50\uc57c?-None]
+FAILED tests/test_chat_symptoms.py::test_symptom_request[\uc65c \uba38\ub9ac\uac00 \uc544\ud30c?-None]
+FAILED tests/test_chat_symptoms.py::test_symptom_request[\ud0c0\uc774\ub808\ub180 \ub450\ud1b5\uc5d0 \uba39\ub294 \uc57d\uc774\uc57c?-None]
+FAILED tests/test_chat_symptoms.py::test_symptom_request[\ud0c0\uc774\ub808\ub180 \uba39\uc5c8\ub294\ub370 \uba38\ub9ac \uc544\ud30c-None]
+FAILED tests/test_chat.py::test_agent_answers_usage_question_with_guide_and_link
+FAILED tests/test_chat.py::test_ai_query_keeps_drug_names_only_and_thought_has_no_conclusion
+FAILED tests/test_chat.py::test_chat_off_topic_symptom_match_answers_off_topic
+FAILED tests/test_chat.py::test_follow_up_without_names_inherits_previous_drugs
+FAILED tests/test_chat.py::test_is_overview_only_for_whole_drug_questions - A...
+FAILED tests/test_chat.py::test_off_topic_extra_only_for_transit - AssertionE...

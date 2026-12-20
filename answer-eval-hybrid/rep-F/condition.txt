@@ -1,0 +1,7 @@
+router-log-start:    71723
+start-utc: 2026-12-22T04:15:07Z
+backend: F wiring (2-B; restored from /tmp/emrep backups, byte-identical)
+env: PLANNER_SHADOW_ENABLED=true, TEMP=0, MOCK_DB, LLM=8080, EMB=8082, PLANNER=8081 Qwen
+models.jsonc sha256: 4af3a352299843c67a2778c70eba9fccb7e3840e49e172fb9d5a9ee0e1622c79
+seed: payload seed 미지원
+timeout 300 retry 1 pause 2.0

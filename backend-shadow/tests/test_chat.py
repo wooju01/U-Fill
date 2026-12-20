@@ -338,17 +338,18 @@ def _use_llm(llm):
 class _JudgeLLM(_PlanningLLM):
     """판단(verdict)은 정해 둔 대로, 계획은 그대로 따르는 가짜 LLM."""
 
-    def __init__(self, *actions, verdict, route=None, chat_text=None):
+    def __init__(self, *actions, verdict, drugs=None, my_drugs=False, chat_text=None):
         super().__init__(*actions)
         self.verdict = verdict
-        self.route = route
+        self.drugs = drugs
+        self.my_drugs = my_drugs
         self.chat_text = chat_text
 
     def chat_json(self, system, turns, schema, max_tokens=None):
         if "verdict" in schema.get("properties", {}):
-            out = {"thought": "판단", "verdict": self.verdict}
-            if self.route is not None:
-                out["route"] = self.route
+            out = {"thought": "판단", "verdict": self.verdict, "my_drugs": self.my_drugs}
+            if self.drugs is not None:
+                out["drugs"] = self.drugs
             return out
         return super().chat_json(system, turns, schema, max_tokens)
 
@@ -1146,17 +1147,15 @@ def test_chat_request_rejects_too_many_drug_names(client):
 class _NamesLLM(_StreamingLLM):
     """약 이름 뽑기 칸에는 정해 둔 이름을, 계획 칸에는 정해 둔 행동을 낸다."""
 
-    def __init__(self, names, pieces, *actions, route=None):
+    def __init__(self, names, pieces, *actions, judge_drugs=None, my_drugs=False):
         super().__init__(pieces, *actions)
         self.names, self.extract_calls = names, 0
-        self.route = route
+        self.judge_drugs = judge_drugs if judge_drugs is not None else []
+        self.my_drugs = my_drugs
 
     def chat_json(self, system, turns, schema, max_tokens=None):
         if "verdict" in schema["properties"]:
-            out = {"thought": "판단", "verdict": "drugs"}
-            if self.route is not None:
-                out["route"] = self.route
-            return out
+            return {"thought": "판단", "verdict": "drugs", "drugs": self.judge_drugs, "my_drugs": self.my_drugs}
         if "drugs" in schema["properties"]:
             self.extract_calls += 1
             return {"drugs": self.names}
@@ -1225,12 +1224,12 @@ def test_single_drug_question_does_not_extract_names(client):
 
 
 def test_interaction_question_keeps_interaction_tool(client):
-    # 병용 질문은 여러 약이 나와도 약마다 찾지 않고 병용 확인 도구가 맡는다 (판단 모델의 route가 가름)
+    # 병용 질문은 여러 약이 나와도 약마다 찾지 않고 병용 확인 도구가 맡는다 (약 2개 → 코드가 route를 정함)
     llm = _NamesLLM(
         ["해열진통정", "항응고정"],
         ["확인된 경고를 알려 드려요."],
         ("check_interactions", "해열진통정 항응고정"),
-        route="check_interactions",
+        judge_drugs=["해열진통정", "항응고정"],
     )
     _use_llm(llm)
     body = _ask(client, "해열진통정이랑 항응고정 같이 먹어도 돼?")
