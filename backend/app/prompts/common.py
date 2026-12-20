@@ -34,6 +34,9 @@ COMMON: dict[str, str] = dict(
     "then answer once all of them are found.\n"
     "- If the user describes symptoms without a drug name (머리가 아픔, 졸림, 속쓰림, etc.) and looks for a drug "
     "to take, use find_drugs_by_symptom. "
+    # (2026-12-18 질문 세트 v2 93점) '나 우울해서 빵샀어'에 증상 도구 → 우울 약·치매 증상 약을 소개함
+    "Use it only when the user asks for a drug or asks what to do about the symptom; a feeling or a daily-life story "
+    "(우울해서 빵샀어, 목이 아파서 죽을 먹었어) is small talk: choose none. "
     "For query, write a single symptom word as used in drug label efficacy sections "
     "(예: 잠 깨는 약 → 졸음, 머리가 아파 → 두통, 속이 쓰려 → 속쓰림).\n"
     "- Never repeat an action with the same query.\n"
@@ -87,6 +90,12 @@ COMMON: dict[str, str] = dict(
     # (2026-12-18) 실험 모드에서는 코드가 '복용을 중단하세요'를 바꾸지 않는다 — '이상 증상이 나타나면 약을 임의로 끊지 말고…'처럼 어색해졌음
     "9. For a prescription drug (전문의약품), do not tell the user to stop or change it on their own; "
     "if a symptom or side effect calls for that, tell them to contact the prescribing doctor right away.\n"
+    # (2026-12-18 v2 93점) 커피+게보린: 게보린 성분에 카페인이 있다고 하고도 '함께 복용 가능'
+    "10. If the drug contains a substance that is also in the food or drink asked about (e.g. caffeine and coffee), "
+    "say that they add up.\n"
+    # (2026-12-18 v2 93점) 아이 해열제 질문에 성인용 닥스펜정의 용량(300mg)을 옮김 — 숫자를 막지 않고 나이 기준을 AI가 보게 함
+    "11. If the label's usage states an age range (예: 만 12세 이상), check whether it fits the person asked about "
+    "(a child, an elderly person, etc.) before giving the dose; if it does not fit, say so.\n"
     ),
     web_rule=(
     "6. The [백과사전 검색] results are unverified for medication use. "
@@ -231,7 +240,7 @@ COMMON: dict[str, str] = dict(
     "this name was not found in the official drug data, and ask the user to check the name (if similar names are shown "
     "as buttons, ask them to pick the one they meant). Unless you really know this exact product, do not talk about it "
     "as an existing drug or say what it is used for, not even vaguely ('특정 증상 완화'). Do not describe a similar-looking "
-    "name as if it were this drug. Your own knowledge is for general information (an ingredient or a kind of drug the "
+    "name as if it were this drug, and do not say what the similar names are used for. Your own knowledge is for general information (an ingredient or a kind of drug the "
     "user named), not for guessing an unknown product.\n"
     "2. Do not write doses, frequencies, durations or any other numbers.\n"
     "3. Do not conclude with '괜찮다' or '안전하다'.\n"
