@@ -7,7 +7,7 @@ import pytest
 
 from app.core.exceptions import AppError
 from app.mcp_servers.pharmacy import create_server
-from app.providers.pharmacy.mcp_client import McpPharmacyFinder
+from app.providers.pharmacy.mcp_client import McpPharmacyFinder, PharmacyCache
 from app.providers.pharmacy.mock import MockPharmacySource
 from app.providers.pharmacy.nmc import NmcPharmacySource
 from app.rules.pharmacy_hours import KST, distance_m, open_status
@@ -36,7 +36,7 @@ NOT_REGISTERED = "<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>30</r
 def _finder(handler, key="k", kind="pharmacy"):
     """실제 자료 자리에 가짜 HTTP 응답을 넣은 MCP 서버 + 클라이언트."""
     source = NmcPharmacySource("https://x/api", key, 5, transport=httpx.MockTransport(handler), kind=kind)
-    return McpPharmacyFinder(create_server({kind: (source, MockPharmacySource(1, kind))}), 10, kind=kind)
+    return McpPharmacyFinder(create_server({kind: (source, MockPharmacySource(1, kind))}), 10, kind=kind, area_cache=PharmacyCache())
 
 
 def test_nearby_api_returns_sorted_samples(client, auth_headers):
@@ -157,3 +157,56 @@ def test_open_status(start, end, clock, expected):
 def test_distance():
     # 서울시청 ↔ 강남역 약 9km
     assert 8_000 < distance_m(37.5665, 126.978, 37.4979, 127.0276) < 10_000
+
+
+# 시·군·구 목록: 문 닫은 곳도 오고, 요일별 시간이 있다 (dutyTime1=월)
+AREA_XML = _xml(
+    "<item><dutyName>가까운약국</dutyName><hpid>B1</hpid><wgs84Lat>37.2070</wgs84Lat><wgs84Lon>127.0335</wgs84Lon>"
+    "<dutyTime1s>0900</dutyTime1s><dutyTime1c>1000</dutyTime1c></item>"
+    "<item><dutyName>먼약국</dutyName><hpid>B2</hpid><wgs84Lat>37.2300</wgs84Lat><wgs84Lon>127.0500</wgs84Lon>"
+    "<dutyTime1s>0800</dutyTime1s><dutyTime1c>2200</dutyTime1c></item>"
+)
+AREA_XML_2 = _xml(
+    "<item><dutyName>가까운약국</dutyName><hpid>B1</hpid><wgs84Lat>37.2070</wgs84Lat><wgs84Lon>127.0335</wgs84Lon></item>"
+    "<item><dutyName>옆동네약국</dutyName><hpid>C1</hpid><wgs84Lat>37.2080</wgs84Lat><wgs84Lon>127.0340</wgs84Lon></item>"
+)
+
+
+def test_area_lists_include_closed_places_and_are_cached():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url)
+        return httpx.Response(200, text=AREA_XML if request.url.params["Q1"] == "화성시" else AREA_XML_2)
+
+    from app.services import pharmacies as service
+
+    finder = _finder(handler)
+    areas = [("경기도", "화성시"), ("경기도", "오산시")]
+    monday_noon = datetime(2026, 12, 21, 12, 0, tzinfo=KST)
+    body = service.find_nearby(finder, 37.2066, 127.0333, monday_noon, limit=2, areas=areas)
+    assert {c.path.rsplit("/", 1)[1] for c in calls} == {"getParmacyListInfoInqire"}
+    assert {c.params["Q1"] for c in calls} == {"화성시", "오산시"} and calls[0].params["Q0"] == "경기도"
+    # 두 지역에 같은 약국(B1)은 하나만, 가까운 2곳만
+    assert [(i.id, i.status, i.open_time) for i in body.items] == [("B1", "closed", "0900"), ("C1", "unknown", "")]
+    assert body.open_only is False and body.truncated is True
+    service.find_nearby(finder, 37.21, 127.04, monday_noon, areas=areas)  # 지역 목록은 기억해 둔다
+    assert len(calls) == 2
+
+
+def test_no_areas_uses_location_api_which_has_open_places_only():
+    finder = _finder(lambda r: httpx.Response(200, text=NEARBY_XML))
+    assert finder.nearby(37.48, 127.08, 10).open_only is True
+    assert finder.nearby(37.48, 127.08, 10, [("서울특별시", "강남구")]).open_only is False
+
+
+def test_areas_without_key_fall_back_to_samples_near_location():
+    result = _finder(lambda r: httpx.Response(200, text=NOT_REGISTERED)).nearby(37.5, 127.0, 10, [("서울특별시", "중구")])
+    assert result.is_sample and result.items and result.open_only is False
+
+
+def test_nearby_api_accepts_areas(client, auth_headers):
+    body = {**SEOUL, "areas": [{"sido": "서울특별시", "sigungu": "중구"}]}
+    assert assert_ok(client.post("/api/v1/hospitals/nearby", json=body, headers=auth_headers))["is_sample"] is True
+    too_many = {**SEOUL, "areas": [{"sido": "서울특별시", "sigungu": f"{i}구"} for i in range(13)]}
+    assert_error(client.post("/api/v1/pharmacies/nearby", json=too_many, headers=auth_headers), 422, "VALIDATION_ERROR")

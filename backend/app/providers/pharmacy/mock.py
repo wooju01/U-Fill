@@ -1,6 +1,6 @@
 """예시 약국·병원 데이터. 찾는 위치 둘레에 '(예시)' 약국·병원을 놓는다 (실제가 아님)."""
 
-from app.providers.pharmacy.base import DayHours, Pharmacy, PharmacyDetail, PharmacySource, PlaceKind
+from app.providers.pharmacy.base import Area, DayHours, Pharmacy, PharmacyDetail, PharmacySource, PlaceKind
 
 ID_PREFIX = "MOCK"
 _HOSPITAL_PREFIX = "MOCKH"  # 약국 예시와 번호가 겹치지 않게
@@ -60,6 +60,10 @@ class MockPharmacySource(PharmacySource):
                 )
             )
         return result[:limit]
+
+    def in_area(self, area: Area) -> list[Pharmacy]:
+        # 예시는 지역을 모르므로 비워 둔다 (finder가 예시면 위치 둘레 예시로 대신한다)
+        return []
 
     def detail(self, pharmacy_id: str) -> PharmacyDetail | None:
         number = pharmacy_id.removeprefix(self._prefix)

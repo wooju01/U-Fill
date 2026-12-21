@@ -1,8 +1,9 @@
 """약국·병원 MCP 서버 — 국립중앙의료원 전국 약국 정보·병의원 찾기 API를 MCP 도구로 감싼다 (F13 약국/병원 찾기).
 
-도구: search_nearby_pharmacies(lat, lng, limit) → {is_sample, items, error}
+도구: search_nearby_pharmacies(lat, lng, limit) → {is_sample, items, error}  (조회하는 순간 문을 연 곳만)
+      list_pharmacies_in_area(sido, sigungu)     → {is_sample, items, error}  (시·군·구 안 모든 곳 + 요일별 운영 시간)
       get_pharmacy_detail(place_id)             → {is_sample, item, error}
-      search_nearby_hospitals·get_hospital_detail — 병원, 모양은 위와 같음
+      search_nearby_hospitals·list_hospitals_in_area·get_hospital_detail — 병원, 모양은 위와 같음
 - 인증키(약국 PHARMACY_API_KEY, 비우면 DATA_GO_KR_API_KEY / 병원 HOSPITAL_API_KEY, 비우면 약국 키)가 없거나 이 서비스에 활용신청이 안 됐으면 예시 데이터를 is_sample=true로 돌려준다.
   약국과 병원은 활용신청이 따로라 한쪽만 예시일 수 있다. MOCK_PHARMACY=true면 둘 다 늘 예시 데이터.
 - 조회 실패(시간 초과 등)는 예시로 대신하지 않고 error({code, message, status})로 알린다.
@@ -27,10 +28,10 @@ from app.providers.pharmacy.mock import ID_PREFIX, MockPharmacySource
 from app.providers.pharmacy.nmc import NmcPharmacySource
 from app.rules.pharmacy_hours import KST
 
-# 종류마다 (주변 찾기, 한 곳 조회) 도구 이름
-TOOL_NAMES: dict[PlaceKind, tuple[str, str]] = {
-    "pharmacy": ("search_nearby_pharmacies", "get_pharmacy_detail"),
-    "hospital": ("search_nearby_hospitals", "get_hospital_detail"),
+# 종류마다 (주변 찾기, 지역 목록, 한 곳 조회) 도구 이름
+TOOL_NAMES: dict[PlaceKind, tuple[str, str, str]] = {
+    "pharmacy": ("search_nearby_pharmacies", "list_pharmacies_in_area", "get_pharmacy_detail"),
+    "hospital": ("search_nearby_hospitals", "list_hospitals_in_area", "get_hospital_detail"),
 }
 MAX_LIMIT = 1000
 
@@ -65,19 +66,31 @@ def create_server(sources: Sources) -> MCPServer:
         items, is_sample, error = _run(sources[kind], lambda s: s.nearby(lat, lng, limit))
         return {"is_sample": is_sample, "items": [asdict(p) for p in items or []], "error": error}
 
+    def in_area(kind: PlaceKind, sido: str, sigungu: str) -> dict[str, Any]:
+        items, is_sample, error = _run(sources[kind], lambda s: s.in_area((sido.strip(), sigungu.strip())))
+        return {"is_sample": is_sample, "items": [asdict(p) for p in items or []], "error": error}
+
     def detail(kind: PlaceKind, place_id: str) -> dict[str, Any]:
         item, is_sample, error = _run(sources[kind], lambda s: s.detail(place_id), only_sample=place_id.startswith(ID_PREFIX))
         return {"is_sample": is_sample, "item": asdict(item) if item else None, "error": error}
 
-    pharmacy_nearby, pharmacy_detail = TOOL_NAMES["pharmacy"]
-    hospital_nearby, hospital_detail = TOOL_NAMES["hospital"]
+    pharmacy_nearby, pharmacy_area, pharmacy_detail = TOOL_NAMES["pharmacy"]
+    hospital_nearby, hospital_area, hospital_detail = TOOL_NAMES["hospital"]
 
     @server.tool(
         name=pharmacy_nearby,
-        description="위도(lat)·경도(lng)에서 가까운 약국을 찾는다. 이름·주소·전화·좌표·오늘 운영 시간(HHMM)을 돌려준다.",
+        description="위도(lat)·경도(lng)에서 가까운, 지금 문을 연 약국을 찾는다. 이름·주소·전화·좌표·오늘 운영 시간(HHMM)을 돌려준다.",
     )
     def search_nearby_pharmacies(lat: float, lng: float, limit: int = 30) -> dict[str, Any]:
         return nearby("pharmacy", lat, lng, limit)
+
+    @server.tool(
+        name=pharmacy_area,
+        description="시·도(sido, 예: 경기도)와 시·군·구(sigungu, 예: 화성시·강남구, 세종처럼 없으면 빈 글자) 안의 모든 약국을 "
+        "문 닫은 곳까지 찾는다. 좌표와 요일별 운영 시간(day 1=월 … 7=일, 8=공휴일)을 돌려준다.",
+    )
+    def list_pharmacies_in_area(sido: str, sigungu: str = "") -> dict[str, Any]:
+        return in_area("pharmacy", sido, sigungu)
 
     @server.tool(
         name=pharmacy_detail,
@@ -88,10 +101,18 @@ def create_server(sources: Sources) -> MCPServer:
 
     @server.tool(
         name=hospital_nearby,
-        description="위도(lat)·경도(lng)에서 가까운 병원·의원을 찾는다. 이름·종류·주소·전화·좌표·오늘 진료 시간(HHMM)을 돌려준다.",
+        description="위도(lat)·경도(lng)에서 가까운, 지금 진료 중인 병원·의원을 찾는다. 이름·종류·주소·전화·좌표·오늘 진료 시간(HHMM)을 돌려준다.",
     )
     def search_nearby_hospitals(lat: float, lng: float, limit: int = 30) -> dict[str, Any]:
         return nearby("hospital", lat, lng, limit)
+
+    @server.tool(
+        name=hospital_area,
+        description="시·도(sido)와 시·군·구(sigungu) 안의 모든 병원·의원을 진료가 끝난 곳까지 찾는다. "
+        "종류·좌표·요일별 진료 시간(day 1=월 … 7=일, 8=공휴일)을 돌려준다.",
+    )
+    def list_hospitals_in_area(sido: str, sigungu: str = "") -> dict[str, Any]:
+        return in_area("hospital", sido, sigungu)
 
     @server.tool(
         name=hospital_detail,

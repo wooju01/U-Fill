@@ -32,6 +32,37 @@ export function loadKakaoMaps() {
   return loading
 }
 
+// 위치 둘레(가운데 + 반경 위 8방향)가 걸친 시·군·구 → [{sido, sigungu}].
+// 국립중앙의료원 목록 조회는 시·도와 시·군으로 찾는다: 구가 있는 시는 시 이름('화성시 병점구' → '화성시'), 세종처럼 없으면 빈 글자
+export async function areasAround({ lat, lng }, radius) {
+  const maps = await loadKakaoMaps()
+  const geocoder = new maps.services.Geocoder()
+  const dLat = radius / 111320
+  const dLng = radius / (111320 * Math.cos((lat * Math.PI) / 180))
+  const points = [[lat, lng]]
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i * Math.PI) / 4
+    points.push([lat + dLat * Math.sin(a), lng + dLng * Math.cos(a)])
+  }
+  const regions = await Promise.all(
+    points.map(
+      ([y, x]) =>
+        new Promise((resolve) => {
+          // 바다 위 등 지역이 없는 점은 건너뛴다
+          geocoder.coord2RegionCode(x, y, (rows, status) => resolve(status === maps.services.Status.OK ? rows[0] : null))
+        }),
+    ),
+  )
+  const areas = new Map()
+  for (const r of regions) {
+    const sido = r?.region_1depth_name
+    if (!sido) continue
+    const sigungu = (r.region_2depth_name ?? '').split(' ')[0]
+    areas.set(`${sido} ${sigungu}`, { sido, sigungu })
+  }
+  return [...areas.values()]
+}
+
 // 주소나 장소 이름 → {lat, lng, label}. 못 찾으면 null
 export async function searchPlace(text) {
   const maps = await loadKakaoMaps()

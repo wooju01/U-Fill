@@ -4,7 +4,7 @@ from dataclasses import asdict
 from datetime import datetime
 
 from app.core.exceptions import NotFoundError
-from app.providers.pharmacy.base import PharmacyFinder
+from app.providers.pharmacy.base import Area, Pharmacy, PharmacyFinder
 from app.rules.pharmacy_hours import distance_m, open_status
 from app.schemas.pharmacies import PharmaciesResponse, PharmacyDetailResponse, PharmacyItem
 
@@ -14,21 +14,39 @@ NEARBY_LIMIT = 300
 HOSPITAL_LIMIT = 1000
 
 
-def find_nearby(finder: PharmacyFinder, lat: float, lng: float, now: datetime, limit: int = NEARBY_LIMIT) -> PharmaciesResponse:
-    """가까운 곳을 거리 순서로. 거리는 실제 위치에서 다시 잰다(조회는 약 100m 단위로 줄인 좌표로 하므로)."""
-    found = finder.nearby(lat, lng, limit)
-    items = [
-        PharmacyItem(
-            **asdict(p),
-            distance_m=distance_m(lat, lng, p.lat, p.lng),
-            status=open_status(p.open_time, p.close_time, now),
-        )
-        for p in found.items
-    ]
+def _today_hours(p: Pharmacy, now: datetime) -> tuple[str, str]:
+    """오늘 (여는, 닫는) 시각. 요일별 시간이 있으면 오늘 요일로 고른다 (공휴일 시간은 공휴일 목록이 없어 쓰지 않음)."""
+    if not p.hours:
+        return p.open_time, p.close_time
+    today = next((h for h in p.hours if h.day == now.isoweekday()), None)
+    return (today.open_time, today.close_time) if today else ("", "")
+
+
+def _item(p: Pharmacy, lat: float, lng: float, now: datetime) -> PharmacyItem:
+    open_time, close_time = _today_hours(p, now)
+    fields = {k: v for k, v in asdict(p).items() if k != "hours"}
+    return PharmacyItem(
+        **{**fields, "open_time": open_time, "close_time": close_time},
+        distance_m=distance_m(lat, lng, p.lat, p.lng),
+        status=open_status(open_time, close_time, now),
+    )
+
+
+def find_nearby(
+    finder: PharmacyFinder, lat: float, lng: float, now: datetime, limit: int = NEARBY_LIMIT, areas: list[Area] | None = None
+) -> PharmaciesResponse:
+    """가까운 곳을 거리 순서로. 거리는 실제 위치에서 다시 잰다(조회는 약 100m 단위로 줄인 좌표로 하므로).
+
+    areas(위치 둘레의 시·군·구)가 있으면 그 지역 전체에서 고른다 — 문 닫은 곳까지 나온다.
+    없으면 위치 조회 API를 쓰는데, 이 API는 조회하는 순간 문을 연 곳만 준다(open_only).
+    """
+    found = finder.nearby(lat, lng, limit, areas)
+    items = [_item(p, lat, lng, now) for p in found.items]
     return PharmaciesResponse(
         items=sorted(items, key=lambda i: i.distance_m),
         is_sample=found.is_sample,
         truncated=len(items) >= limit,
+        open_only=found.open_only,
     )
 
 

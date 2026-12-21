@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/v1/pharmacies", tags=["F13 약국/병원 찾기"
 # 내 위치가 주소(접속 로그)에 남지 않게 GET 대신 POST 본문으로 받는다
 @router.post("/nearby", response_model=PharmaciesResponse)
 def nearby(body: NearbyRequest, finder: PharmacyFinder = Depends(pharmacy_finder_dep)) -> PharmaciesResponse:
-    return service.find_nearby(finder, body.lat, body.lng, datetime.now(KST))
+    return service.find_nearby(finder, body.lat, body.lng, datetime.now(KST), areas=body.area_list())
 
 
 @router.get("/{pharmacy_id}", response_model=PharmacyDetailResponse)
