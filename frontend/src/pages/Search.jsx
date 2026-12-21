@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import ComboPanel, { ComboAddButton } from '../components/drug/ComboPanel.jsx'
 import DrugCard from '../components/drug/DrugCard.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import Pagination from '../components/common/Pagination.jsx'
-import { searchDrugs, streamSearch } from '../api'
 import { KIND_LABELS } from '../constants/drugs.js'
-// 상세 화면에 갔다가 돌아오거나 탭을 오갈 때 탭별 결과·스크롤을 되살리기 위한 저장 (브라우저 탭을 닫으면 사라짐)
-import { loadSearchCache, saveTabCache } from '../hooks/searchCache.js'
+// 검색 상태는 화면 밖에 둔다 (다른 메뉴·상세 화면에 갔다 와도 보던 그대로)
+import {
+  lastSearchUrl, runSearch, saveSearchScroll, searchTab, searchUrl,
+  setSearchActive, setSearchInput, setSearchPage, setSearchScope, useSearchState,
+} from '../hooks/searchCache.js'
 import { buttonClass, inputClass } from '../styles/classes.js'
 
 // 탭: 통합 검색(F06, 공공 API 실시간) / 사람 약(F02) / 동물용 약(F03). 건강기능식품(F04) 탭은 뺐다
@@ -17,129 +19,65 @@ const SCOPES = [['human', '사람 약'], ['animal', '동물용 약']]
 // 한 페이지에 보여줄 결과 수
 const PAGE_SIZE = 10
 
-
-// 탭에 저장된 결과로 화면 상태를 만든다
-function stateFromCache(tab) {
-  const t = loadSearchCache().tabs[tab]
-  return { data: t?.data ?? null, error: null, loading: false, scrollY: t?.scrollY ?? 0, page: t?.page ?? 1 }
-}
-
 // 목록에서 page(1부터)에 해당하는 10개
 function pageOf(list, page = 1) {
   return list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 }
 
 export default function Search() {
-  // 탭과 검색어는 주소(?tab=&q=)에 둔다 → 뒤로 가기·새로고침해도 유지
-  const [params, setParams] = useSearchParams()
+  // 탭과 검색어는 주소(?tab=&q=)에도 둔다 → 뒤로 가기·주소 공유가 되게
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const { active, scope } = useSearchState()
+  const urlTab = params.get('tab')
+  const urlQ = params.get('q') || ''
+  // 메뉴에서 오면 주소에 아무것도 없다 → 마지막으로 보던 탭·검색어로
+  const fromMenu = !urlTab && !urlQ
   // 없는 탭(예전 주소의 건강기능식품 등)이면 통합 검색으로
-  const tab = TABS.some(([key]) => key === params.get('tab')) ? params.get('tab') : 'all'
-  const [q, setQ] = useState(params.get('q') || '')
-  // 통합 검색 대상 (사람/동물). 바꿔도 바로 검색하지 않고 다음 검색에 쓴다
-  const [scope, setScope] = useState(() => loadSearchCache().tabs.all?.scope || 'human')
-  // 스크롤 저장이 지금 보고 있는 탭을 알 수 있게
-  const tabRef = useRef(tab)
-  // 가장 최근 검색 번호 (늦게 온 예전 검색 결과가 화면을 덮지 않게)
-  const runIdRef = useRef(0)
+  const tab = fromMenu ? active : TABS.some(([key]) => key === urlTab) ? urlTab : 'all'
+  const state = searchTab(tab)
+  const q = state.input
   // 검색어 입력란 (X 버튼으로 지운 뒤 다시 입력할 수 있게 포커스)
   const inputRef = useRef(null)
-  tabRef.current = tab
-  const [state, setState] = useState(() => {
-    const t = loadSearchCache().tabs[tab]
-    const same = t && t.q === (params.get('q') || '')
-    return same ? stateFromCache(tab) : { data: null, error: null, loading: false, scrollY: 0, page: 1 }
-  })
-
-  function setUrl(nextTab, query) {
-    setParams(query ? { tab: nextTab, q: query } : { tab: nextTab }, { replace: true })
-  }
 
   // 검색: 엔터나 검색 버튼을 눌렀을 때만 API를 부른다
-  async function run(nextTab = tab, query = q) {
-    const text = query.trim()
-    setUrl(nextTab, text)
-    // 통합 검색은 검색어가 있어야 한다
-    if (nextTab === 'all' && !text) {
-      setState({ data: null, error: null, loading: false })
-      saveTabCache(nextTab, { q: '', data: null, scrollY: 0 })
-      return
-    }
-    const runId = ++runIdRef.current
-    setState({ data: null, error: null, loading: true })
-    if (nextTab === 'all') return runStream(text, runId)
-    try {
-      const data = await searchDrugs(nextTab, text)
-      if (runId !== runIdRef.current) return
-      setState({ data, error: null, loading: false, page: 1 })
-      saveTabCache(nextTab, { q: text, data, scrollY: 0, page: 1 })
-    } catch (error) {
-      if (runId === runIdRef.current) setState({ data: null, error, loading: false })
-    }
-  }
-
-  // 통합 검색: 공공 API 응답이 올 때마다 결과를 붙여 보여준다 (모두 끝날 때까지 기다리지 않음)
-  async function runStream(text, runId) {
-    let data = { query: text, answer: '', hits: [], pending: true, sources: [] }
-    // 다른 검색을 시작했거나 다른 탭으로 갔으면 화면은 건드리지 않는다 (결과 저장은 계속)
-    const show = (patch) => {
-      data = { ...data, ...patch }
-      if (runId === runIdRef.current && tabRef.current === 'all') setState((s) => ({ ...s, data, loading: false }))
-    }
-    try {
-      await streamSearch(text, scope, (e) => {
-        if (e.type === 'hits' && e.stage === 'api') show({ hits: [...data.hits, ...e.hits], sources: [...data.sources, e.source] })
-        else if (e.type === 'hits') show({ hits: e.hits })
-        else if (e.type === 'answer') show({ answer: e.answer })
-        else if (e.type === 'warning') show({ warning: [data.warning, e.message].filter(Boolean).join(' ') })
-        else if (e.type === 'error') show({ warning: e.message })
-      })
-      show({ pending: false })
-      if (runId === runIdRef.current) saveTabCache('all', { q: text, data, scrollY: 0, page: 1, scope }, tabRef.current === 'all')
-    } catch (error) {
-      if (runId === runIdRef.current) setState({ data: data.hits.length ? { ...data, pending: false } : null, error, loading: false })
-    }
+  function run() {
+    const text = q.trim()
+    navigate(searchUrl(tab, text), { replace: true })
+    runSearch(tab, text)
   }
 
   // 페이지 넘기기: 받아 둔 결과만 나눠 보여주므로 API를 부르지 않는다
   function goPage(page) {
-    setState((s) => ({ ...s, page }))
-    saveTabCache(tab, { page, scrollY: 0 }, false)
+    setSearchPage(tab, page)
     window.scrollTo(0, 0)
   }
 
   // 탭 바꾸기: API를 부르지 않고 그 탭에서 마지막으로 불러온 검색어·결과를 보여준다
   function switchTab(nextTab) {
-    if (nextTab === tab) return
-    saveTabCache(tab, { scrollY: window.scrollY }, false)
-    tabRef.current = nextTab
-    const t = loadSearchCache().tabs[nextTab]
-    setQ(t?.q ?? '')
-    setUrl(nextTab, t?.q ?? '')
-    saveTabCache(nextTab, {})
-    const next = stateFromCache(nextTab)
-    setState(next)
-    requestAnimationFrame(() => window.scrollTo(0, next.scrollY))
+    if (nextTab !== tab) navigate(searchUrl(nextTab, searchTab(nextTab).q), { replace: true })
   }
 
-  // 처음 열 때: 저장된 결과가 없고 주소에 검색어가 있으면(공유 링크 등) 한 번 검색
+  // 메뉴에서 왔으면 주소를 보던 검색으로 채운다. 화면을 보는 중에 메뉴를 또 눌러도 그대로 둔다
   useEffect(() => {
-    if (!state.data && params.get('q')) run(tab, params.get('q'))
-    else saveTabCache(tab, {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (fromMenu) navigate(lastSearchUrl(), { replace: true })
+    else setSearchActive(tab)
+  }, [fromMenu, tab, navigate])
 
-  // 저장된 결과로 돌아왔으면 스크롤 위치 복원
+  // 주소의 검색어가 기억한 검색과 다르거나(공유 링크 등) 결과가 없으면(검색 중 새로고침) 한 번 검색
+  useEffect(() => {
+    const t = searchTab(tab)
+    if (urlQ && (urlQ !== t.q || (!t.data && !t.loading && !t.error))) runSearch(tab, urlQ)
+  }, [tab, urlQ])
+
+  // 탭별 스크롤: 열 때 보던 위치로 되돌리고, 보는 동안 기억한다.
+  // 화면을 떠날 때 줄어든 스크롤이 저장되지 않게 그리기 전에(layout effect) 끊는다
   useLayoutEffect(() => {
-    if (state.scrollY) window.scrollTo(0, state.scrollY)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  // 스크롤 위치를 지금 보고 있는 탭에 저장 (탭 전환 직후에도 맞는 탭에 저장되게 ref로 읽는다)
-  useEffect(() => {
-    const save = () => saveTabCache(tabRef.current, { scrollY: window.scrollY }, false)
+    window.scrollTo(0, searchTab(tab).scrollY)
+    const save = () => saveSearchScroll(tab, window.scrollY)
     window.addEventListener('scroll', save, { passive: true })
     return () => window.removeEventListener('scroll', save)
-  }, [])
+  }, [tab])
 
   return (
     <div className="md:grid md:grid-cols-[minmax(0,1fr)_20rem] md:items-start md:gap-6">
@@ -161,7 +99,7 @@ export default function Search() {
             {SCOPES.map(([key, label]) => (
               <label key={key} className="flex cursor-pointer items-center gap-1">
                 <input type="radio" name="scope" value={key} checked={scope === key}
-                  onChange={() => { setScope(key); saveTabCache('all', { scope: key }) }} />
+                  onChange={() => setSearchScope(key)} />
                 {label}
               </label>
             ))}
@@ -169,12 +107,12 @@ export default function Search() {
         )}
         <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
           <div className="relative flex-1">
-            <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setQ(e.target.value)}
+            <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setSearchInput(tab, e.target.value)}
               placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
             {/* 검색어 지우기: 입력란만 비우고 결과·검색은 그대로 (검색은 엔터·버튼에서만) */}
             {q && (
               <button type="button" aria-label="검색어 지우기" title="검색어 지우기"
-                onClick={() => { setQ(''); inputRef.current?.focus() }}
+                onClick={() => { setSearchInput(tab, ''); inputRef.current?.focus() }}
                 className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 ✕
               </button>
