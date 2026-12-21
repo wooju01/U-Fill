@@ -41,7 +41,7 @@ from app.schemas.common import DISCLAIMER  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _strict_chat_rules(monkeypatch):
-    """(실험 브랜치) 채팅 규칙을 푼 스위치(chat_tools/base.LOOSE_RULES)를 테스트에서는 끈다 — 기존 테스트가 예전 규칙을 그대로 확인한다.
+    """채팅 규칙을 푼 스위치(정식 방식, 2026-12-21)(chat_tools/base.LOOSE_RULES)를 테스트에서는 끈다 — 기존 테스트가 예전 규칙을 그대로 확인한다.
     푼 상태는 tests/test_chat_loose.py가 스위치를 켜고 따로 확인한다."""
     from app.services.chat_tools import base as switch
 
