@@ -1,3 +1,17 @@
+// 아이폰 기본 사진(HEIC·HEIF)인지 — 브라우저가 형식을 비워 보낼 때가 있어 파일 이름도 본다
+const isHeic = (file) => /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name)
+
+// HEIC 사진이면 고르는 순간 JPG로 바꾼다 (사용자 결정 A). Chrome은 HEIC를 화면에 띄우지 못해서,
+// 바꾼 JPG로 미리보기·네모로 자르기·서버로 보내기를 모두 지금과 똑같이 한다.
+// 크기는 원본 그대로, 회전은 사진에 적용되고, 촬영 위치 같은 EXIF는 남지 않는다. 라이브러리(약 3MB)는 HEIC일 때만 불러온다.
+// heic-to(LGPL-3.0, 새 libheif)를 쓴다 — heic2any(2020년 libheif)는 요즘 아이폰 사진을 'ERR_LIBHEIF format not supported'로 못 읽음 (실측, 4장 모두)
+export async function toJpegIfHeic(file) {
+  if (!file || !isHeic(file)) return file
+  const { heicTo } = await import('heic-to')
+  const blob = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.95 })
+  return new File([blob], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' })
+}
+
 // 서버가 받는 사진 크기 (backend/app/routers/_image.py의 MAX_IMAGE_BYTES와 같은 값)
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 

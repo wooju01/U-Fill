@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
 import { identifyPill } from '../api'
 import { buttonClass } from '../styles/classes.js'
-import { cropImage } from '../utils/image.js'
+import { cropImage, toJpegIfHeic } from '../utils/image.js'
 
 // 알약 사진으로 약 찾기 (사용자 승인 계획): 앞면(필수)·뒷면(선택) 사진 → Qwen2.5-VL이 각인·모양·색을 읽고
 // 식약처 낱알식별 정보에서 일치도 순으로 후보를 보여 준다. 사진은 서버에 저장하지 않는다.
@@ -38,7 +38,20 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled }) {
   const frame = useRef(null)
   const start = useRef(null)
   const [draft, setDraft] = useState(null)
+  // 아이폰 사진(HEIC)을 JPG로 바꾸는 중·실패 안내
+  const [prep, setPrep] = useState({ busy: false, error: null })
   const url = usePreview(file)
+
+  async function pick(f) {
+    if (!f) return onChange(null)
+    setPrep({ busy: true, error: null })
+    try {
+      onChange(await toJpegIfHeic(f))
+      setPrep({ busy: false, error: null })
+    } catch {
+      setPrep({ busy: false, error: '사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.' })
+    }
+  }
 
   // 화면 좌표 → 사진 안 비율 (사진 밖으로 끌어도 사진 끝까지만)
   function point(e) {
@@ -79,10 +92,13 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled }) {
         accept="image/*"
         className="hidden"
         onChange={(e) => {
-          onChange(e.target.files[0] ?? null)
+          const f = e.target.files[0] ?? null
           e.target.value = ''
+          pick(f)
         }}
       />
+      {prep.busy && <p className="text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
+      {prep.error && <p className="text-xs text-red-600">{prep.error}</p>}
       {url ? (
         <>
           <div className="flex justify-center rounded border border-slate-200 bg-slate-50 p-1">

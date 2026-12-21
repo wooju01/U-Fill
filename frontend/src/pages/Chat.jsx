@@ -22,7 +22,7 @@ import ConversationList from '../components/chat/ConversationList.jsx'
 import MessageBubble from '../components/chat/MessageBubble.jsx'
 import ModelPicker from '../components/chat/ModelPicker.jsx'
 import { ErrorMessage } from '../components/common/Status.jsx'
-import { fitUploadLimit } from '../utils/image.js'
+import { fitUploadLimit, toJpegIfHeic } from '../utils/image.js'
 
 // 지금 보고 있던 대화방 번호 (새로고침해도 같은 대화를 연다). 대화 내용은 서버(내 계정)에 있다
 const CURRENT_KEY = 'ufill_chat_current'
@@ -191,6 +191,7 @@ export default function Chat() {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [image, setImage] = useState(null) // { file, preview }
+  const [preparing, setPreparing] = useState(false) // 아이폰 사진(HEIC)을 JPG로 바꾸는 중
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   // 사진 분석 전 건강정보 동의: 동의서(서버)와 동의를 기다리는 사진 { consent, text, picked, busy }
@@ -468,7 +469,23 @@ export default function Chat() {
     }
   }
 
-  function attach(file) {
+  // 아이폰 사진(HEIC)이면 JPG로 바꾼다 (사용자 결정 A, Chrome은 HEIC를 띄우지 못함). 못 바꾸면 null
+  async function prepare(file) {
+    if (!file) return null
+    setPreparing(true)
+    try {
+      return await toJpegIfHeic(file)
+    } catch {
+      setError(new Error('사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.'))
+      return null
+    } finally {
+      setPreparing(false)
+    }
+  }
+
+  async function attach(picked) {
+    const file = await prepare(picked)
+    if (picked && !file) return
     if (image) URL.revokeObjectURL(image.preview)
     setImage(file ? { file, preview: URL.createObjectURL(file) } : null)
   }
@@ -597,7 +614,7 @@ export default function Chat() {
 
       <div className="flex-1 overflow-y-auto px-4 py-5">
         {messages.length === 0 ? (
-          <Welcome onPick={send} onPhoto={(file) => sendPhoto('', { file, preview: URL.createObjectURL(file) })} />
+          <Welcome onPick={send} onPhoto={async (picked) => { const file = await prepare(picked); if (file) sendPhoto('', { file, preview: URL.createObjectURL(file) }) }} />
         ) : (
           <div className="mx-auto max-w-3xl space-y-4">
             {messages.map((m, i) => (
@@ -617,6 +634,7 @@ export default function Chat() {
       <div className="border-t border-slate-200 bg-white px-4 py-3">
         <div className="mx-auto max-w-3xl space-y-2">
           <ErrorMessage error={error} />
+          {preparing && <p className="text-center text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
           <ChatComposer
             value={input}
             onChange={setInput}
