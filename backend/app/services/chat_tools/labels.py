@@ -83,7 +83,14 @@ _ITEM_BREAK = re.compile(r"[,ㆍ]|\.(?!\d)")
 
 
 def compact_items(text: str, per_item: int = _OVERVIEW_ITEM) -> str:
-    """번호 항목마다 앞부분(per_item자)만 남긴다. 쉼표·마침표에서 끊어 숫자가 잘리지 않게 한다."""
+    """번호 항목마다 앞부분(per_item자)만 남긴다. 쉼표·마침표에서 끊어 숫자가 잘리지 않게 한다.
+
+    번호 항목이 없는 글(e약은요 — 줄바꿈으로만 나뉨)은 그대로 둔다. 길이는 뒤에서 shorten이 문장 끝에서 자른다.
+    (2026-12-18 실측: 글 전체를 한 항목으로 보고 앞 80자만 남겨, 타이레놀 주의사항이 첫 문장만 넘어가고
+    '12세 미만 복용 금지'·'임부 또는 수유부는 상의'가 AI에게 가지 않았음)
+    """
+    if not _ITEM_START.search(text):
+        return text
     pieces = [p.strip() for p in _ITEM_START.split(_ENGLISH_NOTE.sub("", text)) if p.strip()]
     out = []
     for piece in pieces:

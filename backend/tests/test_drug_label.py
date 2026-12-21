@@ -248,6 +248,22 @@ def test_compact_items_keeps_every_numbered_item():
     assert "galactose" not in out[4]
 
 
+def test_compact_items_keeps_unnumbered_label_whole():
+    """e약은요 주의사항처럼 번호 없이 줄바꿈으로만 나뉜 글은 줄이지 않는다 (뒤쪽 '임부'·'12세 미만'이 빠지지 않게)."""
+    from app.services.chat_tools import compact_items
+    from app.services.chat_tools.labels import _OVERVIEW_LIMITS, shorten
+
+    text = (
+        "매일 세 잔 이상 정기적 음주자가 이 약 또는 다른 해열진통제를 복용할 때는 의사 또는 약사와 상의하십시오. 간손상을 일으킬 수 있습니다.\n"
+        "이 약에 과민증, 소화성궤양, 심한 혈액 이상, 간장애 환자, 12세 미만의 소아는 이 약을 복용하지 마십시오.\n"
+        "이 약을 복용하기 전에 과민증 경험자, 간장애, 출혈경향, 기관지천식 환자, 고령자(노인), 임부 또는 수유부는 의사 또는 약사와 상의하십시오.\n"
+        "복용 중에 음주하지 마십시오."
+    )
+    assert compact_items(text) == text
+    out = shorten(compact_items(text), _OVERVIEW_LIMITS["주의사항"])
+    assert "임부 또는 수유부" in out and "12세 미만" in out and "복용 중에 음주하지 마십시오." in out
+
+
 def test_name_candidates_adds_name_without_strength():
     # 실측: '타이레놀정500밀리그램'은 식약처 제품명이 '…밀리그람'이라 0건
     from app.providers.drug_label.mfds import name_candidates

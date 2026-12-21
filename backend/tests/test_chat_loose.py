@@ -198,3 +198,17 @@ def test_loose_typo_candidates_are_facts_for_ai():
         "[이름 고침] 사용자가 적은 '게보링'(으)로는 찾지 못해 비슷한 이름 '게보린정'(으)로 찾음 (사용자가 적은 이름과 다름)"
     )
     assert loose_correction_fact([empty], candidates, 1) == ""
+
+
+def test_loose_our_drugs_marks_names_missing_from_result():
+    """(2026-12-18) 한 검색어에 여러 약 이름을 넣어 하나만 찾았으면, 나머지 이름은 결과에 없다고 사실로 알린다."""
+    from types import SimpleNamespace
+
+    from app.services.chat_tools.our_drugs import _missing_names
+
+    drugs = [SimpleNamespace(product_name="펠루비정(펠루비프로펜)")]
+    query = "펠루비정 시네츄라시럽 휴메딕스덱사메타손포스페이트이나트륨주사"
+    assert _missing_names(drugs, query) == ["시네츄라시럽", "휴메딕스덱사메타손포스페이트이나트륨주사"]
+    # 찾은 약 이름뿐이거나, 약 이름이 아닌 낱말('부작용')은 세지 않는다
+    assert _missing_names(drugs, "펠루비정") == []
+    assert _missing_names(drugs, "펠루비 부작용") == []

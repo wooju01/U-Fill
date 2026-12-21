@@ -160,7 +160,31 @@ def search_our_drugs(ctx: ToolContext) -> ToolResult:
         if not clear:
             return _candidates_result(drugs, ctx.search_text)
         drugs = clear + [d for d in drugs if d not in clear]
+        result = _our_drug_result(drugs, ctx.last_question or ctx.asked)
+        if result.observation and (missing := _missing_names(drugs, ctx.search_text)):
+            result.observation += f"\n[검색어 중 결과에 없는 이름] {', '.join(missing)}"
+        return result
     return _our_drug_result(drugs, ctx.last_question or ctx.asked)
+
+
+# 약 이름처럼 끝나는 낱말 (제형) — '부작용'·'같이' 같은 말은 세지 않는다
+_NAME_END = re.compile(r"(?:정|캡슐|시럽|액|주사|주|산|과립|연고|크림|겔|패치|정제|밀리그램|밀리그람|mg)$")
+
+
+def _missing_names(drugs: list[DrugDetail], query: str) -> list[str]:
+    """(실험 모드) 검색어의 약 이름 같은 낱말 중 결과 약 이름에 없는 것. 도구가 자기 결과에 대한 사실만 알린다.
+
+    (2026-12-18 실측) '펠루비정 시네츄라시럽 휴메딕스…주사'를 한 검색어로 찾아 펠루비정만 넘기고 나머지 두 이름은
+    아무 표시 없이 버려져, AI가 다 찾은 줄 알고 따로 찾지도 되묻지도 않았음. 찾을지·물을지·말할지는 AI가 정한다.
+    """
+    names = [re.sub(r"\s+", "", d.product_name) for d in drugs]
+    out = []
+    for word in dict.fromkeys(re.findall(r"[0-9A-Za-z가-힣\-]+", query or "")):
+        # 함량 표기는 떼고 견준다 ('타이레놀정500mg' ↔ 타이레놀정500밀리그람)
+        base = re.sub(r"[\d.,]+\s*(?:mg|밀리그램|밀리그람)$", "", word)
+        if len(word) >= 3 and _NAME_END.search(word) and not any(base in n for n in names):
+            out.append(word)
+    return out
 
 
 def _clearly_named(drug: DrugDetail, query: str) -> bool:
