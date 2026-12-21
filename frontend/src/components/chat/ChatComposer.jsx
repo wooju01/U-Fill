@@ -3,7 +3,21 @@ import { useEffect, useRef, useState } from 'react'
 // 입력창. Enter로 보내고 Shift+Enter로 줄을 바꾼다. 글이 길어지면 높이가 늘어난다.
 // 📎로 약 봉투·처방전·약 상자 사진을 붙일 수 있다 (사진만 보내도 된다).
 // 📎를 누르면 사진 종류를 고른다: 약 봉투·처방전(지금 되는 것) / 알약(준비 중 — 알약 사진 찾기가 끝나면 연결, 사용자 결정)
+// 휴대폰(sm 미만)인지. 긴 안내 문구가 좁은 입력칸에서 4줄로 접혀 입력칸이 커지므로 짧은 문구를 쓴다
+function useNarrow() {
+  const query = '(max-width: 639px)'
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const onChange = () => setNarrow(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
 export default function ChatComposer({ value, onChange, onSend, disabled, image, onImage }) {
+  const narrow = useNarrow()
   const ref = useRef(null)
   const fileRef = useRef(null)
   const menuRef = useRef(null)
@@ -56,7 +70,7 @@ export default function ChatComposer({ value, onChange, onSend, disabled, image,
           <button type="button" onClick={() => onImage(null)} aria-label="사진 빼기" className="h-7 w-7 shrink-0 rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600">✕</button>
         </div>
       )}
-      <div className="flex items-end gap-2">
+      <div className="flex items-end gap-1 min-[400px]:gap-2">
         <input ref={fileRef} type="file" accept="image/*" onChange={onPick} className="hidden" />
         <div ref={menuRef} className="relative shrink-0">
           {menu && (
@@ -106,8 +120,10 @@ export default function ChatComposer({ value, onChange, onSend, disabled, image,
           maxLength={2000}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={image ? '사진 속 약에 대해 궁금한 점 (비워도 돼요)' : '약 이름과 함께 물어보세요 (예: 타이레놀 먹고 술 마셔도 돼?)'}
-          className="max-h-36 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-slate-400"
+          placeholder={image
+            ? (narrow ? '궁금한 점 (비워도 돼요)' : '사진 속 약에 대해 궁금한 점 (비워도 돼요)')
+            : (narrow ? '약에 대해 물어보세요' : '약 이름과 함께 물어보세요 (예: 타이레놀 먹고 술 마셔도 돼?)')}
+          className="max-h-36 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 min-[400px]:px-2 text-sm outline-none placeholder:text-slate-400"
         />
         <button
           disabled={disabled || (!value.trim() && !image)}

@@ -660,7 +660,7 @@ export default function Chat() {
         )}
       </div>
 
-      <div className="border-t border-slate-200 bg-white px-4 py-3">
+      <div className="border-t border-slate-200 bg-white px-2 py-3 min-[400px]:px-4">
         <div className="mx-auto max-w-3xl space-y-2">
           <ErrorMessage error={error} />
           {preparing && <p className="text-center text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
