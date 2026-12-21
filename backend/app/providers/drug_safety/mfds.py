@@ -4,26 +4,23 @@
   심평원 보험코드(EDI_CODE)로 바로 찾을 수 있어 이름이 조금 달라도 정확하다.
 - DUR 성분정보(DURIrdntInfoService03): 용량주의(하루 최대 용량)·투여기간주의(최대 투여일수).
   품목정보의 같은 조회에는 기준 값이 비어 있어(실측) 성분정보를 쓴다. 이 서비스는 …List02 조회만 있다.
-거의 바뀌지 않는 자료라 서버 메모리에 하루 기억한다 (실패는 기억하지 않음).
+거의 바뀌지 않는 자료라 DB에 남겨 쓴다 (services/drug_safety_store.py).
 """
 
 import re
-import threading
 import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 
 from app.core.exceptions import AppError
-from app.providers.drug_safety.base import DrugFact, DrugSafetyProvider
+from app.providers.drug_safety.base import DrugFact
 from app.providers.public_data.dur import DurApiClient, group_combo_taboos
 from app.rules.intake_limits import Limit, Strength, parse_max_qty, parse_pers, to_mg
 
-TTL_SECONDS = 86400
 _RETRIES = 2
-_ROWS = 100
+_ROWS = 500  # 한 번에 받는 줄 수 (실측: 용량주의 500줄 1.1초). 나눠 부르는 횟수가 적을수록 덜 실패한다
 _DOSE_OP = "getCpctyAtentInfoList02"
 _PERIOD_OP = "getMdctnPdAtentInfoList02"
 _AS_FORM = re.compile(r"^(.+?)\s*(?:\(으\)|으)?로서\s*(\d[\d,.]*)\s*(마이크로그램|밀리그램|그램|mg|㎎|g|㎍|μg)")
@@ -214,33 +211,5 @@ class MfdsDrugSafety:
     def efficacy_groups(self, item_code: str) -> list[str]:
         return self._dur.fetch_efficacy_groups(item_code)
 
-
-class CachedDrugSafety:
-    """조회 결과를 서버 메모리에 하루 기억한다. 없는 약(None)도 기억하고, 실패(예외)는 기억하지 않는다."""
-
-    def __init__(self, inner: DrugSafetyProvider) -> None:
-        self._inner = inner
-        self._saved: dict[tuple, tuple[float, Any]] = {}
-        self._limits_lock = threading.Lock()
-
-    def _remember(self, key: tuple, fetch: Callable[[], Any]) -> Any:
-        saved = self._saved.get(key)
-        if saved and time.monotonic() - saved[0] < TTL_SECONDS:
-            return saved[1]
-        value = fetch()
-        self._saved[key] = (time.monotonic(), value)
-        return value
-
-    def find(self, insurance_code: str, item_code: str, name: str) -> DrugFact | None:
-        key = ("find", insurance_code, item_code, name)
-        return self._remember(key, lambda: self._inner.find(insurance_code, item_code, name))
-
-    def limits(self) -> list[Limit]:
-        with self._limits_lock:  # 동시에 온 요청이 같은 목록을 두 번 받지 않게
-            return self._remember(("limits",), self._inner.limits)
-
-    def combo_taboos(self, item_code: str) -> list[dict]:
-        return self._remember(("taboos", item_code), lambda: self._inner.combo_taboos(item_code))
-
-    def efficacy_groups(self, item_code: str) -> list[str]:
-        return self._remember(("efficacy", item_code), lambda: self._inner.efficacy_groups(item_code))
+    def forget_failures(self) -> None:
+        pass  # 실패를 기억하지 않는다

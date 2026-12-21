@@ -6,6 +6,10 @@ from typing import Protocol
 from app.rules.intake_limits import Limit, Strength
 
 
+class LookupPending(Exception):
+    """아직 받지 못해 뒤에서 받는 중인 자료."""
+
+
 @dataclass(frozen=True)
 class DrugFact:
     item_code: str  # 품목기준코드
@@ -17,6 +21,8 @@ class DrugFact:
 
 
 class DrugSafetyProvider(Protocol):
+    """조회 실패는 예외, 뒤에서 받는 중이면 LookupPending (services/drug_safety_store.py)."""
+
     def find(self, insurance_code: str, item_code: str, name: str) -> DrugFact | None:
         """보험코드 → 품목기준코드 → 제품명 순서로 찾는다. 없는 약이면 None, 조회 실패는 예외."""
         ...
@@ -31,4 +37,8 @@ class DrugSafetyProvider(Protocol):
 
     def efficacy_groups(self, item_code: str) -> list[str]:
         """DUR 효능군 이름들. 조회 실패는 예외."""
+        ...
+
+    def forget_failures(self) -> None:
+        """실패로 기억한 조회를 다시 시도할 수 있게 한다."""
         ...

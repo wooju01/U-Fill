@@ -1,16 +1,18 @@
 """내 정보 '복용 주의': 하루 용량·투여기간·마약류·중복·병용금기 판정과 API."""
 
-from datetime import date, datetime, timedelta
+import time
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
 
 from app.core.exceptions import AppError
-from app.dependencies import medications_repo_dep
+from app.dependencies import caution_prefetch_dep, medications_repo_dep
 from app.main import app
-from app.providers.drug_safety.mfds import CachedDrugSafety, MfdsDrugSafety, parse_limits, parse_strengths, pick_by_name
+from app.providers.drug_safety.mfds import MfdsDrugSafety, parse_limits, parse_strengths, pick_by_name
 from app.providers.drug_safety.mock import MockDrugSafety
 from app.providers.public_data.mock import MockPublicDataClient
+from app.repositories.drug_safety import InMemoryDrugSafetyLookups
 from app.repositories.medications import InMemoryMedicationsRepository
 from app.rules.intake_limits import (
     Dose,
@@ -27,6 +29,7 @@ from app.rules.intake_limits import (
 )
 from app.schemas.medications import Medication
 from app.services import medication_cautions as service
+from app.services.drug_safety_store import FACT, FRESH, LIMITS, MAX_TRIES, StoredDrugSafety
 from tests.conftest import assert_ok
 
 TODAY = date(2026, 12, 17)
@@ -311,11 +314,8 @@ def test_find_by_insurance_code_then_name():
         items = [{"ITEM_SEQ": "9", "ITEM_NAME": "가정(성분)", "CANCEL_NAME": "정상"}] if "item_name" in params else []
         return httpx.Response(200, json={"header": {"resultCode": "00"}, "body": {"items": items}})
 
-    cached = CachedDrugSafety(make_mfds(handler))
-    assert cached.find("123456789", "", "가정").item_code == "9"
+    assert make_mfds(handler).find("123456789", "", "가정").item_code == "9"
     assert asked == [{"edi_code"}, {"item_name"}]
-    cached.find("123456789", "", "가정")
-    assert len(asked) == 2  # 기억한 결과
 
 
 def test_error_hides_key():
@@ -323,3 +323,110 @@ def test_error_hides_key():
         make_mfds(lambda request: httpx.Response(403)).find("123456789", "", "가정")
     assert "SECRET" not in str(error.value) and error.value.__cause__ is None
     assert "403" in error.value.message
+
+
+# ---------- 약 등록 때 받아 DB에 남기기 ----------
+
+
+class Counting(MockDrugSafety):
+    """부른 횟수를 세고, fail이면 실패한다."""
+
+    def __init__(self, fail=False):
+        self.asked, self.fail = [], fail
+
+    def find(self, *args):
+        self.asked.append(args)
+        if self.fail:
+            raise AppError("PUBLIC_API_ERROR", "식약처 조회 실패", 502)
+        return super().find(*args)
+
+
+def settle(safety):
+    """뒤에서 받는 일이 끝날 때까지."""
+    end = time.monotonic() + 5
+    while safety._working:
+        assert time.monotonic() < end
+        time.sleep(0.005)
+
+
+def test_store_pending_then_same_result():
+    meds = [
+        med(1, "해열진통정 500mg (예시)", "20261210", 5, dose_once="3"),
+        med(2, "종합감기시럽 (예시)", "20261212", 5, unit="10mL/포"),
+        med(3, "없는약정", "20261215", 3),
+    ]
+    inner, rows = Counting(), InMemoryDrugSafetyLookups()
+    safety = StoredDrugSafety(inner, rows)
+    first = check(meds, safety=safety)
+    assert set(first.pending) == {m.drug_name or m.product_name for m in meds} and first.unchecked == []
+    settle(safety)
+    asked = len(inner.asked)
+    # 같은 결과가 나오고, 병용금기·효능군도 이어서 받아 두었다. 서버를 다시 켜도(새 저장소 감싸개) 다시 부르지 않는다
+    again = StoredDrugSafety(inner, rows)
+    for fn in (service.check_medications, service.check_combinations):
+        assert check(meds, fn, safety).model_dump() == check(meds, fn).model_dump()
+        assert check(meds[:2], fn, again).model_dump() == check(meds[:2], fn).model_dump()
+    assert len(inner.asked) == asked == 3
+    # 못 찾은 이름은 사용자가 적은 글자일 수 있어 DB에 남기지 않는다
+    assert not any("없는약정" in key for _, key in rows.rows)
+
+
+def test_store_failure_is_reported_and_retried_on_request():
+    inner = Counting(fail=True)
+    safety = StoredDrugSafety(inner, InMemoryDrugSafetyLookups())
+    meds = [med(1, "수면정 (예시)", "20261215", 3)]
+    check(meds, safety=safety)
+    settle(safety)
+    assert len(inner.asked) == MAX_TRIES
+    body = check(meds, safety=safety)
+    assert ([u.reason for u in body.unchecked], body.pending) == ([service.LOOKUP_FAILED], [])
+    inner.fail = False
+    safety.forget_failures()
+    assert check(meds, safety=safety).pending == ["수면정 (예시)"]
+    settle(safety)
+    assert [c.type for c in check(meds, safety=safety).cautions] == ["narcotic"]
+
+
+def test_store_old_row_is_used_and_refreshed():
+    inner, rows = Counting(), InMemoryDrugSafetyLookups()
+    safety = StoredDrugSafety(inner, rows)
+    meds = [med(1, "수면정 (예시)", "20261215", 3)]
+    check(meds, safety=safety)
+    settle(safety)
+    key = next(k for k in rows.rows if k[0] == FACT)
+    rows.rows[key] = (rows.rows[key][0], datetime.now(UTC) - FRESH - timedelta(days=1))
+    assert check(meds, safety=safety).pending == []
+    settle(safety)
+    assert len(inner.asked) == 2 and datetime.now(UTC) - rows.rows[key][1] < FRESH
+
+
+def test_limits_pending_is_not_safe():
+    rows = InMemoryDrugSafetyLookups()
+    safety = StoredDrugSafety(MockDrugSafety(), rows)
+    meds = [med(1, "수면정 (예시)", "20261215", 3)]
+    check(meds, safety=safety)
+    settle(safety)
+    del rows.rows[(LIMITS, "")]
+    body = check(meds, safety=safety)
+    assert (body.pending, body.no_limit) == (["수면정 (예시)"], [])
+
+
+def test_register_prefetches_only_that_medicine(client, auth_headers):
+    repo, inner = InMemoryMedicationsRepository(), Counting()
+    safety = StoredDrugSafety(inner, InMemoryDrugSafetyLookups())
+    app.dependency_overrides[medications_repo_dep] = lambda: repo
+    app.dependency_overrides[caution_prefetch_dep] = lambda: safety
+    body = {"product_name": "수면정 (예시)", "dispense_date": date.today().strftime("%Y%m%d"), "days_total": "3", "time_slots": ["아침"]}
+    res = client.post("/api/v1/medications", json=body, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    settle(safety)
+    assert [a[2] for a in inner.asked] == ["수면정 (예시)"]
+
+
+def test_prefetch_problem_does_not_break_registration():
+    class Broken(MockDrugSafety):
+        def limits(self):
+            raise RuntimeError("DB 꺼짐")
+
+    service.prefetch(None, None, Broken(), "1")
+    service.prefetch(None, None, None, "1")

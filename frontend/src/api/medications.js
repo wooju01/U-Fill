@@ -5,8 +5,9 @@ import { request } from './client.js'
 export const listMedications = () => request(ENDPOINTS.medications)
 // 오늘 먹는 약만 (복용 요약과 같은 기준)
 export const listCurrentMedications = () => request(ENDPOINTS.medicationsCurrent)
-// 복용 주의: 최근 한 달 동안 먹은 약 (조합은 오래 걸려 따로)
-export const getMedicationCautions = () => request(ENDPOINTS.medicationsCautions)
+// 복용 주의: 최근 한 달 동안 먹은 약. retry는 전에 실패한 식약처 조회를 다시 시도
+export const getMedicationCautions = (retry = false) =>
+  request(ENDPOINTS.medicationsCautions, { params: { retry } })
 export const getMedicationCautionCombinations = () => request(ENDPOINTS.medicationsCautionCombinations)
 export const addMedication = (data) => request(ENDPOINTS.medications, { method: 'POST', json: data })
 export const listCareVisits = () => request(ENDPOINTS.medicationsVisits)

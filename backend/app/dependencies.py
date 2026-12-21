@@ -26,7 +26,8 @@ from app.providers import factory
 from app.providers.drug_label.base import CancelledPermit, DrugLabel, DrugLabelProvider, PermitReport
 from app.providers.drug_label.mfds import PERMIT_SOURCE
 from app.providers.drug_safety.base import DrugSafetyProvider
-from app.providers.drug_safety.mfds import CachedDrugSafety
+from app.repositories.drug_safety import SqlDrugSafetyLookups
+from app.services.drug_safety_store import StoredDrugSafety
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
@@ -845,8 +846,8 @@ def dur_lookups_dep(
     return DurLookups(taboos=taboos, efficacy=make_efficacy_lookup(settings), ingredients=make_ingredient_lookup(settings))
 
 
-# 실제 식약처 조회 (서버 메모리에 하루 기억하므로 요청마다 새로 만들지 않는다)
-_drug_safety: CachedDrugSafety | None = None
+# 식약처 조회 (뒤에서 받는 줄이 하나여야 해서 요청마다 새로 만들지 않는다)
+_drug_safety: StoredDrugSafety | None = None
 
 
 def drug_safety_dep(settings: Settings = Depends(get_settings)) -> DrugSafetyProvider:
@@ -855,8 +856,18 @@ def drug_safety_dep(settings: Settings = Depends(get_settings)) -> DrugSafetyPro
     if settings.is_mock("drug_db"):
         return factory.make_drug_safety(settings)
     if _drug_safety is None:
-        _drug_safety = CachedDrugSafety(factory.make_drug_safety(settings))
+        _drug_safety = StoredDrugSafety(factory.make_drug_safety(settings), SqlDrugSafetyLookups(get_sessionmaker()))
     return _drug_safety
+
+
+def caution_prefetch_dep(settings: Settings = Depends(get_settings)) -> DrugSafetyProvider | None:
+    """약 등록 직후 복용 주의 자료를 미리 받는 데 쓴다. mock이거나 키가 없으면 None (등록은 그대로 되게)."""
+    if settings.is_mock("drug_db"):
+        return None
+    try:
+        return drug_safety_dep(settings)
+    except AppError:
+        return None
 
 
 def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session = Depends(db_session_dep)):

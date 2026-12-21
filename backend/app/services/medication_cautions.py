@@ -1,7 +1,8 @@
 """내 정보 '복용 주의': 최근 한 달 동안 하루라도 먹은 약에서 확인할 점을 찾는다 (AI는 쓰지 않음).
 
 판정은 rules/(하루 용량·투여기간 intake_limits, 조합 interaction_rules), 근거는 식약처 허가정보·DUR이다.
-공공 API가 느려서(한 번에 1~60초) 둘로 나눈다:
+식약처 자료는 약을 등록할 때 받아 DB에 남긴 것을 쓰고, 아직 받는 중인 약은 pending으로 알린다(기다리지 않음).
+둘로 나눈다:
 - check_medications: 하루 용량·투여기간·마약류·같은 성분
 - check_combinations: 병용금기·효능군 중복 (같은 날 먹은 약끼리만)
 경고가 없어도 '안전하다'고 하지 않고, 확인하지 못한 약과 기준이 없는 약을 따로 알린다.
@@ -10,13 +11,11 @@
 import logging
 import re
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from itertools import combinations
 
-from app.providers.drug_safety.base import DrugFact, DrugSafetyProvider
+from app.providers.drug_safety.base import DrugFact, DrugSafetyProvider, LookupPending
 from app.repositories.drugs import DrugsRepository, compact_name
 from app.repositories.medications import MedicationsRepository
 from app.rules.intake_limits import (
@@ -45,9 +44,6 @@ from app.schemas.medications import Medication
 logger = logging.getLogger(__name__)
 
 WINDOW_DAYS = 30
-# 공공 API를 모두 합쳐 기다리는 최대 시간(초). 늦은 조회는 뒤에서 마저 끝나 기억되므로 다음에 열면 빨리 나온다
-LOOKUP_WAIT = 60
-_WORKERS = 6
 
 ASK = "약사와 확인해 보세요."
 PERMIT_SOURCE = "식약처 의약품 제품 허가정보"
@@ -82,30 +78,28 @@ def _start(med: Medication) -> date | None:
         return None
 
 
-def _wait_all(jobs: dict[str, Callable[[], object]], what: str) -> dict[str, object]:
-    """조회를 동시에 돌려 LOOKUP_WAIT초까지 기다린다. 실패했거나 늦은 것은 결과에 없다."""
-    if not jobs:
-        return {}
-    pool = ThreadPoolExecutor(max_workers=_WORKERS)
-    futures = {pool.submit(job): key for key, job in jobs.items()}
-    done, late = wait_futures(futures, timeout=LOOKUP_WAIT)
-    pool.shutdown(wait=False)
-    out = {}
-    for future in done:
+# 뒤에서 받는 중인 자료
+_PENDING = object()
+
+
+def _look_up(jobs: dict[str, Callable[[], object]], what: str) -> dict[str, object]:
+    """저장된 자료 읽기. 받는 중이면 _PENDING, 실패한 것은 결과에 없다."""
+    out: dict[str, object] = {}
+    for key, job in jobs.items():
         try:
-            out[futures[future]] = future.result()
+            out[key] = job()
+        except LookupPending:
+            out[key] = _PENDING
         except Exception as e:  # 약 이름은 건강정보라 로그에 남기지 않는다
-            logger.warning("복용 주의 %s 조회 실패: %s", what, e)
-    if late:
-        logger.warning("복용 주의 %s 조회 %d건이 %d초 안에 끝나지 않음", what, len(late), LOOKUP_WAIT)
+            logger.warning("복용 주의 %s 조회 실패: %s", what, type(e).__name__)
     return out
 
 
 def _collect(
     repo: MedicationsRepository, drugs: DrugsRepository, safety: DrugSafetyProvider, user_id: str, first: date, last: date,
     with_limits: bool,
-) -> tuple[list[_Taken], list[_Taken], dict[str, UncheckedDrug], object]:
-    """(기간 안에 먹은 약, 이어 먹은 날을 셀 예전 약까지 모두, 확인 못 한 약, 기준 목록).
+) -> tuple[list[_Taken], list[_Taken], dict[str, UncheckedDrug], list[str], object]:
+    """(기간 안에 먹은 약, 이어 먹은 날을 셀 예전 약까지 모두, 확인 못 한 약, 받는 중인 약 이름, 기준 목록).
 
     제품 정보는 기간 안의 약만 조회하고, 예전 약은 같은 제품이면 그 정보를 함께 쓴다.
     """
@@ -133,9 +127,12 @@ def _collect(
     jobs: dict[str, Callable[[], object]] = {k: (lambda q=q: safety.find(*q)) for k, q in queries.items()}
     if with_limits and queries:
         jobs[""] = safety.limits
-    found = _wait_all(jobs, "약 정보")
+    found = _look_up(jobs, "약 정보")
+    pending: list[str] = []
     for key, (_, _, name) in queries.items():
-        if found.get(key) is None:
+        if found.get(key) is _PENDING:
+            pending.append(name)
+        elif found.get(key) is None:
             unchecked[key] = UncheckedDrug(name=name, reason=NOT_FOUND if key in found else LOOKUP_FAILED)
 
     def filled(use: MedUse) -> _Taken:
@@ -149,7 +146,7 @@ def _collect(
     facts = {t.fact.item_code: t.fact for t in taken if t.fact}
     merged = arrange([replace(t.use, key=t.fact.item_code) if t.fact else t.use for t in taken])
     everything = [_Taken(u, facts.get(u.key)) for u in merged]
-    return [t for t in everything if t.use.in_window(first, last)], everything, unchecked, found.get("")
+    return [t for t in everything if t.use.in_window(first, last)], everything, unchecked, pending, found.get("")
 
 
 def _mg(value: float) -> str:
@@ -190,7 +187,7 @@ def check_medications(
 ) -> MedicationCautionsResponse:
     """하루 용량 초과·오래 복용·마약류·같은 성분 중복."""
     first, last = _window(today)
-    taken, everything, unchecked, limits = _collect(repo, drugs, safety, user_id, first, last, with_limits=True)
+    taken, everything, unchecked, pending, limits = _collect(repo, drugs, safety, user_id, first, last, with_limits=True)
     known = [t for t in taken if t.fact]
     uses = [t.use for t in known]
     cautions: list[Caution] = []
@@ -227,6 +224,8 @@ def check_medications(
                 unchecked.setdefault(t.use.key, UncheckedDrug(name=t.use.name, reason=NO_STRENGTH if unknown else NO_DOSE))
             elif t.use.name in doses.unsure:
                 unchecked.setdefault(t.use.key, UncheckedDrug(name=t.use.name, reason=UNSURE_SALT))
+    elif limits is _PENDING:
+        pending += [t.use.name for t in known]
     else:
         for t in known:
             unchecked.setdefault(t.use.key, UncheckedDrug(name=t.use.name, reason="하루 용량·투여기간 기준을 불러오지 못했어요."))
@@ -264,7 +263,7 @@ def check_medications(
         )
     return MedicationCautionsResponse(
         first_date=first, last_date=last, med_count=len({t.use.key for t in taken}), cautions=cautions,
-        unchecked=list(unchecked.values()), no_limit=list(dict.fromkeys(no_limit)),
+        unchecked=list(unchecked.values()), pending=list(dict.fromkeys(pending)), no_limit=list(dict.fromkeys(no_limit)),
     )
 
 
@@ -273,12 +272,15 @@ def check_combinations(
 ) -> MedicationCautionsResponse:
     """병용금기·효능군 중복. 같은 날 먹은 약끼리만 본다."""
     first, last = _window(today)
-    taken, _, unchecked, _ = _collect(repo, drugs, safety, user_id, first, last, with_limits=False)
+    taken, _, unchecked, pending, _ = _collect(repo, drugs, safety, user_id, first, last, with_limits=False)
     known = [t for t in taken if t.fact]
     groups = same_day_groups([t.use for t in known], first, last)
     codes = {known[i].use.key for *_, members in groups for i in members if known[i].fact.item_code}
-    taboos = _wait_all({c: (lambda c=c: safety.combo_taboos(c)) for c in codes}, "병용금기")
-    efficacy = _wait_all({c: (lambda c=c: safety.efficacy_groups(c)) for c in codes}, "효능군")
+    taboos = _look_up({c: (lambda c=c: safety.combo_taboos(c)) for c in codes}, "병용금기")
+    efficacy = _look_up({c: (lambda c=c: safety.efficacy_groups(c)) for c in codes}, "효능군")
+    waiting = {c for c in codes if taboos.get(c) is _PENDING or efficacy.get(c) is _PENDING}
+    taboos = {c: v for c, v in taboos.items() if v is not _PENDING}
+    efficacy = {c: v for c, v in efficacy.items() if v is not _PENDING}
     items = _items(known)
     cautions: list[Caution] = []
 
@@ -312,9 +314,23 @@ def check_combinations(
             )
         )
     for t in known:
-        if t.use.key in codes and (t.use.key not in taboos or t.use.key not in efficacy):
+        if t.use.key in waiting:
+            pending.append(t.use.name)
+        elif t.use.key in codes and (t.use.key not in taboos or t.use.key not in efficacy):
             unchecked.setdefault(t.use.key, UncheckedDrug(name=t.use.name, reason=COMBO_FAILED))
     return MedicationCautionsResponse(
         first_date=first, last_date=last, med_count=len({t.use.key for t in taken}), cautions=cautions,
-        unchecked=list(unchecked.values()),
+        unchecked=list(unchecked.values()), pending=list(dict.fromkeys(pending)),
     )
+
+
+def prefetch(
+    repo: MedicationsRepository, drugs: DrugsRepository, safety: DrugSafetyProvider | None, user_id: str, today: date | None = None
+) -> None:
+    """약을 등록·수정한 직후 최근에 먹은 약 중 아직 없는 자료만 뒤에서 받게 한다. 실패해도 등록은 그대로 둔다."""
+    if safety is None:
+        return
+    try:
+        _collect(repo, drugs, safety, user_id, *_window(today), with_limits=True)
+    except Exception as e:
+        logger.warning("복용 주의 자료를 미리 받지 못함: %s", type(e).__name__)

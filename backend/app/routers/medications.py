@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.core.rate_limit import auth_rate_limit
-from app.dependencies import care_visits_repo_dep, consent_forms_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drug_safety_dep, drugs_repo_dep, medications_repo_dep
+from app.dependencies import care_visits_repo_dep, caution_prefetch_dep, consent_forms_repo_dep, consents_repo_dep, current_user_dep, date_memos_repo_dep, drug_safety_dep, drugs_repo_dep, medications_repo_dep
 from app.providers.drug_safety.base import DrugSafetyProvider
 from app.repositories.care_visits import CareVisitsRepository
 from app.repositories.date_memos import DateMemosRepository
@@ -57,8 +57,14 @@ def medication_cautions(
     client: DrugsRepository = Depends(drugs_repo_dep),
     safety: DrugSafetyProvider = Depends(drug_safety_dep),
     user: UserPublic = Depends(current_user_dep),
+    retry: bool = False,
 ) -> MedicationCautionsResponse:
-    """최근 한 달 동안 먹은 약의 복용 주의: 하루 용량·복용 기간·마약류·같은 성분."""
+    """최근 한 달 동안 먹은 약의 복용 주의: 하루 용량·복용 기간·마약류·같은 성분.
+
+    아직 받는 중인 약은 pending. retry는 전에 실패한 조회를 다시 시도한다(화면을 처음 펼칠 때·다시 확인하기).
+    """
+    if retry:
+        safety.forget_failures()
     return caution_service.check_medications(repo, client, safety, str(user.id))
 
 
@@ -69,7 +75,7 @@ def medication_caution_combinations(
     safety: DrugSafetyProvider = Depends(drug_safety_dep),
     user: UserPublic = Depends(current_user_dep),
 ) -> MedicationCautionsResponse:
-    """최근 한 달 동안 같은 날 먹은 약끼리의 병용금기·효능군 중복 (오래 걸려 따로 부른다)."""
+    """최근 한 달 동안 같은 날 먹은 약끼리의 병용금기·효능군 중복. 아직 받는 중인 약은 pending."""
     return caution_service.check_combinations(repo, client, safety, str(user.id))
 
 
@@ -80,9 +86,12 @@ def update_medication(
     repo: MedicationsRepository = Depends(medications_repo_dep),
     client: DrugsRepository = Depends(drugs_repo_dep),
     user: UserPublic = Depends(current_user_dep),
+    safety: DrugSafetyProvider | None = Depends(caution_prefetch_dep),
 ) -> MedicationResponse:
     """약 한 건을 고친다. 남의 약은 404."""
-    return service.update_medication(repo, client, str(user.id), med_id, body)
+    result = service.update_medication(repo, client, str(user.id), med_id, body)
+    caution_service.prefetch(repo, client, safety, str(user.id))
+    return result
 
 
 @router.delete("/by-date/{day}", response_model=MedicationDateDeleteResponse)
@@ -174,8 +183,11 @@ def add_medication(
     # 약 카탈로그: MOCK_DRUG_DB=false면 DB(약 검색 데이터) — medications.drug_id 외래키와 같은 번호
     client: DrugsRepository = Depends(drugs_repo_dep),
     user: UserPublic = Depends(current_user_dep),
+    safety: DrugSafetyProvider | None = Depends(caution_prefetch_dep),
 ) -> MedicationResponse:
-    return service.add_medication(repo, client, str(user.id), body)
+    result = service.add_medication(repo, client, str(user.id), body)
+    caution_service.prefetch(repo, client, safety, str(user.id))
+    return result
 
 
 @router.post(
@@ -190,9 +202,12 @@ def import_medications(
     # 약 카탈로그: MOCK_DRUG_DB=false면 DB(약 검색 데이터) — medications.drug_id 외래키와 같은 번호
     client: DrugsRepository = Depends(drugs_repo_dep),
     user: UserPublic = Depends(current_user_dep),
+    safety: DrugSafetyProvider | None = Depends(caution_prefetch_dep),
 ) -> MedicationImportResponse:
     """편집된 행을 저장한다. 11컬럼 해시로 사용자별 중복을 막는다."""
-    return service.import_medications(repo, client, str(user.id), body)
+    result = service.import_medications(repo, client, str(user.id), body)
+    caution_service.prefetch(repo, client, safety, str(user.id))
+    return result
 
 
 @router.post(
@@ -210,6 +225,7 @@ def import_medications_pdf(
     # 약 카탈로그: MOCK_DRUG_DB=false면 DB(약 검색 데이터) — medications.drug_id 외래키와 같은 번호
     client: DrugsRepository = Depends(drugs_repo_dep),
     user: UserPublic = Depends(current_user_dep),
+    safety: DrugSafetyProvider | None = Depends(caution_prefetch_dep),
 ) -> MedicationImportPdfResponse:
     """내 진료정보 열람 PDF에서 뽑은 투약·진료 행을 따로 저장한다. 투약은 11컬럼 해시, 진료는 5컬럼 해시로 중복을 막는다."""
     # 동의 버전이 다르면 여기서 422로 막고 행은 하나도 저장하지 않는다
@@ -222,6 +238,7 @@ def import_medications_pdf(
         dose_items, dose_skipped, dose_duplicates = service.import_pdf_doses(
             repo, client, str(user.id), body.doses
         )
+        caution_service.prefetch(repo, client, safety, str(user.id))
     else:
         dose_items, dose_skipped, dose_duplicates = [], [], []
     if body.visits:

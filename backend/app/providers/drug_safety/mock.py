@@ -35,3 +35,6 @@ class MockDrugSafety:
 
     def efficacy_groups(self, item_code: str) -> list[str]:
         return ["해열진통제 (예시)"] if item_code in ("MOCK00001", "MOCK00002") else []
+
+    def forget_failures(self) -> None:
+        pass

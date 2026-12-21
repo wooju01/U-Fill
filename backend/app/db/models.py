@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     ARRAY,
@@ -363,3 +364,14 @@ class PillIdentityRefresh(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     total: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class DrugSafetyLookup(Base):
+    """내 정보 '복용 주의'에 쓰는 식약처 조회 결과 (약을 등록할 때 그 약만). 사용자 정보는 없다."""
+
+    __tablename__ = "drug_safety_lookups"
+
+    kind: Mapped[str] = mapped_column(String(30), primary_key=True)
+    lookup_key: Mapped[str] = mapped_column(String(500), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

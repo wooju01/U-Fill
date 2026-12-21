@@ -48,10 +48,13 @@ function MoreList({ title, children }) {
   )
 }
 
+// 식약처 자료를 받는 중인 약이 있으면 이만큼 뒤에 다시 부른다
+const POLL_MS = 5000
+
 const EMPTY = { data: null, error: null, loading: true }
 
 // 설정 카드 안의 '복용 주의' 칸: 최근 한 달 동안 먹은 약에서 확인할 점. 처음엔 접혀 있고,
-// 펼쳤을 때만 조회한다 (식약처 조회가 느림). 하루 용량·기간·마약류를 먼저 보여 주고 조합은 이어서 붙인다.
+// 펼쳤을 때만 조회한다. 자료는 약을 등록할 때 서버가 받아 둔 것이라 바로 나오고, 아직 받는 중인 약은 다시 불러 채운다.
 // 같은 약 목록(meds)으로 이미 조회했으면 접었다 펴도 다시 부르지 않고, 목록이 바뀌었으면 펼쳐 있을 때 다시 조회한다
 export default function CautionSection({ meds }) {
   const [open, setOpen] = useState(false)
@@ -72,9 +75,28 @@ export default function CautionSection({ meds }) {
       fn()
         .then((data) => live() && set({ data, error: null, loading: false }))
         .catch((error) => live() && set({ data: null, error, loading: false }))
-    // 약 정보 조회를 두 번 하지 않게 차례로 (첫 조회 결과를 서버가 기억한다)
-    load(getMedicationCautions, setBasic).then(() => live() && load(getMedicationCautionCombinations, setCombo))
+    // 차례로: 첫 조회가 전에 실패한 것을 다시 시도하게 한다
+    load(() => getMedicationCautions(true), setBasic).then(() => live() && load(getMedicationCautionCombinations, setCombo))
   }, [open, meds, tries])
+
+  const pending = new Set([...(basic.data?.pending ?? []), ...(combo.data?.pending ?? [])])
+  const waiting = !basic.loading && !combo.loading && pending.size > 0
+
+  // 받는 중인 약이 있으면 펼쳐 둔 동안 다시 불러 채운다 (보이던 결과는 그대로 두고 바꿈)
+  useEffect(() => {
+    if (!open || !waiting) return
+    const mine = asked.current
+    const timer = setTimeout(() => {
+      const refill = (fn, set) =>
+        fn()
+          .then((data) => asked.current === mine && set({ data, error: null, loading: false }))
+          // 잠깐 끊긴 것이면 다음에 다시 부르게 새 값으로 바꾼다
+          .catch(() => asked.current === mine && set((old) => ({ ...old })))
+      refill(getMedicationCautions, setBasic)
+      refill(getMedicationCautionCombinations, setCombo)
+    }, POLL_MS)
+    return () => clearTimeout(timer)
+  }, [open, waiting, basic, combo])
 
   const results = [basic.data, combo.data].filter(Boolean)
   const cautions = results.flatMap((r) => r.cautions).sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type))
@@ -117,13 +139,23 @@ export default function CautionSection({ meds }) {
           )}
           {loading && (
             <p className="mt-2 text-xs font-semibold text-slate-400" role="status">
-              {basic.loading ? '하루 용량·복용 기간을 확인하는 중…' : '함께 먹은 약의 조합을 확인하는 중…'} 처음에는 2분쯤 걸릴 수 있어요.
+              확인하는 중…
             </p>
+          )}
+          {waiting && (
+            <div className="mt-2 text-xs text-slate-500" role="status">
+              <p className="break-keep font-semibold">
+                약 {pending.size}개는 식약처 자료를 받는 중이에요. 받는 대로 여기에 더해져요. 다른 화면에 갔다 와도 돼요.
+              </p>
+              <MoreList title={`확인 중인 약 ${pending.size}개`}>
+                <p className="break-words font-semibold">{[...pending].join(', ')}</p>
+              </MoreList>
+            </div>
           )}
           {!loading && !failed && medCount === 0 && (
             <p className="mt-2 text-xs font-semibold text-slate-500">최근 한 달 동안 먹은 약 기록이 없어요.</p>
           )}
-          {!loading && !failed && medCount > 0 && cautions.length === 0 && (
+          {!loading && !failed && medCount > 0 && pending.size === 0 && cautions.length === 0 && (
             <p className="mt-2 text-xs font-semibold text-slate-600">
               확인된 주의 사항이 없어요. 안전하다는 뜻은 아니니 궁금한 점은 약사에게 물어보세요.
             </p>

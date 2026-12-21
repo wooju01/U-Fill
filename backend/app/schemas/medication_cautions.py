@@ -41,5 +41,7 @@ class MedicationCautionsResponse(ApiResponse):
     cautions: list[Caution]
     # 확인하지 못한 약과 이유 (경고가 없어도 이 약들은 확인 전)
     unchecked: list[UncheckedDrug] = []
+    # 식약처 자료를 받는 중인 약 (화면이 잠시 뒤 다시 부른다)
+    pending: list[str] = []
     # 식약처에 하루 용량·투여기간 기준이 없는 약 ('안전'하다는 뜻이 아님)
     no_limit: list[str] = []

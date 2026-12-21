@@ -159,7 +159,8 @@ def make_drug_safety(settings: Settings) -> DrugSafetyProvider:
         settings.data_go_kr_api_key,
         settings.dur_ingredient_api_url,
         settings.dur_api_key,
-        make_dur_client(settings),
+        # 다시 시도는 저장하는 쪽(drug_safety_store)이 줄 맨 뒤에서 한다
+        DurApiClient(settings.dur_api_url, settings.dur_api_key, settings.request_timeout_seconds, retries=1),
         settings.drug_label_timeout_seconds,
     )
 
