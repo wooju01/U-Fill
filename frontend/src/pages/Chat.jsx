@@ -40,7 +40,7 @@ const EXAMPLES = [
   { icon: '🔀', label: '같이 먹기', q: '타이레놀이랑 내 약 같이 먹어도 돼?' },
 ]
 
-// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (누르면 사진을 고르고 바로 약 이름을 찾는다)
+// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (약 봉투·처방전을 누르면 사진을 고르고 바로 약 이름을 찾는다, 알약은 준비 중)
 function Welcome({ onPick, onPhoto }) {
   const fileRef = useRef(null)
   function pickPhoto(e) {
@@ -55,7 +55,7 @@ function Welcome({ onPick, onPhoto }) {
       <p className="mt-1 max-w-md text-sm text-slate-500">
         약 이름과 함께 물어보시면 등록된 약 정보 → 식약처 약 설명서 → 백과사전 순서로 찾아보고 답해 드려요.
       </p>
-      <div className="mt-6 grid w-full max-w-xl grid-cols-2 gap-2">
+      <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-3">
         {EXAMPLES.map((ex) => (
           <button
             key={ex.q}
@@ -67,14 +67,24 @@ function Welcome({ onPick, onPhoto }) {
             <span className="block text-slate-600">{ex.q}</span>
           </button>
         ))}
+      </div>
+      {/* 사진 종류를 고른다: 약 봉투·처방전(지금 되는 것) / 알약(준비 중, 사용자 결정) */}
+      <div className="mt-2 grid w-full max-w-xl grid-cols-2 gap-2">
         <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} className="hidden" />
         <button
           onClick={() => fileRef.current?.click()}
           className="rounded-xl border border-slate-200 bg-white p-3 text-left text-sm shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow"
         >
-          <span className="text-lg">📷</span>
-          <span className="mt-1 block text-xs font-medium text-emerald-700">사진으로 약 찾기</span>
-          <span className="block text-slate-600">약 봉투 사진으로 약 알아보기</span>
+          <span className="text-lg">📄</span>
+          <span className="mt-1 block text-xs font-medium text-emerald-700">약 봉투·처방전 사진</span>
+          <span className="block text-slate-600">사진 속 약 이름으로 약 알아보기</span>
+        </button>
+        <button disabled className="cursor-not-allowed rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-left text-sm opacity-70">
+          <span className="text-lg">💊</span>
+          <span className="mt-1 block text-xs font-medium text-slate-500">
+            알약 사진 <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-normal">준비 중</span>
+          </span>
+          <span className="block text-slate-500">각인·모양·색으로 약 찾기</span>
         </button>
       </div>
     </div>
@@ -192,6 +202,7 @@ export default function Chat() {
   const [input, setInput] = useState('')
   const [image, setImage] = useState(null) // { file, preview }
   const [preparing, setPreparing] = useState(false) // 아이폰 사진(HEIC)을 JPG로 바꾸는 중
+  const [listOpen, setListOpen] = useState(false) // 휴대폰에서 대화 목록 서랍을 열었는지
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   // 사진 분석 전 건강정보 동의: 동의서(서버)와 동의를 기다리는 사진 { consent, text, picked, busy }
@@ -586,26 +597,44 @@ export default function Chat() {
         items={conversations}
         currentId={currentId}
         busyId={loading ? currentId : null}
-        onSelect={(id) => id !== currentId && openConversation(id)}
-        onNew={newChat}
+        onSelect={(id) => {
+          setListOpen(false)
+          if (id !== currentId) openConversation(id)
+        }}
+        onNew={() => {
+          setListOpen(false)
+          newChat()
+        }}
         onDelete={removeConversation}
         onRename={changeTitle}
+        open={listOpen}
+        onClose={() => setListOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-lg">💊</div>
+        {/* 휴대폰에서는 대화 목록이 숨어 있어 이 버튼으로 연다 */}
+        <button
+          type="button"
+          onClick={() => setListOpen(true)}
+          aria-label="대화 목록 열기"
+          className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-600 hover:bg-slate-100 sm:hidden"
+        >
+          ☰
+        </button>
+        <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-lg sm:flex">💊</div>
         <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-semibold text-slate-900">
+          {/* 휴대폰에서는 제목을 숨기고 ☰·모델 고르기만 (좁으면 제목이 한 글자씩 세로로 쌓였음) */}
+          <h1 className="hidden text-sm font-semibold text-slate-900 sm:block">
             U-Fill 복약 도우미 <span className="ml-1 text-xs font-normal text-slate-400">F07</span>
           </h1>
-          <p className="truncate text-xs text-slate-500">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
+          <p className="hidden truncate text-xs text-slate-500 sm:block">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
         </div>
         <ModelPicker models={models} value={model} onChange={chooseModel} disabled={loading} />
         {messages.length > 0 && (
           <button
             type="button"
             onClick={newChat}
-            className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
+            className="hidden rounded-full border sm:block border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
           >
             새 대화
           </button>
@@ -631,7 +660,7 @@ export default function Chat() {
         )}
       </div>
 
-      <div className="border-t border-slate-200 bg-white px-4 py-3">
+      <div className="border-t border-slate-200 bg-white px-2 py-3 min-[400px]:px-4">
         <div className="mx-auto max-w-3xl space-y-2">
           <ErrorMessage error={error} />
           {preparing && <p className="text-center text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}

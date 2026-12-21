@@ -38,7 +38,8 @@ function Waiting() {
 
 // busyId: 이 화면에서 지금 답을 받고 있는 대화방 (서버 목록의 answering보다 먼저 보인다)
 // 답변 중에도 다른 대화로 옮길 수 있다 — 답은 서버에서 계속 만들어지고, 돌아오면 이어받는다
-export default function ConversationList({ items, currentId, busyId, onSelect, onNew, onDelete, onRename }) {
+// 휴대폰(sm 미만): 평소엔 숨기고 open이면 왼쪽에서 서랍처럼 나온다 (onClose로 닫음). 넓은 화면은 늘 왼쪽에 보인다
+export default function ConversationList({ items, currentId, busyId, onSelect, onNew, onDelete, onRename, open = false, onClose = () => {} }) {
   const [editingId, setEditingId] = useState(null)
   const [draft, setDraft] = useState('')
   // Enter로 저장하면 입력칸이 사라지며 blur도 일어난다 — 두 번 저장하지 않게
@@ -59,7 +60,11 @@ export default function ConversationList({ items, currentId, busyId, onSelect, o
   }
 
   return (
-    <aside className="hidden w-56 shrink-0 flex-col border-r border-slate-200 bg-white sm:flex">
+    <>
+    {open && <div className="fixed inset-0 z-40 bg-slate-900/40 sm:hidden" onClick={onClose} aria-hidden="true" />}
+    <aside
+      className={`${open ? 'fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] shadow-xl' : 'hidden'} shrink-0 flex-col border-r border-slate-200 bg-white sm:static sm:z-auto sm:flex sm:w-56 sm:max-w-none sm:shadow-none`}
+    >
       <div className="p-3">
         <button
           type="button"
@@ -111,7 +116,7 @@ export default function ConversationList({ items, currentId, busyId, onSelect, o
               onClick={() => startEdit(c)}
               title="제목 바꾸기"
               aria-label="제목 바꾸기"
-              className="absolute right-7 top-2 hidden rounded px-1.5 text-xs text-slate-400 hover:bg-slate-200 hover:text-slate-700 group-hover:block"
+              className="absolute right-7 top-2 hidden rounded px-1.5 text-xs text-slate-400 hover:bg-slate-200 hover:text-slate-700 group-hover:block pointer-coarse:block"
             >
               ✎
             </button>
@@ -119,7 +124,7 @@ export default function ConversationList({ items, currentId, busyId, onSelect, o
               type="button"
               onClick={() => onDelete(c.id)}
               title="대화 지우기"
-              className="absolute right-1.5 top-2 hidden rounded px-1.5 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:block"
+              className="absolute right-1.5 top-2 hidden rounded px-1.5 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:block pointer-coarse:block"
             >
               ✕
             </button>
@@ -129,5 +134,6 @@ export default function ConversationList({ items, currentId, busyId, onSelect, o
         ))}
       </ul>
     </aside>
+    </>
   )
 }

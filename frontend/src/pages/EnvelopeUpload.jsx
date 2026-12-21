@@ -301,8 +301,8 @@ export default function EnvelopeUpload() {
     <table className="w-full text-sm">
       <thead>
         <tr className="border-b border-slate-200 text-left text-slate-500">
-          <th className="py-2 pr-4 font-medium">약 이름</th>
-          <th className="py-2 font-medium">복용방법</th>
+          <th className="py-2 pr-4 font-medium"><span className="sm:hidden">약 이름 · 복용방법</span><span className="hidden sm:inline">약 이름</span></th>
+          <th className="hidden py-2 font-medium sm:table-cell">복용방법</th>
           <th className="py-2" aria-label="수정" />
         </tr>
       </thead>
@@ -321,8 +321,10 @@ export default function EnvelopeUpload() {
                   check={checkOf(i)}
                   onRecheck={() => recheckName(i, drug.name)}
                 />
+                {/* 휴대폰: 복용방법을 약 이름 아래에 (세 칸이면 너무 좁아서) */}
+                <div className="mt-1 text-slate-600 sm:hidden">{dosageText(drug, chosen[i]) ?? <Unread />}</div>
               </td>
-              <td className="py-2">{dosageText(drug, chosen[i]) ?? <Unread />}</td>
+              <td className="hidden py-2 sm:table-cell">{dosageText(drug, chosen[i]) ?? <Unread />}</td>
               <td className="py-2 pl-2 text-right align-top">
                 {editing !== i && (
                   <button
@@ -374,7 +376,7 @@ export default function EnvelopeUpload() {
       <div className="w-full max-w-2xl space-y-4">
         <PageTitle>약 봉투 사진 분석</PageTitle>
         <p className="text-sm text-slate-500">사진은 서버에 저장하지 않고, 약 이름과 복용방법만 보여줍니다.</p>
-        <form onSubmit={submit} className="flex items-center gap-2">
+        <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
           {/* 분석 중에는 다른 사진을 고를 수 없다 (사용자 요청) */}
           <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={async (e) => {
             const picked = e.target.files[0]
@@ -389,7 +391,7 @@ export default function EnvelopeUpload() {
               selectPhoto(null)
               setPrep({ busy: false, error: '사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.' })
             }
-          }} className="text-sm disabled:opacity-50" />
+          }} className="w-full min-w-0 text-sm disabled:opacity-50 sm:w-auto" />
           <button
             type="button"
             onClick={() => fileInput.current?.click()}
