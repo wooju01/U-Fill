@@ -55,7 +55,7 @@ export default function MainLayout() {
       <header className="border-b border-slate-200 bg-white">
         {/* 넓은 화면: 지금처럼 메뉴를 한 줄(넘치면 여러 줄)로 */}
         <div className="mx-auto hidden max-w-4xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 md:flex">
-          <Link to={ROUTES.home} className="text-lg font-bold text-emerald-700">U-Fill</Link>
+          <Link to={ROUTES.home} title="홈으로" className="text-lg font-bold text-emerald-700">U-Fill</Link>
           <nav className="flex flex-wrap gap-1 text-sm">
             {NAV_ITEMS.map((item) => (
               <NavLink
@@ -74,7 +74,7 @@ export default function MainLayout() {
         </div>
         {/* 휴대폰: 가운데 'U-Fill'(홈), 가끔 쓰는 로그아웃만 오른쪽에. 화면 이동은 아래 탭(BottomTabs) */}
         <div className="relative flex justify-center px-4 py-2.5 md:hidden">
-          <Link to={ROUTES.home} className="text-lg font-bold text-emerald-700">U-Fill</Link>
+          <Link to={ROUTES.home} title="홈으로" className="text-lg font-bold text-emerald-700">U-Fill</Link>
           <div className="absolute inset-y-0 right-2 flex items-center text-xs">
             {me ? (
               <button onClick={handleLogout} className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100">로그아웃</button>
