@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApi } from '../hooks/useApi.js'
 import { CountSelect, PageNav } from '../components/common/PagingControls.jsx'
@@ -189,6 +190,15 @@ export default function Medications() {
   const navigate = useNavigate()
   const [consentAgreed, setConsentAgreed] = useState(null)
   const [dangerOpen, setDangerOpen] = useState(false)
+  // 좁은 화면(xl 미만): 설정은 아래 시트로, 달력은 맨 위에 접어 둔다
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const wideScreen = typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches
+  useEffect(() => {
+    if (!sheetOpen) return
+    const onKey = (e) => e.key === 'Escape' && setSheetOpen(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sheetOpen])
   const [withdrawBusy, setWithdrawBusy] = useState(false)
   const [withdrawMsg, setWithdrawMsg] = useState('')
   const [leaveBusy, setLeaveBusy] = useState(false)
@@ -346,28 +356,9 @@ export default function Medications() {
     return () => { clearTimeout(t1); clearTimeout(t2) }
   }, [jump])
 
-  return (
-    <div className="relative left-1/2 w-screen -translate-x-1/2">
-      <div className="mx-auto flex max-w-[1600px] flex-col gap-3 px-3 xl:flex-row xl:items-start xl:justify-between">
-      {/* 설정: 왼쪽 격리 배치 (달력과 마주 본다). 달력과 같은 카드 모양. 흐름에 붙어 스크롤해도 어긋나지 않는다 */}
-      <aside className="order-2 shrink-0 xl:order-1 xl:sticky xl:top-28 xl:w-60">
-        <div className="w-full rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:w-60">
-          <button
-            type="button"
-            onClick={() => setSettingsOpen((o) => !o)}
-            aria-expanded={settingsOpen}
-            aria-label={settingsOpen ? '설정 접기' : '설정 펴기'}
-            className="flex w-full items-center gap-1 text-slate-500 hover:text-slate-800"
-          >
-            <span className="px-1 text-sm" aria-hidden>⚙</span>
-            <span className="flex-1 text-center text-sm font-bold">설정</span>
-            <svg viewBox="0 0 12 12" aria-hidden
-              className={`mx-1 h-3 w-3 shrink-0 origin-center transition-transform duration-300 ${settingsOpen ? '' : 'rotate-180'}`}>
-              <path d="M2 7.5 6 3.5 10 7.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-          {settingsOpen && (
-            <div className="mt-1.5 border-t border-slate-100 pt-2">
+  // 설정 내용: 넓은 화면은 왼쪽 카드, 휴대폰·좁은 화면은 ⚙ 버튼으로 여는 아래 시트에 같은 것을 넣는다
+  const settingsBody = (
+    <>
               <CountSelect perPage={perPage} onPerPage={choosePerPage} split label="한쪽에 볼 카드 수" />
               <button
                 type="button"
@@ -417,25 +408,77 @@ export default function Medications() {
                 </div>
               )}
               <CautionSection meds={meds.data} />
+    </>
+  )
+
+  return (
+    <div className="relative left-1/2 w-screen -translate-x-1/2">
+      {/* 좁은 화면 설정 시트: 아래에서 올라오고 뒤는 어두워짐 (아래 탭보다 위).
+          이 화면 바깥 틀이 translate로 화면 폭을 넓혀 fixed가 그 틀에 묶이므로 body로 빼서 그린다 */}
+      {createPortal(
+        <>
+          <div
+            onClick={() => setSheetOpen(false)}
+            aria-hidden="true"
+            className={`fixed inset-0 z-[60] bg-slate-900/40 transition-opacity duration-300 xl:hidden ${sheetOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          />
+          <div
+            role="dialog"
+            aria-label="설정"
+            aria-hidden={!sheetOpen}
+            inert={!sheetOpen}
+            className={`fixed inset-x-0 bottom-0 z-[70] max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-white px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl transition-transform duration-300 ease-out motion-reduce:transition-none xl:hidden ${sheetOpen ? 'translate-y-0' : 'translate-y-full'}`}
+          >
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-200" />
+            <div className="mb-2 flex items-center">
+              <span className="flex-1 text-sm font-bold text-slate-700">⚙ 설정</span>
+              <button type="button" onClick={() => setSheetOpen(false)} aria-label="설정 닫기" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100">✕</button>
+            </div>
+            {settingsBody}
+          </div>
+        </>,
+        document.body,
+      )}
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-3 px-3 xl:flex-row xl:items-start xl:justify-between">
+      {/* 설정: 왼쪽 격리 배치 (달력과 마주 본다). 달력과 같은 카드 모양. 흐름에 붙어 스크롤해도 어긋나지 않는다 */}
+      <aside className="hidden shrink-0 xl:order-1 xl:sticky xl:top-28 xl:block xl:w-60">
+        <div className="w-full rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:w-60">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((o) => !o)}
+            aria-expanded={settingsOpen}
+            aria-label={settingsOpen ? '설정 접기' : '설정 펴기'}
+            className="flex w-full items-center gap-1 text-slate-500 hover:text-slate-800"
+          >
+            <span className="px-1 text-sm" aria-hidden>⚙</span>
+            <span className="flex-1 text-center text-sm font-bold">설정</span>
+            <svg viewBox="0 0 12 12" aria-hidden
+              className={`mx-1 h-3 w-3 shrink-0 origin-center transition-transform duration-300 ${settingsOpen ? '' : 'rotate-180'}`}>
+              <path d="M2 7.5 6 3.5 10 7.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          {settingsOpen && (
+            <div className="mt-1.5 border-t border-slate-100 pt-2">
+              {settingsBody}
             </div>
           )}
         </div>
       </aside>
       {/* 달력: 오른쪽 격리 배치. 설정과 같은 카드 모양. 흐름에 붙어 스크롤해도 어긋나지 않는다 */}
       {!meds.loading && !visits.loading && !meds.error && !visits.error ? (
-        <aside className="order-3 shrink-0 xl:sticky xl:top-28 xl:w-60">
+        <aside className="order-1 shrink-0 xl:order-3 xl:sticky xl:top-28 xl:w-60">
           <MedCalendar marks={calendarMarks} takingDays={takingDays} initialKey={latestKey}
-            selectedKey={jump?.key} onPick={pickDate} />
+            selectedKey={jump?.key} onPick={pickDate} defaultOpen={wideScreen} />
         </aside>
       ) : (
-        <aside className="order-3 shrink-0 xl:sticky xl:top-28 xl:w-60">
+        <aside className="order-1 shrink-0 xl:order-3 xl:sticky xl:top-28 xl:w-60">
           <div className="flex w-full items-center justify-center rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:w-60">
             <p className="text-xs font-semibold text-slate-400">달력을 불러오는 중이에요.</p>
           </div>
         </aside>
       )}
 
-      <div className="order-1 min-w-0 flex-1 space-y-5 xl:order-2 xl:max-w-4xl">
+      <div className="order-2 min-w-0 flex-1 space-y-5 xl:order-2 xl:max-w-4xl">
       {meds.loading || visits.loading ? <Loading /> : (
         <TimeTip slot={tipSlot} isNow={tipIsNow} count={slotMedIds.size} onShow={showSlotMeds} />
       )}
@@ -464,6 +507,14 @@ export default function Medications() {
           className={`rounded-2xl px-4 py-2 text-sm font-bold shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 ${deleteMode ? 'bg-red-500 text-white hover:bg-red-400' : 'bg-white text-slate-700'}`}
         >
           🗑 삭제
+        </button>
+        <button
+          type="button"
+          onClick={() => setSheetOpen(true)}
+          aria-label="설정 열기"
+          className="rounded-2xl bg-white px-4 py-2 text-sm font-bold text-slate-700 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 xl:hidden"
+        >
+          ⚙ 설정
         </button>
       </div>
 
@@ -499,7 +550,9 @@ export default function Medications() {
       {/* 날짜 카드 목록: 세로 쌓기 + 쪽 나누기. 날짜 하나로 묶고, 안에 왼쪽 약·오른쪽 진찰기록으로 나눈다 */}
       {!meds.loading && !visits.loading && !meds.error && !visits.error && dateCards.length > 0 && (
         <div className="space-y-3">
-          <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
+          <div className="flex justify-center">
+            <PageNav page={safePage} totalPages={totalPages} onPage={goPage} />
+          </div>
           {pageCards.map((card) => (
             <DateCard
               key={card.key}
