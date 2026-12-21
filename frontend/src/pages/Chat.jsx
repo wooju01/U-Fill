@@ -40,7 +40,7 @@ const EXAMPLES = [
   { icon: '🔀', label: '같이 먹기', q: '타이레놀이랑 내 약 같이 먹어도 돼?' },
 ]
 
-// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (누르면 사진을 고르고 바로 약 이름을 찾는다)
+// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (약 봉투·처방전을 누르면 사진을 고르고 바로 약 이름을 찾는다, 알약은 준비 중)
 function Welcome({ onPick, onPhoto }) {
   const fileRef = useRef(null)
   function pickPhoto(e) {
@@ -55,7 +55,7 @@ function Welcome({ onPick, onPhoto }) {
       <p className="mt-1 max-w-md text-sm text-slate-500">
         약 이름과 함께 물어보시면 등록된 약 정보 → 식약처 약 설명서 → 백과사전 순서로 찾아보고 답해 드려요.
       </p>
-      <div className="mt-6 grid w-full max-w-xl grid-cols-2 gap-2">
+      <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-3">
         {EXAMPLES.map((ex) => (
           <button
             key={ex.q}
@@ -67,14 +67,24 @@ function Welcome({ onPick, onPhoto }) {
             <span className="block text-slate-600">{ex.q}</span>
           </button>
         ))}
+      </div>
+      {/* 사진 종류를 고른다: 약 봉투·처방전(지금 되는 것) / 알약(준비 중, 사용자 결정) */}
+      <div className="mt-2 grid w-full max-w-xl grid-cols-2 gap-2">
         <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} className="hidden" />
         <button
           onClick={() => fileRef.current?.click()}
           className="rounded-xl border border-slate-200 bg-white p-3 text-left text-sm shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow"
         >
-          <span className="text-lg">📷</span>
-          <span className="mt-1 block text-xs font-medium text-emerald-700">사진으로 약 찾기</span>
-          <span className="block text-slate-600">약 봉투 사진으로 약 알아보기</span>
+          <span className="text-lg">📄</span>
+          <span className="mt-1 block text-xs font-medium text-emerald-700">약 봉투·처방전 사진</span>
+          <span className="block text-slate-600">사진 속 약 이름으로 약 알아보기</span>
+        </button>
+        <button disabled className="cursor-not-allowed rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-left text-sm opacity-70">
+          <span className="text-lg">💊</span>
+          <span className="mt-1 block text-xs font-medium text-slate-500">
+            알약 사진 <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-normal">준비 중</span>
+          </span>
+          <span className="block text-slate-500">각인·모양·색으로 약 찾기</span>
         </button>
       </div>
     </div>
