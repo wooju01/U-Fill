@@ -18,6 +18,7 @@ import {
   useEnvelopeAnalysis,
 } from '../hooks/envelopeAnalysis.js'
 import { buttonClass } from '../styles/classes.js'
+import { toJpegIfHeic } from '../utils/image.js'
 import { useDraggable } from '../hooks/useDraggable.js'
 
 // 분석 결과의 약 하나 → 저장할 기록 (사용자 결정: '혹시 이 약인가요?'에서 고른 이름이 있으면 그 이름,
@@ -112,6 +113,8 @@ function Progress({ step, lines, readSince }) {
 
 export default function EnvelopeUpload() {
   const [file, setFile] = useState(null)
+  // 아이폰 사진(HEIC)을 JPG로 바꾸는 중·실패 안내 (바꾼 JPG로 미리보기·분석을 지금과 똑같이 한다)
+  const [prep, setPrep] = useState({ busy: false, error: null })
   // '사진 업로드' 버튼이 '파일 선택' 칸의 사진 고르는 창을 연다
   const fileInput = useRef(null)
   // 분석 결과·진행 상황·고른 이름·저장했는지는 화면 밖(hooks/envelopeAnalysis)에 둔다.
@@ -373,9 +376,19 @@ export default function EnvelopeUpload() {
         <p className="text-sm text-slate-500">사진은 서버에 저장하지 않고, 약 이름과 복용방법만 보여줍니다.</p>
         <form onSubmit={submit} className="flex items-center gap-2">
           {/* 분석 중에는 다른 사진을 고를 수 없다 (사용자 요청) */}
-          <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={(e) => {
-            setFile(e.target.files[0])
-            selectPhoto(e.target.files[0])
+          <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={async (e) => {
+            const picked = e.target.files[0]
+            setPrep({ busy: !!picked, error: null })
+            try {
+              const f = await toJpegIfHeic(picked)
+              setFile(f)
+              selectPhoto(f)
+              setPrep({ busy: false, error: null })
+            } catch {
+              setFile(null)
+              selectPhoto(null)
+              setPrep({ busy: false, error: '사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.' })
+            }
           }} className="text-sm disabled:opacity-50" />
           <button
             type="button"
@@ -394,9 +407,11 @@ export default function EnvelopeUpload() {
               분석 취소
             </button>
           ) : (
-            <button className={buttonClass} disabled={!file}>분석</button>
+            <button className={buttonClass} disabled={!file || prep.busy}>분석</button>
           )}
         </form>
+        {prep.busy && <p className="text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
+        {prep.error && <p className="text-xs text-red-600">{prep.error}</p>}
       </div>
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         {/* 왼쪽 칸: 진행 상황·오류·찾은 약. 분석 전·중·후 모두 오른쪽 사진의 윗줄이 이 칸과 맞는다 (사용자 요청) */}

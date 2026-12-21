@@ -6,6 +6,11 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
+from pillow_heif import register_heif_opener
+
+# 아이폰 기본 사진(HEIC)도 Pillow로 열리게 한다 — 알약 사진·약 봉투·채팅 사진이 모두 Pillow로 연다.
+# 화면은 HEIC를 고르면 브라우저에서 JPG로 바꿔 보내므로(utils/image.toJpegIfHeic), 이것은 API로 바로 올린 HEIC용
+register_heif_opener()
 
 from app.dependencies import current_user_dep, fail_interrupted_answers
 from app.routers import (

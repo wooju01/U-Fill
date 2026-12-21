@@ -5,7 +5,7 @@ import httpx
 from PIL import Image
 
 from app.providers.public_data.pill_id import PillIdApiClient, to_identity
-from app.providers.vision.qwen import QwenVision, to_look
+from app.providers.vision.qwen import QwenVision, prepare_image, to_look
 from app.repositories.pill_identities import InMemoryPillIdentitiesRepository
 from app.rules.pill_match import Look, Pill, color_set, form_kind, imprint_key, needs_refresh, score_pill
 from app.schemas.pill import PillIdentity, PillLook
@@ -17,6 +17,15 @@ def _png() -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (40, 20), "white").save(buf, format="PNG")
     return buf.getvalue()
+
+
+def test_prepare_image_reads_heic():
+    """아이폰 기본 사진(HEIC)도 연다 — main.py가 pillow-heif를 등록한다 (API로 바로 올린 HEIC용)"""
+    import app.main  # noqa: F401 — HEIC 열기 등록
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 80), "white").save(buf, format="HEIF")
+    out = Image.open(io.BytesIO(prepare_image(buf.getvalue())))
+    assert out.format == "JPEG" and out.size == (40, 80)
 
 
 # ─── 규칙 ───

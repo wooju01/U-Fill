@@ -49,7 +49,7 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 | `components/chat/` | AI 채팅 UI: `ConversationList`(왼쪽 내 대화 목록, 답변 중·대기 중 표시, 연필 버튼으로 제목 바꾸기), `MessageBubble`(말풍선. 답은 blocks 순서대로 tool 묶음과 답 토막을 붙여서 보여 줌, blocks 없는 옛날 답만 문자 위치로), `AgentTrace`(단계별 생각·도구 타임라인), `SourceList`(근거 카드), `ChatComposer`(입력창·사진 첨부), `PhotoConfirm`(사진에서 찾은 약 이름 확인 카드), `ModelPicker`(머리말의 AI 모델 고르기. 대화를 열면 그 대화에서 마지막으로 답한 모델(답의 `extra.model`)로, 새 대화는 브라우저에 기억한 값으로). WebSocket 연결·이어받기는 `api/chat.js`(`askChat`·`resumeChat`) |
 | `components/pharmacy/` | 약국/병원 찾기 UI (약국·병원 공통, 종류별 이름·색은 `pharmacyFormat.js`의 `KINDS`): `KakaoMap`(카카오맵, SDK·주소 찾기·둘레 시·군·구 찾기 `areasAround`는 `utils/kakaoMap.js`), `SimpleMap`(키가 없을 때 간이 지도), `PharmacyCard`(목록 한 줄, 펼치면 요일별 운영 시간), `pharmacyFormat.js` |
 | `components/envelope/` | 약 봉투 분석 UI 도구: `dialog.jsx`(가운데 확인 창 `useDialog`), `drugFields.js`(수정 칸 검사 `validate`·단위 `UNITS`, 내 약 목록 값 `toMedication`·같은 약 비교 `sameKey`·복용방법 한 줄 `dosageText`·고친 값 덮어쓰기 `applyEdit`), `DrugEditor.jsx`('수정' 칸), `DrugName.jsx`(약 이름 칸: 확인됨·고른 이름·'혹시 이 약인가요?' 등). 채팅 사진 카드(`PhotoConfirm`)도 같이 씀. 약 봉투 화면(`pages/EnvelopeUpload`)은 분석 결과 한 칸: 줄마다 '수정'(`DrugEditor`), 조제일자 칸, '내 약 목록에 추가' |
-| `utils/` | 화면과 무관한 도구 함수: `image.js`(채팅 사진은 원본을 보내고, 10MB 넘을 때만 브라우저에서 줄이기, 알약 사진은 고른 네모만 원본 해상도로 자르기 `cropImage`) |
+| `utils/` | 화면과 무관한 도구 함수: `image.js`(채팅 사진은 원본을 보내고, 10MB 넘을 때만 브라우저에서 줄이기, 알약 사진은 고른 네모만 원본 해상도로 자르기 `cropImage`, 아이폰 HEIC를 고르면 JPG로 바꾸기 `toJpegIfHeic` — 사진 고르는 네 곳이 같이 씀) |
 | `pages/` | 화면 하나당 파일 하나. 알약 사진으로 약 찾기는 `PillPhoto.jsx`(상태는 화면 안에만). 심평원 가져오기(`HiraImport.jsx`)는 독립 라우트가 없고 내 정보 안에서 섹션으로 쓰인다 |
 | `styles/` | `index.css`(Tailwind import), `classes.js`(자주 쓰는 클래스 묶음) |
 

@@ -19,4 +19,5 @@ dependencies = [
   "pyjwt>=2.15.1",
   "bcrypt>=5.1.0",
   "pillow>=13.0.0",
+  "pillow-heif>=1.9.0",
 ]
