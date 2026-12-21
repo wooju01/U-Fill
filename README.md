@@ -187,7 +187,7 @@ brew install llama.cpp      # 최초 1회 (macOS)
 ```bash
 cd backend
 uv run python -m app.core.llm_server status   # 떠 있는지
-uv run python -m app.core.llm_server stop     # 자동으로 띄운 llama 서버 끄기
+uv run python -m app.core.llm_server stop     # 자동으로 띄운 llama 서버 끄기 (일부러 끈 것은 백엔드가 다시 켜지 않음, 다시 켜기는 start)
 uv run python -m app.core.llm_server preload  # 기본 모델 2개 + LLM_PRELOAD_EXTRA 받기·올리기 (백엔드가 켜질 때 자동으로 함)
 ```
 

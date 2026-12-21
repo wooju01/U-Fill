@@ -93,7 +93,10 @@ def create_app() -> FastAPI:
         failed = fail_interrupted_answers(settings)
         if failed:
             logging.getLogger(__name__).info("중단된 채팅 답변 %d개를 오류로 표시", failed)
+        # 켜져 있는 동안 llama 서버가 꺼지면 다시 켠다
+        stop_watching = llm_server.watch(settings)
         yield
+        stop_watching.set()
 
     app = FastAPI(title="U-Fill API", version="0.1.0", description=DISCLAIMER, lifespan=lifespan)
 
