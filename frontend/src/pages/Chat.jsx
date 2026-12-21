@@ -202,6 +202,7 @@ export default function Chat() {
   const [input, setInput] = useState('')
   const [image, setImage] = useState(null) // { file, preview }
   const [preparing, setPreparing] = useState(false) // 아이폰 사진(HEIC)을 JPG로 바꾸는 중
+  const [listOpen, setListOpen] = useState(false) // 휴대폰에서 대화 목록 서랍을 열었는지
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   // 사진 분석 전 건강정보 동의: 동의서(서버)와 동의를 기다리는 사진 { consent, text, picked, busy }
@@ -596,26 +597,44 @@ export default function Chat() {
         items={conversations}
         currentId={currentId}
         busyId={loading ? currentId : null}
-        onSelect={(id) => id !== currentId && openConversation(id)}
-        onNew={newChat}
+        onSelect={(id) => {
+          setListOpen(false)
+          if (id !== currentId) openConversation(id)
+        }}
+        onNew={() => {
+          setListOpen(false)
+          newChat()
+        }}
         onDelete={removeConversation}
         onRename={changeTitle}
+        open={listOpen}
+        onClose={() => setListOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-lg">💊</div>
+        {/* 휴대폰에서는 대화 목록이 숨어 있어 이 버튼으로 연다 */}
+        <button
+          type="button"
+          onClick={() => setListOpen(true)}
+          aria-label="대화 목록 열기"
+          className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-600 hover:bg-slate-100 sm:hidden"
+        >
+          ☰
+        </button>
+        <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-lg sm:flex">💊</div>
         <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-semibold text-slate-900">
+          {/* 휴대폰에서는 제목을 숨기고 ☰·모델 고르기만 (좁으면 제목이 한 글자씩 세로로 쌓였음) */}
+          <h1 className="hidden text-sm font-semibold text-slate-900 sm:block">
             U-Fill 복약 도우미 <span className="ml-1 text-xs font-normal text-slate-400">F07</span>
           </h1>
-          <p className="truncate text-xs text-slate-500">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
+          <p className="hidden truncate text-xs text-slate-500 sm:block">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
         </div>
         <ModelPicker models={models} value={model} onChange={chooseModel} disabled={loading} />
         {messages.length > 0 && (
           <button
             type="button"
             onClick={newChat}
-            className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
+            className="hidden rounded-full border sm:block border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
           >
             새 대화
           </button>

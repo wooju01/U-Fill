@@ -201,7 +201,7 @@ export default function Pharmacies() {
             내 주변에서 찾기
           </button>
           {useKakao ? (
-            <form onSubmit={searchAddress} className="flex min-w-0 flex-1 gap-2">
+            <form onSubmit={searchAddress} className="flex w-full min-w-0 gap-2 sm:w-auto sm:flex-1">
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}

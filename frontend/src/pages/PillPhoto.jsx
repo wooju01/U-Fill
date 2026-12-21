@@ -209,7 +209,7 @@ function Candidate({ c }) {
   const prints = [c.print_front, c.print_back].filter(Boolean).join(' / ') || '없음'
   const colors = [c.color_front, c.color_back].filter(Boolean).join(' / ')
   return (
-    <li className="flex gap-3 border-t border-slate-100 py-3 first:border-t-0">
+    <li className="flex flex-col gap-3 border-t min-[400px]:flex-row border-slate-100 py-3 first:border-t-0">
       {c.image_url ? (
         <img src={c.image_url} alt={c.item_name} className="h-16 w-28 shrink-0 rounded border border-slate-100 object-contain" loading="lazy" />
       ) : (
