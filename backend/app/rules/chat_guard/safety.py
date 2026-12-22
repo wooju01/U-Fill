@@ -118,13 +118,18 @@ def _number_value(text: str) -> str:
     return n
 
 
+# 응급 전화번호는 자료에 없어도 허용한다 (2026-12-22 실측: AI가 쓴 '119에 연락하세요'가 근거 없는 숫자로 빠짐).
+# 정해진 번호만 — '3자리면 허용'으로 하면 500mg 같은 복용량도 통과한다
+_EMERGENCY_NUMBERS = frozenset({"119", "112", "109"})
+
+
 def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
     """AI 답변의 숫자 중 근거(context)에 없는 것을 돌려준다.
 
     소형 모델은 근거에 없는 용량·횟수·나이를 지어내므로, 숫자는 근거에 있는 것만 허용한다.
     표기만 다른 같은 값("300.0"과 "300", "1,000"과 "1000")은 같은 숫자로 본다.
     """
-    allowed = {_number_value(n) for n in _NUMBER.findall(context)}
+    allowed = {_number_value(n) for n in _NUMBER.findall(context)} | _EMERGENCY_NUMBERS
     reply = _drop_grounded_dates(reply, context)
     return tuple(n for n in _NUMBER.findall(reply) if _number_value(n) not in allowed)
 
@@ -291,6 +296,14 @@ _PASTED_SOURCE = re.compile(r"\[(?:mock\s*)?(?:식약처|농림축산검역본�
 def is_fabricated_turn(sentence: str) -> bool:
     """AI가 지어낸 사용자 말('사용자: …', 'Q: …')로 시작하거나 설명서 원문을 붙여 넣기 시작한 문장인지 (그 뒤는 받지 않는다)."""
     return bool(_FABRICATED_TURN.match(sentence.lstrip()) or _PASTED_SOURCE.search(sentence))
+
+
+def is_thought_leak(sentence: str) -> bool:
+    """한글이 하나도 없는 영어 문장인지 — 생각 예산에 잘린 모델이 답 칸에 이어 쓴 영어 생각
+    (2026-12-22 실측: 마른기침 답 뒤에 'Did I use bolding? Yes.' 같은 자기 점검과 '*Wait, the prompt says …').
+    영어 낱말이 3개 이상일 때만 — 'NSAIDs' 같은 약 분류 낱말 하나는 걸리지 않는다."""
+    text = sentence.strip()
+    return not re.search(r"[가-힣]", text) and len(re.findall(r"[A-Za-z]{2,}", text)) >= 3
 
 
 def cut_fabricated_turns(text: str) -> str:

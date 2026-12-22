@@ -273,3 +273,23 @@ def test_loose_number_check_drops_only_that_sentence(client):
     body = _ask(client, "항응고정 먹을 때 조심할 거 있어?")
     assert "출혈" in body["reply"] and "913" not in body["reply"]
     assert "숫자가 든 문장은 뺐어요" in body["reply"]
+
+
+def test_loose_previous_drug_comparison_goes_through_planner(client, monkeypatch):
+    # '그중에 위에 부담이 덜한 건?'은 새 증상이 아니라 앞 답의 약 비교 — 바로가기 대신 계획이 설명서를 찾게 한다
+    llm = _KindLLM("previous")
+    _use_kind(monkeypatch, llm)
+    _ask(client, "그중에 위에 부담이 덜한 건 뭐야?")
+    assert llm.plans
+
+
+def test_loose_answer_stops_at_leaked_english_thought(client):
+    # 한국어 답 뒤에 새어 나온 영어 생각은 보내지 않는다 (생각 예산에 잘린 모델, 2026-12-22 실측)
+    class LeakLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            self.systems.append(system)
+            return "항응고정은 출혈에 주의해야 해요.\n- Did I use only the provided info? Yes.\n- Is the tone polite? Yes."
+
+    _use_llm(LeakLLM(("search_our_drugs", "항응고정")))
+    body = _ask(client, "항응고정 먹을 때 조심할 거 있어?")
+    assert "출혈" in body["reply"] and "Did I" not in body["reply"] and "polite" not in body["reply"]

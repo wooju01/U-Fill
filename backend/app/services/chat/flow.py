@@ -15,6 +15,7 @@ from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
     SUMMARY_CONSULT,
     strip_drug_links,
+    compact_code_lists,
     ANIMAL_WORDS,
     to_vet_voice,
     NO_SOURCE_REPLY,
@@ -173,6 +174,11 @@ def chat_events(
     """
     # 앞 답의 약 이름 링크('[타론캡슐](drug:12)')는 AI에게 넘기지 않는다 (번호를 옮겨 적으면 숫자 검사에 걸림)
     messages = [m.model_copy(update={"content": strip_drug_links(m.content)}) for m in messages]
+    # 코드가 붙인 목록(증상 근거·내 기록 날짜별 약)은 약 이름 한 줄로 줄인다 — AI가 목록 모양을 베끼지 않게 (2026-12-22)
+    messages[:-1] = [
+        m.model_copy(update={"content": compact_code_lists(m.content)}) if m.role == "assistant" else m
+        for m in messages[:-1]
+    ]
     by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
     # 답 블록 조립 순서: tool 호출과 답 토막이 나온 순서 그대로 쌓는다 (위치·이름 매칭 없음).
     # 같은 답의 블록은 같은 chat_id(uuidv7 32자리 hex)를 갖고 seq 1, 2, 3... 순서대로 붙인다.

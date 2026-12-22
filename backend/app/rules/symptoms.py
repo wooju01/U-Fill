@@ -184,8 +184,13 @@ _FIRST_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 _PAREN = re.compile(r"\([^)]*\)")
 
 
+# 번호 목록 머리 ('1. ', '1) ', '①') — 식약처 허가정보 효능은 '1. 다음 질병으로 인한 기침, 가래 …\n2. …' 모양이라
+# 그대로 자르면 첫 문장이 '1.'만 남았음(2026-12-22 실측: 시네츄라시럽·에페리손 근거가 '“1.”')
+_LIST_HEAD = re.compile(r"^\s*(?:\d{1,2}\s*[.)]|[\u2460-\u2473])\s*")
+
+
 def _first_sentence(text: str) -> str:
-    return _FIRST_SENTENCE.split(text.strip(), maxsplit=1)[0].strip()
+    return _FIRST_SENTENCE.split(_LIST_HEAD.sub("", text.strip()), maxsplit=1)[0].strip()
 
 
 # 낱말 앞에 원인이 붙음 ('멀미에 의한 어지러움·구토·두통') — 그 증상 자체에 쓰는 약이 아니다
