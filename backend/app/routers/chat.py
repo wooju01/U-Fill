@@ -54,6 +54,7 @@ from app.prompts import PROMPTS, ChatPrompts
 from app.prompts.loader import model_defaults
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
 from app.providers.embedding.base import EmbeddingProvider
+from app.providers import factory as providers
 from app.providers.llm.base import LLMProvider
 from app.providers.ocr.base import OCRProvider
 from app.providers.public_data.mock import MockPublicDataClient
@@ -154,6 +155,10 @@ def tool_context_factory(
 ) -> CtxFactory:
     """도구가 쓸 저장소·프로바이더를 묶는 함수를 만든다 (HTTP 채팅과 답변 작업이 함께 쓴다)."""
     combo = make_combo_taboo_fetcher(settings, drugs)
+    # 증상으로 약 찾기의 C 방식 (질문 정리는 기본 채팅 모델, 그다음 임베딩·리랭커 — 같은 8080 라우터)
+    c_llm, c_embedder, c_reranker = (
+        providers.make_llm(settings), providers.make_embedding(settings), providers.make_reranker(settings)
+    )
 
     def factory(search_text: str, query_vector: list[float]) -> ToolContext:
         return ToolContext(
@@ -174,6 +179,9 @@ def tool_context_factory(
             found_labels=found,
             # 실제 DUR 병용금기 (지원님 상세 화면과 같은 조회·저장). mock DB이거나 키가 없으면 None → mock 규칙만
             combo_taboos=combo,
+            llm=c_llm,
+            embedder=c_embedder,
+            reranker=c_reranker,
         )
 
     return factory
