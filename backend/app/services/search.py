@@ -1,5 +1,6 @@
 """F06 임베딩 기반 통합 검색 (RAG)."""
 
+import logging
 from collections.abc import Callable, Iterator
 
 from app.providers.embedding.base import EmbeddingProvider
@@ -10,6 +11,8 @@ from app.rag.retriever import Retriever
 from app.services.drug_loader import looks_like_product_name
 from app.schemas.drugs import DrugKind
 from app.schemas.search import SearchHit, SearchResponse
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM = "검색된 약 정보만 근거로, 의학적 판단 없이 2문장 이내로 설명하라."
 
@@ -30,12 +33,26 @@ def unified_search(
     with error_stage("검색어 이해(임베딩)"):
         vector = embedder.embed([query])[0]
     hits = retriever.search(query, vector, kind, top_k)
+    _log_semantic_scores(hits, kind)
     # 공공 API에서 같은 이름의 약을 더 받아 온다 (DB에 일부만 있어도 나머지를 채움).
     # 언제 실제로 API를 부를지(제품명처럼 보이는지, 이미 찾아본 이름인지)는 load_by_name이 정한다.
     if load_by_name and load_by_name(query, kind) > 0:
         hits = retriever.search(query, vector, kind, top_k)
     hits = _only_exact_if_any(hits)
     return SearchResponse(query=query, answer=_answer(llm, query, hits), hits=hits)
+
+
+def _log_semantic_scores(hits: list[SearchHit], kind: DrugKind | None) -> None:
+    """의미 검색 코사인 점수를 로그에 남긴다 (실제 사용에서 점수가 어떻게 나오는지 보려고).
+
+    검색어는 개인 건강 정보일 수 있어 남기지 않고 점수·개수·대상만. 측정 질문 세트는 scripts/embed_eval.py.
+    """
+    scores = [h.score for h in hits if h.match == "semantic"]
+    if scores:
+        logger.info(
+            "의미 검색 점수: 대상 %s · 결과 %d개 · 1등 %.3f · 평균 %.3f · 꼴찌 %.3f",
+            kind or "전체", len(scores), scores[0], sum(scores) / len(scores), scores[-1],
+        )
 
 
 def _only_exact_if_any(hits: list[SearchHit]) -> list[SearchHit]:
@@ -119,6 +136,7 @@ def unified_search_stream(
                 with error_stage("검색어 이해(임베딩)"):
                     vector = embedder.embed([query])[0]
                 hits = retriever.search(query, vector, kind, top_k)
+                _log_semantic_scores(hits, kind)
             yield {"type": "hits", "stage": "semantic", "hits": hits}
         yield {"type": "answer", "answer": _answer(llm, query, hits[:top_k])}
     except AppError as e:

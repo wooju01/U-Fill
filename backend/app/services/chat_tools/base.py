@@ -6,7 +6,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
+from app.providers.embedding.base import EmbeddingProvider
+from app.providers.llm.base import LLMProvider
 from app.providers.public_data.base import PublicDataClient
+from app.providers.rerank.base import Reranker
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.text import keywords, raw_word
 from app.rag.retriever import Retriever
@@ -67,6 +70,12 @@ class ToolContext:
     # 우리 DB를 쓰는 도구는 이 잠금 안에서 하나씩 돈다 (run_tool). 저장소·검색기가 요청 하나의 DB 세션을 같이 쓰는데,
     # 여러 약을 동시에 찾을 때 세션을 여러 스레드가 함께 쓰면 안 된다. replace()로 만든 약별 ctx도 같은 잠금을 쓴다
     db_lock: threading.Lock = field(default_factory=threading.Lock)
+    # 증상으로 약 찾기의 C 방식(AI가 질문 정리 → 우리 DB 그 항목에서 찾기 → 리랭커). 하나라도 없으면 예전 방식(e약은요)만
+    llm: LLMProvider | None = None
+    embedder: EmbeddingProvider | None = None
+    reranker: Reranker | None = None
+    # C 방식 질문 정리 결과를 한 질문 안에서 다시 쓰려고 담아 둔다 (계획 앞에서 한 번 정리하면 도구가 다시 묻지 않음)
+    question_plan: dict = field(default_factory=dict)
 
     @property
     def drug_repo(self) -> DrugsRepository:

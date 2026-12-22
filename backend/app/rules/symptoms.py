@@ -282,23 +282,41 @@ def symptom_query_terms(query: str, question: str) -> list[str]:
     return terms or symptom_terms(question)
 
 
-def symptom_observation(terms: list[str], drugs: list[SymptomDrug], question: str, consult: list[str]) -> str:
-    """AI에게 넘길 도구 결과: 찾은 약과 효능 원문 (+ 술 이야기면 음주 주의 원문, 상담만 안내하는 증상의 안내)."""
+def _found_what(where: str, section: str, terms: list[str], shown: str, matched: str) -> str:
+    """'식약처 e약은요에서 효능에 '두통'이 적힌 약' / C 방식은 '…에서 효능 글이 '두통'과 잘 맞는 약'."""
+    if matched == "적힌":
+        return f"{where}에서 {section}에 {shown} 적힌 약"
+    word = "·".join(terms)
+    last = word[-1] if word else "가"
+    josa = "과" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "와"
+    return f"{where}에서 {section} 글이 '{word}'{josa} 잘 맞는 약"
+
+
+def symptom_observation(
+    terms: list[str], drugs: list[SymptomDrug], question: str, consult: list[str],
+    where: str = "식약처 e약은요", section: str = "효능", matched: str = "적힌",
+) -> str:
+    """AI에게 넘길 도구 결과: 찾은 약과 효능 원문 (+ 술 이야기면 음주 주의 원문, 상담만 안내하는 증상의 안내).
+
+    where·section·matched: C 방식(우리 약 데이터의 그 항목 + 리랭커)이면 '우리 약 데이터 … 맞는' 식으로 바꿔 쓴다."""
     lines: list[str] = []
     if terms:
         shown = _quoted_subject("·".join(terms))
         if drugs:
-            lines.append(f"식약처 e약은요에서 효능에 {shown} 적힌 약 {len(drugs)}개:")
+            lines.append(f"{_found_what(where, section, terms, shown, matched)} {len(drugs)}개:")
             lines += [f"- {d.name}: {efficacy_quote(d)}" for d in drugs]
         else:
-            lines.append(f"식약처 e약은요에서 효능에 {shown} 적힌 약을 찾지 못함. 약 이름을 말하지 말고 약사 상담을 권한다.")
+            lines.append(f"{where}에서 {section}에 {shown} 적힌 약을 찾지 못함. 약 이름을 말하지 말고 약사 상담을 권한다.")
     if _ALCOHOL.search(question):
         lines += [f"- {d.name} 설명서의 음주 주의: {q}" for d in drugs if (q := alcohol_quote(d))]
     lines += consult
     return "\n".join(lines)
 
 
-def symptom_evidence(terms: list[str], drugs: list[SymptomDrug], question: str, consult: list[str]) -> str:
+def symptom_evidence(
+    terms: list[str], drugs: list[SymptomDrug], question: str, consult: list[str],
+    where: str = "식약처 e약은요", section: str = "효능", basis: str = "", matched: str = "적힌",
+) -> str:
     """AI 답 아래에 규칙이 붙이는 근거: 약마다 설명서 효능 원문, 고른 기준, 음주 주의 원문, 상담만 안내하는 증상의 안내.
 
     AI가 약을 빠뜨리거나 효능을 바꿔 말해도 원문 근거는 그대로 보인다 (사용자 요청: 추천한 약의 근거).
@@ -308,14 +326,16 @@ def symptom_evidence(terms: list[str], drugs: list[SymptomDrug], question: str, 
         shown = _quoted_subject("·".join(terms))
         if drugs:
             parts += [
-                f"**근거** 식약처 e약은요에서 효능에 {shown} 적힌 약이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
-                + "\n".join(f"- **{d.name}** — 효능 원문: “{efficacy_quote(d)}”" for d in drugs),
-                f"**고른 기준** 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요"
-                "(감기약처럼 여러 증상 중 하나이거나 원인이 붙은 약은 뒤로). 근거 카드를 누르면 설명서 전체를 볼 수 있어요.",
+                f"**근거** {_found_what(where, section, terms, shown, matched)}이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
+                + "\n".join(f"- **{d.name}** — {section} 원문: “{efficacy_quote(d)}”" for d in drugs),
+                basis or (
+                    f"**고른 기준** 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요"
+                    "(감기약처럼 여러 증상 중 하나이거나 원인이 붙은 약은 뒤로). 근거 카드를 누르면 설명서 전체를 볼 수 있어요."
+                ),
             ]
         else:
             parts.append(
-                f"식약처 e약은요에서 효능에 {shown} 적힌 약을 찾지 못했어요. "
+                f"{where}에서 {section}에 {shown} 적힌 약을 찾지 못했어요. "
                 "약국에서 약사에게 증상을 말하고 상담해 보세요. 증상이 계속되거나 심해지면 병원에 가 보세요."
             )
     if drugs and _ALCOHOL.search(question):

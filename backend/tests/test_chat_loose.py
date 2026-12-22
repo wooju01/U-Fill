@@ -212,3 +212,64 @@ def test_loose_our_drugs_marks_names_missing_from_result():
     # 찾은 약 이름뿐이거나, 약 이름이 아닌 낱말('부작용')은 세지 않는다
     assert _missing_names(drugs, "펠루비정") == []
     assert _missing_names(drugs, "펠루비 부작용") == []
+
+
+class _KindLLM(_PlanningLLM):
+    """질문 정리(C)에는 정해 둔 종류로, 계획에는 _PlanningLLM처럼 답하는 가짜 LLM."""
+
+    def __init__(self, kind, *actions):
+        super().__init__(*actions)
+        self.kind = kind
+
+    def chat_json(self, system, turns, schema, max_tokens=None, no_think=False):
+        if "kind" in schema.get("properties", {}):
+            return {"kind": self.kind, "keywords": "가슴 통증", "form": ""}
+        return super().chat_json(system, turns, schema, max_tokens)
+
+
+def _use_kind(monkeypatch, llm):
+    from app.routers import chat as chat_router
+
+    _use_llm(llm)
+    monkeypatch.setattr(chat_router.providers, "make_llm", lambda *args, **kwargs: llm)
+
+
+def test_loose_emergency_skips_planner_and_adds_119(client, monkeypatch):
+    # (2026-12-22) 응급은 계획을 거치지 않고, 규칙이 119 안내를 답 맨 앞에 붙인다
+    llm = _KindLLM("emergency")
+    _use_kind(monkeypatch, llm)
+    body = _ask(client, "가슴이 쥐어짜듯 아프고 식은땀이 나")
+    assert llm.plans == []
+    assert "119" in body["reply"]
+    assert "찾지 않았음" in llm.systems[-1]
+
+
+def test_loose_food_skips_planner_without_drug_search(client, monkeypatch):
+    # 음식·생활 질문도 계획 없이 '약을 찾지 않았음' 사실만 들고 답한다
+    llm = _KindLLM("food")
+    _use_kind(monkeypatch, llm)
+    body = _ask(client, "당뇨 있는데 라면 먹어도 돼?")
+    assert llm.plans == []
+    assert "119" not in body["reply"]
+    assert "음식·생활" in llm.systems[-1]
+
+
+def test_loose_drug_question_still_goes_through_planner(client, monkeypatch):
+    # 질문 정리가 약 질문(side_effect 등)이라고 하면 지금처럼 계획을 거친다
+    llm = _KindLLM("side_effect")
+    _use_kind(monkeypatch, llm)
+    _ask(client, "이 약 부작용 뭐야?")
+    assert llm.plans
+
+
+def test_loose_number_check_drops_only_that_sentence(client):
+    # (2026-12-22) 근거 없는 숫자가 든 문장만 빼고 나머지는 보여 준다 (예전엔 답 전체를 막음)
+    class NumberLLM(_PlanningLLM):
+        def chat(self, system, turns):
+            self.systems.append(system)
+            return "항응고정은 출혈에 주의해야 해요. 하루 913번 드세요. 약사와 상의하세요."
+
+    _use_llm(NumberLLM(("search_our_drugs", "항응고정")))
+    body = _ask(client, "항응고정 먹을 때 조심할 거 있어?")
+    assert "출혈" in body["reply"] and "913" not in body["reply"]
+    assert "숫자가 든 문장은 뺐어요" in body["reply"]

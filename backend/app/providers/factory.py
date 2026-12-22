@@ -25,6 +25,9 @@ from app.providers.public_data.dur import DurApiClient
 from app.providers.public_data.e_drug import EDrugApiClient
 from app.providers.public_data.mock import MockPillIdClient, MockPublicDataClient
 from app.providers.public_data.pill_id import PillIdApiClient
+from app.providers.rerank.base import Reranker
+from app.providers.rerank.llamacpp import LlamaCppReranker
+from app.providers.rerank.mock import MockReranker
 from app.providers.vision.base import VisionProvider
 from app.providers.vision.mock import MockVision
 from app.providers.vision.qwen import QwenVision
@@ -58,6 +61,13 @@ def make_embedding(settings: Settings) -> EmbeddingProvider:
     return LlamaCppEmbedding(
         settings.llm_base_url, model_defaults()[1], settings.embedding_dim, settings.request_timeout_seconds
     )
+
+
+def make_reranker(settings: Settings) -> Reranker:
+    """리랭커 연결 (임베딩과 같은 라우터라 MOCK_EMBEDDING을 따른다)."""
+    if settings.is_mock("embedding"):
+        return MockReranker()
+    return LlamaCppReranker(settings.llm_base_url, settings.request_timeout_seconds)
 
 
 def make_ocr(settings: Settings) -> OCRProvider:

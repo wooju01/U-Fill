@@ -306,10 +306,29 @@ def test_llm_overview_think_budget_thinks_before_filling_cells():
 def test_llm_without_overview_think_budget_fills_cells_without_thinking():
     def handler(request):
         body = json.loads(request.content)
-        assert "chat_template_kwargs" not in body and body["max_tokens"] == 800
+        # 답 쓰기 예산만 있으면 칸 채우기에는 생각하지 않는다 — 생각하는 모델은 예산 0으로 바로 JSON을 쓰게 한다 (2026-12-22)
+        assert body["thinking_budget_tokens"] == 0 and body["max_tokens"] == 800
         line = f"data: {json.dumps({'choices': [{'delta': {'content': '{}'}}]}, ensure_ascii=False)}"
         return httpx.Response(200, text=line + "\n\ndata: [DONE]\n\n")
 
-    # 답 쓰기 예산만 있으면 칸 채우기에는 생각을 켜지 않는다
     llm = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler), think_budget=384)
     assert list(llm.chat_json_stream_parts("시스템", [ChatTurn("user", "칸")], {"type": "object"}, max_tokens=800)) == [("answer", "{}")]
+
+
+def test_llm_json_of_thinking_model_writes_json_without_thinking():
+    # 생각하는 모델(think_budget > 0)은 계획 JSON에 생각 예산 0을 준다 — 몰래 생각해 192토큰 한도를 다 쓰고 JSON이 잘렸음(2026-12-22 실측)
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"action": "answer"}'}}]})
+
+    llm = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=128)
+    assert llm.chat_json("시스템", [ChatTurn("user", "질문")], {"type": "object"}) == {"action": "answer"}
+    assert seen["chat_template_kwargs"] == {"enable_thinking": True} and seen["thinking_budget_tokens"] == 0
+
+    # 생각하지 않는 모델은 그대로
+    seen.clear()
+    plain = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler))
+    plain.chat_json("시스템", [ChatTurn("user", "질문")], {"type": "object"})
+    assert "chat_template_kwargs" not in seen

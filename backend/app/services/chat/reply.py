@@ -132,6 +132,9 @@ def _efficacy_keys(efficacies: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
+# 근거 없는 숫자가 든 문장을 뺐을 때 답 끝에 붙이는 안내 (정식 방식)
+NUMBER_DROPPED_NOTE = "확인되지 않은 숫자가 든 문장은 뺐어요. 복용량은 설명서나 약사에게 확인하세요."
+
 def _stream_reply(
     llm: LLMProvider,
     system: str,
@@ -234,8 +237,14 @@ def _stream_reply(
                     continue
                 item, pending_item = item or pending_item, False
                 # 근거에 없는 숫자가 있으면 그 문장부터 멈추고 답 전체를 막는다 (권유 문장이어도 먼저 본다)
+                # (2026-12-22, 정식 방식) 답 전체를 막지 않고 그 문장만 빼고 이어 간다 — 끝에 안내 한 줄
+                # (실측: '팔에 빨간 게 올라왔어'의 답이 숫자 한 문장 때문에 통째로 사라졌음)
                 if check_numbers and ungrounded_numbers(text, context):
-                    return raw, True, flags
+                    if not loose_rules():
+                        return raw, True, flags
+                    flags.add("number")
+                    skipped = True
+                    continue
                 # (2026-12-16 규칙 줄이기) 복용량 권유 문장 빼기(is_dose_advice)는 부르지 않는다 —
                 # 설명서에 적힌 복용량('성인 1일 권장량은 10mg')은 그대로 보여 준다. 근거에 없는 숫자는 위에서 막힌다
                 if has_overconfident_claim(text):
@@ -275,6 +284,12 @@ def _stream_reply(
         close = getattr(stream, "close", None)
         if close:
             close()  # 막혀서 일찍 멈추면 AI 서버 스트림도 닫는다
+    if "number" in flags:
+        if not sent:
+            # 보낸 문장이 하나도 없으면 예전처럼 막는다 (호출하는 쪽이 정해진 안내로 바꾼다)
+            return raw, True, flags
+        sent.append("\n\n" + NUMBER_DROPPED_NOTE)
+        yield ChatEvent(type="delta", text="\n\n" + NUMBER_DROPPED_NOTE)
     return "".join(sent), False, flags
 
 
