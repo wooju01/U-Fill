@@ -1,0 +1,55 @@
+# CI: PR과 dev·main 푸시 때 GitHub 서버에서 테스트·빌드만 돌린다 (배포는 아직 없음)
+# - 백엔드: tests/conftest.py가 모든 외부 연동을 mock, 저장소를 메모리로 고정해 DB·llama 서버·API 키 없이 돈다
+# - 프론트: 빌드가 되는지만 본다
+# 나중에 Rust로 옮기면 같은 모양으로 job 하나(cargo test)를 더하면 된다
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+# 같은 브랜치에 새로 푸시하면 앞에 돌던 검사는 취소
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: 백엔드 테스트 (pytest, mock)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      # .python-version(3.12)을 uv가 읽어 받는다. --locked: uv.lock이 pyproject와 어긋나면 실패
+      - run: uv sync --locked
+      - run: uv run pytest -q
+
+  frontend:
+    name: 프론트 빌드 (vite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
