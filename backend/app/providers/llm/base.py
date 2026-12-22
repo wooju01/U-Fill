@@ -32,8 +32,12 @@ class LLMProvider(ABC):
         for piece in self.chat_stream(system, turns):
             yield ("answer", piece)
 
-    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
+    def chat_json(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None, no_think: bool = False
+    ) -> dict | None:
         """JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기, 칸 채우기). max_tokens를 비우면 짧은 답(192토큰).
+
+        no_think: 생각하지 말고 바로 JSON을 쓰게 한다 (MedGemma 2는 서버에서 생각을 꺼도 몰래 생각해 한도를 다 쓰고 빈 답을 냄).
 
         지원하지 않거나 형식이 틀리면 None — 호출하는 쪽이 규칙 기반으로 대신 정한다.
         """

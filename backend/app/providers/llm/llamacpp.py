@@ -97,7 +97,7 @@ class LlamaCppLLM(LLMProvider):
     def _json_payload(self, system: str, turns: list[ChatTurn], schema: dict, tokens: int) -> dict:
         messages = [{"role": "system", "content": system}]
         messages += [{"role": t.role, "content": t.content} for t in turns]
-        return {
+        payload = {
             "model": self.model,
             "messages": messages,
             # 기본은 에이전트 한 단계(생각 한 문장 + 도구 + 검색어). 항목별 정리처럼 칸이 많으면 늘려서 부른다
@@ -105,6 +105,12 @@ class LlamaCppLLM(LLMProvider):
             "temperature": 0,
             "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
         }
+        if self.think_budget > 0:
+            # 생각하는 모델(MedGemma 2)은 JSON(계획·질문 정리 등)을 쓸 때 생각을 켜고 예산 0을 준다 — 바로 JSON을 쓴다.
+            # 서버에서 생각을 꺼도 몰래 생각해 192토큰 한도를 다 쓰고 JSON이 잘려 계획을 다시 묻느라 20~60초씩 들었음(2026-12-22 실측).
+            # 계획 JSON의 thought 칸(AI가 적는 이유)은 그대로다. 칸 채우기(chat_json_stream_parts)는 아래에서 자기 예산으로 덮어쓴다
+            payload |= {"chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 0}
+        return payload
 
     def chat_json_stream(
         self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
@@ -143,13 +149,19 @@ class LlamaCppLLM(LLMProvider):
             if delta.get("content"):
                 yield ("answer", delta["content"])
 
-    def chat_json(self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None) -> dict | None:
+    def chat_json(
+        self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None, no_think: bool = False
+    ) -> dict | None:
         # llama-server는 response_format의 JSON 스키마로 출력 형식을 강제한다 (문법 기반 샘플링)
         # 스트리밍이 아니라 다 만들어질 때까지 기다리므로, 출력을 길게 요청하면 그만큼 더 기다린다
         # (실측: 자렐토 항목별 정리 659토큰, 초당 26.7토큰 → 31초로 30초 제한을 넘겼음)
         tokens = max_tokens or 192
         timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
-        data = post_json(f"{self.base_url}/chat/completions", self._json_payload(system, turns, schema, tokens), timeout, self.transport)
+        payload = self._json_payload(system, turns, schema, tokens)
+        if no_think:
+            # 생각을 켜고 예산 0을 주면 바로 JSON을 쓴다 (생각 예산이 없는 모델도 이 호출만은 바로 쓰게)
+            payload |= {"chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 0}
+        data = post_json(f"{self.base_url}/chat/completions", payload, timeout, self.transport)
         try:
             parsed = json.loads(data["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError):

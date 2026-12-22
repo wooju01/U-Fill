@@ -18,6 +18,11 @@ class Retriever(ABC):
         """임베딩 없이 제품명 일치만 찾는다. 기본은 search 결과에서 이름 일치만 (PgVector는 SQL로 바로 찾음)."""
         return [h for h in self.search(query, [], kind, top_k) if h.match == "name"]
 
+    def search_section(self, query_vector: list[float], section: str, limit: int) -> list[SearchHit]:
+        """사람 약에서 그 항목(효능·부작용 등)의 조각만 의미 검색한다. 약 하나당 하나, snippet은 그 항목 본문 전체.
+        기본은 빈 목록 (지원하지 않는 검색기면 부르는 쪽이 다른 방법으로 찾는다)."""
+        return []
+
 
 class MockRetriever(Retriever):
     """벡터 대신 단순 글자 포함 여부로 찾는 mock."""
@@ -131,6 +136,30 @@ class PgVectorRetriever(Retriever):
         }
         if kind:
             params["kind"] = kind
+        rows = self.session.execute(sql, params).mappings()
+        return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+
+    def search_section(self, query_vector: list[float], section: str, limit: int) -> list[SearchHit]:
+        # 증상으로 약 찾기(C 방식): 찾을 낱말 벡터로 그 항목 조각만 보고, 약마다 가장 가까운 조각 하나 →
+        # 리랭커에 넘길 글은 그 약의 그 항목 본문(가장 짧은 것) — scripts/rag_eval.py의 C와 같다
+        sql = text(
+            """
+            WITH ranked AS (
+                SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source,
+                       c.embedding <=> CAST(:qv AS vector) AS distance
+                FROM drug_chunks c
+                JOIN drug_sections s ON s.id = c.section_id
+                JOIN drugs d ON d.id = s.drug_id
+                WHERE c.embedding IS NOT NULL AND d.kind = 'human' AND s.section_type = :section
+            ), best AS (
+                SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, distance
+            )
+            SELECT b.*, (SELECT body FROM drug_sections
+                         WHERE drug_id = b.drug_id AND section_type = :section ORDER BY length(body) LIMIT 1) AS body
+            FROM best b ORDER BY distance LIMIT :limit
+            """
+        )
+        params = {"qv": "[" + ",".join(f"{v:.7f}" for v in query_vector) + "]", "section": section, "limit": limit}
         rows = self.session.execute(sql, params).mappings()
         return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
 

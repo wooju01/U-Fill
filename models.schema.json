@@ -89,6 +89,7 @@
                     "mmproj-auto": { "type": "boolean" },
                     "reasoning": { "type": "string" },
                     "embedding": { "type": "boolean" },
+                    "reranking": { "type": "boolean", "description": "reranker 모델 (/v1/rerank)" },
                     "pooling": { "type": "string" },
                     "b": { "type": "integer" },
                     "ub": { "type": "integer" }

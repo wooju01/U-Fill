@@ -62,6 +62,7 @@ from app.services.chat_tools import (
     run_tool,
 )
 from app.services.chat_tools.labels import NARCOTIC_MARK
+from app.services.chat_tools.symptom import question_kind
 from app.services.chat_tools.records import _pretty_day
 from app.services.chat.correct import (
     LOOSE_CANDIDATES,
@@ -390,7 +391,33 @@ def _chat_events(
     typo_candidates: list[tuple[str, str]] = []
     typo_fact = ""
     typo_at = 0
-    for _ in range(MAX_STEPS_LOOSE if loose_rules() else MAX_STEPS):
+    # (2026-12-22 시험) 증상 질문 지름길: 약 이름 없는 질문은 계획보다 먼저 AI가 질문을 정리한다(C 방식, 질문 종류).
+    # 증상·음식·응급이면 계획 단계 없이 증상 도구(C) 결과로 바로 답한다 — 계획을 두 번 부르지 않아 25~40초 빨라짐.
+    # 응급이면 도구가 119 안내(notices)를 붙인다. 잡담이면 바로 잡담 답. 그 밖(내 약·병용·약 정보)과 정리 실패는 지금처럼 계획으로
+    shortcut = False
+    if loose_rules() and not names and not has_our_drug(replace(base_ctx, search_text=question)):
+        yield ChatEvent(type="status", message="질문을 정리하는 중")
+        kind = question_kind(base_ctx)
+        own_tools = any(h in _RECORD_TOOLS or h == "check_interactions" for h in hints)
+        if kind == "none" and set(hints) <= {NO_TOOL}:
+            yield from _small_talk()
+            return
+        if kind in ("emergency", "food") or (kind == "symptom" and not own_tools):
+            label = TOOLS[SYMPTOM_ACTION].label
+            thought = {"emergency": "위급할 수 있는 상황이라 약을 찾지 않아요", "food": "음식·생활 질문이라 약을 찾지 않아요"}.get(
+                kind, "증상에 맞는 약을 찾아볼게요"
+            )
+            step = AgentStep(thought=thought, tool=label, query=question, found=False, by_rule=False)
+            yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
+            result = run_tool(SYMPTOM_ACTION, replace(base_ctx, search_text=question))
+            shortcut = bool(result.observation)
+            yield ChatEvent(
+                type="tool_done", message=f"{label}: {'찾음' if shortcut else '결과 없음'}",
+                step=step.model_copy(update={"found": shortcut}),
+            )
+            if shortcut:
+                done.append(_Step(SYMPTOM_ACTION, question, question, thought, False, result))
+    for _ in range(0 if shortcut else (MAX_STEPS_LOOSE if loose_rules() else MAX_STEPS)):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
         action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic, facts=typo_fact)
         if action == ANSWER:
