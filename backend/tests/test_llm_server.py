@@ -664,3 +664,83 @@ def test_ensure_loaded_and_missing_kept(router):
     fake2 = router({"a": "loaded"})
     assert llm_server._ensure_model("http://x", "없음") is False
     assert fake2.loads == []
+
+
+class _Stopping:
+    """watch 반복을 정해진 횟수만 돌리는 가짜 Event. 기다린 시간을 적어 둔다."""
+
+    def __init__(self, rounds):
+        self.left, self.waits = rounds, []
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.left -= 1
+        return self.left < 0
+
+
+@pytest.fixture
+def watch_env(state, monkeypatch):
+    revived = []
+    monkeypatch.setattr(llm_server, "_revive", lambda settings: revived.append(1) or True)
+    monkeypatch.setattr(llm_server, "running_pid", lambda: None)
+    return revived
+
+
+def test_watch_revives_after_two_failures(watch_env):
+    llm_server._watch_loop(_settings(), _Stopping(1))
+    assert watch_env == []
+    llm_server._watch_loop(_settings(), _Stopping(2))
+    assert watch_env == [1]
+
+
+def test_watch_leaves_healthy_or_intentionally_stopped(watch_env, state, monkeypatch):
+    llm_server.stop()  # 일부러 끔 → 다시 켜지 않는다
+    llm_server._watch_loop(_settings(), _Stopping(30))
+    assert watch_env == []
+    monkeypatch.setattr(llm_server, "is_healthy", lambda url: True)
+    llm_server.start(_settings())  # 다시 켜면 표시가 지워진다
+    assert not (state / ".llm" / "stopped").exists()
+    llm_server._watch_loop(_settings(), _Stopping(30))
+    assert watch_env == []
+
+
+def test_watch_waits_longer_when_process_is_alive(watch_env, monkeypatch):
+    monkeypatch.setattr(llm_server, "running_pid", lambda: 4242)
+    monkeypatch.setattr(llm_server, "_is_llama", lambda pid: True)
+    llm_server._watch_loop(_settings(), _Stopping(llm_server.HUNG_CHECKS - 1))
+    assert watch_env == []
+    llm_server._watch_loop(_settings(), _Stopping(llm_server.HUNG_CHECKS))
+    assert watch_env == [1]
+
+
+def test_watch_backs_off_when_revive_fails(watch_env, monkeypatch):
+    def broken(settings):
+        raise OSError("못 띄움")
+
+    monkeypatch.setattr(llm_server, "_revive", broken)
+    stopping = _Stopping(9)
+    llm_server._watch_loop(_settings(), stopping)
+    assert [w for w in stopping.waits if w != llm_server.WATCH_SECONDS] == [30, 60, 120]
+
+
+def test_revive_does_not_kill_other_program(state, monkeypatch):
+    """pid 파일의 번호를 다른 프로그램이 쓰고 있으면 끄지 않고 새로 띄운다."""
+    calls = []
+    monkeypatch.setattr(llm_server, "running_pid", lambda: 4242)
+    monkeypatch.setattr(llm_server, "_kill", lambda: calls.append("kill"))
+    monkeypatch.setattr(llm_server, "start", lambda settings: calls.append("start") or "띄움")
+    monkeypatch.setattr(llm_server, "_wait_server", lambda url: True)
+    monkeypatch.setattr(llm_server, "_wanted_models", lambda settings: ["bge-m3", "medgemma2"])
+    monkeypatch.setattr(llm_server, "_ensure_model", lambda root, model: calls.append(model))
+    monkeypatch.setattr(llm_server, "_is_llama", lambda pid: False)
+    assert llm_server._revive(_settings()) and calls == ["start", "medgemma2"]
+    calls.clear()
+    monkeypatch.setattr(llm_server, "_is_llama", lambda pid: True)
+    assert llm_server._revive(_settings()) and calls == ["kill", "start", "medgemma2"]
+
+
+def test_watch_does_nothing_when_all_mock(state, monkeypatch):
+    started = []
+    monkeypatch.setattr(llm_server, "_watch_loop", lambda *a: started.append(1))
+    llm_server.watch(_settings())
+    assert started == []
