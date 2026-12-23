@@ -3,6 +3,7 @@ import { useApi } from '../hooks/useApi.js'
 import WarningBadge from '../components/common/WarningBadge.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import ComboTaboos from '../components/drug/ComboTaboos.jsx'
+import MfdsLink from '../components/drug/MfdsLink.jsx'
 import { getDrug, getFoodCautions } from '../api'
 import { KIND_LABELS, PERMIT_UNLISTED, narcoticLabel } from '../constants/drugs.js'
 import { lastSearchUrl } from '../hooks/searchCache.js'
@@ -42,6 +43,7 @@ export default function DrugDetail() {
           {[item.company_name, item.efficacy_group, kind === 'animal' ? null : `품목기준코드 ${item.item_code}`].filter(Boolean).join(' · ')}
           {item.ingredients.length > 0 && ` · 성분 ${item.ingredients.join(', ')}`}
         </p>
+        <MfdsLink item={item} />
         {item.permit_status === PERMIT_UNLISTED && (
           <p className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
             이 약은 2023년 동물용의약품 허가 목록에 없어 허가가 취소됐을 수 있습니다. 실제 취소 여부는 확인하지 못했으니 사용 전에 확인하세요.

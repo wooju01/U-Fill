@@ -7,6 +7,7 @@ import { useApi } from '../../hooks/useApi.js'
 import { useDraggable } from '../../hooks/useDraggable.js'
 import { ErrorMessage, Loading } from '../common/Status.jsx'
 import ComboTaboos from './ComboTaboos.jsx'
+import MfdsLink from './MfdsLink.jsx'
 
 // 사람 약 상세 정보를 화면 가운데 창으로 보여 준다 (사용자 결정: 약 봉투 화면은 그대로 두고 창으로).
 // 항목(효능·사용법·주의사항 등) + 병용금기, 맨 아래 '크게 보기'는 상세 화면을 새 탭으로 연다.
@@ -55,6 +56,7 @@ export default function DrugDetailModal({ id, onClose, fullLink = true }) {
                 {item.ingredients.length > 0 && ` · 성분 ${item.ingredients.join(', ')}`}
               </p>
             )}
+            <MfdsLink item={item} />
           </div>
           <button type="button" onClick={onClose} aria-label="닫기" className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100">
             ✕
