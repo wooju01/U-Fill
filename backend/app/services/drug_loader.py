@@ -5,10 +5,12 @@
 저장은 바로 하고(제품명 검색에 곧장 나옴), 청킹·임베딩은 시간이 걸리므로 호출하는 쪽이 백그라운드로 돌린다.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
+from app.core.exceptions import AppError
 from app.providers.drug_label.base import DrugLabel
 from app.providers.drug_label.mfds import E_DRUG_SOURCE as LABEL_E_DRUG_SOURCE
 from app.providers.drug_label.mfds import PERMIT_SOURCE
@@ -17,6 +19,8 @@ from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.providers.public_data.e_drug import FetchedDrug
 from app.rag.indexer import build_chunk_vectors
 from app.schemas.drugs import DrugSection
+
+logger = logging.getLogger(__name__)
 
 # 한 번에 받아 오는 최대 건수
 FETCH_LIMIT = 30
@@ -84,6 +88,17 @@ def fetch_and_save_by_name(apis: list[NameApi], repo: DrugWriter, name: str) -> 
 def quick_search(na: NameApi, name: str, limit: int = FETCH_LIMIT) -> list[FetchedDrug]:
     """화면에 먼저 보여 줄 조회 (빠른 조회가 있으면 그것). DB를 쓰지 않아 여러 API를 동시에 불러도 된다."""
     return (na.quick or na.api).search_by_name(name, limit)
+
+
+def quick_search_with_retry(na: NameApi, name: str, limit: int = FETCH_LIMIT) -> list[FetchedDrug]:
+    """quick_search가 실패하면(시간 초과 등) 한 번만 더 부른다 (스트리밍 검색용, 사용자 결정). 두 번째도 실패하면 그 오류를 낸다."""
+    try:
+        return quick_search(na, name, limit)
+    except Exception as error:
+        # AppError 문구에는 키가 든 요청 주소가 없다. 다른 오류는 내용을 모르니 종류만 남긴다
+        reason = error.message if isinstance(error, AppError) else type(error).__name__
+        logger.warning("공공 API 한 번 더 시도: %s (%s)", na.source, reason)
+    return quick_search(na, name, limit)
 
 
 def save_fetched(

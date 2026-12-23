@@ -72,6 +72,7 @@ from app.services.chat_jobs import ChatJobs
 from app.services import drug_loader
 from app.services.ocr import is_blank_match, is_front_match
 from app.services.interactions import DurLookups
+from app.services.search import LATE, ApiResult
 
 # 약국·병원 조회 결과를 잠깐 기억 (F13, 서버 메모리)
 _pharmacy_cache = PharmacyCache()
@@ -201,8 +202,8 @@ def _complete_in_background(drugs, name: str, settings: Settings) -> None:
                 drugs, name, factory.make_embedding(settings), SqlDrugsRepository(session), STREAM_FETCH_LIMIT,
                 before_each=_chat_jobs.wait_idle,
             )
-    except Exception:
-        logging.getLogger(__name__).exception("백그라운드 정보 채우기·임베딩 실패")
+    except Exception as error:
+        _warn_failure("백그라운드 정보 채우기·임베딩 실패", error)
 
 
 def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
@@ -228,10 +229,23 @@ def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
 
 # 늦은 공공 API 응답을 뒤에서 기다리는 최대 시간(초)
 LATE_API_WAIT = 120
+# 스트리밍 검색에서 API를 한 번 부를 때의 최대 시간(초). 다시 시도까지 두 번이 LATE_API_WAIT 안에 끝나야 한다 (실측: 응답 1~50초)
+STREAM_CALL_TIMEOUT = 50
+
+
+def _warn_failure(what: str, error: Exception) -> None:
+    """실패를 로그에 남긴다. 외부 API 오류·시간 초과는 한 줄로, 그 밖(코드·DB 오류)은 찾을 수 있게 traceback까지."""
+    log = logging.getLogger(__name__)
+    if isinstance(error, AppError):
+        log.warning("%s (%s)", what, error.message)
+    elif isinstance(error, FuturesTimeout):
+        log.warning("%s (시간 초과)", what)
+    else:
+        log.warning(what, exc_info=error)
 
 
 def _save_late_in_background(future, na, name: str, settings: Settings) -> None:
-    """스트리밍 검색에서 시간 안에 못 온 API 응답을 끝까지 기다려 저장하고 임베딩한다."""
+    """스트리밍 검색에서 시간 안에 못 온 API 응답을 끝까지(한 번 더 시도하는 것까지) 기다려 저장하고 임베딩한다."""
     try:
         fetched = future.result(timeout=LATE_API_WAIT)
         with get_sessionmaker()() as session:
@@ -243,21 +257,28 @@ def _save_late_in_background(future, na, name: str, settings: Settings) -> None:
                     new, name, factory.make_embedding(settings), repo, STREAM_FETCH_LIMIT, before_each=_chat_jobs.wait_idle
                 )
         logging.getLogger(__name__).info("늦은 API 응답 저장: %s %d건", na.source, len(shown))
-    except Exception:
-        logging.getLogger(__name__).warning("늦은 API 응답 저장 실패: %s", na.source, exc_info=True)
+    except Exception as error:
+        _warn_failure(f"늦은 API 응답을 받지 못함: {na.source}", error)
 
 
-def _name_apis(settings: Settings) -> dict[str, list[drug_loader.NameApi]]:
-    """종류별로 제품명을 실시간 조회할 API (설정이 있는 것만)."""
+def _name_apis(settings: Settings, stream: bool = False) -> dict[str, list[drug_loader.NameApi]]:
+    """종류별로 제품명을 실시간 조회할 API (설정이 있는 것만).
+
+    stream: 스트리밍 검색용. 한 번 부르는 시간을 STREAM_CALL_TIMEOUT으로 줄이고 클라이언트 안의 다시 시도를 끈다
+    (다시 시도는 quick_search_with_retry가 한 번만).
+    """
+    call_timeout = min(settings.request_timeout_seconds, STREAM_CALL_TIMEOUT) if stream else settings.request_timeout_seconds
+    short = settings.model_copy(update={"request_timeout_seconds": call_timeout})
     apis: dict[str, list[drug_loader.NameApi]] = {"human": [], "animal": []}
     if settings.e_drug_api_url and settings.data_go_kr_api_key:
-        apis["human"].append(drug_loader.NameApi(factory.make_e_drug_client(settings), E_DRUG_SOURCE, "human"))
+        apis["human"].append(drug_loader.NameApi(factory.make_e_drug_client(short), E_DRUG_SOURCE, "human"))
     if settings.dur_api_url and settings.dur_api_key:
         dur = factory.make_dur_client(settings)
         # 스트리밍 검색은 목록만 먼저 보여 주고(빠름), 유형별 상세는 백그라운드에서 받아 채운다
-        apis["human"].append(drug_loader.NameApi(dur, DUR_SOURCE, "human", quick=dur.quick()))
+        listing = factory.make_dur_client_once(settings, call_timeout) if stream else dur
+        apis["human"].append(drug_loader.NameApi(dur, DUR_SOURCE, "human", quick=listing.quick()))
     if settings.animal_api_url and settings.animal_api_key:
-        client = factory.make_animal_client(settings)
+        client = factory.make_animal_client(short, retries=0) if stream else factory.make_animal_client(settings)
         # 최신 자료(15112723)가 아니면, DB(2023 목록)에 없던 약은 '2023 허가 목록에 없음'(허가 취소 가능성)으로 적어 넣는다
         status = ANIMAL_LISTED if client.is_latest else ANIMAL_UNLISTED
         apis["animal"].append(drug_loader.NameApi(client, ANIMAL_SOURCE, "animal", new_drug_status=status))
@@ -278,7 +299,7 @@ def _permit_apis(
     def search_permit(name: str, limit: int) -> list[DrugLabel]:
         found = client.search_permit(name, limit)
         if found is None:  # '없는 약'과 구분되게 실패로 알린다
-            raise RuntimeError("허가정보 조회 실패")
+            raise AppError("PUBLIC_API_ERROR", "허가정보 조회 실패", 502)
         if cancelled is not None:
             cancelled[name] = found.cancelled
         return found.labels
@@ -463,7 +484,7 @@ def _to_hit(d, drug_id: int, kind: str, source: str) -> SearchHit:
 
 def api_search_dep(
     background: BackgroundTasks, settings: Settings = Depends(get_settings)
-) -> Iterator[Callable[[str, str | None], Iterator[tuple[str, list[SearchHit]]]] | None]:
+) -> Iterator[Callable[[str, str | None], Iterator[ApiResult]] | None]:
     """통합 검색 스트리밍용: 검색어를 공공 API에 실시간으로 찾아, API 응답이 올 때마다 (출처, 결과)를 돌려주는 함수.
 
     사람 약은 의약품 제품 허가정보를 먼저 부르고, 결과가 없을 때만(실패·지연 포함) e약은요·DUR을 찾는다
@@ -471,8 +492,9 @@ def api_search_dep(
     DB에 없던 약은 바로 저장하고(임베딩 없이), 임베딩은 응답을 다 보낸 뒤 백그라운드로 한다.
     mock 모드거나 API 설정이 하나도 없으면 None (의미 검색만).
     """
-    apis = _name_apis(settings)
-    permit_apis = _permit_apis(settings)
+    apis = _name_apis(settings, stream=True)
+    permit_timeout = min(settings.drug_label_timeout_seconds, STREAM_CALL_TIMEOUT)
+    permit_apis = _permit_apis(settings.model_copy(update={"drug_label_timeout_seconds": permit_timeout}))
     if settings.is_mock("drug_db") or not (any(apis.values()) or permit_apis):
         yield None
         return
@@ -480,7 +502,7 @@ def api_search_dep(
 
         def search(
             name: str, kind: str | None, permit_only: bool = False
-        ) -> Iterator[tuple[str, list[SearchHit] | None]]:
+        ) -> Iterator[ApiResult]:
             if not drug_loader.looks_like_product_name(name):
                 return
             kinds = [kind] if kind in apis else list(apis)
@@ -495,7 +517,7 @@ def api_search_dep(
 
         def call_apis(
             chosen: list[drug_loader.NameApi], name: str, seen: set[int]
-        ) -> Iterator[tuple[str, list[SearchHit] | None]]:
+        ) -> Iterator[ApiResult]:
             word = name.strip().lower()
             # 같은 검색어를 최근에 제때 응답한 API는 그때 결과를 바로 보여 주고, 나머지 API만 부른다
             now = time.monotonic()
@@ -511,17 +533,18 @@ def api_search_dep(
             if not pending:
                 return
             repo = SqlDrugsRepository(session)
-            # API들을 동시에 부르고, 먼저 응답한 API부터 저장해 보여 준다. STREAM_API_TIMEOUT 안에 안 오면 건너뛴다
+            # API들을 동시에 부르고, 먼저 응답한 API부터 저장해 보여 준다. STREAM_API_TIMEOUT 안에 안 오면 건너뛴다.
+            # 실패하면 그 안에서 한 번만 다시 부른다 (늦은 API는 뒤에서 이어서)
             pool = ThreadPoolExecutor(max_workers=len(pending))
-            futures = {pool.submit(drug_loader.quick_search, na, name, STREAM_FETCH_LIMIT): na for na in pending}
+            futures = {pool.submit(drug_loader.quick_search_with_retry, na, name, STREAM_FETCH_LIMIT): na for na in pending}
             try:
                 for future in as_completed(futures, timeout=STREAM_API_TIMEOUT):
                     na = futures[future]
                     try:
                         shown, new = drug_loader.save_fetched(na, future.result(), repo)
-                    except Exception:
+                    except Exception as error:
                         # API 하나가 안 되면 건너뛰고 나머지 결과만 보여 준다
-                        logging.getLogger(__name__).warning("공공 API 실시간 조회 실패: %s", na.source, exc_info=True)
+                        _warn_failure(f"공공 API 실시간 조회 실패: {na.source}", error)
                         session.rollback()
                         yield na.source, None
                         continue
@@ -538,9 +561,9 @@ def api_search_dep(
                         # 화면은 기다리지 않고, 응답은 뒤에서 끝까지 받아 저장한다 (다음 검색·사람 약 탭에 나오게)
                         logging.getLogger(__name__).warning("공공 API 응답이 늦어 뒤에서 받음: %s", na.source)
                         background.add_task(_save_late_in_background, future, na, name, settings)
-                        yield na.source, None
+                        yield na.source, LATE
             finally:
-                # 늦은 API를 기다리지 않는다 (요청은 뒤에서 끝나고 결과는 버림)
+                # 늦은 API를 기다리지 않는다 (요청은 뒤에서 끝나고 _save_late_in_background가 저장)
                 pool.shutdown(wait=False, cancel_futures=True)
 
         yield search
