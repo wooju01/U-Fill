@@ -222,3 +222,53 @@ def test_permit_embeds_efficacy_only_but_saves_all():
     waited = []
     embed_and_save([(drug, NameApi(None, PERMIT_SOURCE, "human"))], MockEmbedding(8), Repo(), lambda: waited.append(1))
     assert saved == [(3, {"효능"})] and waited == [1]
+
+
+def _stream_with_empty_db(query, kind):
+    """저장된 정보에 이름이 맞는 약이 없을 때 스트리밍 검색이 무엇을 불렀는지."""
+    from app.providers.embedding.mock import MockEmbedding
+    from app.providers.llm.mock import MockLLM
+    from app.schemas.search import SearchHit
+    from app.services.search import unified_search_stream
+
+    calls = []
+
+    class Retriever:
+        def search_by_name(self, *a):
+            return []
+
+        def search(self, *a):
+            calls.append("semantic")
+            return [SearchHit(drug_id=1, kind="human", product_name="위장정 (예시)", section_type="효능",
+                              snippet="속쓰림", score=0.5, source="t", match="semantic")]
+
+    def api_search(q, kind):
+        calls.append("api")
+        yield "A", None  # 응답이 늦은 API
+
+    events = list(unified_search_stream(MockEmbedding(8), Retriever(), MockLLM(), query, kind, 5, api_search))
+    return calls, events
+
+
+def test_stream_symptom_word_uses_semantic_search_without_api():
+    for query in ("속쓰림", "두통", "머리아파", "두통약"):
+        calls, events = _stream_with_empty_db(query, "human")
+        assert calls == ["semantic"], query
+        assert [e["type"] for e in events] == ["hits", "answer", "done"]
+        assert events[0]["hits"][0].product_name == "위장정 (예시)"
+
+
+def test_stream_product_names_and_animal_drugs_still_use_name_search():
+    # 약 이름·오타·증상 낱말이 들어간 제품명 모양, 그리고 효능 글이 없는 동물용 약
+    for query, kind in (("타이레롤", "human"), ("두통싹정", "human"), ("변비엔캡슐", "human"), ("설사", "animal")):
+        calls, _ = _stream_with_empty_db(query, kind)
+        assert calls == ["api"], query
+
+
+def test_is_symptom_word():
+    from app.services.search import is_symptom_word
+
+    yes = ("속쓰림", "속쓰려요", "코막힘", "소화불량", "가려움증", "불면증", "어지러워요", "감기몸살", "생리통약")
+    no = ("타이레놀", "게보린", "콜대원", "감기싹시럽", "무좀엔크림", "기침콜정", "없는약이름정", "약", "")
+    assert [q for q in yes if not is_symptom_word(q)] == []
+    assert [q for q in no if is_symptom_word(q)] == []

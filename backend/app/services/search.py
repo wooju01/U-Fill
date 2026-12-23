@@ -1,6 +1,7 @@
 """F06 임베딩 기반 통합 검색 (RAG)."""
 
 import logging
+import re
 from collections.abc import Callable, Iterator
 
 from app.providers.embedding.base import EmbeddingProvider
@@ -8,6 +9,7 @@ from app.providers.llm.base import LLMProvider
 from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.core.exceptions import AppError, error_stage
 from app.rag.retriever import Retriever
+from app.rules.symptoms import SYMPTOMS
 from app.services.drug_loader import looks_like_product_name
 from app.schemas.drugs import DrugKind
 from app.schemas.search import SearchHit, SearchResponse
@@ -72,6 +74,22 @@ def _answer(llm: LLMProvider, query: str, hits: list[SearchHit]) -> str:
         return llm.generate(_SYSTEM, f"질문: {query}\n근거: {context}")
 
 
+# 증상 표현 뒤에 붙는 말 ('속쓰'+'림', '가려'+'워요', '두통'+'약', '불면'+'증')
+_SYMPTOM_TAIL = re.compile(r"(?:약|증상|증|림|려|릴때|워|움|힘|음|함|해|했어|어|요)*")
+
+
+def is_symptom_word(query: str) -> bool:
+    """띄어쓰기 없는 검색어가 증상 표현뿐인지 ('속쓰림', '머리아파', '두통약').
+
+    다른 글자가 남으면('두통싹정') 약 이름일 수 있어 아니다 — 약 이름 검색은 그대로 제품명으로 찾는다.
+    """
+    q = query.strip()
+    rest = q
+    for pattern, _ in SYMPTOMS:
+        rest = pattern.sub(" ", rest)
+    return rest != q and all(_SYMPTOM_TAIL.fullmatch(part) for part in rest.split())
+
+
 def _has_dur_only(hits: list[SearchHit]) -> bool:
     """미리보기가 DUR에서 온 사람 약이 있는지 (e약은요·허가정보가 있으면 그 '효능'이 미리보기가 된다)."""
     return any(h.kind == "human" and h.source == DUR_SOURCE for h in hits)
@@ -101,7 +119,7 @@ def unified_search_stream(
       {"type": "warning", "source": ..., "message": ...}   API 하나가 실패·지연(10초)으로 건너뜀
       {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
       {"type": "done"}
-    문장 검색(띄어쓰기 있는 검색어)은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다.
+    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다.
     """
     hits: list[SearchHit] = []
     try:
@@ -117,8 +135,10 @@ def unified_search_stream(
             yield {"type": "answer", "answer": _answer(llm, query, saved)}
             yield {"type": "done"}
             return
-        # 2) 저장된 정보에 없으면 공공 API를 부른다
-        if api_search:
+        # 2) 저장된 정보에 없으면 공공 API를 부른다. 증상 낱말은 약 이름이 아니라서 부르지 않는다
+        #    (동물용 약은 효능 글이 없어 증상으로 찾을 수 없다 → 예전처럼 제품명으로만)
+        symptom = kind != "animal" and is_symptom_word(query)
+        if api_search and not symptom:
             for source, found in api_search(query, kind):
                 if found is None:
                     # 그 API가 실패했거나 응답이 늦어 건너뜀 (나머지 결과는 그대로)
@@ -129,8 +149,8 @@ def unified_search_stream(
         if not hits:
             # API에서 못 찾았거나 늦으면 저장된 정보에서 찾는다.
             # 제품명 검색(띄어쓰기 없는 짧은 단어)은 이름이 비슷한 약(오타 허용)만 — 의미 검색은 제품명에 엉뚱한 약을 낸다.
-            # 문장 검색만 의미 검색.
-            if looks_like_product_name(query):
+            # 문장과 증상 낱말만 의미 검색.
+            if looks_like_product_name(query) and not symptom:
                 hits = retriever.search_by_name(query, kind, top_k)
             else:
                 with error_stage("검색어 이해(임베딩)"):
