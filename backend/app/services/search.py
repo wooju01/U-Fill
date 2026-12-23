@@ -107,14 +107,9 @@ def _efficacy_word(retriever: Retriever, query: str) -> str | None:
     return word if len(word) >= 2 and retriever.is_efficacy_word(word) else None
 
 
-def _efficacy_word_first(retriever: Retriever, word: str, query: str, vector: list[float], kind: DrugKind | None, top_k: int) -> list[SearchHit]:
-    """효능 글에 그 말이 적힌 약을 먼저, 남은 자리는 의미 검색으로. 이름만 비슷한 약('아토피' → '아토미겔')은 뺀다."""
-    hits = retriever.search_by_efficacy_word(word, vector, top_k)
-    seen = {h.drug_id for h in hits}
-    if len(hits) < top_k:
-        others = retriever.search(query, vector, kind, top_k + len(seen))
-        hits += [h for h in others if h.match == "semantic" and h.drug_id not in seen]
-    return hits[:top_k]
+def _symptom_words(query: str) -> list[str]:
+    """증상 낱말 검색어를 설명서의 말로 ('머리아파' → ['두통'])."""
+    return list(dict.fromkeys(term for pattern, term in SYMPTOMS if pattern.search(query)))
 
 
 def _has_dur_only(hits: list[SearchHit]) -> bool:
@@ -151,11 +146,14 @@ def unified_search_stream(
       {"type": "hits", "stage": "db", "hits": [...]}       저장된 정보에 제품명이 그대로 맞는 약이 있을 때
                                                            (DUR 정보만 있는 약이 있으면 허가정보로 채운 뒤 한 번 더 보냄 — 앞 결과를 바꿈)
       {"type": "hits", "stage": "api", "source": "식약처 e약은요", "hits": [...]}  API 하나의 결과 (앞 결과 뒤에 붙임)
+      {"type": "hits", "stage": "word", "hits": [...]}      증상·병 이름이 효능 글에 그대로 적힌 약 (AI 서버를 기다리지 않고 바로)
       {"type": "hits", "stage": "semantic", "hits": [...]}  API에서 못 찾았거나 늦을 때만: 제품명이면 비슷한 이름(오타 허용), 문장이면 의미 검색
+                                                           (word 결과가 있었으면 그 뒤에 이어 붙인 전체 목록 — 앞 결과를 바꿈)
       {"type": "warning", "source": ..., "message": ...}   API 하나가 늦거나(10초, 뒤에서 계속) 다시 시도까지 실패함
       {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
       {"type": "done"}
-    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다.
+    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은 제품명 API로 찾을 수 없어 저장된 정보에서 바로 찾는다.
+    의미 검색의 임베딩은 AI 서버를 쓰므로 AI 채팅이 답을 쓰는 동안 몇 분씩 기다릴 수 있다. 그래서 글에 적힌 약(word)을 먼저 보낸다.
     AI 설명은 만들지 않는다: 약 50개의 글을 채팅 모델에 넘기면 2분쯤 걸리고, 그동안 다음 검색의 임베딩이 AI 서버에서 기다린다.
     """
     hits: list[SearchHit] = []
@@ -196,12 +194,22 @@ def unified_search_stream(
             if looks_like_product_name(query) and not symptom and not disease:
                 hits = retriever.search_by_name(query, kind, top_k)
             else:
+                words = [disease] if disease else _symptom_words(query) if symptom else []
+                written = retriever.search_by_efficacy_words(words, top_k) if words else []
+                if written:
+                    yield {"type": "hits", "stage": "word", "hits": written}
+                if len(written) >= top_k:
+                    # 자리가 다 찼으면 의미 검색(AI 서버)이 필요 없다
+                    yield {"type": "done"}
+                    return
                 with error_stage("검색어 이해(임베딩)"):
                     vector = embedder.embed([query])[0]
-                if disease:
-                    hits = _efficacy_word_first(retriever, disease, query, vector, kind, top_k)
-                else:
-                    hits = retriever.search(query, vector, kind, top_k)
+                seen = {h.drug_id for h in written}
+                hits = retriever.search(query, vector, kind, top_k + len(seen))
+                if written:
+                    # 남은 자리는 뜻이 가까운 약으로. 이름만 비슷한 약('아토피' → '아토미겔')은 뺀다
+                    hits = written + [h for h in hits if h.match == "semantic" and h.drug_id not in seen]
+                hits = hits[:top_k]
                 _log_semantic_scores(hits, kind)
             yield {"type": "hits", "stage": "semantic", "hits": hits}
     except AppError as e:

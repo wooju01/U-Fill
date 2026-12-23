@@ -145,7 +145,7 @@ export default function Search() {
           <div className="space-y-2">
             {state.data.pending && (
               <p className="text-sm text-emerald-700">
-                공공 API에서 더 찾는 중…{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
+                {state.data.stage === 'word' ? '뜻이 가까운 약을 더 찾는 중…' : '공공 API에서 더 찾는 중…'}{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
               </p>
             )}
             {state.data.warning && <p className="text-sm text-amber-700">{state.data.warning}</p>}
@@ -159,7 +159,7 @@ export default function Search() {
                   {h.snippet}
                 </p>
                 <p className="mt-1 text-xs text-slate-400">
-                  {h.match === 'name' ? '제품명 일치' : `내용 유사도 ${Math.round(h.score * 100)}%`} · 출처 {h.source}
+                  {h.match === 'name' ? '제품명 일치' : h.match === 'word' ? '효능에 적힌 말' : `내용 유사도 ${Math.round(h.score * 100)}%`} · 출처 {h.source}
                 </p>
               </DrugCard>
             ))}

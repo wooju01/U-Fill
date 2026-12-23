@@ -5,7 +5,7 @@ import { ApiError, authHeaders, handleUnauthorized, request } from './client.js'
 export const unifiedSearch = (q, kind, topK = 50) => request(ENDPOINTS.search, { params: { q, kind, top_k: topK } })
 
 // F06 통합 검색 스트리밍: 공공 API(e약은요·DUR / 검역본부) 응답이 올 때마다 onEvent(이벤트)를 부른다.
-// 이벤트: start, hits(stage: api|semantic, source), warning, error, done — 백엔드 routers/search.py 참고
+// 이벤트: start, hits(stage: db|api|word|semantic, source), warning, error, done — 백엔드 routers/search.py 참고
 export async function streamSearch(q, kind, onEvent, topK = 50) {
   const params = new URLSearchParams({ q, kind, top_k: topK })
   let res

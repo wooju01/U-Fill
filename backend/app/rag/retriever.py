@@ -29,8 +29,8 @@ class Retriever(ABC):
         """사람 약의 효능 글에 나오는 말인지 ('심근경색'). 기본은 아니오."""
         return False
 
-    def search_by_efficacy_word(self, word: str, query_vector: list[float], limit: int) -> list[SearchHit]:
-        """효능 글에 그 말이 그대로 적힌 사람 약을 뜻이 가까운 순서로. 약 하나당 하나. 기본은 빈 목록."""
+    def search_by_efficacy_words(self, words: list[str], limit: int) -> list[SearchHit]:
+        """효능 글에 그 말이 그대로 적힌 사람 약 (임베딩 없이 DB에서 바로). 약 하나당 하나. 기본은 빈 목록."""
         return []
 
 
@@ -196,31 +196,36 @@ class PgVectorRetriever(Retriever):
                   "snippet": self.SNIPPET_CHARS}
         return bool(self.session.execute(sql, params).scalar())
 
-    def search_by_efficacy_word(self, word: str, query_vector: list[float], limit: int) -> list[SearchHit]:
-        # 임베딩이 아직 없는 약(막 받아 온 약)은 맨 뒤에
+    def search_by_efficacy_words(self, words: list[str], limit: int) -> list[SearchHit]:
+        """AI 서버를 쓰지 않아 채팅이 답을 쓰는 중에도 바로 나온다.
+
+        순서: 말한 증상이 많이 적힌 약 → 설명 글이 있는 약(DUR은 약효 분류뿐이라 뒤로) → 그 말이 앞쪽에 적힌 약(주된 효능)
+        → 효능 글이 짧은 약.
+        """
+        if not words:
+            return []
+        matched = [f"({self._EFFICACY_TEXT} ~* :p{i})" for i in range(len(words))]
         sql = text(
             f"""
             WITH matched AS (
-                SELECT s.id, s.drug_id, s.section_type, s.source, s.body
+                SELECT s.drug_id, s.section_type, s.source, s.body, d.kind, d.product_name, d.permit_status,
+                       {" + ".join(f"{m}::int" for m in matched)} AS found,
+                       (s.source = :dur) AS dur,
+                       length(substring(regexp_replace({self._EFFICACY_TEXT}, '^\\s*이 약은\\s*', '') FROM '(?i)^(.*?)' || :any)) AS place
                 FROM drug_sections s JOIN drugs d ON d.id = s.drug_id
-                WHERE d.kind = 'human' AND s.section_type = '효능' AND {self._EFFICACY_TEXT} ~* :pattern
+                WHERE d.kind = 'human' AND s.section_type = '효능' AND ({" OR ".join(matched)})
             ), best AS (
-                SELECT DISTINCT ON (m.drug_id) m.*, c.embedding <=> CAST(:qv AS vector) AS distance
-                FROM matched m LEFT JOIN drug_chunks c ON c.section_id = m.id
-                ORDER BY m.drug_id, distance NULLS LAST
+                SELECT DISTINCT ON (drug_id) * FROM matched ORDER BY drug_id, found DESC, dur, place
             )
-            SELECT b.drug_id, d.kind, d.product_name, d.permit_status, b.section_type, b.source,
-                   left(b.body, :snippet) AS body, coalesce(b.distance, 1) AS distance
-            FROM best b JOIN drugs d ON d.id = b.drug_id
-            ORDER BY b.distance NULLS LAST, d.product_name LIMIT :limit
+            SELECT drug_id, kind, product_name, permit_status, section_type, source, left(body, :snippet) AS body
+            FROM best ORDER BY found DESC, dur, place, length(body), product_name, drug_id LIMIT :limit
             """
         )
-        params = {
-            "pattern": self._word_pattern(word), "dur": DUR_SOURCE, "snippet": self.SNIPPET_CHARS, "limit": limit,
-            "qv": "[" + ",".join(f"{v:.7f}" for v in query_vector) + "]",
-        }
-        rows = self.session.execute(sql, params).mappings()
-        return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+        patterns = [self._word_pattern(w) for w in words]
+        params = {"dur": DUR_SOURCE, "snippet": self.SNIPPET_CHARS, "limit": limit,
+                  "any": "(?:" + "|".join(p.replace("(^|", "(?:^|", 1) for p in patterns) + ")",
+                  **{f"p{i}": p for i, p in enumerate(patterns)}}
+        return [self._hit(r, 1.0, "word") for r in self.session.execute(sql, params).mappings()]
 
     @staticmethod
     def _hit(r, score: float, match: str) -> SearchHit:
