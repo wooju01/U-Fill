@@ -94,7 +94,7 @@ export async function runSearch(tab, text) {
       }
       await streamSearch(text, state.scope, (e) => {
         if (e.type === 'hits' && e.stage === 'api') show({ hits: [...data.hits, ...e.hits], sources: [...data.sources, e.source] })
-        else if (e.type === 'hits') show({ hits: e.hits })
+        else if (e.type === 'hits') show({ hits: e.hits, stage: e.stage })
         else if (e.type === 'warning') show({ warning: [data.warning, e.message].filter(Boolean).join(' ') })
         else if (e.type === 'error') show({ warning: e.message })
       })

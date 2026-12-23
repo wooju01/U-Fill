@@ -233,14 +233,14 @@ def test_permit_embeds_efficacy_only_but_saves_all():
     assert saved == [(3, {"효능"})] and waited == [1]
 
 
-def _stream_with_empty_db(query, kind, efficacy_words=()):
+def _stream_with_empty_db(query, kind, efficacy_words=(), top_k=5, broken_ai=False):
     """저장된 정보에 이름이 맞는 약이 없을 때 스트리밍 검색이 무엇을 불렀는지.
 
-    efficacy_words: 저장된 약의 효능 글에 나오는 말.
+    efficacy_words: 저장된 약의 효능 글에 나오는 말. broken_ai: AI 서버(임베딩)가 실패하는지.
     """
+    from app.core.exceptions import AppError
     from app.rag.retriever import Retriever as BaseRetriever
     from app.providers.embedding.mock import MockEmbedding
-    from app.providers.llm.mock import MockLLM
     from app.schemas.search import SearchHit
     from app.services.search import unified_search_stream
 
@@ -261,15 +261,24 @@ def _stream_with_empty_db(query, kind, efficacy_words=()):
         def is_efficacy_word(self, word):
             return word in efficacy_words
 
-        def search_by_efficacy_word(self, word, vector, limit):
-            calls.append(word)
-            return [hit(3, "심장정 (예시)")]
+        def search_by_efficacy_words(self, words, limit):
+            if not set(words) & set(efficacy_words):
+                return []
+            calls.extend(words)
+            found = [hit(3, "심장정 (예시)", "word"), hit(4, "혈관정 (예시)", "word")]
+            return found[:limit]
 
     def api_search(q, kind):
         calls.append("api")
         yield "A", None  # 응답이 늦은 API
 
-    events = list(unified_search_stream(MockEmbedding(8), Retriever(), query, kind, 5, api_search))
+    class Embedder(MockEmbedding):
+        def embed(self, texts):
+            if broken_ai:
+                raise AppError("LLM_TIMEOUT", "AI 서버 응답이 늦습니다.", 504)
+            return super().embed(texts)
+
+    events = list(unified_search_stream(Embedder(8), Retriever(), query, kind, top_k, api_search))
     return calls, events
 
 
@@ -293,9 +302,25 @@ def test_stream_disease_word_in_efficacy_uses_semantic_search_without_api():
     for query in ("심근경색", "심근경색약", "심근경색치료제"):
         calls, events = _stream_with_empty_db(query, "human", {"심근경색"})
         assert calls == ["심근경색", "semantic"], query
-        assert [e["type"] for e in events] == ["hits", "done"]
-        # 그 말이 적힌 약이 먼저, 이름만 비슷한 약은 빼고, 같은 약은 한 번만
-        assert [h.product_name for h in events[0]["hits"]] == ["심장정 (예시)", "위장정 (예시)"]
+        assert [e.get("stage") for e in events] == ["word", "semantic", None]
+        # 그 말이 적힌 약을 AI 서버(임베딩) 전에 먼저 보내고, 뜻이 가까운 약은 그 뒤에. 이름만 비슷한 약은 빼고, 같은 약은 한 번만
+        written = ["심장정 (예시)", "혈관정 (예시)"]
+        assert [h.product_name for h in events[0]["hits"]] == written
+        assert [h.product_name for h in events[1]["hits"]] == [*written, "위장정 (예시)"]
+
+
+def test_stream_written_drugs_come_before_ai_server():
+    # 증상 낱말은 설명서의 말로 바꿔 찾는다
+    calls, events = _stream_with_empty_db("머리아파", "human", {"두통"})
+    assert calls == ["두통", "semantic"]
+    assert [e.get("stage") for e in events] == ["word", "semantic", None]
+    # 자리가 다 차면 AI 서버를 부르지 않는다
+    calls, events = _stream_with_empty_db("머리아파", "human", {"두통"}, top_k=2)
+    assert calls == ["두통"]
+    assert [e["type"] for e in events] == ["hits", "done"]
+    # AI 서버가 실패해도 먼저 보낸 약은 남는다
+    calls, events = _stream_with_empty_db("심근경색", "human", {"심근경색"}, broken_ai=True)
+    assert [(e["type"], e.get("stage")) for e in events] == [("hits", "word"), ("error", None), ("done", None)]
 
 
 def test_stream_word_not_in_efficacy_or_animal_still_asks_api():
