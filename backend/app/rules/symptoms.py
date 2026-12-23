@@ -321,18 +321,30 @@ def symptom_observation(
 def symptom_evidence(
     terms: list[str], drugs: list[SymptomDrug], question: str, consult: list[str],
     where: str = "식약처 e약은요", section: str = "효능", basis: str = "", matched: str = "적힌",
+    quotes: bool = True, closing: bool = True,
 ) -> str:
     """AI 답 아래에 규칙이 붙이는 근거: 약마다 설명서 효능 원문, 고른 기준, 음주 주의 원문, 상담만 안내하는 증상의 안내.
 
     AI가 약을 빠뜨리거나 효능을 바꿔 말해도 원문 근거는 그대로 보인다 (사용자 요청: 추천한 약의 근거).
+    quotes=False면 원문 목록 대신 약 이름 한 줄만 — 원문은 근거 카드에서 본다 (2026-12-23 사용자 결정 B: AI 답이 약마다
+    효능을 한 줄씩 쓰므로 바로 아래 원문 목록과 같은 약 5개가 두 번 보였음).
+    closing=False면 끝의 정해진 안내(SYMPTOM_CONSULT: 약사 확인·병원·약 이름 물어보기)를 붙이지 않음 — 그 말은 AI가
+    답 지시(symptom_rule)대로 쓴다 (2026-12-23 시험, 사용자 결정).
     """
     parts: list[str] = []
     if terms:
         shown = _quoted_subject("·".join(terms))
         if drugs:
+            found = _found_what(where, section, terms, shown, matched)
+            listed = (
+                f"**근거** {found}이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
+                + "\n".join(f"- **{d.name}** — {section} 원문: “{efficacy_quote(d)}”" for d in drugs)
+                if quotes
+                else f"**근거** {found}이에요: " + ", ".join(f"**{d.name}**" for d in drugs)
+                + f". {section} 원문은 근거 카드를 누르면 볼 수 있어요."
+            )
             parts += [
-                f"**근거** {_found_what(where, section, terms, shown, matched)}이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
-                + "\n".join(f"- **{d.name}** — {section} 원문: “{efficacy_quote(d)}”" for d in drugs),
+                listed,
                 basis or (
                     f"**고른 기준** 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요"
                     "(감기약처럼 여러 증상 중 하나이거나 원인이 붙은 약은 뒤로). 근거 카드를 누르면 설명서 전체를 볼 수 있어요."
@@ -360,7 +372,7 @@ def symptom_evidence(
     parts += consult
     if _LASTING.search(question):
         parts.append(LASTING_NOTE)
-    if drugs:
+    if drugs and closing:
         parts.append(SYMPTOM_CONSULT)
     return "\n\n".join(parts)
 
@@ -559,3 +571,31 @@ def wants_record_import(text: str) -> bool:
     if _RECORD_PUT.search(text):
         return True
     return bool(_RECORD_FETCH.search(text)) and not _RECORD_ASK.search(text)
+
+
+_KEYWORD_SPLIT = re.compile(r"[,\s·/]+")
+
+
+def keyword_excerpts(text: str, keywords: str, width: int = 30, limit: int = 2) -> list[str]:
+    """설명서 글에서 찾을 말(AI가 질문 정리로 정한 낱말)이 나온 곳만 앞뒤 width글자씩 원문 그대로 (최대 limit곳).
+
+    부작용·주의사항 질문에 약마다 글 전체를 넘기면 AI가 수십 개 부작용 목록을 통째로 옮기다 답 한도에서 끊겼음
+    (2026-12-23 실측 chat-1356 '콧물약 먹으면 졸려?'). 무엇을 찾을지는 AI가 정하고 코드는 그 말이 있는 곳만 잘라 준다.
+    없으면 빈 목록."""
+    words = [w for w in _KEYWORD_SPLIT.split(keywords) if len(w) >= 2]
+    spans: list[tuple[int, int]] = []
+    for word in words:
+        for m in re.finditer(re.escape(word), text):
+            start, end = max(0, m.start() - width), min(len(text), m.end() + width)
+            if spans and start <= spans[-1][1]:
+                continue
+            spans.append((start, end))
+            if len(spans) >= limit:
+                break
+        if len(spans) >= limit:
+            break
+    spans.sort()
+    return [
+        ("…" if s > 0 else "") + " ".join(text[s:e].split()) + ("…" if e < len(text) else "")
+        for s, e in spans
+    ]

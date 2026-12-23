@@ -226,6 +226,25 @@ def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
         log.exception("채팅 식약처 설명서 저장·임베딩 실패")
 
 
+def make_ingredient_saver(settings: Settings):
+    """채팅 증상 카드가 식약처에서 받은 성분을 저장하는 함수 (품목기준코드, 성분). 부를 때마다 DB 세션을 따로 연다.
+
+    답 작업의 세션과 따로 두어, 답이 끝난 뒤 늦게 도착한 조회도 저장할 수 있다. mock DB면 None."""
+    if settings.is_mock("drug_db"):
+        return None
+    log = logging.getLogger(__name__)
+
+    def save(item_code: str, names: list[str]) -> None:
+        try:
+            with get_sessionmaker()() as session:
+                if not SqlDrugsRepository(session).set_ingredients_by_code(item_code, names):
+                    log.info("증상 카드 성분: 아직 저장되지 않은 약이라 성분을 넣지 못함")
+        except Exception:
+            log.exception("증상 카드 성분 저장 실패")
+
+    return save
+
+
 # 늦은 공공 API 응답을 뒤에서 기다리는 최대 시간(초)
 LATE_API_WAIT = 120
 

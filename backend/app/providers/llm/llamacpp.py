@@ -149,6 +149,24 @@ class LlamaCppLLM(LLMProvider):
             if delta.get("content"):
                 yield ("answer", delta["content"])
 
+    def chat_json_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, think_budget: int, max_tokens: int | None = None
+    ) -> dict | None:
+        # 생각하는 모델(think_budget이 있는 묶음)만 생각을 켠다. 생각 글(reasoning_content)은 버리고 JSON만 쓴다
+        if self.think_budget <= 0 or think_budget <= 0:
+            return self.chat_json(system, turns, schema, max_tokens, no_think=True)
+        tokens = (max_tokens or 192) + think_budget
+        payload = self._json_payload(system, turns, schema, tokens)
+        payload["chat_template_kwargs"] = {"enable_thinking": True}
+        payload["thinking_budget_tokens"] = think_budget
+        timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
+        data = post_json(f"{self.base_url}/chat/completions", payload, timeout, self.transport)
+        try:
+            parsed = json.loads(data["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     def chat_json(
         self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None, no_think: bool = False
     ) -> dict | None:

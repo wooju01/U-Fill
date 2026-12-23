@@ -244,6 +244,16 @@ def test_loose_emergency_skips_planner_and_adds_119(client, monkeypatch):
     assert "찾지 않았음" in llm.systems[-1]
 
 
+def test_loose_rule_emergency_skips_question_plan_even_with_drug_name(client, monkeypatch):
+    # (2026-12-22) 응급 문장 규칙에 걸리면 AI 질문 정리를 기다리지 않고 응급으로 본다 (약 이름이 있어도)
+    llm = _KindLLM("symptom")  # AI가 물으면 '증상'이라 했을 질문
+    _use_kind(monkeypatch, llm)
+    body = _ask(client, "타이레놀 한 통 다 먹었어")
+    assert llm.plans == []
+    assert "119" in body["reply"]
+    assert "응급" in llm.systems[-1]
+
+
 def test_loose_food_skips_planner_without_drug_search(client, monkeypatch):
     # 음식·생활 질문도 계획 없이 '약을 찾지 않았음' 사실만 들고 답한다
     llm = _KindLLM("food")
@@ -259,6 +269,14 @@ def test_loose_drug_question_still_goes_through_planner(client, monkeypatch):
     llm = _KindLLM("side_effect")
     _use_kind(monkeypatch, llm)
     _ask(client, "이 약 부작용 뭐야?")
+    assert llm.plans
+
+
+def test_loose_unknown_drug_name_question_goes_through_planner(client, monkeypatch):
+    # (2026-12-22) 우리 DB에 없는 이름이라도 '무슨 약이야'면 잡담으로 빠지지 않고 계획으로 간다
+    llm = _KindLLM("drug")
+    _use_kind(monkeypatch, llm)
+    _ask(client, "알레그라는 무슨 약이야?")
     assert llm.plans
 
 

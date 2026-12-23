@@ -31,6 +31,7 @@ from app.dependencies import (
     chat_history_repo_dep,
     chat_jobs_dep,
     make_combo_taboo_fetcher,
+    make_ingredient_saver,
     current_user_dep,
     date_memos_repo_dep,
     drug_label_dep,
@@ -155,6 +156,7 @@ def tool_context_factory(
 ) -> CtxFactory:
     """도구가 쓸 저장소·프로바이더를 묶는 함수를 만든다 (HTTP 채팅과 답변 작업이 함께 쓴다)."""
     combo = make_combo_taboo_fetcher(settings, drugs)
+    save_ingredients = make_ingredient_saver(settings)
     # 증상으로 약 찾기의 C 방식 (질문 정리는 기본 채팅 모델, 그다음 임베딩·리랭커 — 같은 8080 라우터)
     c_llm, c_embedder, c_reranker = (
         providers.make_llm(settings), providers.make_embedding(settings), providers.make_reranker(settings)
@@ -182,6 +184,7 @@ def tool_context_factory(
             llm=c_llm,
             embedder=c_embedder,
             reranker=c_reranker,
+            save_ingredients=save_ingredients,
         )
 
     return factory

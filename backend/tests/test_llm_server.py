@@ -705,12 +705,15 @@ def test_watch_leaves_healthy_or_intentionally_stopped(watch_env, state, monkeyp
 
 
 def test_watch_waits_longer_when_process_is_alive(watch_env, monkeypatch):
-    monkeypatch.setattr(llm_server, "running_pid", lambda: 4242)
-    monkeypatch.setattr(llm_server, "_is_llama", lambda pid: True)
-    llm_server._watch_loop(_settings(), _Stopping(llm_server.HUNG_CHECKS - 1))
-    assert watch_env == []
-    llm_server._watch_loop(_settings(), _Stopping(llm_server.HUNG_CHECKS))
-    assert watch_env == [1]
+    # 가짜 pid는 이 블록 안에서만 — 밖에 두면 state 정리(stop)가 진짜 pid 4242에 SIGTERM을 보낸다
+    # (그 번호가 없으면 ProcessLookupError, 있으면 다른 프로그램을 끔)
+    with monkeypatch.context() as m:
+        m.setattr(llm_server, "running_pid", lambda: 4242)
+        m.setattr(llm_server, "_is_llama", lambda pid: True)
+        llm_server._watch_loop(_settings(), _Stopping(llm_server.HUNG_CHECKS - 1))
+        assert watch_env == []
+        llm_server._watch_loop(_settings(), _Stopping(llm_server.HUNG_CHECKS))
+        assert watch_env == [1]
 
 
 def test_watch_backs_off_when_revive_fails(watch_env, monkeypatch):

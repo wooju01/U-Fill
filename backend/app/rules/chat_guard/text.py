@@ -50,6 +50,8 @@ def strip_drug_links(text: str) -> str:
 # 내 기록('**2026년 12월 11일에 받은 약**' + '- **약** · 마약류(…) — 효능')
 _EVIDENCE_HEAD = re.compile(r"^\*\*근거\*\*", re.M)
 _EVIDENCE_ITEM = re.compile(r"^- \*\*(.+?)\*\* — ", re.M)
+_EVIDENCE_LINE = re.compile(r"^\*\*근거\*\*[^\n]*?이에요: (.+)$", re.M)  # 한 줄 근거 (2026-12-23, 원문은 근거 카드)
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
 _RECORD_HEAD = re.compile(r"^\*\*(\d{4}년 \d{1,2}월 \d{1,2}일)에 받은 약\*\*\s*$", re.M)
 _RECORD_ITEM = re.compile(r"^- \*\*(.+?)\*\*( · 마약류)?", re.M)
 
@@ -63,7 +65,9 @@ def compact_code_lists(text: str) -> str:
     """
     head = _EVIDENCE_HEAD.search(text)
     if head:
-        names = list(dict.fromkeys(_EVIDENCE_ITEM.findall(text[head.start() :])))
+        rest = text[head.start() :]
+        line = _EVIDENCE_LINE.match(rest)
+        names = list(dict.fromkeys(_BOLD.findall(line.group(1)) if line else _EVIDENCE_ITEM.findall(rest)))
         tail = f"[앞 답에서 보여 준 약: {', '.join(names)}]" if names else ""
         text = (text[: head.start()].rstrip() + "\n\n" + tail).strip()
     first = _RECORD_HEAD.search(text)
