@@ -5,7 +5,9 @@
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from app.rules.animal_classes import class_ingredients
 
 
 def _alone(word: str) -> str:
@@ -44,6 +46,7 @@ _PARTICLE = re.compile(r"(?<=[가-힣]{2})(?:에게|이|가|을|를|은|는|에|
 class AnimalQuery:
     species: str | None  # 검색어가 말한 동물의 정규식
     words: list[str]  # 제품명·성분에 모두 적혀 있어야 하는 낱말의 정규식
+    classes: list[str] = field(default_factory=list)  # 약 종류('항생제')의 성분 정규식 (성분 칸에만 견준다)
 
 
 def _species_of(token: str) -> str | None:
@@ -59,11 +62,14 @@ def parse_animal_query(query: str) -> AnimalQuery:
     """'고양이 구내염 약' → 동물 고양이, 낱말 ['구내염']."""
     named: list[str] = []
     words: list[str] = []
+    classes: list[str] = []
     for token in re.split(r"[\s,]+", query.strip()):
         species = _species_of(token)
         if species:
             named.append(species)
+        elif ingredients := class_ingredients(token):
+            classes.append(ingredients)
         elif token and not _FILLER.fullmatch(token):
             # 조사일 수 있는 끝 글자는 뗀 것으로 찾는다 ('구내염이' → '구내염')
             words.append(re.escape(_PARTICLE.sub("", token)))
-    return AnimalQuery("|".join(SPECIES[s] for s in dict.fromkeys(named)) or None, words)
+    return AnimalQuery("|".join(SPECIES[s] for s in dict.fromkeys(named)) or None, words, classes)

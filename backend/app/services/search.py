@@ -139,14 +139,50 @@ ANIMAL_NO_EFFICACY = (
     "동물용 약 자료에는 어떤 병에 쓰는지(효능)와 대상 동물이 따로 적혀 있지 않아서, "
     "제품명이나 성분에 검색어가 적힌 약만 찾을 수 있어요. 성분으로 찾을 때는 동물 이름을 빼고 검색해 보세요. 증상에 맞는 약은 동물병원에서 확인해 주세요."
 )
+ANIMAL_BY_CLASS = (
+    "약 종류 이름은 대표 성분으로 찾은 결과예요. 자료에 약 종류가 적혀 있지 않아서 목록에 없는 성분의 약은 빠질 수 있어요. "
+    "어떤 약을 쓸지는 수의사와 상담하세요."
+)
 # 문장 검색에서 오타로 볼 만큼 제품명이 비슷한 기준. '고양이 구내염'은 '고양이'만 같아도 0.5가 나온다
 _ANIMAL_NAME_SIMILARITY = 0.65
 
 
-def _animal_hits(retriever: Retriever, query: str, top_k: int) -> list[SearchHit]:
-    """동물용 약 문장 검색 ('고양이 구내염'). 효능 글이 없어 의미 검색을 하면 상관없는 약이 나오므로 적힌 글자로만 찾는다."""
-    written = retriever.search_animal_words(parse_animal_query(query), top_k)
-    return written or [h for h in retriever.search_by_name(query, "animal", top_k) if h.score >= _ANIMAL_NAME_SIMILARITY]
+def _animal_stream(
+    retriever: Retriever, query: str, top_k: int, api_search: Callable[..., Iterator[ApiResult]] | None
+) -> Iterator[dict]:
+    """동물용 약 검색. 효능 글이 없어 의미 검색을 하면 상관없는 약이 나오므로 제품명·성분에 적힌 글자로만 찾는다.
+
+    제품명이 맞는 약 → 성분에 적힌 약·약 종류('항생제')의 성분이 든 약 → (한 낱말이면) 공공 API → 비슷한 제품명(오타).
+    """
+    parsed = parse_animal_query(query)
+    one_word = looks_like_product_name(query)
+    named = [h for h in retriever.search_by_name(query, "animal", top_k) if h.score >= 1.0]
+    seen = {h.drug_id for h in named}
+    written = [h for h in retriever.search_animal_words(parsed, top_k) if h.drug_id not in seen]
+    hits = (named + written)[:top_k]
+    if hits:
+        yield {"type": "hits", "stage": "db", "hits": hits}
+        if parsed.classes:
+            message = ANIMAL_BY_CLASS
+            if len(hits) >= top_k:
+                message = f"맞는 약이 많아 {top_k}개까지만 보여 드려요. 성분 이름으로 검색하면 더 좁혀 볼 수 있어요. " + message
+            yield {"type": "warning", "source": ANIMAL_SOURCE, "message": message}
+        elif not named and not one_word:
+            yield {"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}
+        return
+    if api_search and not parsed.classes:
+        for source, found in api_search(query, "animal"):
+            if found is None or found == LATE:
+                yield _api_warning(source, found)
+                continue
+            hits += found
+            yield {"type": "hits", "stage": "api", "source": source, "hits": found}
+    if not hits:
+        least = 0.0 if one_word else _ANIMAL_NAME_SIMILARITY
+        hits = [h for h in retriever.search_by_name(query, "animal", top_k) if h.score >= least]
+        yield {"type": "hits", "stage": "semantic", "hits": hits}
+        if not hits or not one_word:
+            yield {"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}
 
 
 def unified_search_stream(
@@ -167,7 +203,7 @@ def unified_search_stream(
       {"type": "hits", "stage": "semantic", "hits": [...]}  API에서 못 찾았거나 늦을 때만: 제품명이면 비슷한 이름(오타 허용), 문장이면 의미 검색
                                                            (word 결과가 있었으면 그 뒤에 이어 붙인 전체 목록 — 앞 결과를 바꿈)
       {"type": "warning", "source": ..., "message": ...}   API 하나가 늦거나(10초, 뒤에서 계속) 다시 시도까지 실패함.
-                                                           동물용 약을 문장으로 찾았거나 결과가 없으면 효능 자료가 없다는 안내
+                                                           동물용 약은 효능 자료가 없다는 안내·약 종류를 성분으로 찾았다는 안내
       {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
       {"type": "done"}
     문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은 제품명 API로 찾을 수 없어 저장된 정보에서 바로 찾는다.
@@ -176,6 +212,10 @@ def unified_search_stream(
     """
     hits: list[SearchHit] = []
     try:
+        if kind == "animal":
+            yield from _animal_stream(retriever, query, top_k, api_search)
+            yield {"type": "done"}
+            return
         # 1) 저장된 정보에서 제품명이 그대로 맞는 약을 먼저 찾는다 (임베딩 없이, 바로). 있으면 이름을 새로 찾지 않는다
         saved = [h for h in retriever.search_by_name(query, kind, top_k) if h.score >= 1.0]
         if saved:
@@ -194,9 +234,8 @@ def unified_search_stream(
             yield {"type": "done"}
             return
         # 2) 저장된 정보에 없으면 공공 API를 부른다. 증상·병 이름은 약 이름이 아니라서 부르지 않는다
-        #    (동물용 약은 효능 글이 없어 증상으로 찾을 수 없다 → 예전처럼 제품명으로만)
-        symptom = kind != "animal" and is_symptom_word(query)
-        disease = _efficacy_word(retriever, query) if kind != "animal" and not symptom else None
+        symptom = is_symptom_word(query)
+        disease = _efficacy_word(retriever, query) if not symptom else None
         if api_search and not symptom and not disease:
             for source, found in api_search(query, kind):
                 if found is None or found == LATE:
@@ -211,13 +250,6 @@ def unified_search_stream(
             # 문장과 증상·병 이름만 의미 검색.
             if looks_like_product_name(query) and not symptom and not disease:
                 hits = retriever.search_by_name(query, kind, top_k)
-                if kind == "animal" and not hits:
-                    yield {"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}
-            elif kind == "animal":
-                yield {"type": "hits", "stage": "word", "hits": _animal_hits(retriever, query, top_k)}
-                yield {"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}
-                yield {"type": "done"}
-                return
             else:
                 words = [disease] if disease else _symptom_words(query) if symptom else []
                 written = retriever.search_by_efficacy_words(words, top_k) if words else []

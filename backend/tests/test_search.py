@@ -511,3 +511,56 @@ def test_stream_animal_sentence_does_not_fill_with_unrelated_drugs():
     assert names("고양이 구내염") == []
     assert names("고양이 백신") == ["고양이백신 (예시)"]
     assert names("프론트정 플러쓰") == ["프론트정 플러스 (예시)"]  # 제품명 오타
+
+
+def test_animal_class_ingredients():
+    import re
+
+    from app.rules.animal_classes import class_ingredients
+    from app.rules.animal_query import parse_animal_query
+
+    def has(word, ingredient):
+        return bool(re.search(class_ingredients(word), ingredient))
+
+    for name in ("아목시실린", "엔로플록사신", "독시싸이클린", "린코마이신", "플로르페니콜", "설파디아진", "세프티오퍼"):
+        assert has("항생제", name), name
+    # 이름이 비슷해도 항생제가 아닌 것
+    for name in ("밀베마이신 옥심", "살리노마이신나트륨", "설파믹산", "아세프로마진", "비타민 E"):
+        assert not has("항생제", name), name
+    assert has("구충제", "밀베마이신 옥심") and has("구충제", "프라지퀀텔") and has("항콕시듐제", "톨트라주릴")
+    assert has("소염제", "멜록시캄") and has("소염제", "덱사메타손") and not has("소염진통제", "덱사메타손")
+    assert class_ingredients("항생제를") and class_ingredients("타이레놀") is None
+    q = parse_animal_query("고양이 항생제 추천")
+    assert q.species and not q.words and len(q.classes) == 1
+
+
+def test_stream_animal_class_and_ingredient_do_not_call_api():
+    from app.rag.retriever import Retriever as BaseRetriever
+    from app.schemas.search import SearchHit
+    from app.services.search import ANIMAL_BY_CLASS, unified_search_stream
+
+    def hit(i, match):
+        return SearchHit(drug_id=i, kind="animal", product_name=f"약{i} (예시)", section_type="허가정보",
+                         snippet="성분", score=1.0, source="t", match=match)
+
+    class Retriever(BaseRetriever):
+        def search(self, *a):
+            raise AssertionError("동물용 약은 의미 검색을 하지 않는다")
+
+        def search_by_name(self, *a):
+            return [hit(1, "name")]
+
+        def search_animal_words(self, query, limit):
+            return [hit(1, "word"), hit(2, "word"), hit(3, "word")][:limit]
+
+    def api(*a):
+        raise AssertionError("저장된 약이 있으면 공공 API를 부르지 않는다")
+
+    def run(q, top_k=5):
+        return list(unified_search_stream(None, Retriever(), q, "animal", top_k, api))
+
+    events = run("항생제")
+    assert [h.drug_id for h in events[0]["hits"]] == [1, 2, 3]  # 제품명이 맞는 약 먼저, 같은 약은 한 번만
+    assert events[1]["message"] == ANIMAL_BY_CLASS
+    assert run("항생제", top_k=2)[1]["message"].startswith("맞는 약이 많아 2개까지만")
+    assert [e["type"] for e in run("멜록시캄")] == ["hits", "done"]
