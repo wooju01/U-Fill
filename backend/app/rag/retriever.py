@@ -234,10 +234,14 @@ class PgVectorRetriever(Retriever):
 
     def search_animal_words(self, query: AnimalQuery, limit: int) -> list[SearchHit]:
         """동물을 말했으면 그 동물이 적힌 약만. 적히지 않은 약은 다른 동물 약('강아지 설사'에 돼지 백신)일 수 있어 뺀다."""
-        patterns = [*query.words, *([query.species] if query.species else [])]
-        if not patterns:
+        ingredients = "array_to_string(d.ingredients, ' ')"
+        written = [*query.words, *([query.species] if query.species else [])]
+        if not written and not query.classes:
             return []
-        where = [f"(d.product_name || ' ' || array_to_string(d.ingredients, ' ')) ~* :p{i}" for i in range(len(patterns))]
+        where = [f"(d.product_name || ' ' || {ingredients}) ~* :p{i}" for i in range(len(written))]
+        where += [f"{ingredients} ~* :c{i}" for i in range(len(query.classes))]
+        # 약 종류는 수천 개가 맞을 수 있어, 한 성분만 늘어서지 않게 성분마다 하나씩 돌아가며 보여 준다
+        order = f"row_number() OVER (PARTITION BY {ingredients} ORDER BY length(d.product_name), d.id), " if query.classes else ""
         sql = text(
             f"""
             SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source, s.body
@@ -247,10 +251,11 @@ class PgVectorRetriever(Retriever):
                 WHERE drug_id = d.id ORDER BY id LIMIT 1
             ) s ON true
             WHERE {" AND ".join(["d.kind = 'animal'", *where])}
-            ORDER BY length(d.product_name), d.product_name, d.id LIMIT :limit
+            ORDER BY {order}length(d.product_name), d.product_name, d.id LIMIT :limit
             """
         )
-        params = {"snippet": self.SNIPPET_CHARS, "limit": limit, **{f"p{i}": p for i, p in enumerate(patterns)}}
+        params = {"snippet": self.SNIPPET_CHARS, "limit": limit, **{f"p{i}": p for i, p in enumerate(written)},
+                  **{f"c{i}": p for i, p in enumerate(query.classes)}}
         return [self._hit(r, 1.0, "word") for r in self.session.execute(sql, params).mappings()]
 
     @staticmethod
