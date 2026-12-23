@@ -108,7 +108,7 @@ export default function Search() {
         <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
           <div className="relative flex-1">
             <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setSearchInput(tab, e.target.value)}
-              placeholder={tab !== 'all' ? '제품명 (비우면 전체)' : scope === 'animal' ? '제품명·성분 (예: 고양이 백신, 멜록시캄)' : '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)'} />
+              placeholder={tab !== 'all' ? '제품명 (비우면 전체)' : scope === 'animal' ? '제품명·성분 ·약 종류 (예: 고양이 백신, 멜록시캄, 항생제)' : '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)'} />
             {/* 검색어 지우기: 입력란만 비우고 결과·검색은 그대로 (검색은 엔터·버튼에서만) */}
             {q && (
               <button type="button" aria-label="검색어 지우기" title="검색어 지우기"
