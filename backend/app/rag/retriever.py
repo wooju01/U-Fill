@@ -1,11 +1,14 @@
 """검색기 인터페이스 + mock + pgvector 구현."""
 
-from collections.abc import Sequence
+import re
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.providers.public_data.dur import SOURCE as DUR_SOURCE
+from app.rules.animal_query import AnimalQuery
 from app.schemas.drugs import DrugDetail, DrugKind
 from app.schemas.search import SearchHit
 
@@ -25,6 +28,18 @@ class Retriever(ABC):
     ) -> list[SearchHit]:
         """사람 약에서 그 항목(효능·부작용 등)의 조각만 의미 검색한다. 약 하나당 하나, snippet은 그 항목 본문 전체.
         기본은 빈 목록 (지원하지 않는 검색기면 부르는 쪽이 다른 방법으로 찾는다)."""
+        return []
+
+    def is_efficacy_word(self, word: str) -> bool:
+        """사람 약의 효능 글에 나오는 말인지 ('심근경색'). 기본은 아니오."""
+        return False
+
+    def search_by_efficacy_words(self, words: list[str], limit: int) -> list[SearchHit]:
+        """효능 글에 그 말이 그대로 적힌 사람 약 (임베딩 없이 DB에서 바로). 약 하나당 하나. 기본은 빈 목록."""
+        return []
+
+    def search_animal_words(self, query: AnimalQuery, limit: int) -> list[SearchHit]:
+        """제품명·성분에 찾을 낱말이 모두 적힌 동물용 약. 기본은 빈 목록."""
         return []
 
 
@@ -177,6 +192,81 @@ class PgVectorRetriever(Retriever):
                   "efficacy": [f"%{w}%" for w in efficacy_words] or ["%"]}
         rows = self.session.execute(sql, params).mappings()
         return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+
+    # 견줄 효능 글. DUR의 효능은 '약효 분류: …. 성분: ….'이라 성분 이름이 걸리지 않게 성분 앞까지만 보고,
+    # 나머지는 화면에 보이는 앞부분만 본다 (긴 허가정보 뒤쪽에는 '갑상선 기능저하증 등은 제외' 같은 말이 있다)
+    _EFFICACY_TEXT = "CASE WHEN s.source = :dur THEN split_part(s.body, '성분:', 1) ELSE left(s.body, :snippet) END"
+
+    @staticmethod
+    def _word_pattern(word: str) -> str:
+        """낱말이 시작하는 자리에서만 맞는 정규식 ('반하'가 '수반하는'에 걸리지 않게). 글자 사이 띄어쓰기는 무시한다."""
+        return "(^|[^가-힣A-Za-z0-9])" + r"\s*".join(re.escape(ch) for ch in word)
+
+    def is_efficacy_word(self, word: str) -> bool:
+        # 성분 이름('비타민E')은 효능 글에 나와도 증상·병 이름이 아니다
+        sql = text(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM drug_sections s JOIN drugs d ON d.id = s.drug_id
+                WHERE d.kind = 'human' AND s.section_type = '효능' AND {self._EFFICACY_TEXT} ~* :pattern
+            ) AND NOT EXISTS (SELECT 1 FROM drugs WHERE kind = 'human' AND :word = ANY(ingredients))
+            """
+        )
+        params = {"pattern": self._word_pattern(word), "word": word, "dur": DUR_SOURCE,
+                  "snippet": self.SNIPPET_CHARS}
+        return bool(self.session.execute(sql, params).scalar())
+
+    def search_by_efficacy_words(self, words: list[str], limit: int) -> list[SearchHit]:
+        """AI 서버를 쓰지 않아 채팅이 답을 쓰는 중에도 바로 나온다.
+
+        순서: 말한 증상이 많이 적힌 약 → 설명 글이 있는 약(DUR은 약효 분류뿐이라 뒤로) → 그 말이 앞쪽에 적힌 약(주된 효능)
+        → 효능 글이 짧은 약.
+        """
+        if not words:
+            return []
+        matched = [f"({self._EFFICACY_TEXT} ~* :p{i})" for i in range(len(words))]
+        sql = text(
+            f"""
+            WITH matched AS (
+                SELECT s.drug_id, s.section_type, s.source, s.body, d.kind, d.product_name, d.permit_status,
+                       {" + ".join(f"{m}::int" for m in matched)} AS found,
+                       (s.source = :dur) AS dur,
+                       length(substring(regexp_replace({self._EFFICACY_TEXT}, '^\\s*이 약은\\s*', '') FROM '(?i)^(.*?)' || :any)) AS place
+                FROM drug_sections s JOIN drugs d ON d.id = s.drug_id
+                WHERE d.kind = 'human' AND s.section_type = '효능' AND ({" OR ".join(matched)})
+            ), best AS (
+                SELECT DISTINCT ON (drug_id) * FROM matched ORDER BY drug_id, found DESC, dur, place
+            )
+            SELECT drug_id, kind, product_name, permit_status, section_type, source, left(body, :snippet) AS body
+            FROM best ORDER BY found DESC, dur, place, length(body), product_name, drug_id LIMIT :limit
+            """
+        )
+        patterns = [self._word_pattern(w) for w in words]
+        params = {"dur": DUR_SOURCE, "snippet": self.SNIPPET_CHARS, "limit": limit,
+                  "any": "(?:" + "|".join(p.replace("(^|", "(?:^|", 1) for p in patterns) + ")",
+                  **{f"p{i}": p for i, p in enumerate(patterns)}}
+        return [self._hit(r, 1.0, "word") for r in self.session.execute(sql, params).mappings()]
+
+    def search_animal_words(self, query: AnimalQuery, limit: int) -> list[SearchHit]:
+        """동물을 말했으면 그 동물이 적힌 약만. 적히지 않은 약은 다른 동물 약('강아지 설사'에 돼지 백신)일 수 있어 뺀다."""
+        patterns = [*query.words, *([query.species] if query.species else [])]
+        if not patterns:
+            return []
+        where = [f"(d.product_name || ' ' || array_to_string(d.ingredients, ' ')) ~* :p{i}" for i in range(len(patterns))]
+        sql = text(
+            f"""
+            SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source, s.body
+            FROM drugs d
+            JOIN LATERAL (
+                SELECT section_type, source, left(body, :snippet) AS body FROM drug_sections
+                WHERE drug_id = d.id ORDER BY id LIMIT 1
+            ) s ON true
+            WHERE {" AND ".join(["d.kind = 'animal'", *where])}
+            ORDER BY length(d.product_name), d.product_name, d.id LIMIT :limit
+            """
+        )
+        params = {"snippet": self.SNIPPET_CHARS, "limit": limit, **{f"p{i}": p for i, p in enumerate(patterns)}}
+        return [self._hit(r, 1.0, "word") for r in self.session.execute(sql, params).mappings()]
 
     @staticmethod
     def _hit(r, score: float, match: str) -> SearchHit:

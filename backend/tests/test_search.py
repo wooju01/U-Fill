@@ -38,14 +38,15 @@ def test_unified_search_stream(client, auth_headers):
     assert [e["stage"] for e in events if e["type"] == "hits"] == ["semantic"]
     last = [e for e in events if e["type"] == "hits"][-1]
     assert last["hits"][0]["product_name"] == "항응고정 (예시)"
-    assert any(e["type"] == "answer" for e in events)
+    # AI 설명은 만들지 않는다 (다음 검색이 AI 서버에서 기다리지 않게)
+    assert not any(e["type"] == "answer" for e in events)
 
 
 def test_stream_sends_each_api_result_without_db_search():
     from app.providers.embedding.mock import MockEmbedding
     from app.providers.llm.mock import MockLLM
     from app.schemas.search import SearchHit
-    from app.services.search import unified_search_stream
+    from app.services.search import LATE, unified_search_stream
 
     def hit(i):
         return SearchHit(drug_id=i, kind="human", product_name=f"약{i}", section_type="효능",
@@ -61,11 +62,16 @@ def test_stream_sends_each_api_result_without_db_search():
     def api_search(q, kind):
         yield "A", [hit(1), hit(2)]
         yield "B", [hit(3)]
-        yield "C", None  # 늦거나 실패한 API
+        yield "C", LATE  # 아직 답이 없는 API
+        yield "D", None  # 한 번 더 시도해도 실패한 API
 
-    events = list(unified_search_stream(MockEmbedding(8), NoRetriever(), MockLLM(), "약", "human", 5, api_search))
+    events = list(unified_search_stream(MockEmbedding(8), NoRetriever(), "약", "human", 5, api_search))
     assert [(e["type"], e.get("source")) for e in events] == [
-        ("hits", "A"), ("hits", "B"), ("warning", "C"), ("answer", None), ("done", None)]
+        ("hits", "A"), ("hits", "B"), ("warning", "C"), ("warning", "D"), ("done", None)]
+    late, failed = [e["message"] for e in events if e["type"] == "warning"]
+    assert "늦어지고 있어요" in late and "한 번 더 시도할게요" in late
+    # 이미 끝난 실패는 앞으로 시도한다고 말하지 않는다
+    assert "답을 받지 못했어요" in failed and "할게요" not in failed
 
 
 def test_stream_uses_saved_drugs_first():
@@ -84,8 +90,8 @@ def test_stream_uses_saved_drugs_first():
     def api_search(q, kind):
         raise AssertionError("저장된 약이 있으면 API를 부르지 않는다")
 
-    events = list(unified_search_stream(MockEmbedding(8), Saved(), MockLLM(), "약1", "human", 5, api_search))
-    assert [(e["type"], e.get("stage")) for e in events] == [("hits", "db"), ("answer", None), ("done", None)]
+    events = list(unified_search_stream(MockEmbedding(8), Saved(), "약1", "human", 5, api_search))
+    assert [(e["type"], e.get("stage")) for e in events] == [("hits", "db"), ("done", None)]
 
 
 def _stream_saved(sources, permit_result):
@@ -107,26 +113,29 @@ def _stream_saved(sources, permit_result):
         calls.append(permit_only)
         yield "식약처 의약품 제품 허가정보", permit_result
 
-    events = list(unified_search_stream(MockEmbedding(8), Saved(), MockLLM(), "약1", "human", 5, api_search))
+    events = list(unified_search_stream(MockEmbedding(8), Saved(), "약1", "human", 5, api_search))
     return [(e["type"], e["hits"][0].source if "hits" in e else None) for e in events], calls
 
 
 def test_stream_fills_dur_only_drug_from_permit():
     permit = "식약처 의약품 제품 허가정보"
     events, calls = _stream_saved(["식약처 DUR", permit], ["찾음"])
-    assert events == [("hits", "식약처 DUR"), ("hits", permit), ("answer", None), ("done", None)]
+    assert events == [("hits", "식약처 DUR"), ("hits", permit), ("done", None)]
     assert calls == [True]
 
 
 def test_stream_keeps_dur_result_when_permit_fails():
-    for result in ([], None):  # 없음 / 실패·지연
+    from app.services.search import LATE
+
+    for result, warned in (([], False), (None, True), (LATE, True)):  # 없음 / 실패 / 지연
         events, _ = _stream_saved(["식약처 DUR"], result)
-        assert events == [("hits", "식약처 DUR"), ("answer", None), ("done", None)]
+        warning = [("warning", None)] if warned else []
+        assert events == [("hits", "식약처 DUR"), *warning, ("done", None)]
 
 
 def test_stream_does_not_fill_drug_with_label():
     events, calls = _stream_saved(["식약처 e약은요"], ["찾음"])
-    assert events == [("hits", "식약처 e약은요"), ("answer", None), ("done", None)] and calls == []
+    assert events == [("hits", "식약처 e약은요"), ("done", None)] and calls == []
 
 
 def _search_with_fake_apis(monkeypatch, *, e_drug, permit):
@@ -151,7 +160,7 @@ def _search_with_fake_apis(monkeypatch, *, e_drug, permit):
     monkeypatch.setattr(deps, "db_session_dep", lambda: iter([SimpleNamespace(rollback=lambda: None)]))
     monkeypatch.setattr(deps, "SqlDrugsRepository", lambda session: None)
     monkeypatch.setattr(drug_loader, "save_fetched", fake_save)
-    monkeypatch.setattr(deps, "_name_apis", lambda s: {"human": [drug_loader.NameApi(Api(e_drug), "e약은요", "human")], "animal": []})
+    monkeypatch.setattr(deps, "_name_apis", lambda s, stream=False: {"human": [drug_loader.NameApi(Api(e_drug), "e약은요", "human")], "animal": []})
     monkeypatch.setattr(deps, "_permit_apis", lambda s: [drug_loader.NameApi(Api(permit), PERMIT_SOURCE, "human")])
     return next(deps.api_search_dep(BackgroundTasks(), Settings(MOCK_DRUG_DB=False)))
 
@@ -224,29 +233,52 @@ def test_permit_embeds_efficacy_only_but_saves_all():
     assert saved == [(3, {"효능"})] and waited == [1]
 
 
-def _stream_with_empty_db(query, kind):
-    """저장된 정보에 이름이 맞는 약이 없을 때 스트리밍 검색이 무엇을 불렀는지."""
+def _stream_with_empty_db(query, kind, efficacy_words=(), top_k=5, broken_ai=False):
+    """저장된 정보에 이름이 맞는 약이 없을 때 스트리밍 검색이 무엇을 불렀는지.
+
+    efficacy_words: 저장된 약의 효능 글에 나오는 말. broken_ai: AI 서버(임베딩)가 실패하는지.
+    """
+    from app.core.exceptions import AppError
+    from app.rag.retriever import Retriever as BaseRetriever
     from app.providers.embedding.mock import MockEmbedding
-    from app.providers.llm.mock import MockLLM
     from app.schemas.search import SearchHit
     from app.services.search import unified_search_stream
 
     calls = []
 
-    class Retriever:
+    def hit(i, name, match="semantic"):
+        return SearchHit(drug_id=i, kind="human", product_name=name, section_type="효능",
+                         snippet="속쓰림", score=0.5, source="t", match=match)
+
+    class Retriever(BaseRetriever):
         def search_by_name(self, *a):
             return []
 
         def search(self, *a):
             calls.append("semantic")
-            return [SearchHit(drug_id=1, kind="human", product_name="위장정 (예시)", section_type="효능",
-                              snippet="속쓰림", score=0.5, source="t", match="semantic")]
+            return [hit(1, "위장정 (예시)"), hit(2, "이름만비슷한정 (예시)", "name"), hit(3, "심장정 (예시)")]
+
+        def is_efficacy_word(self, word):
+            return word in efficacy_words
+
+        def search_by_efficacy_words(self, words, limit):
+            if not set(words) & set(efficacy_words):
+                return []
+            calls.extend(words)
+            found = [hit(3, "심장정 (예시)", "word"), hit(4, "혈관정 (예시)", "word")]
+            return found[:limit]
 
     def api_search(q, kind):
         calls.append("api")
         yield "A", None  # 응답이 늦은 API
 
-    events = list(unified_search_stream(MockEmbedding(8), Retriever(), MockLLM(), query, kind, 5, api_search))
+    class Embedder(MockEmbedding):
+        def embed(self, texts):
+            if broken_ai:
+                raise AppError("LLM_TIMEOUT", "AI 서버 응답이 늦습니다.", 504)
+            return super().embed(texts)
+
+    events = list(unified_search_stream(Embedder(8), Retriever(), query, kind, top_k, api_search))
     return calls, events
 
 
@@ -254,7 +286,7 @@ def test_stream_symptom_word_uses_semantic_search_without_api():
     for query in ("속쓰림", "두통", "머리아파", "두통약"):
         calls, events = _stream_with_empty_db(query, "human")
         assert calls == ["semantic"], query
-        assert [e["type"] for e in events] == ["hits", "answer", "done"]
+        assert [e["type"] for e in events] == ["hits", "done"]
         assert events[0]["hits"][0].product_name == "위장정 (예시)"
 
 
@@ -265,6 +297,55 @@ def test_stream_product_names_and_animal_drugs_still_use_name_search():
         assert calls == ["api"], query
 
 
+def test_stream_disease_word_in_efficacy_uses_semantic_search_without_api():
+    # 증상 목록에 없는 병 이름도 저장된 약의 효능 글에 나오면 바로 찾는다. '약·치료제'는 떼고 본다
+    for query in ("심근경색", "심근경색약", "심근경색치료제"):
+        calls, events = _stream_with_empty_db(query, "human", {"심근경색"})
+        assert calls == ["심근경색", "semantic"], query
+        assert [e.get("stage") for e in events] == ["word", "semantic", None]
+        # 그 말이 적힌 약을 AI 서버(임베딩) 전에 먼저 보내고, 뜻이 가까운 약은 그 뒤에. 이름만 비슷한 약은 빼고, 같은 약은 한 번만
+        written = ["심장정 (예시)", "혈관정 (예시)"]
+        assert [h.product_name for h in events[0]["hits"]] == written
+        assert [h.product_name for h in events[1]["hits"]] == [*written, "위장정 (예시)"]
+
+
+def test_stream_written_drugs_come_before_ai_server():
+    # 증상 낱말은 설명서의 말로 바꿔 찾는다
+    calls, events = _stream_with_empty_db("머리아파", "human", {"두통"})
+    assert calls == ["두통", "semantic"]
+    assert [e.get("stage") for e in events] == ["word", "semantic", None]
+    # 자리가 다 차면 AI 서버를 부르지 않는다
+    calls, events = _stream_with_empty_db("머리아파", "human", {"두통"}, top_k=2)
+    assert calls == ["두통"]
+    assert [e["type"] for e in events] == ["hits", "done"]
+    # AI 서버가 실패해도 먼저 보낸 약은 남는다
+    calls, events = _stream_with_empty_db("심근경색", "human", {"심근경색"}, broken_ai=True)
+    assert [(e["type"], e.get("stage")) for e in events] == [("hits", "word"), ("error", None), ("done", None)]
+
+
+def test_stream_word_not_in_efficacy_or_animal_still_asks_api():
+    for query, kind in (("없는약이름정", "human"), ("심근경색", "animal"), ("안약", "human")):
+        calls, _ = _stream_with_empty_db(query, kind, {"심근경색", "안"})
+        assert calls == ["api"], query
+
+
+def test_efficacy_word_pattern():
+    import re
+
+    from app.rag.retriever import PgVectorRetriever
+
+    def found(word, body):
+        return bool(re.search(PgVectorRetriever._word_pattern(word), body))
+
+    assert found("심근경색", "이 약은 심근경색, 뇌경색에 사용합니다.")
+    assert found("역류성식도염", "위산과다, 역류성 식도염")  # 띄어쓰기는 무시
+    assert found("당뇨", "당뇨병에 사용합니다.")
+    # 다른 낱말 한가운데에 있는 글자는 아니다
+    assert not found("반하", "염증을 수반하는 피부염")
+    assert not found("코티손", "하이드로코티손")
+    assert not found("a.c", "abc")
+
+
 def test_is_symptom_word():
     from app.services.search import is_symptom_word
 
@@ -272,3 +353,161 @@ def test_is_symptom_word():
     no = ("타이레놀", "게보린", "콜대원", "감기싹시럽", "무좀엔크림", "기침콜정", "없는약이름정", "약", "")
     assert [q for q in yes if not is_symptom_word(q)] == []
     assert [q for q in no if is_symptom_word(q)] == []
+
+
+def _failing(times, result):
+    """처음 times번은 실패하고 그다음부터 result를 돌려주는 조회와, 부른 기록."""
+    from app.core.exceptions import AppError
+
+    calls = []
+
+    def find(name):
+        calls.append(name)
+        if len(calls) <= times:
+            raise AppError("PUBLIC_API_ERROR", "허가정보 조회 실패", 502)
+        return result
+
+    return find, calls
+
+
+def test_stream_retries_failed_api_only_once(monkeypatch, caplog):
+    drug = _fetched("7", "다시찾은정 (예시)")
+    permit, calls = _failing(1, [drug])
+    search = _search_with_fake_apis(monkeypatch, e_drug=lambda n: [], permit=permit)
+    assert [h.drug_id for h in list(search("다시찾은정", "human"))[0][1]] == [7]
+    assert len(calls) == 2
+
+    permit, calls = _failing(9, [])
+    search = _search_with_fake_apis(monkeypatch, e_drug=lambda n: [], permit=permit)
+    assert list(search("계속실패정", "human"))[0][1] is None
+    assert len(calls) == 2  # 처음 + 다시 한 번
+    # 로그는 한 줄씩, traceback 없이
+    assert caplog.records and all(r.exc_info is None and "\n" not in r.getMessage() for r in caplog.records)
+
+
+def test_stream_late_api_is_retried_and_saved_in_background(monkeypatch, caplog):
+    import threading
+    from types import SimpleNamespace
+
+    from fastapi import BackgroundTasks
+
+    from app import dependencies as deps
+    from app.core.exceptions import AppError
+    from app.providers.drug_label.mfds import PERMIT_SOURCE
+    from app.services.search import LATE
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    for second_ok in (True, False):
+        caplog.clear()
+        release, calls, tasks = threading.Event(), [], []
+
+        def permit(name):
+            calls.append(name)
+            if len(calls) == 1:
+                release.wait(5)  # 화면이 기다리는 시간보다 늦다가 시간 초과
+            if len(calls) == 1 or not second_ok:
+                raise AppError("PUBLIC_API_ERROR", "허가정보 조회 실패", 502)
+            return [_fetched("7", "늦은정 (예시)")]
+
+        monkeypatch.setattr(BackgroundTasks, "add_task", lambda self, fn, *a: tasks.append((fn, a)))
+        monkeypatch.setattr(deps, "STREAM_API_TIMEOUT", 0.05)
+        monkeypatch.setattr(deps, "get_sessionmaker", lambda: FakeSession)
+        search = _search_with_fake_apis(monkeypatch, e_drug=lambda n: [], permit=permit)
+        try:
+            assert list(search("늦은정", "human"))[0] == (PERMIT_SOURCE, LATE)
+        finally:
+            release.set()
+        (fn, args), = tasks
+        fn(*args)
+        assert len(calls) == 2
+        cached = deps._stream_cache.get((PERMIT_SOURCE, "늦은정"))
+        assert ([h.drug_id for h in cached[1]] if cached else None) == ([7] if second_ok else None)
+        assert all(r.exc_info is None for r in caplog.records)
+
+
+def test_stream_clients_do_not_retry_inside(monkeypatch):
+    """다시 시도가 겹쳐 세 번 이상 부르지 않게, 두 번이 뒤에서 기다리는 시간 안에 끝나게."""
+    from app import dependencies as deps
+    from app.core.config import Settings
+
+    settings = Settings(
+        REQUEST_TIMEOUT_SECONDS=120, E_DRUG_API_URL="http://e", DATA_GO_KR_API_KEY="k", DUR_API_URL="http://d",
+        DUR_API_KEY="k", ANIMAL_API_URL="http://a", ANIMAL_API_KEY="k",
+    )
+    apis = deps._name_apis(settings, stream=True)
+    e_drug, dur = apis["human"]
+    animal = apis["animal"][0]
+    assert dur.quick.client.retries == 1 and animal.api.retries == 0
+    for client in (e_drug.api, dur.quick.client, animal.api):
+        assert client.timeout * 2 < deps.LATE_API_WAIT
+    # 약 봉투 분석이 쓰는 조회와 DUR 상세 채우기는 그대로
+    assert dur.api.timeout == 120 and dur.api.retries == 4
+    before = deps._name_apis(settings)
+    assert before["human"][1].quick.client.retries == 4 and before["animal"][0].api.retries == 3
+    assert before["human"][0].api.timeout == 120
+
+
+def test_failure_log_is_short_for_api_errors_only(caplog):
+    from concurrent.futures import TimeoutError as FuturesTimeout
+
+    from app.core.exceptions import AppError
+    from app.dependencies import _warn_failure
+
+    _warn_failure("실패", AppError("PUBLIC_API_ERROR", "DUR API 호출 실패: ReadTimeout", 502))
+    _warn_failure("실패", FuturesTimeout())
+    _warn_failure("실패", KeyError("코드 버그"))
+    assert [r.getMessage() for r in caplog.records] == ["실패 (DUR API 호출 실패: ReadTimeout)", "실패 (시간 초과)", "실패"]
+    assert [bool(r.exc_info) for r in caplog.records] == [False, False, True]
+
+
+def test_parse_animal_query():
+    import re
+
+    from app.rules.animal_query import SPECIES, parse_animal_query
+
+    q = parse_animal_query("고양이 구내염 약")
+    assert q.words == ["구내염"] and q.species == SPECIES["고양이"]
+    assert parse_animal_query("강아지가 구내염이 있을 때").words == ["구내염"]
+    assert parse_animal_query("프론트라인 플러스").species is None
+    # 닭 병 '뉴캣슬'은 고양이가 아니고, 한 글자 동물 이름은 다른 낱말에 걸리지 않는다
+    assert not re.search(SPECIES["고양이"], "닭 뉴캣슬병 백신")
+    assert re.search(SPECIES["고양이"], "애드보킷캣")
+    assert not re.search(SPECIES["소"], "효소제 소화제")
+    assert not re.search(SPECIES["개"], "이지개선액")
+
+
+def test_stream_animal_sentence_does_not_fill_with_unrelated_drugs():
+    from app.rag.retriever import Retriever as BaseRetriever
+    from app.providers.embedding.mock import MockEmbedding
+    from app.schemas.search import SearchHit
+    from app.services.search import ANIMAL_NO_EFFICACY, unified_search_stream
+
+    def hit(name, score, match):
+        return SearchHit(drug_id=1, kind="animal", product_name=name, section_type="허가정보",
+                         snippet="성분", score=score, source="t", match=match)
+
+    class Retriever(BaseRetriever):
+        def search(self, *a):
+            raise AssertionError("동물용 약은 의미 검색을 하지 않는다")
+
+        def search_by_name(self, query, *a):
+            return [hit("고양이 물티슈 (예시)", 0.5, "name")] if "고양이" in query else [hit("프론트정 플러스 (예시)", 0.8, "name")]
+
+        def search_animal_words(self, query, limit):
+            return [hit("고양이백신 (예시)", 1.0, "word")] if query.words == ["백신"] else []
+
+    def names(q):
+        events = list(unified_search_stream(MockEmbedding(8), Retriever(), q, "animal", 5, None))
+        assert [e["type"] for e in events] == ["hits", "warning", "done"]
+        assert events[1]["message"] == ANIMAL_NO_EFFICACY
+        return [h.product_name for h in events[0]["hits"]]
+
+    assert names("고양이 구내염") == []
+    assert names("고양이 백신") == ["고양이백신 (예시)"]
+    assert names("프론트정 플러쓰") == ["프론트정 플러스 (예시)"]  # 제품명 오타

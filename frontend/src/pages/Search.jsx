@@ -108,7 +108,7 @@ export default function Search() {
         <form onSubmit={(e) => { e.preventDefault(); run() }} className="mb-4 flex gap-2">
           <div className="relative flex-1">
             <input ref={inputRef} className={`${inputClass} w-full pr-9`} value={q} onChange={(e) => setSearchInput(tab, e.target.value)}
-              placeholder={tab === 'all' ? '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)' : '제품명 (비우면 전체)'} />
+              placeholder={tab !== 'all' ? '제품명 (비우면 전체)' : scope === 'animal' ? '제품명·성분 (예: 고양이 백신, 멜록시캄)' : '증상·궁금한 점·제품명 (예: 속이 더부룩할 때, 타이레놀 부작용)'} />
             {/* 검색어 지우기: 입력란만 비우고 결과·검색은 그대로 (검색은 엔터·버튼에서만) */}
             {q && (
               <button type="button" aria-label="검색어 지우기" title="검색어 지우기"
@@ -123,7 +123,7 @@ export default function Search() {
         {tab === 'all' && !state.data && !state.loading && (
           <p className="text-sm text-slate-500">
             {scope === 'animal'
-              ? '제품명은 농림축산검역본부 허가 현황 API에서 실시간으로 찾고, 성분·허가 정보에서 의미가 가까운 약도 함께 보여줍니다.'
+              ? '제품명은 농림축산검역본부 허가 현황 API에서 실시간으로 찾고, 여러 낱말로 검색하면 제품명·성분에 그 말이 적힌 약을 보여줍니다. 효능 자료가 없어 병 이름으로는 찾기 어렵습니다.'
               : '제품명은 식약처 의약품 제품 허가정보·e약은요·DUR API에서 실시간으로 찾고, 효능·주의사항 문장에서 의미가 가까운 내용도 함께 보여줍니다. 검색어를 문장으로 써도 됩니다.'}
           </p>
         )}
@@ -143,10 +143,9 @@ export default function Search() {
         )}
         {state.data && tab === 'all' && (
           <div className="space-y-2">
-            {state.data.answer && <p className="rounded bg-slate-100 p-3 text-sm">{state.data.answer}</p>}
             {state.data.pending && (
               <p className="text-sm text-emerald-700">
-                공공 API에서 더 찾는 중…{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
+                {state.data.stage === 'word' ? '뜻이 가까운 약을 더 찾는 중…' : '공공 API에서 더 찾는 중…'}{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}
               </p>
             )}
             {state.data.warning && <p className="text-sm text-amber-700">{state.data.warning}</p>}
@@ -160,7 +159,7 @@ export default function Search() {
                   {h.snippet}
                 </p>
                 <p className="mt-1 text-xs text-slate-400">
-                  {h.match === 'name' ? '제품명 일치' : `내용 유사도 ${Math.round(h.score * 100)}%`} · 출처 {h.source}
+                  {h.match === 'name' ? '제품명 일치' : h.match === 'word' ? (h.kind === 'animal' ? '제품명·성분에 적힌 말' : '효능에 적힌 말') : `내용 유사도 ${Math.round(h.score * 100)}%`} · 출처 {h.source}
                 </p>
               </DrugCard>
             ))}
