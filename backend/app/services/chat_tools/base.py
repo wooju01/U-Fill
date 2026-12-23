@@ -74,6 +74,9 @@ class ToolContext:
     llm: LLMProvider | None = None
     embedder: EmbeddingProvider | None = None
     reranker: Reranker | None = None
+    # 식약처에서 받은 성분을 품목기준코드로 DB에 저장 (따로 연 DB 세션 — 답이 끝난 뒤 늦게 온 조회도 저장할 수 있게).
+    # 비우면(mock DB·테스트) 늦은 조회는 버린다
+    save_ingredients: Callable[[str, list[str]], None] | None = None
     # C 방식 질문 정리 결과를 한 질문 안에서 다시 쓰려고 담아 둔다 (계획 앞에서 한 번 정리하면 도구가 다시 묻지 않음)
     question_plan: dict = field(default_factory=dict)
 
@@ -103,6 +106,8 @@ class ToolResult:
     drug_names: tuple[str, ...] | None = None
     # 내 약·내 기록: 답 아래에 붙인 약 목록(appendix)의 약 이름. AI가 같은 목록을 또 옮겨 적은 문장은 보내지 않는다
     record_names: tuple[str, ...] = ()
+    # 증상 도구가 효능이 아닌 항목(부작용·주의사항·상호작용) 글에서 찾았으면 그 항목 이름 — 답 지시를 그 항목 전용으로 바꾼다
+    symptom_section: str = ""
 
     # 허가가 끝난 약 안내 문장 (규칙이 답 맨 앞에 붙인다. AI에게는 넘기지 않는다)
     notices: tuple[str, ...] = ()

@@ -44,3 +44,41 @@ def drug_link(name: str, drug_id: int | None) -> str:
 
 def strip_drug_links(text: str) -> str:
     return _DRUG_LINK.sub(r"\1", text)
+
+
+# 코드가 답 아래에 붙인 목록 — 증상 근거('**근거** … - **약** — 효능 원문: …', 고른 기준, 상담 안내)와
+# 내 기록('**2026년 12월 11일에 받은 약**' + '- **약** · 마약류(…) — 효능')
+_EVIDENCE_HEAD = re.compile(r"^\*\*근거\*\*", re.M)
+_EVIDENCE_ITEM = re.compile(r"^- \*\*(.+?)\*\* — ", re.M)
+_EVIDENCE_LINE = re.compile(r"^\*\*근거\*\*[^\n]*?이에요: (.+)$", re.M)  # 한 줄 근거 (2026-12-23, 원문은 근거 카드)
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
+_RECORD_HEAD = re.compile(r"^\*\*(\d{4}년 \d{1,2}월 \d{1,2}일)에 받은 약\*\*\s*$", re.M)
+_RECORD_ITEM = re.compile(r"^- \*\*(.+?)\*\*( · 마약류)?", re.M)
+
+
+def compact_code_lists(text: str) -> str:
+    """AI에게 넘기는 대화 기록에서 코드가 붙인 목록을 한 줄로 줄인다 (화면·DB의 답은 그대로).
+
+    목록을 그대로 넘기면 다음 답에서 AI가 그 모양을 흉내 내 근거 목록을 또 쓰거나 앞 답을 되풀이했다
+    (2026-12-22 실측 chat-1535: t-throat·t-rash·t-sashimi). 통째로 빼면 '그중에 마약류는?'·'그중 위에 부담이 덜한 건?'에서
+    어느 약인지 모르므로 약 이름은 남긴다 — 내 기록 답은 AI 글에 약 이름이 없고 목록에만 있다.
+    """
+    head = _EVIDENCE_HEAD.search(text)
+    if head:
+        rest = text[head.start() :]
+        line = _EVIDENCE_LINE.match(rest)
+        names = list(dict.fromkeys(_BOLD.findall(line.group(1)) if line else _EVIDENCE_ITEM.findall(rest)))
+        tail = f"[앞 답에서 보여 준 약: {', '.join(names)}]" if names else ""
+        text = (text[: head.start()].rstrip() + "\n\n" + tail).strip()
+    first = _RECORD_HEAD.search(text)
+    if first:
+        heads = list(_RECORD_HEAD.finditer(text))
+        days = []
+        for i, h in enumerate(heads):
+            block = text[h.end() : heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+            items = [name + ("(마약류)" if narcotic else "") for name, narcotic in _RECORD_ITEM.findall(block)]
+            if items:
+                days.append(f"{h.group(1)}: {', '.join(items)}")
+        tail = f"[앞 답에서 보여 준 내 약 — {' / '.join(days)}]" if days else ""
+        text = (text[: first.start()].rstrip() + "\n\n" + tail).strip()
+    return text

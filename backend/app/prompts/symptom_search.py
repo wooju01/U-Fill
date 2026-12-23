@@ -14,20 +14,37 @@ REWRITE = (
     "food = asks whether a food, drink or habit is okay (not asking for a medicine); "
     "emergency = a possibly life-threatening situation happening now (for example severe chest pain or pressure, "
     "trouble breathing, fainting, signs of a stroke, a large overdose of medicine, a severe allergic reaction); "
-    "choose emergency over symptom when in doubt; none = greeting or not about health.\n"
-    "keywords: 1-3 short Korean medical words as written in drug labels for what to search "
-    "(e.g. 두통, 변비, 생리통, 불면, 두드러기, 가려움, 기침, 가래, 설사, 소화불량). "
-    "Use the symptom the user describes in plain words (관자놀이가 욱신 → 두통, 화장실을 못 감 → 변비). "
-    "Do not use the name of a medicine the user already takes. Empty when kind is food, emergency or none.\n"
-    "form: 바르는 = the user wants a cream/ointment to apply; 어린이 = the medicine is for a child; otherwise empty."
+    "choose emergency over symptom when in doubt; "
+    "previous = asks to compare or choose among medicines from the earlier answer "
+    "(for example 그중에 위에 부담이 덜한 건, 그중 졸리지 않은 건, 그 약들 중 임산부가 먹어도 되는 건), not a new symptom; "
+    "drug = asks what a named medicine is or about one named medicine (what it is for, how to take it, its side effects), "
+    "even if you do not know the name (for example 알레그라는 무슨 약이야, 이지엔6 부작용 뭐 있어); "
+    "a word asked about like a medicine is a medicine name, not small talk; "
+    "none = greeting or not about health.\n"
+    "keywords: for symptom, what the wanted medicine is used FOR (the condition it treats), not words copied from the "
+    "message: 졸린 약, 잠 오는 약 → 불면 (a medicine that makes you sleepy treats sleeplessness); 잠 깨는 약 → 졸음. "
+    "For side_effect, the side effect asked about. "
+    "Write 1-3 short Korean words exactly as Korean drug labels write them, not the user's own words "
+    "(e.g. 두통, 변비, 생리통, 불면, 두드러기, 가려움, 기침, 가래, 설사, 소화불량, 속쓰림, 구내염, 구역, 인후통). "
+    "Turn what the user describes into those label words (관자놀이가 욱신 → 두통, 화장실을 못 감 → 변비, "
+    "명치가 타는 듯 쓰림 → 속쓰림, 위산과다, 입안이 헐었다 → 구내염, 속이 울렁거림 → 구역, "
+    "목이 따갑다 → 인후통, 일이 손에 안 잡히고 정신이 없다 → 불안, 집중력 저하, 기운이 없고 늘 피곤하다 → 피로, 머리가 멍하다 → 피로 (not 두통 unless they say it hurts), 잠이 안 온다 → 불면 (only 불면: 졸음 is the opposite, for staying awake)). "
+    "Do not use the name of a medicine the user already takes. Empty when kind is food, emergency, previous, drug or none.\n"
+    "form: 바르는 = the user wants a cream/ointment to apply; 어린이 = the medicine is for a child; otherwise empty.\n"
+    "drug_type: only when the user names a type of medicine instead of a product (콧물약, 감기약, 수면제, 진통제, 위장약), "
+    "the label word for what that type is used for (콧물약 → 콧물, 감기약 → 감기, 수면제 → 불면, 진통제 → 통증, "
+    "위장약 → 속쓰림); otherwise empty. For example 콧물약 먹으면 졸려? → kind side_effect, keywords 졸음, drug_type 콧물."
 )
 
 REWRITE_SCHEMA = {
     "type": "object",
     "properties": {
-        "kind": {"type": "string", "enum": ["symptom", "side_effect", "caution", "interaction", "food", "emergency", "none"]},
+        "kind": {"type": "string", "enum": ["symptom", "side_effect", "caution", "interaction", "food", "emergency", "previous", "drug", "none"]},
         "keywords": {"type": "string"},
         "form": {"type": "string", "enum": ["", "바르는", "어린이"]},
+        # (2026-12-23) 약 종류 — '콧물약 먹으면 졸려?'는 어떤 약(콧물약)과 무엇(졸음 부작용)을 함께 묻는데
+        # 칸이 없어 '콧물약'이 빠지고 DB 전체에서 졸음 부작용을 찾아 수면제가 나왔음 (실측 chat-1150)
+        "drug_type": {"type": "string"},
     },
-    "required": ["kind", "keywords", "form"],
+    "required": ["kind", "keywords", "form", "drug_type"],
 }

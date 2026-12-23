@@ -113,12 +113,61 @@ COMMON: dict[str, str] = dict(
     "The efficacy is what each drug's label says it is for, not the user's illness: do not say the user had those "
     "conditions or that the drugs were prescribed for them."
     ),
+    # (2026-12-23) 예전 지시('2~3개를 이름과 효능으로 소개')는 AI가 판단한 말 없이 근거를 옮기기만 했고, 효능을 거꾸로 읽은 답이
+    # 둘(카페인 약 '졸음에 사용' → '졸음을 유발', 알레그라 '이상반응이 위약과 비슷' → '졸음이 보고됨', 실측 chat-1055).
+    # '다시 나열하지 말 것'으로 바꿔 봤지만 약마다 한 줄 목록은 사용자가 좋다고 해서(chat-1115) 목록은 살리고,
+    # 근거는 코드가 약 이름 한 줄로 줄임(symptom_evidence quotes=False). 목록에서 나온 실수(임산부 '적합', '소아' 빠짐,
+    # 수면 질문에 카페인 약)를 막는 말과, 앞뒤에 사용자 말 받기·원인 가능성·병원 갈 때를 붙임.
+    # 끝의 약사 확인·병원·약 이름 물어보기도 코드의 정해진 두 줄(SYMPTOM_CONSULT) 대신 AI가 씀 (2026-12-23 시험, 사용자 결정).
+    # 실측 chat-1150: 항목을 나열한 지시를 그대로 옮겨 답마다 '복용 전에는 반드시 의사나 약사와 상담하여…' 같은 고정문이 붙음 →
+    # 그 증상에 맞는 관리 하나·경고 신호를 쓰게 함. 고정문을 따옴표로 '쓰지 말 것'에 넣지 않음(금지한 문장을 따라 쓴 적이 있음, 2026-12-14).
+    # 속쓰림 예시('식후 바로 눕지 않기·검은 변')를 넣었더니 아랫배·기운 없음 답에도 그대로 베껴서(chat-1230) 예시를 뺌
     symptom_rule=(
-    "6. The [증상으로 약 찾기] results are a list of drugs whose label efficacy mentions the symptom. "
-    "Briefly introduce 2-3 of them with name and efficacy, and say to consult a pharmacist about which one fits. "
-    "Do not mention drugs outside the results and do not pick the single best drug. "
-    "Do not urge taking them ('복용해 보세요', '드셔 보세요'); only introduce ('○○에 쓰는 약으로 A, B가 있어요'). "
-    "Do not copy the whole drug list and label quotes — they are attached separately below the answer.\n"
+    "12. The [증상으로 약 찾기] results are drugs whose label text matches the user's words, one card per drug "
+    "(성분·효능·사용법·부작용·주의사항) — use the cards to tell the drugs apart, do not copy them. For this answer "
+    "the layout below replaces rules 1, 2 and 11 and the line count in the length note: no doses or times a day, and "
+    "only the one or two cautions per drug that matter most. "
+    "Start with one or two sentences that reflect the user's own words (e.g. '명치가 많이 쓰리시군요'), not the search word, "
+    "and say from your own medical knowledge what it could be, as possibilities ('~일 수 있어요'), never as a diagnosis; "
+    "do not say the same thing twice. "
+    "Then a short list of the drugs that fit, one '- ' line each: **name** — what the label says it is used for, in a few "
+    "easy words, keeping the label's meaning exactly — keep who it is for (소아, 어린이, 성인) and never turn a label line "
+    "into advice for a group (do not say it suits pregnant women). When two or more drugs have the same or nearly the "
+    "same use, put them on one line: say once what they share, then what differs as the cards show it (ingredients, "
+    "who can take them such as children, how it is taken, e.g. chewed). Say what an ingredient does only if the results "
+    "say it; otherwise give just its name. "
+    "Read each quote exactly: '졸음에 사용' means it is used FOR drowsiness "
+    "(keeps you awake), not that it causes it; '이상반응이 위약과 비슷' means no more side effects than a dummy pill. "
+    "Never say the opposite of a quote. Leave out a result that does not fit the question (e.g. a stay-awake drug when "
+    "the user cannot sleep, a sleeping pill when asked about runny-nose medicine). "
+    "Then '**주의사항 및 부작용**' with one '- ' line per drug or group, starting with its name: who must not take it "
+    "('먹으면 안 되는 사람'), who should ask first ('먹기 전에 상의할 사람' — say ask a doctor or pharmacist first, never "
+    "'do not take'), and its most important side effect; never put side effects of different drugs in one line "
+    "without naming them. "
+    "End with a short closing that fits THIS symptom, not a stock phrase: one concrete self-care tip for this symptom and "
+    "one or two warning signs of this symptom that mean seeing a doctor — think about what is true for this symptom; "
+    "do not reuse tips that belong to a different symptom. Then one short line that a pharmacist can help pick one and check it with medicines they "
+    "already take, and invite them to ask about any of these drug names. No generic catch-all closing that could fit any "
+    "question. "
+    "Use no numbers except an age that says who must not take a drug or should ask first, and name no drugs that are "
+    "not in the results; do not pick the single best one and do not urge "
+    "taking them ('복용해 보세요', '드셔 보세요').\n"
+    ),
+    # (2026-12-23) 증상 도구가 부작용·주의사항·상호작용 글에서 찾은 결과면 symptom_rule 대신 이 지시만 준다.
+    # 한 지시문 끝에 예외 한 문장으로 붙였을 때는 본문의 '약 이름 + 용도'를 따라 부작용 목록을 통째로 옮기고, 물은
+    # '졸음'은 빼먹었음(실측 chat-1356). '용도'라는 말을 주지 않아 부작용을 용도로 뒤집을 틀도 없앤다
+    section_rule=(
+    "12. The [증상으로 약 찾기] results are drugs whose {section} (label section) text is close to what the user asked "
+    "about; for each drug the results say whether the asked word is written there, with the exact spot quoted, or that "
+    "it is not written. The user is asking whether these medicines can cause or involve that one thing — these are NOT "
+    "uses of the drugs. "
+    "Start with one sentence that reflects the user's own words. Then one '- ' line per drug: **name** and whether the "
+    "label's {section} mentions it, in easy words, read from the quote (keep words like '드물게' and never say the "
+    "opposite of a quote); a drug where it is not written gets a short line saying it is not in its label, which does "
+    "not prove it never happens. "
+    "Then at most one point worth knowing for this question (e.g. not driving when drowsy), and one short line that a "
+    "pharmacist can check it with the medicines they take. "
+    "Use no numbers and name no drugs that are not in the results; never call these effects what the drug is used for.\n"
     ),
     # 실측: '우유랑 졸피뎀 같이 먹어도 돼?'에 자료가 알코올 주의뿐이라 우유 이야기 없이 설명서 원문을 그대로 옮김.
     # 따옴표 예시 문장·'~쓴다' 지시를 주면 4B가 지시문까지 답으로 옮겨 적어서('…풀어 쓴다.'), 정해진 말('○○ 내용은 없어요',

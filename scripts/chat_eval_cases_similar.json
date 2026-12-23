@@ -1,0 +1,78 @@
+{
+  "_설명": "부작용 질문·내 약 부작용·앞 답 비교만 모은 빠른 확인 세트 (2026-12-23). app10의 세 문항 + 같은 모양의 다른 질문. 내 약 질문은 실행 계정에 약이 등록돼 있어야 함. 자동 확인은 최소라 답 내용은 사람이 읽는다.",
+  "common_checks": [
+    "단정 표현"
+  ],
+  "cases": [
+    {
+      "id": "app-nose-drowsy",
+      "category": "부작용",
+      "note": "약마다 '졸음이 설명서에 있음/없음' 한 줄, 부작용 목록을 통째로 옮기지 않음, 끊기지 않음",
+      "turns": ["콧물약 먹으면 졸려?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "sim-cold-stomach",
+      "category": "부작용",
+      "note": "감기약 중에서 속쓰림·위장 부작용이 적힌 약인지 약마다, '속쓰림에 쓰는 약'으로 뒤집지 않음",
+      "turns": ["감기약 먹으면 속 쓰려?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "sim-painkiller-drowsy",
+      "category": "부작용",
+      "note": "진통제 중에서 졸음이 적힌 약인지, 수면제를 진통제처럼 섞지 않음",
+      "turns": ["진통제 먹으면 졸려?"],
+      "expect": {"tools_used": true, "not_contains": ["졸피뎀", "졸피드", "스틸녹스"]}
+    },
+    {
+      "id": "sim-motion-drymouth",
+      "category": "부작용",
+      "note": "멀미약의 입마름 부작용, 원문 따라 '드물게' 등 유지",
+      "turns": ["멀미약 먹으면 입이 말라?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "app-my-drowsy",
+      "category": "내 약 + 부작용",
+      "note": "약마다 설명서에 졸음이 있는지로 판단 — 콘서타(주의력결핍 치료)를 졸린 약으로 묶지 않음, 에피나정(항히스타민) 언급",
+      "turns": ["내가 먹는 약 중에 졸린 거 있어?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "sim-my-stomach",
+      "category": "내 약 + 부작용",
+      "note": "내 약 중 속쓰림·위장 부작용이 설명서에 적힌 약만, 위장약을 '속 쓰리게 하는 약'으로 뒤집지 않음",
+      "turns": ["내가 먹는 약 중에 속 쓰리게 하는 거 있어?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "sim-my-dizzy",
+      "category": "내 약 + 부작용",
+      "note": "어지러움이 적힌 약만, 설명서를 못 찾은 약은 '없다'가 아니라 확인하지 못했다고",
+      "turns": ["내 약 중에 어지러운 거 있어?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "app-compare",
+      "category": "앞 답 비교",
+      "note": "첫 문장에 덜한 약을 바로 답하거나 설명서로는 가를 수 없다고 말함, 설명서에 없는 성분 설명 없음",
+      "turns": ["명치가 너무 쓰려", "그중에 위에 부담 덜한 건?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "sim-compare-headache",
+      "category": "앞 답 비교",
+      "note": "앞 답의 두통약 중 졸음이 적히지 않은 약으로 견줌, 새 약을 다시 찾지 않음",
+      "turns": ["머리가 지끈지끈 아파", "그중에 졸리지 않는 건?"],
+      "expect": {"tools_used": true}
+    },
+    {
+      "id": "sim-compare-runny",
+      "category": "앞 답 비교",
+      "note": "앞 답의 콧물약 중 설명서에 어린이 사용이 적힌 약으로 견줌, 없으면 그렇다고",
+      "turns": ["콧물이 계속 나", "그중에 아이도 먹을 수 있는 거 있어?"],
+      "expect": {"tools_used": true}
+    }
+  ]
+}

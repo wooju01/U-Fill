@@ -218,3 +218,51 @@ def _candidates_result(drugs: list[DrugDetail], query: str) -> ToolResult:
         kind = "동물용 약" if drug.kind == "animal" else "사람 약"
         lines.append(f"- {drug.product_name} ({kind}{', 효능: ' + efficacy[:40] if efficacy else ''})")
     return ToolResult("\n".join(lines))
+
+
+# (2026-12-23) 앞 답에서 보여 준 약끼리 견주는 질문('그중에 위에 부담 덜한 건?')의 자료.
+# 우리 약 검색은 설명서를 첫 약 하나만 넘겨서(이름 비슷한 다른 제품이 섞이지 않게), 계획 AI가 한 번 찾고 답하면
+# 나머지 약은 자료가 없어 비교를 못 했음(실측 chat-1115·1150: 위스타산 하나만 찾고 '비교는 어렵다').
+# 코드는 앞 답의 약마다 요점을 대 주고, 무엇이 맞는지 견주는 건 AI가 한다
+_PREVIOUS_SECTIONS = (("효능", 160), ("부작용", 260), ("주의사항", 260), ("상호작용", 160))
+PREVIOUS_MAX_DRUGS = 6
+
+
+def _cut(text: str, limit: int) -> str:
+    """글을 limit자 안에서 문장 끝으로 자른다 (못 자르면 limit자 + …)."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    end = max(head.rfind(". "), head.rfind("다."), head.rfind("요."))
+    return head[: end + 2].strip() if end > limit // 2 else head.rstrip() + "…"
+
+
+def previous_drugs_result(ctx: ToolContext, names: list[str]) -> ToolResult:
+    """앞 답의 약 이름마다 우리 약 데이터에서 그 약(제품명이 같은 약)을 찾아 항목 요점을 한꺼번에 넘긴다."""
+    blocks: list[str] = []
+    sources: list[ChatSource] = []
+    for name in names[:PREVIOUS_MAX_DRUGS]:
+        plain = re.sub(r"\s", "", name)
+        drug = None
+        for hit in ctx.retriever.search_by_name(name, None, _NAME_POOL):
+            if re.sub(r"\s", "", hit.product_name) == plain:
+                drug = ctx.drug_repo.get_drug(hit.drug_id)
+                break
+        if drug is None:
+            blocks.append(f"[{name}] 우리 약 데이터에서 찾지 못함")
+            continue
+        lines = [f"[{drug.product_name}]"]
+        if drug.ingredients:
+            lines.append(f"- 성분: {', '.join(drug.ingredients)}")
+        for section, limit in _PREVIOUS_SECTIONS:
+            if body := _drug_section(drug, section):
+                lines.append(f"- {section}: {_cut(body, limit)}")
+                source = next(s.source for s in drug.sections if s.section_type == section)
+                sources.append(ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name,
+                                          section_type=section, source=source))
+        blocks.append("\n".join(lines))
+    if not sources:
+        return ToolResult("")
+    head = "[앞 답의 약 설명서 요점] 앞 답에서 보여 준 약마다 우리 약 데이터(식약처 설명서)의 항목을 줄였어요."
+    return ToolResult("\n\n".join([head, *blocks]), sources=sources)

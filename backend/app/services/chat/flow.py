@@ -14,7 +14,9 @@ from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import (
     SUMMARY_CONSULT,
+    check_message,
     strip_drug_links,
+    compact_code_lists,
     ANIMAL_WORDS,
     to_vet_voice,
     NO_SOURCE_REPLY,
@@ -62,7 +64,8 @@ from app.services.chat_tools import (
     run_tool,
 )
 from app.services.chat_tools.labels import NARCOTIC_MARK
-from app.services.chat_tools.symptom import question_kind
+from app.services.chat_tools.our_drugs import previous_drugs_result
+from app.services.chat_tools.symptom import emergency_result, question_kind
 from app.services.chat_tools.records import _pretty_day
 from app.services.chat.correct import (
     LOOSE_CANDIDATES,
@@ -173,6 +176,11 @@ def chat_events(
     """
     # 앞 답의 약 이름 링크('[타론캡슐](drug:12)')는 AI에게 넘기지 않는다 (번호를 옮겨 적으면 숫자 검사에 걸림)
     messages = [m.model_copy(update={"content": strip_drug_links(m.content)}) for m in messages]
+    # 코드가 붙인 목록(증상 근거·내 기록 날짜별 약)은 약 이름 한 줄로 줄인다 — AI가 목록 모양을 베끼지 않게 (2026-12-22)
+    messages[:-1] = [
+        m.model_copy(update={"content": compact_code_lists(m.content)}) if m.role == "assistant" else m
+        for m in messages[:-1]
+    ]
     by_question = bool(ANIMAL_WORDS.search(messages[-1].content))
     # 답 블록 조립 순서: tool 호출과 답 토막이 나온 순서 그대로 쌓는다 (위치·이름 매칭 없음).
     # 같은 답의 블록은 같은 chat_id(uuidv7 32자리 hex)를 갖고 seq 1, 2, 3... 순서대로 붙인다.
@@ -234,6 +242,15 @@ def _shock_as_shock(events: Iterator[ChatEvent]) -> Iterator[ChatEvent]:
         yield event
 
 
+_PREVIOUS_MARK = re.compile(r"\[앞 답에서 보여 준 약: ([^\]]+)\]")
+
+
+def _previous_names(answer: str) -> list[str]:
+    """앞 답에 코드가 붙인 약 목록(증상 근거)의 약 이름. 대화 기록 줄이기와 같은 규칙으로 읽는다."""
+    m = _PREVIOUS_MARK.search(compact_code_lists(answer or ""))
+    return [n.strip() for n in m.group(1).split(", ") if n.strip()] if m else []
+
+
 def _chat_events(
     embedder: EmbeddingProvider,
     llm: LLMProvider,
@@ -244,8 +261,8 @@ def _chat_events(
 ) -> Iterator[ChatEvent]:
     question = messages[-1].content
 
-    # (2026-12-16) 응급 감지(119·109 안내)는 뺐다 — 응급 환자를 위한 서비스가 아니라서 (사용자 결정).
-    # 규칙 함수(chat_guard.check_message·emergency_reply)는 남겨 두었다 (되돌리기 쉽게)
+    # (2026-12-16) 응급 감지(119·109 정해진 답)는 뺐다 — 응급 환자를 위한 서비스가 아니라서 (사용자 결정).
+    # (2026-12-22) 대신 정식 방식은 아래 증상 지름길에서 응급 문장 규칙(check_message)으로 먼저 거른다 — 답은 AI가, 119 안내는 코드가
 
     # 진료정보·약을 내 정보에 넣고 싶다는 요청은 채팅에서 하지 않고 화면으로 안내한다 (PDF 비밀번호·동의는 브라우저 몫)
     if wants_record_import(question):
@@ -395,21 +412,42 @@ def _chat_events(
     # 증상·음식·응급이면 계획 단계 없이 증상 도구(C) 결과로 바로 답한다 — 계획을 두 번 부르지 않아 25~40초 빨라짐.
     # 응급이면 도구가 119 안내(notices)를 붙인다. 잡담이면 바로 잡담 답. 그 밖(내 약·병용·약 정보)과 정리 실패는 지금처럼 계획으로
     shortcut = False
-    if loose_rules() and not names and not has_our_drug(replace(base_ctx, search_text=question)):
-        yield ChatEvent(type="status", message="질문을 정리하는 중")
-        kind = question_kind(base_ctx)
+    # 응급 문장 규칙에 먼저 걸리면 AI 질문 정리 없이 응급으로 본다 (0초, 약 이름이 있어도 — '타이레놀 한 통 다 먹었어').
+    # 팀원 dev-agent 측정: 규칙이 응급 10개 중 5개를 바로 잡고 잘못 울린 것 0, AI 판단은 같은 문항을 늘 놓침
+    rule_emergency = loose_rules() and check_message(question).emergency
+    if rule_emergency or (loose_rules() and not names and not has_our_drug(replace(base_ctx, search_text=question))):
+        if not rule_emergency:
+            yield ChatEvent(type="status", message="질문을 정리하는 중")
+        kind = "emergency" if rule_emergency else question_kind(base_ctx)
         own_tools = any(h in _RECORD_TOOLS or h == "check_interactions" for h in hints)
         if kind == "none" and set(hints) <= {NO_TOOL}:
             yield from _small_talk()
             return
-        if kind in ("emergency", "food") or (kind == "symptom" and not own_tools):
+        # (2026-12-23) 앞 답의 약 비교: 계획이 한 약만 찾고 답해서 비교를 못 했음 → 코드가 앞 답 약들의 요점을 대 준다
+        last_answer = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant" and m.content.strip()), "")
+        prev_names = _previous_names(last_answer) if kind == "previous" else []
+        if prev_names:
+            label = TOOLS["search_our_drugs"].label
+            thought = "앞 답에서 보여 준 약들의 설명서를 함께 볼게요"
+            step = AgentStep(thought=thought, tool=label, query=", ".join(prev_names), found=False, by_rule=True)
+            yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
+            with base_ctx.db_lock:
+                result = previous_drugs_result(base_ctx, prev_names)
+            shortcut = bool(result.observation)
+            yield ChatEvent(
+                type="tool_done", message=f"{label}: {'찾음' if shortcut else '결과 없음'}",
+                step=step.model_copy(update={"found": shortcut}),
+            )
+            if shortcut:
+                done.append(_Step("search_our_drugs", step.query, step.query, thought, True, result))
+        elif kind in ("emergency", "food") or (kind == "symptom" and not own_tools):
             label = TOOLS[SYMPTOM_ACTION].label
             thought = {"emergency": "위급할 수 있는 상황이라 약을 찾지 않아요", "food": "음식·생활 질문이라 약을 찾지 않아요"}.get(
                 kind, "증상에 맞는 약을 찾아볼게요"
             )
             step = AgentStep(thought=thought, tool=label, query=question, found=False, by_rule=False)
             yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
-            result = run_tool(SYMPTOM_ACTION, replace(base_ctx, search_text=question))
+            result = emergency_result() if rule_emergency else run_tool(SYMPTOM_ACTION, replace(base_ctx, search_text=question))
             shortcut = bool(result.observation)
             yield ChatEvent(
                 type="tool_done", message=f"{label}: {'찾음' if shortcut else '결과 없음'}",
@@ -594,6 +632,7 @@ def _chat_events(
             prompts.length_short if from_records and loose_rules() else _answer_length(prompts, question),
             from_web,
             symptom=bool(symptom_steps),
+            symptom_section=next((s.result.symptom_section for s in symptom_steps if s.result.symptom_section), ""),
             records=from_records,
             # 자료에 마약류 표시(식약처 허가정보)가 있으면 마약류 안내 지시를 붙인다 — 위험 판단은 AI가
             narcotic=NARCOTIC_MARK in context,

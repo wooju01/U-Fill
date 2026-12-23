@@ -269,6 +269,25 @@ class SqlDrugsRepository:
     def commit(self) -> None:
         self.session.commit()
 
+    def set_ingredients(self, drug_id: int, names: list[str]) -> None:
+        """비어 있던 성분을 채우고 바로 저장한다 (채팅 증상 카드가 식약처에서 받아 온 성분, 이미 있으면 그대로 둠)."""
+        self._fill_ingredients(self.session.get(Drug, drug_id), names)
+
+    def set_ingredients_by_code(self, item_code: str, names: list[str]) -> bool:
+        """품목기준코드로 찾은 약의 빈 성분을 채운다. 그 약이 아직 없으면 False."""
+        d = self._drug_by_code(item_code)
+        self._fill_ingredients(d, names)
+        return d is not None
+
+    def _fill_ingredients(self, d: Drug | None, names: list[str]) -> None:
+        if d is not None and not d.ingredients and names:
+            d.ingredients = [name[:200] for name in names]
+            try:
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
+                raise
+
     def drug_id(self, item_code: str) -> int | None:
         """품목 코드로 DB id (없으면 None)."""
         d = self._drug_by_code(item_code)

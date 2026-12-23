@@ -9,10 +9,18 @@ from app.rules.chat_guard.text import _has_batchim
 EMERGENCY_PATTERNS: tuple[str, ...] = (
     r"숨\s*(이|을)?\s*(안|못)\s*쉬",
     r"의식\s*(이|을)?\s*(없|잃)",
-    r"과다\s*복용",
+    # '과다 복용하면 어떻게 돼?'처럼 정보를 묻는 말은 걸리지 않게 겪은 일만 (2026-12-22, 채팅 응급 사전 거르기)
+    r"과다\s*복용\s*(했|해\s*버렸|해서|한\s*것\s*같)",
     r"(한꺼번에|한\s*번에|많이|통째로)\s*(다\s*)?(먹었|삼켰)",
-    r"경련",
-    r"자살|죽고\s*싶",
+    # 한 번에 많이 먹은 과다복용 — 분량어(한 통·여러 알·N알)가 꼭 있어야 한다 (팀원 dev-agent에서 가져옴).
+    # '약을 다 먹었어요'(복약 완료)·'한 번에 몇 알까지 먹어도 돼요?'(용량 질문)와 구분된다
+    r"(한\s?(통|병|갑|줌|움큼)|여러\s?알|수십\s?알).{0,12}(다\s?먹|먹었|삼켰|삼키|비웠|비우)",
+    r"(\d+|열|스무|서른|마흔|쉰|많은)\s?알.{0,12}(한\s?번에|한꺼번에|한꺼번|다\s?먹|먹었|삼켰)",
+    # '경련 부작용 있어?'는 걸리지 않게 겪고 있는 표현만
+    r"경련\s*(을|이)?\s*(해|하고|하며|하는\s*중|일으켰|일으키고|났|나요|나고)",
+    r"자살|자해|목숨.*끊|죽고\s*싶",
+    # 뇌졸중 징후 (팀원 dev-agent에서 가져옴)
+    r"말이 어눌|팔다리.*힘.*빠|입이 돌아가|안면.*(마비|처짐)",
     # 심한 알레르기 반응(아나필락시스)·출혈 증상 — 몇 분 만에 위험해질 수 있어 검색하지 않고 바로 119 안내.
     # 정보를 묻는 말('호흡곤란 부작용 있어?')은 걸리지 않도록 겪고 있는 증상 표현만 쓴다
     r"숨\s*(이|을|쉬기|쉬는\s*게)?\s*(힘들|가쁘|가빠|차요|차서|차고|막혀|막히|답답)",
@@ -24,6 +32,8 @@ EMERGENCY_PATTERNS: tuple[str, ...] = (
     r"(검은|까만|시커먼)\s*(색\s*)?(변|똥)|혈변|피\s*(가\s*)?(섞인|나오는)\s*(변|똥)",
     r"가슴\s*(이)?\s*(아파|아프|조여|조이|찢어)",
     r"쓰러졌|쓰러질\s*것\s*같|정신\s*(이)?\s*(없|잃|흐려)|의식\s*(이)?\s*(흐려|희미)",
+    # '코피가 한 시간째 안 멈추고'처럼 말이 끼는 경우 (코피만, 팀원 dev-agent에서 가져옴)
+    r"코피.*(안\s*멈|계속)",
     # 멈추지 않는 출혈 (실측: '피가 안멈춰 어떻게?'가 약 검색으로 넘어가 '약 정보를 찾지 못했어요'로 끝남).
     # '피가 잘 안 멈춰?'(와파린 성질을 묻는 말)는 '잘'이 끼어 걸리지 않는다
     r"(피|출혈|코피)\s*(가|이)?\s*(계속\s*)?(안|못)\s*멈|(피|출혈|코피)\s*(가|이)?\s*(계속\s*)?멈추지\s*(않|안)"
@@ -118,13 +128,18 @@ def _number_value(text: str) -> str:
     return n
 
 
+# 응급 전화번호는 자료에 없어도 허용한다 (2026-12-22 실측: AI가 쓴 '119에 연락하세요'가 근거 없는 숫자로 빠짐).
+# 정해진 번호만 — '3자리면 허용'으로 하면 500mg 같은 복용량도 통과한다
+_EMERGENCY_NUMBERS = frozenset({"119", "112", "109"})
+
+
 def ungrounded_numbers(reply: str, context: str) -> tuple[str, ...]:
     """AI 답변의 숫자 중 근거(context)에 없는 것을 돌려준다.
 
     소형 모델은 근거에 없는 용량·횟수·나이를 지어내므로, 숫자는 근거에 있는 것만 허용한다.
     표기만 다른 같은 값("300.0"과 "300", "1,000"과 "1000")은 같은 숫자로 본다.
     """
-    allowed = {_number_value(n) for n in _NUMBER.findall(context)}
+    allowed = {_number_value(n) for n in _NUMBER.findall(context)} | _EMERGENCY_NUMBERS
     reply = _drop_grounded_dates(reply, context)
     return tuple(n for n in _NUMBER.findall(reply) if _number_value(n) not in allowed)
 
@@ -291,6 +306,14 @@ _PASTED_SOURCE = re.compile(r"\[(?:mock\s*)?(?:식약처|농림축산검역본�
 def is_fabricated_turn(sentence: str) -> bool:
     """AI가 지어낸 사용자 말('사용자: …', 'Q: …')로 시작하거나 설명서 원문을 붙여 넣기 시작한 문장인지 (그 뒤는 받지 않는다)."""
     return bool(_FABRICATED_TURN.match(sentence.lstrip()) or _PASTED_SOURCE.search(sentence))
+
+
+def is_thought_leak(sentence: str) -> bool:
+    """한글이 하나도 없는 영어 문장인지 — 생각 예산에 잘린 모델이 답 칸에 이어 쓴 영어 생각
+    (2026-12-22 실측: 마른기침 답 뒤에 'Did I use bolding? Yes.' 같은 자기 점검과 '*Wait, the prompt says …').
+    영어 낱말이 3개 이상일 때만 — 'NSAIDs' 같은 약 분류 낱말 하나는 걸리지 않는다."""
+    text = sentence.strip()
+    return not re.search(r"[가-힣]", text) and len(re.findall(r"[A-Za-z]{2,}", text)) >= 3
 
 
 def cut_fabricated_turns(text: str) -> str:

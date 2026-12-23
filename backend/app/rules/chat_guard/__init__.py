@@ -15,6 +15,7 @@ from app.rules.chat_guard.text import (  # noqa: F401
     drug_link,
     mentions_name,
     strip_drug_links,
+    compact_code_lists,
 )
 from app.rules.chat_guard.safety import (  # noqa: F401
     EMERGENCY_PATTERNS,
@@ -54,6 +55,7 @@ from app.rules.chat_guard.safety import (  # noqa: F401
     _FABRICATED_TURN,
     _PASTED_SOURCE,
     is_fabricated_turn,
+    is_thought_leak,
     cut_fabricated_turns,
     is_instruction_echo,
     GENERAL_HEALTH_NOTE,
