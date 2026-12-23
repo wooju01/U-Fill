@@ -3,6 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Iterator
+from typing import Literal
 
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
@@ -90,19 +91,55 @@ def is_symptom_word(query: str) -> bool:
     return rest != q and all(_SYMPTOM_TAIL.fullmatch(part) for part in rest.split())
 
 
+# 병 이름 뒤에 붙는 말 ('고혈압'+'약', '골다공증'+'치료제')
+_DISEASE_TAIL = re.compile(r"(?:치료제|치료약|약)$")
+
+
+def _efficacy_word(retriever: Retriever, query: str) -> str | None:
+    """띄어쓰기 없는 검색어가 저장된 사람 약의 효능 글에 나오는 말이면 그 말 ('심근경색', '고혈압약' → '고혈압').
+
+    증상 목록에 없는 병 이름을 찾기 위한 것. 두 글자부터 본다.
+    """
+    q = query.strip()
+    if not looks_like_product_name(q):
+        return None
+    word = _DISEASE_TAIL.sub("", q)
+    return word if len(word) >= 2 and retriever.is_efficacy_word(word) else None
+
+
+def _efficacy_word_first(retriever: Retriever, word: str, query: str, vector: list[float], kind: DrugKind | None, top_k: int) -> list[SearchHit]:
+    """효능 글에 그 말이 적힌 약을 먼저, 남은 자리는 의미 검색으로. 이름만 비슷한 약('아토피' → '아토미겔')은 뺀다."""
+    hits = retriever.search_by_efficacy_word(word, vector, top_k)
+    seen = {h.drug_id for h in hits}
+    if len(hits) < top_k:
+        others = retriever.search(query, vector, kind, top_k + len(seen))
+        hits += [h for h in others if h.match == "semantic" and h.drug_id not in seen]
+    return hits[:top_k]
+
+
 def _has_dur_only(hits: list[SearchHit]) -> bool:
     """미리보기가 DUR에서 온 사람 약이 있는지 (e약은요·허가정보가 있으면 그 '효능'이 미리보기가 된다)."""
     return any(h.kind == "human" and h.source == DUR_SOURCE for h in hits)
 
 
-# API 하나의 결과: (출처 이름, 검색 결과). 결과가 None이면 그 API는 실패·지연으로 건너뜀
-ApiResult = tuple[str, list[SearchHit] | None]
+# 아직 답이 오지 않은 API (화면은 넘어가고, 뒤에서 기다리며 실패하면 한 번 더 시도한다)
+LATE = "late"
+# API 하나의 결과: (출처 이름, 검색 결과). 결과가 LATE면 답이 늦음, None이면 다시 시도까지 실패
+ApiResult = tuple[str, list[SearchHit] | Literal["late"] | None]
+
+
+def _api_warning(source: str, found: Literal["late"] | None) -> dict:
+    """늦거나 실패한 API의 화면 안내. 뒤에서도 못 받을 수 있으니 '다시 검색하면 나온다'고 약속하지 않는다."""
+    if found == LATE:
+        message = f"{source} 서버의 답이 늦어지고 있어요. 조금 더 기다려 보고, 실패하면 한 번 더 시도할게요. 약을 찾으면 다음 검색부터 보여요."
+    else:
+        message = f"{source}에서 한 번 더 시도했지만 답을 받지 못했어요."
+    return {"type": "warning", "source": source, "message": message}
 
 
 def unified_search_stream(
     embedder: EmbeddingProvider,
     retriever: Retriever,
-    llm: LLMProvider,
     query: str,
     kind: DrugKind | None,
     top_k: int,
@@ -115,11 +152,11 @@ def unified_search_stream(
                                                            (DUR 정보만 있는 약이 있으면 허가정보로 채운 뒤 한 번 더 보냄 — 앞 결과를 바꿈)
       {"type": "hits", "stage": "api", "source": "식약처 e약은요", "hits": [...]}  API 하나의 결과 (앞 결과 뒤에 붙임)
       {"type": "hits", "stage": "semantic", "hits": [...]}  API에서 못 찾았거나 늦을 때만: 제품명이면 비슷한 이름(오타 허용), 문장이면 의미 검색
-      {"type": "answer", "answer": "..."}
-      {"type": "warning", "source": ..., "message": ...}   API 하나가 실패·지연(10초)으로 건너뜀
+      {"type": "warning", "source": ..., "message": ...}   API 하나가 늦거나(10초, 뒤에서 계속) 다시 시도까지 실패함
       {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
       {"type": "done"}
-    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다.
+    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다.
+    AI 설명은 만들지 않는다: 약 50개의 글을 채팅 모델에 넘기면 2분쯤 걸리고, 그동안 다음 검색의 임베딩이 AI 서버에서 기다린다.
     """
     hits: list[SearchHit] = []
     try:
@@ -128,37 +165,45 @@ def unified_search_stream(
         if saved:
             yield {"type": "hits", "stage": "db", "hits": saved}
             if api_search and _has_dur_only(saved):
-                # DUR만 있는 약은 약효 분류·성분뿐이라 허가정보를 찾아 채운다. 실패·지연이면 먼저 보여 준 결과 그대로
-                if any(found for _, found in api_search(query, kind, permit_only=True)):
+                # DUR만 있는 약은 약효 분류·성분뿐이라 허가정보를 찾아 채운다. 실패·지연이면 안내만 하고 먼저 보여 준 결과 그대로
+                filled = False
+                for source, found in api_search(query, kind, permit_only=True):
+                    if found is None or found == LATE:
+                        yield _api_warning(source, found)
+                    elif found:
+                        filled = True
+                if filled:
                     saved = [h for h in retriever.search_by_name(query, kind, top_k) if h.score >= 1.0] or saved
                     yield {"type": "hits", "stage": "db", "hits": saved}
-            yield {"type": "answer", "answer": _answer(llm, query, saved)}
             yield {"type": "done"}
             return
-        # 2) 저장된 정보에 없으면 공공 API를 부른다. 증상 낱말은 약 이름이 아니라서 부르지 않는다
+        # 2) 저장된 정보에 없으면 공공 API를 부른다. 증상·병 이름은 약 이름이 아니라서 부르지 않는다
         #    (동물용 약은 효능 글이 없어 증상으로 찾을 수 없다 → 예전처럼 제품명으로만)
         symptom = kind != "animal" and is_symptom_word(query)
-        if api_search and not symptom:
+        disease = _efficacy_word(retriever, query) if kind != "animal" and not symptom else None
+        if api_search and not symptom and not disease:
             for source, found in api_search(query, kind):
-                if found is None:
+                if found is None or found == LATE:
                     # 그 API가 실패했거나 응답이 늦어 건너뜀 (나머지 결과는 그대로)
-                    yield {"type": "warning", "source": source, "message": f"{source} 응답이 늦어 화면에는 빼고, 뒤에서 계속 받아 저장합니다. 잠시 뒤 다시 검색하면 나옵니다."}
+                    yield _api_warning(source, found)
                     continue
                 hits += found
                 yield {"type": "hits", "stage": "api", "source": source, "hits": found}
         if not hits:
             # API에서 못 찾았거나 늦으면 저장된 정보에서 찾는다.
             # 제품명 검색(띄어쓰기 없는 짧은 단어)은 이름이 비슷한 약(오타 허용)만 — 의미 검색은 제품명에 엉뚱한 약을 낸다.
-            # 문장과 증상 낱말만 의미 검색.
-            if looks_like_product_name(query) and not symptom:
+            # 문장과 증상·병 이름만 의미 검색.
+            if looks_like_product_name(query) and not symptom and not disease:
                 hits = retriever.search_by_name(query, kind, top_k)
             else:
                 with error_stage("검색어 이해(임베딩)"):
                     vector = embedder.embed([query])[0]
-                hits = retriever.search(query, vector, kind, top_k)
+                if disease:
+                    hits = _efficacy_word_first(retriever, disease, query, vector, kind, top_k)
+                else:
+                    hits = retriever.search(query, vector, kind, top_k)
                 _log_semantic_scores(hits, kind)
             yield {"type": "hits", "stage": "semantic", "hits": hits}
-        yield {"type": "answer", "answer": _answer(llm, query, hits[:top_k])}
     except AppError as e:
         yield {"type": "error", "code": e.code, "message": e.message}
     yield {"type": "done"}

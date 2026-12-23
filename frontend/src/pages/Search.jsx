@@ -143,7 +143,6 @@ export default function Search() {
         )}
         {state.data && tab === 'all' && (
           <div className="space-y-2">
-            {state.data.answer && <p className="rounded bg-slate-100 p-3 text-sm">{state.data.answer}</p>}
             {state.data.pending && (
               <p className="text-sm text-emerald-700">
                 공공 API에서 더 찾는 중…{state.data.sources.length > 0 && ` (받음: ${state.data.sources.join(', ')})`}

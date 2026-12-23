@@ -1,10 +1,12 @@
 """검색기 인터페이스 + mock + pgvector 구현."""
 
+import re
 from abc import ABC, abstractmethod
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.schemas.drugs import DrugDetail, DrugKind
 from app.schemas.search import SearchHit
 
@@ -21,6 +23,14 @@ class Retriever(ABC):
     def search_section(self, query_vector: list[float], section: str, limit: int) -> list[SearchHit]:
         """사람 약에서 그 항목(효능·부작용 등)의 조각만 의미 검색한다. 약 하나당 하나, snippet은 그 항목 본문 전체.
         기본은 빈 목록 (지원하지 않는 검색기면 부르는 쪽이 다른 방법으로 찾는다)."""
+        return []
+
+    def is_efficacy_word(self, word: str) -> bool:
+        """사람 약의 효능 글에 나오는 말인지 ('심근경색'). 기본은 아니오."""
+        return False
+
+    def search_by_efficacy_word(self, word: str, query_vector: list[float], limit: int) -> list[SearchHit]:
+        """효능 글에 그 말이 그대로 적힌 사람 약을 뜻이 가까운 순서로. 약 하나당 하나. 기본은 빈 목록."""
         return []
 
 
@@ -160,6 +170,55 @@ class PgVectorRetriever(Retriever):
             """
         )
         params = {"qv": "[" + ",".join(f"{v:.7f}" for v in query_vector) + "]", "section": section, "limit": limit}
+        rows = self.session.execute(sql, params).mappings()
+        return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+
+    # 견줄 효능 글. DUR의 효능은 '약효 분류: …. 성분: ….'이라 성분 이름이 걸리지 않게 성분 앞까지만 보고,
+    # 나머지는 화면에 보이는 앞부분만 본다 (긴 허가정보 뒤쪽에는 '갑상선 기능저하증 등은 제외' 같은 말이 있다)
+    _EFFICACY_TEXT = "CASE WHEN s.source = :dur THEN split_part(s.body, '성분:', 1) ELSE left(s.body, :snippet) END"
+
+    @staticmethod
+    def _word_pattern(word: str) -> str:
+        """낱말이 시작하는 자리에서만 맞는 정규식 ('반하'가 '수반하는'에 걸리지 않게). 글자 사이 띄어쓰기는 무시한다."""
+        return "(^|[^가-힣A-Za-z0-9])" + r"\s*".join(re.escape(ch) for ch in word)
+
+    def is_efficacy_word(self, word: str) -> bool:
+        # 성분 이름('비타민E')은 효능 글에 나와도 증상·병 이름이 아니다
+        sql = text(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM drug_sections s JOIN drugs d ON d.id = s.drug_id
+                WHERE d.kind = 'human' AND s.section_type = '효능' AND {self._EFFICACY_TEXT} ~* :pattern
+            ) AND NOT EXISTS (SELECT 1 FROM drugs WHERE kind = 'human' AND :word = ANY(ingredients))
+            """
+        )
+        params = {"pattern": self._word_pattern(word), "word": word, "dur": DUR_SOURCE,
+                  "snippet": self.SNIPPET_CHARS}
+        return bool(self.session.execute(sql, params).scalar())
+
+    def search_by_efficacy_word(self, word: str, query_vector: list[float], limit: int) -> list[SearchHit]:
+        # 임베딩이 아직 없는 약(막 받아 온 약)은 맨 뒤에
+        sql = text(
+            f"""
+            WITH matched AS (
+                SELECT s.id, s.drug_id, s.section_type, s.source, s.body
+                FROM drug_sections s JOIN drugs d ON d.id = s.drug_id
+                WHERE d.kind = 'human' AND s.section_type = '효능' AND {self._EFFICACY_TEXT} ~* :pattern
+            ), best AS (
+                SELECT DISTINCT ON (m.drug_id) m.*, c.embedding <=> CAST(:qv AS vector) AS distance
+                FROM matched m LEFT JOIN drug_chunks c ON c.section_id = m.id
+                ORDER BY m.drug_id, distance NULLS LAST
+            )
+            SELECT b.drug_id, d.kind, d.product_name, d.permit_status, b.section_type, b.source,
+                   left(b.body, :snippet) AS body, coalesce(b.distance, 1) AS distance
+            FROM best b JOIN drugs d ON d.id = b.drug_id
+            ORDER BY b.distance NULLS LAST, d.product_name LIMIT :limit
+            """
+        )
+        params = {
+            "pattern": self._word_pattern(word), "dur": DUR_SOURCE, "snippet": self.SNIPPET_CHARS, "limit": limit,
+            "qv": "[" + ",".join(f"{v:.7f}" for v in query_vector) + "]",
+        }
         rows = self.session.execute(sql, params).mappings()
         return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
 

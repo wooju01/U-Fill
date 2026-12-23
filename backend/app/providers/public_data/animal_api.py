@@ -24,10 +24,11 @@ __all__ = ["SOURCE", "AnimalApiClient", "DEFAULT_PATH", "LATEST_DATASET"]
 
 
 class AnimalApiClient:
-    def __init__(self, base_url: str, path: str, api_key: str, timeout: float) -> None:
+    def __init__(self, base_url: str, path: str, api_key: str, timeout: float, retries: int = _RETRIES) -> None:
         self.url = f"{base_url.rstrip('/')}/{(path or DEFAULT_PATH).strip('/')}"
         self.api_key = api_key
         self.timeout = timeout
+        self.retries = retries  # 실패했을 때 다시 부르는 횟수
 
     @property
     def is_latest(self) -> bool:
@@ -39,14 +40,14 @@ class AnimalApiClient:
         params: dict[str, str | int] = {"page": page, "perPage": per_page, "returnType": "JSON", "serviceKey": self.api_key}
         if item_name:
             params["cond[품목명::LIKE]"] = item_name
-        for attempt in range(_RETRIES + 1):
+        for attempt in range(self.retries + 1):
             try:
                 res = httpx.get(self.url, params=params, timeout=self.timeout)
                 res.raise_for_status()
                 body = res.json()
                 return body.get("data") or [], int(body.get("matchCount") or 0)
             except httpx.HTTPError as e:
-                if attempt == _RETRIES:
+                if attempt == self.retries:
                     # 요청 주소에 키가 들어가므로 원래 예외(주소 포함)를 잇지 않는다 (부르는 쪽이 traceback을 로그에 남김)
                     status = f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
                     raise AppError("PUBLIC_API_ERROR", f"동물용 약 API 호출 실패: {status}", 502) from None

@@ -153,6 +153,11 @@ def make_e_drug_client(settings: Settings) -> EDrugApiClient:
     return EDrugApiClient(settings.e_drug_api_url, settings.data_go_kr_api_key, settings.request_timeout_seconds)
 
 
+def make_dur_client_once(settings: Settings, timeout: float) -> DurApiClient:
+    """안에서 다시 시도하지 않는 DUR 클라이언트 (스트리밍 검색용, 다시 시도는 부르는 쪽이 한 번만 한다)."""
+    return DurApiClient(settings.dur_api_url, settings.dur_api_key, timeout, retries=1)
+
+
 def make_dur_client(settings: Settings) -> DurApiClient:
     """식약처 DUR 품목정보 API (적재 스크립트·제품명 즉시 조회용)."""
     return DurApiClient(settings.dur_api_url, settings.dur_api_key, settings.request_timeout_seconds)
@@ -175,8 +180,8 @@ def make_drug_safety(settings: Settings) -> DrugSafetyProvider:
     )
 
 
-def make_animal_client(settings: Settings) -> AnimalApiClient:
+def make_animal_client(settings: Settings, retries: int = 3) -> AnimalApiClient:
     """농림축산검역본부 동물의약품 허가 현황 API (제품명 실시간 조회용)."""
     return AnimalApiClient(
-        settings.animal_api_url, settings.animal_api_path, settings.animal_api_key, settings.request_timeout_seconds
+        settings.animal_api_url, settings.animal_api_path, settings.animal_api_key, settings.request_timeout_seconds, retries
     )
