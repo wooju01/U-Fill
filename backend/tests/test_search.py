@@ -464,3 +464,50 @@ def test_failure_log_is_short_for_api_errors_only(caplog):
     _warn_failure("실패", KeyError("코드 버그"))
     assert [r.getMessage() for r in caplog.records] == ["실패 (DUR API 호출 실패: ReadTimeout)", "실패 (시간 초과)", "실패"]
     assert [bool(r.exc_info) for r in caplog.records] == [False, False, True]
+
+
+def test_parse_animal_query():
+    import re
+
+    from app.rules.animal_query import SPECIES, parse_animal_query
+
+    q = parse_animal_query("고양이 구내염 약")
+    assert q.words == ["구내염"] and q.species == SPECIES["고양이"]
+    assert parse_animal_query("강아지가 구내염이 있을 때").words == ["구내염"]
+    assert parse_animal_query("프론트라인 플러스").species is None
+    # 닭 병 '뉴캣슬'은 고양이가 아니고, 한 글자 동물 이름은 다른 낱말에 걸리지 않는다
+    assert not re.search(SPECIES["고양이"], "닭 뉴캣슬병 백신")
+    assert re.search(SPECIES["고양이"], "애드보킷캣")
+    assert not re.search(SPECIES["소"], "효소제 소화제")
+    assert not re.search(SPECIES["개"], "이지개선액")
+
+
+def test_stream_animal_sentence_does_not_fill_with_unrelated_drugs():
+    from app.rag.retriever import Retriever as BaseRetriever
+    from app.providers.embedding.mock import MockEmbedding
+    from app.schemas.search import SearchHit
+    from app.services.search import ANIMAL_NO_EFFICACY, unified_search_stream
+
+    def hit(name, score, match):
+        return SearchHit(drug_id=1, kind="animal", product_name=name, section_type="허가정보",
+                         snippet="성분", score=score, source="t", match=match)
+
+    class Retriever(BaseRetriever):
+        def search(self, *a):
+            raise AssertionError("동물용 약은 의미 검색을 하지 않는다")
+
+        def search_by_name(self, query, *a):
+            return [hit("고양이 물티슈 (예시)", 0.5, "name")] if "고양이" in query else [hit("프론트정 플러스 (예시)", 0.8, "name")]
+
+        def search_animal_words(self, query, limit):
+            return [hit("고양이백신 (예시)", 1.0, "word")] if query.words == ["백신"] else []
+
+    def names(q):
+        events = list(unified_search_stream(MockEmbedding(8), Retriever(), q, "animal", 5, None))
+        assert [e["type"] for e in events] == ["hits", "warning", "done"]
+        assert events[1]["message"] == ANIMAL_NO_EFFICACY
+        return [h.product_name for h in events[0]["hits"]]
+
+    assert names("고양이 구내염") == []
+    assert names("고양이 백신") == ["고양이백신 (예시)"]
+    assert names("프론트정 플러쓰") == ["프론트정 플러스 (예시)"]  # 제품명 오타
