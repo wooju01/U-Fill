@@ -7,9 +7,11 @@ from typing import Literal
 
 from app.providers.embedding.base import EmbeddingProvider
 from app.providers.llm.base import LLMProvider
+from app.providers.public_data.animal_csv import SOURCE as ANIMAL_SOURCE
 from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.core.exceptions import AppError, error_stage
 from app.rag.retriever import Retriever
+from app.rules.animal_query import parse_animal_query
 from app.rules.symptoms import SYMPTOMS
 from app.services.drug_loader import looks_like_product_name
 from app.schemas.drugs import DrugKind
@@ -132,6 +134,21 @@ def _api_warning(source: str, found: Literal["late"] | None) -> dict:
     return {"type": "warning", "source": source, "message": message}
 
 
+# 동물용 약 자료(검역본부 허가 현황)에는 효능·대상 동물 칸이 없다
+ANIMAL_NO_EFFICACY = (
+    "동물용 약 자료에는 어떤 병에 쓰는지(효능)와 대상 동물이 따로 적혀 있지 않아서, "
+    "제품명이나 성분에 검색어가 적힌 약만 찾을 수 있어요. 성분으로 찾을 때는 동물 이름을 빼고 검색해 보세요. 증상에 맞는 약은 동물병원에서 확인해 주세요."
+)
+# 문장 검색에서 오타로 볼 만큼 제품명이 비슷한 기준. '고양이 구내염'은 '고양이'만 같아도 0.5가 나온다
+_ANIMAL_NAME_SIMILARITY = 0.65
+
+
+def _animal_hits(retriever: Retriever, query: str, top_k: int) -> list[SearchHit]:
+    """동물용 약 문장 검색 ('고양이 구내염'). 효능 글이 없어 의미 검색을 하면 상관없는 약이 나오므로 적힌 글자로만 찾는다."""
+    written = retriever.search_animal_words(parse_animal_query(query), top_k)
+    return written or [h for h in retriever.search_by_name(query, "animal", top_k) if h.score >= _ANIMAL_NAME_SIMILARITY]
+
+
 def unified_search_stream(
     embedder: EmbeddingProvider,
     retriever: Retriever,
@@ -149,7 +166,8 @@ def unified_search_stream(
       {"type": "hits", "stage": "word", "hits": [...]}      증상·병 이름이 효능 글에 그대로 적힌 약 (AI 서버를 기다리지 않고 바로)
       {"type": "hits", "stage": "semantic", "hits": [...]}  API에서 못 찾았거나 늦을 때만: 제품명이면 비슷한 이름(오타 허용), 문장이면 의미 검색
                                                            (word 결과가 있었으면 그 뒤에 이어 붙인 전체 목록 — 앞 결과를 바꿈)
-      {"type": "warning", "source": ..., "message": ...}   API 하나가 늦거나(10초, 뒤에서 계속) 다시 시도까지 실패함
+      {"type": "warning", "source": ..., "message": ...}   API 하나가 늦거나(10초, 뒤에서 계속) 다시 시도까지 실패함.
+                                                           동물용 약을 문장으로 찾았거나 결과가 없으면 효능 자료가 없다는 안내
       {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
       {"type": "done"}
     문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은 제품명 API로 찾을 수 없어 저장된 정보에서 바로 찾는다.
@@ -193,6 +211,13 @@ def unified_search_stream(
             # 문장과 증상·병 이름만 의미 검색.
             if looks_like_product_name(query) and not symptom and not disease:
                 hits = retriever.search_by_name(query, kind, top_k)
+                if kind == "animal" and not hits:
+                    yield {"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}
+            elif kind == "animal":
+                yield {"type": "hits", "stage": "word", "hits": _animal_hits(retriever, query, top_k)}
+                yield {"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}
+                yield {"type": "done"}
+                return
             else:
                 words = [disease] if disease else _symptom_words(query) if symptom else []
                 written = retriever.search_by_efficacy_words(words, top_k) if words else []

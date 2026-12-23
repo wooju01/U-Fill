@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.providers.public_data.dur import SOURCE as DUR_SOURCE
+from app.rules.animal_query import AnimalQuery
 from app.schemas.drugs import DrugDetail, DrugKind
 from app.schemas.search import SearchHit
 
@@ -31,6 +32,10 @@ class Retriever(ABC):
 
     def search_by_efficacy_words(self, words: list[str], limit: int) -> list[SearchHit]:
         """효능 글에 그 말이 그대로 적힌 사람 약 (임베딩 없이 DB에서 바로). 약 하나당 하나. 기본은 빈 목록."""
+        return []
+
+    def search_animal_words(self, query: AnimalQuery, limit: int) -> list[SearchHit]:
+        """제품명·성분에 찾을 낱말이 모두 적힌 동물용 약. 기본은 빈 목록."""
         return []
 
 
@@ -225,6 +230,27 @@ class PgVectorRetriever(Retriever):
         params = {"dur": DUR_SOURCE, "snippet": self.SNIPPET_CHARS, "limit": limit,
                   "any": "(?:" + "|".join(p.replace("(^|", "(?:^|", 1) for p in patterns) + ")",
                   **{f"p{i}": p for i, p in enumerate(patterns)}}
+        return [self._hit(r, 1.0, "word") for r in self.session.execute(sql, params).mappings()]
+
+    def search_animal_words(self, query: AnimalQuery, limit: int) -> list[SearchHit]:
+        """동물을 말했으면 그 동물이 적힌 약만. 적히지 않은 약은 다른 동물 약('강아지 설사'에 돼지 백신)일 수 있어 뺀다."""
+        patterns = [*query.words, *([query.species] if query.species else [])]
+        if not patterns:
+            return []
+        where = [f"(d.product_name || ' ' || array_to_string(d.ingredients, ' ')) ~* :p{i}" for i in range(len(patterns))]
+        sql = text(
+            f"""
+            SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source, s.body
+            FROM drugs d
+            JOIN LATERAL (
+                SELECT section_type, source, left(body, :snippet) AS body FROM drug_sections
+                WHERE drug_id = d.id ORDER BY id LIMIT 1
+            ) s ON true
+            WHERE {" AND ".join(["d.kind = 'animal'", *where])}
+            ORDER BY length(d.product_name), d.product_name, d.id LIMIT :limit
+            """
+        )
+        params = {"snippet": self.SNIPPET_CHARS, "limit": limit, **{f"p{i}": p for i, p in enumerate(patterns)}}
         return [self._hit(r, 1.0, "word") for r in self.session.execute(sql, params).mappings()]
 
     @staticmethod
