@@ -199,3 +199,46 @@ def search_encyclopedia(ctx: ToolContext) -> ToolResult:
     ]
     text = "\n".join(f"- {r.title}: {r.snippet}" for r in results)
     return ToolResult(text, web_sources=[WebSource(title=r.title, url=r.url) for r in results])
+
+
+# 증상 카드·비교 질문 자료가 같이 쓰는 한 항목 길이 (2026-12-23 시험 — 300은 시험값)
+CARD_WHOLE = 300  # 이 길이 이하면 통째로
+CARD_CUT_NOTE = " (뒷부분 줄임 — 전체는 근거 카드)"
+
+
+def card_section(body: str) -> str:
+    """한 항목: 짧으면 통째로, 길면 번호 항목마다 앞머리만, 그래도 길면 문장 끝에서 자르고 줄였다고 적는다."""
+    body = body.strip()
+    if len(body) <= CARD_WHOLE:
+        return body
+    text = compact_items(body)
+    if len(text) > CARD_WHOLE:
+        text = shorten(text, CARD_WHOLE).removesuffix(" …(이하 생략)")
+    return text + CARD_CUT_NOTE
+
+
+# 설명서 주의사항 문장을 끝맺는 말로 가른다: 먹지 말라는 문장 / 먹기 전에 상의하라는 문장 (판단은 AI)
+_CAUTION_BAN = re.compile(r"(?:복용|사용|투여|투약|섭취)하지\s*(?:마십시오|마세요|말\s*것|말\s*아야)")
+_CAUTION_ASK = re.compile(r"상의(?:하십시오|하세요|할\s*것|해야)")
+# 마침표 뒤 띄어쓰기가 없는 설명서도 있음 (싸이베린정 '…마십시오.이 약을…') — 숫자 속 마침표(0.5)는 나누지 않음
+_SENTENCE_END = re.compile(r"\n+|(?<=[.。])\s+|(?<=[다요오]\.)(?=[^\s\d])")
+
+
+def caution_fields(body: str) -> list[tuple[str, str]]:
+    """주의사항에서 '먹으면 안 되는 사람' / '먹기 전에 상의할 사람' 문장만 나눠 담는다 (문장은 원문 그대로).
+
+    한 덩어리로 넘기면 작은 모델이 '…복용하지 마십시오'와 '…15세 이하의 소아…는 상의하십시오'를 섞어
+    '15세 이하는 복용하지 마세요'로 바꿔 말했음 (2026-12-23 실측 chat-1651·1706, 지시문으로는 안 고쳐짐).
+    그 밖의 주의는 넣지 않음 (2026-12-24) — 증상 답은 약 여러 개를 견주는 일이라 작은 모델이 지시를 놓치고
+    카드를 옮기다 끊겼음. 답에서 쓰는 칸만 남김"""
+    ban, ask = [], []
+    for sentence in (x.strip() for x in _SENTENCE_END.split(body)):
+        if _CAUTION_BAN.search(sentence):
+            ban.append(sentence)
+        elif _CAUTION_ASK.search(sentence):
+            ask.append(sentence)
+    return [
+        (f"주의사항({label})", card_section(" ".join(part)))
+        for label, part in (("먹으면 안 되는 사람", ban), ("먹기 전에 상의할 사람", ask))
+        if part
+    ]

@@ -104,6 +104,7 @@ from app.services.chat.plan import (
 )
 from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 from app.services.chat.overview import _general_health_reply, _overview_reply, _overview_title
+from app.services.chat.symptom_answer import symptom_card_reply
 from app.services.chat.multi import _may_ask_several, _multi_drug_events, extract_drug_names
 
 
@@ -621,6 +622,11 @@ def _chat_events(
         reply = yield from _overview_reply(llm, prompts, context, prescription, _overview_title(context, ids))
         if reply:
             yield from _deltas(reply)
+    # (2026-12-24 시험) 증상(효능) 답은 약마다 그 약 카드만 주고 따로 쓴다 — 한 번에 주면 옆 약 내용을 섞었음(chat-0928).
+    # 첫머리를 받지 못하면 None → 아래에서 예전처럼 한 번에 쓴다
+    cards = [c for s in symptom_steps if not s.result.symptom_section for c in s.result.symptom_cards]
+    if reply is None and loose_rules() and cards and len(symptom_steps) == 1 and not from_records:
+        reply = yield from symptom_card_reply(llm, prompts, question, turns, cards)
     if reply is None:
         record_steps = [s for s in done if s.action in _RECORD_TOOLS and s.result.appendix]
         record_names = [n for s in record_steps for n in s.result.record_names]

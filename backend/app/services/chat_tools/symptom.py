@@ -8,8 +8,10 @@ C로 못 찾으면(LLM·임베딩·리랭커가 없거나, 형식이 틀리거�
 
 import logging
 import re
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from app.core.exceptions import AppError, error_stage
 from app.prompts.symptom_search import REWRITE, REWRITE_SCHEMA
@@ -20,6 +22,7 @@ from app.rules.symptoms import (
     _found_what,
     _quoted_subject,
     CONSULT_ONLY,
+    SYMPTOM_PICK,
     SymptomDrug,
     alcohol_quote,
     efficacy_quote,
@@ -32,7 +35,12 @@ from app.rules.symptoms import (
 )
 from app.schemas.chat import ChatSource, LabelSource
 from app.services.chat_tools.base import ToolContext, ToolResult, loose_rules
-from app.services.chat_tools.labels import compact_items, shorten
+from app.services.chat_tools.labels import (
+    CARD_CUT_NOTE,
+    CARD_WHOLE,
+    caution_fields as _caution_fields,
+    card_section as _card_section,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +49,9 @@ C_SECTION = {"symptom": "효능", "side_effect": "부작용", "caution": "주의
 C_FORM_WORDS = {"바르는": ("연고", "크림", "겔", "로션", "외용", "스프레이", "패치", "플라스타", "카타플라스마"),
                 "어린이": ("어린이", "키즈", "시럽", "현탁액", "소아")}
 C_POOL, C_POOL_FORM, C_RERANK, C_PICK = 60, 400, 30, 5
+# 증상(효능) 질문은 리랭커 위 3개만 카드로 (2026-12-24, 사용자 결정) — 약 5개를 견주는 일이 작은 모델에게 너무 커서
+# 지시를 놓치고 답 한도에서 끊겼음(chat-0901·0928). 부작용·주의·병용 질문은 약마다 한 줄이라 그대로 5개
+C_CARD_PICK = 3
 C_DOC_CHARS = 500  # 리랭커에 넘기는 약 하나의 글 길이
 # 리랭커 1등 점수가 이보다 낮으면 맞는 약이 없다고 보고, 2등부터는 1등 점수의 C_RELATIVE[종류]배 밑이면 뺀다
 # (2026-12-23 시험, 0.001에서 올림). 실측(chat-1115): 기준 0.001이면 5개가 늘 채워져 잠 질문에 카페인 약('졸음에 사용'),
@@ -179,6 +190,8 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
             return None
         floor = max(C_THRESHOLD, ranked[0][1] * C_RELATIVE.get(plan.kind, 0.0))
         picked = [h for h, score in ranked if score >= floor]
+        if plan.kind == "symptom":
+            picked = picked[:C_CARD_PICK]
         with ctx.db_lock:
             details = {h.drug_id: ctx.drug_repo.get_drug(h.drug_id) for h in picked}
         if plan.kind == "symptom":
@@ -201,10 +214,12 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         ChatSource(drug_id=h.drug_id, kind=h.kind, product_name=h.product_name, section_type=section, source=h.source)
         for h in picked
     ]
+    cards: list[list[str]] = []
     if plan.kind == "symptom":
         shown = _quoted_subject("·".join(terms))
+        cards = _cards(_c_card_drugs(picked, details))
         observation = _card_observation(
-            _found_what(C_WHERE, "효능", terms, shown, "맞는"), _c_cards(picked, details), drugs, question
+            _found_what(C_WHERE, "효능", terms, shown, "맞는"), len(picked), cards, drugs, question,
         )
     else:
         observation = _keyword_observation(plan, section, picked, details)
@@ -216,13 +231,14 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         ),
         drug_names=tuple(d.name for d in drugs),
         symptom_section="" if plan.kind == "symptom" else section,
+        # 부작용·주의·병용 질문은 카드가 없음 (약마다 따로 쓰지 않음)
+        symptom_cards=_one_card_each(cards, drugs, question) if cards else (),
     )
 
 
 # 증상 질문 카드: 약마다 넘기는 항목과 한 항목 길이 (2026-12-23 시험 — 300은 시험값)
 CARD_SECTIONS = ("사용법", "부작용", "주의사항")  # 보관법·상호작용은 증상 질문에 넣지 않음
-CARD_WHOLE = 300  # 이 길이 이하면 통째로
-CARD_CUT_NOTE = " (뒷부분 줄임 — 전체는 근거 카드)"
+# 항목 길이(CARD_WHOLE)·주의사항 나누기는 labels.py (비교 질문 자료도 같이 씀, 2026-12-24)
 
 
 CARD_INGREDIENT_WAIT = 6  # 성분이 빈 약을 식약처에서 받을 때 기다리는 최대 초 (늦은 건 버림)
@@ -296,60 +312,48 @@ def _fill_label_ingredients(ctx: ToolContext, labels: list[DrugLabel]) -> list[D
     ]
 
 
-def _card_section(body: str) -> str:
-    """한 항목: 짧으면 통째로, 길면 번호 항목마다 앞머리만, 그래도 길면 문장 끝에서 자르고 줄였다고 적는다."""
-    body = body.strip()
-    if len(body) <= CARD_WHOLE:
-        return body
-    text = compact_items(body)
-    if len(text) > CARD_WHOLE:
-        text = shorten(text, CARD_WHOLE).removesuffix(" …(이하 생략)")
-    return text + CARD_CUT_NOTE
-
-
-# 설명서 주의사항 문장을 끝맺는 말로 가른다: 먹지 말라는 문장 / 먹기 전에 상의하라는 문장 (판단은 AI)
-_CAUTION_BAN = re.compile(r"(?:복용|사용|투여|투약|섭취)하지\s*(?:마십시오|마세요|말\s*것|말\s*아야)")
-_CAUTION_ASK = re.compile(r"상의(?:하십시오|하세요|할\s*것|해야)")
-_SENTENCE_END = re.compile(r"(?<=[.。])\s+|\n+")
-
-
 def _caution_lines(body: str) -> list[str]:
-    """주의사항을 '먹으면 안 되는 사람' / '먹기 전에 상의할 사람' / 그 밖의 주의로 나눠 담는다 (문장은 원문 그대로).
-
-    한 덩어리로 넘기면 작은 모델이 '…복용하지 마십시오'와 '…15세 이하의 소아…는 상의하십시오'를 섞어
-    '15세 이하는 복용하지 마세요'로 바꿔 말했음 (2026-12-23 실측 chat-1651·1706, 지시문으로는 안 고쳐짐)"""
-    ban, ask, rest = [], [], []
-    for sentence in (x.strip() for x in _SENTENCE_END.split(body)):
-        if not sentence:
-            continue
-        (ban if _CAUTION_BAN.search(sentence) else ask if _CAUTION_ASK.search(sentence) else rest).append(sentence)
-    lines = []
-    for label, part in (("먹으면 안 되는 사람", ban), ("먹기 전에 상의할 사람", ask), ("그 밖의 주의", rest)):
-        if part:
-            lines.append(f"- 주의사항({label}): {_card_section(' '.join(part))}")
-    return lines
+    return [f"- {label}: {text}" for label, text in _caution_fields(body)]
 
 
-def _card(name: str, ingredients, section_of, efficacy_fallback: str = "") -> list[str]:
-    """약 한 장: 성분(못 찾았으면 그렇다고 — AI가 성분을 짐작하지 않게)·효능(통째로)·사용법·부작용·주의사항."""
-    lines = [f"[{name}]", "- 성분: " + (", ".join(ingredients) if ingredients else "설명서에서 확인하지 못함")]
-    lines.append(f"- 효능: {section_of('효능').strip() or efficacy_fallback.strip()}")
+class _CardDrug(NamedTuple):
+    """카드에 넣을 약 하나: 이름·성분·항목 글을 꺼내는 함수(항목 이름 → 글)·효능이 없을 때 쓸 글."""
+
+    name: str
+    ingredients: Sequence[str]
+    section_of: Callable[[str], str]
+    efficacy_fallback: str = ""
+
+
+def _card_fields(d: _CardDrug) -> list[tuple[str, str]]:
+    """약 한 장의 칸: 성분(못 찾았으면 그렇다고 — AI가 성분을 짐작하지 않게)·효능(통째로)·사용법·부작용·주의사항."""
+    fields = [("성분", ", ".join(d.ingredients) if d.ingredients else "설명서에서 확인하지 못함"),
+              ("효능", d.section_of("효능").strip() or d.efficacy_fallback.strip())]
     for section in CARD_SECTIONS:
-        if not (body := section_of(section)).strip():
+        if not (body := d.section_of(section)).strip():
             continue
         if section == "주의사항":
-            lines += _caution_lines(body)
+            fields += _caution_fields(body)
         else:
-            lines.append(f"- {section}: {_card_section(body)}")
-    return lines
+            fields.append((section, _card_section(body)))
+    return fields
 
 
-def _card_observation(header: str, cards: list[list[str]], drugs: list, question: str, consult=()) -> str:
+def _cards(drugs: list[_CardDrug]) -> list[list[str]]:
+    """약마다 카드 한 장.
+
+    (2026-12-24) 효능이 같은 약을 한 장으로 묶던 것은 뺌 — 증상 답을 리랭커 위 3개로 줄여 견줄 일이 적어졌고,
+    묶은 줄에서 약마다 다른 주의('상의'와 '금지')를 섞어 말했음(chat-0928 베루본에스정). 무엇을 말할지는 AI"""
+    return [[f"[{d.name}]"] + [f"- {label}: {text}" for label, text in _card_fields(d)] for d in drugs]
+
+
+def _card_observation(header: str, drugs_in_cards: int, cards: list[list[str]], drugs: list, question: str,
+                      consult=()) -> str:
     """증상(효능) 질문: 약마다 성분·효능·사용법·부작용·주의사항을 한 장으로 넘긴다 (C 방식·예전 방식 공통).
 
     효능 첫 문장만 넘기면 효능이 비슷한 약(에스코판정·싸이베린정)이 AI에게 똑같아 보여 같은 말을 되풀이했음
     (2026-12-23 실측). 무엇을 골라 말할지는 AI가 정한다. 술 이야기면 음주 주의 원문은 그대로 붙인다."""
-    lines = [f"{header} {len(cards)}개 (약마다 설명서 요점):"]
+    lines = [f"{header} {drugs_in_cards}개 (약마다 설명서 요점):"]
     for card in cards:
         lines += card
     if ALCOHOL_TALK.search(question):
@@ -358,18 +362,29 @@ def _card_observation(header: str, cards: list[list[str]], drugs: list, question
     return "\n".join(lines)
 
 
-def _c_cards(picked: list, details: dict) -> list[list[str]]:
-    cards = []
+def _one_card_each(cards: list[list[str]], drugs: list, question: str) -> tuple[tuple[str, str], ...]:
+    """답을 약마다 따로 쓸 때 줄 카드: (약 이름, 그 약 카드 글). 술 이야기면 그 약의 음주 주의 원문도 그 카드에."""
+    out = []
+    for card, drug in zip(cards, drugs, strict=True):
+        lines = list(card[1:])
+        if ALCOHOL_TALK.search(question) and (quote := alcohol_quote(drug)):
+            lines.append(f"- 설명서의 음주 주의: {quote}")
+        out.append((drug.name, "\n".join(lines)))
+    return tuple(out)
+
+
+def _c_card_drugs(picked: list, details: dict) -> list[_CardDrug]:
+    out = []
     for h in picked:
         d = details.get(h.drug_id)
         if d is None:
-            cards.append(_card(h.product_name, (), lambda _s: "", h.snippet))
+            out.append(_CardDrug(h.product_name, (), lambda _s: "", h.snippet))
             continue
-        cards.append(_card(
+        out.append(_CardDrug(
             h.product_name, d.ingredients,
             lambda name, d=d: "\n".join(s.body for s in d.sections if s.section_type == name), h.snippet,
         ))
-    return cards
+    return out
 
 
 def _keyword_observation(plan: "_Plan", section: str, picked: list, details: dict) -> str:
@@ -428,7 +443,9 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
                 for label in labels
             ]
             for term, labels in found.items()
-        }
+        },
+        # 정식 방식은 C 방식과 같이 카드 3장 (예전 규칙 모드는 5개 그대로)
+        limit=C_CARD_PICK if loose_rules() else SYMPTOM_PICK,
     )
     labels = [by_name[d.name] for d in picked]
     if loose_rules():
@@ -445,10 +462,13 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
             sources.append(LabelSource(section_type="주의사항", quote=quote, **cite))
     # 근거 문구에는 약이 나온 낱말만 ('눈이·침침'처럼 결과 없는 낱말까지 보이지 않게)
     shown = [t for t, labels in found.items() if labels] or list(found)
+    one_each: tuple[tuple[str, str], ...] = ()
     if loose_rules() and picked:
         header = _found_what("식약처 e약은요", "효능", shown, _quoted_subject("·".join(shown)), "적힌")
-        cards = [_card(label.product_name, label.ingredients, label.section) for label in labels]
-        observation = _card_observation(header, cards, picked, question, consult)
+        cards = _cards([_CardDrug(label.product_name, label.ingredients, label.section) for label in labels])
+        observation = _card_observation(header, len(labels), cards, picked, question, consult)
+        if not consult:
+            one_each = _one_card_each(cards, picked, question)
     else:
         observation = symptom_observation(shown, picked, question, consult)
     return ToolResult(
@@ -458,4 +478,5 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
             shown, picked, question, consult, quotes=not loose_rules(), closing=not loose_rules()
         ),
         drug_names=tuple(d.name for d in picked),
+        symptom_cards=one_each,
     )
