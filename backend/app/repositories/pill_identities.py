@@ -16,7 +16,7 @@ from app.schemas.pill import PillIdentity
 
 # 각인으로 찾을 때 이만큼 닮았으면 후보 (pg_trgm similarity)
 TRGM_MIN = 0.3
-# 한 번에 가져올 후보 수 (점수는 코드가 다시 매긴다)
+# 한 번에 가져올 후보 수 기본값 (점수는 코드가 다시 매긴다, 서비스는 각인 1,000개·모양·색 6,000개로 부름)
 CANDIDATE_LIMIT = 100
 
 _FIELDS = tuple(PillIdentity.model_fields)

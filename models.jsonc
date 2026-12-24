@@ -174,26 +174,30 @@
         }
       }
     },
-    "qwen-vl": {
-      // 알약 사진으로 약 찾기: 사진에서 각인·모양·색·분할선·제형만 JSON으로 읽는다 (약 이름은 식약처 낱알식별 정보에서 코드가 찾음).
+    "qwen35": {
+      // 알약 사진으로 약 찾기: ① 겉모습(모양·색·제형·분할선)과 ② 각인을 따로 물어 JSON으로 읽는다 (약 이름은 식약처 낱알식별 정보에서 코드가 찾음).
+      // Qwen3.5-4B Q4_K_M + 사진 부품 mmproj Q8_0(같은 저장소에 BF16도 있어 mmproj-url로 고름), GPU로 돌린다.
       // 채팅 모델이 아니라서 프롬프트 묶음은 만들지 않고(chat:false) 서버 옵션만 둔다. 프롬프트는 backend/app/prompts/pill.py.
-      // mmproj(사진 읽는 부분)는 늘 CPU(no-mmproj-offload) — 실측: GPU 메모리가 작은 PC에서 mmproj를 올리다 실패함 (사용자 결정).
-      // 백엔드를 켤 때 미리 받는다(약 2.6GB) — 첫 알약 분석에서 받느라 시간 초과가 나지 않게 (사용자 결정).
+      // 생각(reasoning)은 끈다. 백엔드를 켤 때 미리 받는다.
       "chat": false,
       "preload": true,
       "server": {
         "note": [
-          "알약 사진: Qwen2.5-VL 3B (각인·모양·색 읽기, 8080 라우터에서 같이 씀)",
-          "처음 올릴 때 약 2.6GB(모델 1.8GB + mmproj 0.8GB)를 Hugging Face에서 받는다",
-          "CPU에서 사진 한 장(긴 쪽 1024px)에 약 90초 (실측)"
+          "알약 사진 겉모습·각인: Qwen3.5-4B + mmproj Q8_0 (8080 라우터에서 같이 씀, 사용자 결정 2026-12-24 — 12-23 MedGemma 2 E4B에서 되돌림)",
+          "실측(세운 31조각): 겉모습 색 30/31, 각인은 MedGemma 2 E4B와 같은 점수"
         ],
         "options": {
-          "hf-repo": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:Q4_K_M",
+          "hf-repo": "ggml-org/Qwen3.5-4B-GGUF:Q4_K_M",
+          "mmproj-url": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mmproj-Qwen3.5-4B-Q8_0.gguf",
           "c": 4096,
+          "b": 1024,
+          "ub": 256,
+          "cache-ram": 0,
           "jinja": true,
           "parallel": 1,
-          "no-mmproj-offload": true,
-          "gpu": false
+          "image-min-tokens": 64,
+          "reasoning": "off",
+          "gpu": true
         }
       }
     }

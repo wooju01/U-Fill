@@ -1,8 +1,9 @@
 """알약 사진에서 읽은 생김새와 식약처 낱알식별 정보를 견줘 일치도(0~100)를 매긴다. 표준 라이브러리만 쓴다.
 
 점수 (사용자 승인 계획): 각인 60, 모양 15, 색 15, 분할선 5, 제형 5.
-Qwen2.5-VL 실측(알약 3장): 영어 각인·색은 맞고 분할선·캡슐 종류는 3장 다 틀려 분할선·제형은 작게 둔다.
-각인을 읽었으면 모양·색은 점수에만 넣고, 각인이 없을 때만 모양·색으로 걸러 후보를 줄인다 (사용자 결정).
+AI는 분할선·캡슐 종류를 자주 틀려(실측) 분할선·제형은 작게 둔다.
+각인이 맞아도 모양·색 후보를 함께 견주고(각인을 한 글자 틀리게 읽어도 정답이 남게, 실측), 각인이 없으면 모양·색으로만 거른다.
+사진 밝기 판정(light_plan)도 여기 둔다 (사진을 바꾸는 건 providers/vision).
 """
 
 import re
@@ -11,8 +12,9 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 WEIGHTS = {"각인": 60, "모양": 15, "색": 15, "분할선": 5, "제형": 5}
-# 이 점수보다 낮고 마지막으로 받은 지 오래됐으면 낱알식별 데이터를 다시 받는다 (사용자 승인)
-REFRESH_SCORE = 60
+# 가장 잘 맞는 약이 이 점수보다 낮으면 화면에 '맞는 약을 못 찾았을 수 있어요'
+LOW_SCORE = 60
+# 마지막으로 받은 지 이만큼 지났으면 낱알식별 데이터를 다시 받는다 (점수와 상관없이, 사용자 결정 2026-12-22)
 REFRESH_DAYS = 7
 # 각인이 이만큼 닮았으면 '맞음', 이보다 낮으면 '다름'
 IMPRINT_MATCH = 0.8
@@ -29,7 +31,7 @@ COLORS = ("하양", "노랑", "주황", "분홍", "빨강", "갈색", "연두", 
 LINES = ("없음", "-", "+")
 FORMS = ("정제", "경질캡슐", "연질캡슐")
 
-# AI(Qwen2.5-VL)가 고르는 영어 값 → 식약처 낱알식별 정보의 한국어 이름 (사용자 결정 2026-12-18).
+# AI가 고르는 영어 값 → 식약처 낱알식별 정보의 한국어 이름 (사용자 결정 2026-12-18).
 # 실측(알약 3장): 한국어 값에서 고르게 하면 3장 다 '정제'를 고르고 동그란 약에 '오각형'을 골랐고,
 # 영어 값에서 고르면 제형·모양·색이 맞았다 (각인은 같음). 한국어로 바꾸는 건 이 표대로 코드가 한다
 EN_SHAPES = {
@@ -118,7 +120,7 @@ class Match:
 
 
 # 캡슐끼리 같은 모양으로 보는 모양들. 식약처 자료(실측): 경질캡슐은 장방형 3,208개, 연질캡슐은 타원형 1,211개·장방형 397개.
-# AI(Qwen2.5-VL)는 캡슐 종류(경질·연질)를 자주 틀리고(실측: 연질캡슐 MXD를 경질로) 타원형·장방형도 헷갈려서,
+# AI는 캡슐 종류(경질·연질)를 자주 틀리고(실측: 연질캡슐 MXD를 경질로) 타원형·장방형도 헷갈려서,
 # 사진이 캡슐이고 식약처 약도 캡슐이면 이 둘은 같은 모양으로 본다 (사용자 결정 2026-12-18).
 # 예전엔 AI가 경질캡슐이라 하면 모양을 장방형으로 덮어써서, 연질캡슐을 경질로 읽으면 모양·제형이 둘 다 틀렸음
 CAPSULE_SHAPES = frozenset({"타원형", "장방형"})
@@ -139,6 +141,15 @@ def same_shape(shape: str, form: str, pill_shape: str, pill_form_name: str) -> b
     if shape == pill_shape:
         return True
     return is_capsule(form) and is_capsule(form_kind(pill_form_name)) and {shape, pill_shape} <= CAPSULE_SHAPES
+
+
+def near_shape(shape: str, form: str, pill_shape: str, pill_form_name: str) -> bool:
+    """정제끼리 타원형·장방형이면 '비슷한 모양'(모양 점수 절반). AI가 길쭉한 정제를 둘 중 아무거나로 읽어서
+    (실측: 식약처 '장방형'인 낙센에프정을 '타원형'으로 읽어 85점), 사용자 결정 2026-12-22."""
+    return (
+        not is_capsule(form) and not is_capsule(form_kind(pill_form_name))
+        and shape != pill_shape and {shape, pill_shape} <= CAPSULE_SHAPES
+    )
 
 
 def has_imprint(front: Look, back: Look | None) -> bool:
@@ -182,6 +193,8 @@ def score_pill(front: Look, back: Look | None, pill: Pill) -> Match:
         if same_shape(shape, form, pill.drug_shape, pill.form_name):
             total += WEIGHTS["모양"]
             matched.append("모양")
+        elif near_shape(shape, form, pill.drug_shape, pill.form_name):
+            total += WEIGHTS["모양"] / 2
         else:
             different.append("모양")
 
@@ -218,13 +231,26 @@ def score_pill(front: Look, back: Look | None, pill: Pill) -> Match:
     return Match(score=round(total), matched=tuple(matched), different=tuple(different))
 
 
-def needs_refresh(top_score: int | None, days_since_refresh: float | None, imprint_read: bool = True) -> bool:
-    """가장 잘 맞는 약의 점수가 60 미만이고(후보가 없으면 0점) 마지막으로 받은 지 7일이 넘었거나 받은 적이 없으면 다시 받는다.
-
-    각인을 못 읽은 사진은 최고 40점이라 늘 60 미만이므로, 자료가 하나도 없을 때(days None)만 받는다.
-    """
-    if not imprint_read:
-        return days_since_refresh is None
-    if (top_score or 0) >= REFRESH_SCORE:
-        return False
+def needs_refresh(days_since_refresh: float | None) -> bool:
+    """마지막으로 전체를 받은 지 7일이 넘었거나 받은 적이 없으면 다시 받는다 (점수와 상관없이)."""
     return days_since_refresh is None or days_since_refresh > REFRESH_DAYS
+
+
+# ─── 사진 밝기 (실측 2026-12-21: 일부러 어둡게 만든 알약 7조각) ───
+# 자른 사진의 '가장 밝은 부분'(밝기 상위 5% 값, 0~255)으로 판정한다. 알약이 아니라 사진 전체를 보므로 검은 알약도
+# 배경 덕에 어둡다고 잘못 보지 않는다. 원본 199~233, 빛 25% 105~124, 8% 63~73, 2.5% 37~43.
+# 빛 25%는 밝기를 올려도 차이가 없었고, 8%는 올리면 색·모양이 나아졌고, 2.5%는 올려도 각인을 틀리게 읽었다('125' → 'K251').
+LIGHT_OK = 90  # 이 이상이면 그대로
+LIGHT_MIN = 50  # 이보다 어두우면 다시 찍기 안내
+LIGHT_TARGET = 110  # 밝기를 올릴 때 알약 바깥(배경) 밝기를 이만큼으로
+LIGHT_MAX_GAIN = 8.0  # 빛을 최대 몇 배까지 (선형 빛 기준)
+
+
+def light_plan(bright95: float, edge_median: float) -> tuple[str, float]:
+    """('ok' | 'brighten' | 'too_dark', 빛 배수). 대비·회전·키우기·반사광 보정은 하지 않는다 — 각인을 더 틀리게 읽음(실측)."""
+    if bright95 >= LIGHT_OK:
+        return "ok", 1.0
+    if bright95 < LIGHT_MIN:
+        return "too_dark", 1.0
+    gain = (LIGHT_TARGET / max(edge_median, 1.0)) ** 2.2
+    return "brighten", min(LIGHT_MAX_GAIN, max(1.0, gain))

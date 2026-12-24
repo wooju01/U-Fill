@@ -922,7 +922,7 @@ def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session
     return fetch
 
 
-# ─── 알약 사진으로 약 찾기 (식약처 낱알식별 정보 + Qwen2.5-VL) ───
+# ─── 알약 사진으로 약 찾기 (식약처 낱알식별 정보 + MedGemma 2 E4B 겉모습·각인) ───
 from app.providers.public_data.mock import MOCK_PILLS  # noqa: E402
 from app.providers.vision.base import VisionProvider  # noqa: E402
 from app.repositories.pill_identities import (  # noqa: E402
@@ -964,7 +964,7 @@ def _refresh_pills(settings: Settings) -> None:
 
 
 def pill_refresher_dep(settings: Settings = Depends(get_settings)) -> Callable[[], None] | None:
-    """일치도가 낮을 때 뒤에서 전체를 다시 받는 함수. 약 데이터가 mock이거나 키가 없으면 None."""
+    """마지막으로 받은 지 7일이 지났을 때 뒤에서 전체를 다시 받는 함수. 약 데이터가 mock이거나 키가 없으면 None."""
     if settings.is_mock("drug_db") or not settings.pill_id_api_key:
         return None
     return lambda: _refresh_pills(settings)

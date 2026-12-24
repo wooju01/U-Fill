@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     mock_web: bool = Field(default=False, validation_alias=AliasChoices("MOCK_WEB", "USE_MOCK_WEB", "mock_web"))
     # 사진 OCR(약 봉투 분석 F05·채팅 사진 첨부). false면 8080 라우터의 Surya 2.5로 읽는다
     mock_ocr: bool = False
-    # 알약 사진 읽기(Qwen2.5-VL 3B). false면 8080 라우터의 qwen-vl로 각인·모양·색을 읽는다
+    # 알약 사진 읽기. false면 8080 라우터의 Qwen3.5-4B(qwen35)가 모양·색·제형·분할선과 각인을 읽는다
     mock_vision: bool = False
     # 약국검색(F13). true면 늘 예시 약국. false여도 키가 없거나 활용신청 전이면 예시 약국으로 대신한다
     mock_pharmacy: bool = False
@@ -46,10 +46,11 @@ class Settings(BaseSettings):
     # 사진 한 장 최대 대기 시간(초). CPU에서 한 장에 1분 안팎 걸린다
     ocr_timeout_seconds: float = 300
 
-    # 알약 사진 읽기 모델 (models.jsonc의 qwen-vl 묶음 이름). 주소를 비우면 라우터(LLM_BASE_URL)
+    # 알약 사진 읽기 모델 (models.jsonc의 묶음 이름). 주소를 비우면 라우터(LLM_BASE_URL)
     vision_base_url: str = ""
-    vision_model: str = "qwen-vl"
-    # 사진 한 장 최대 대기 시간(초). CPU에서 한 장에 약 90초 걸린다 (실측)
+    # 겉모습(모양·색·제형·분할선)과 각인을 함께 읽는 모델
+    vision_model: str = "qwen35"
+    # 사진 한 장 최대 대기 시간(초). M1 GPU에서 6~11초지만, 처음엔 모델을 받거나 채팅 답이 끝나기를 기다릴 수 있다
     vision_timeout_seconds: float = 300
 
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)

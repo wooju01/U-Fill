@@ -30,7 +30,7 @@ from app.providers.rerank.llamacpp import LlamaCppReranker
 from app.providers.rerank.mock import MockReranker
 from app.providers.vision.base import VisionProvider
 from app.providers.vision.mock import MockVision
-from app.providers.vision.qwen import QwenVision
+from app.providers.vision.llamacpp import LlamaVision
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.mock import MockWebSearch
 from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
@@ -86,10 +86,13 @@ def make_envelope_ocr(settings: Settings) -> OCRProvider:
 
 
 def make_vision(settings: Settings) -> VisionProvider:
-    """알약 사진 읽기: MOCK_VISION=false면 8080 라우터의 Qwen2.5-VL 3B."""
+    """알약 사진 읽기: MOCK_VISION=false면 8080 라우터의 MedGemma 2 E4B (겉모습·각인)."""
     if settings.is_mock("vision"):
         return MockVision()
-    return QwenVision(settings.vision_base_url or settings.llm_base_url, settings.vision_model, settings.vision_timeout_seconds)
+    return LlamaVision(
+        settings.vision_base_url or settings.llm_base_url, settings.vision_model,
+        settings.vision_timeout_seconds,
+    )
 
 
 def make_pill_id_client(settings: Settings) -> PillIdClient:
