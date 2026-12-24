@@ -1,5 +1,131 @@
 @import "tailwindcss";
 
+/* (2026-12-24, feature/ui-dark) 밝은 화면·어두운 화면. 기본 색(@theme)은 밝은 화면이고, <html class="dark">이면 아래 .dark가
+   색 이름이 가리키는 값을 바꾼다 — 화면 파일은 그대로 두고: slate·gray는 밝기를 뒤집고, 색 있는 옅은 바탕(50~300)은 어두운 색조로,
+   진한 색 글자(700~900)는 원래 밝은 값으로. 버튼에 쓰는 중간 색(400~600)은 그대로. 켜고 끄기는 hooks/theme.js */
+@theme {
+  --color-page: #f6f6f4;     /* 화면 바탕 */
+  --color-panel: #ffffff;    /* 카드·패널 (bg-white) */
+  --color-bubble: #efefed;   /* AI 말풍선·입력창 */
+  --color-mine: #ecdcd4;     /* 내 말풍선 (갈색) */
+  --color-mine-text: #3b2922;
+}
+
+.dark {
+  --color-page: #1c1c1e;
+  --color-panel: #232325;
+  --color-bubble: #2c2c2f;
+  --color-mine: #4f3830;
+  --color-mine-text: #eddcd4;
+  --color-emerald-50: oklch(22% 0.042 163);
+  --color-emerald-100: oklch(26% 0.054 163);
+  --color-emerald-200: oklch(31% 0.066 163);
+  --color-emerald-300: oklch(40% 0.084 163);
+  --color-emerald-700: oklch(84.5% 0.143 164.978);
+  --color-emerald-800: oklch(90.5% 0.093 164.15);
+  --color-emerald-900: oklch(95% 0.052 163.051);
+  --color-red-50: oklch(22% 0.049 22);
+  --color-red-100: oklch(26% 0.063 22);
+  --color-red-200: oklch(31% 0.077 22);
+  --color-red-300: oklch(40% 0.098 22);
+  --color-red-700: oklch(80.8% 0.114 19.571);
+  --color-red-800: oklch(88.5% 0.062 18.334);
+  --color-red-900: oklch(93.6% 0.032 17.717);
+  --color-amber-50: oklch(22% 0.038 80);
+  --color-amber-100: oklch(26% 0.050 80);
+  --color-amber-200: oklch(31% 0.061 80);
+  --color-amber-300: oklch(40% 0.077 80);
+  --color-amber-700: oklch(87.9% 0.169 91.605);
+  --color-amber-800: oklch(92.4% 0.12 95.746);
+  --color-amber-900: oklch(96.2% 0.059 95.617);
+  --color-sky-50: oklch(22% 0.035 235);
+  --color-sky-100: oklch(26% 0.045 235);
+  --color-sky-200: oklch(31% 0.055 235);
+  --color-sky-300: oklch(40% 0.070 235);
+  --color-sky-700: oklch(82.8% 0.111 230.318);
+  --color-sky-800: oklch(90.1% 0.058 230.902);
+  --color-sky-900: oklch(95.1% 0.026 236.824);
+  --color-violet-50: oklch(22% 0.042 293);
+  --color-violet-100: oklch(26% 0.054 293);
+  --color-violet-200: oklch(31% 0.066 293);
+  --color-violet-300: oklch(40% 0.084 293);
+  --color-violet-700: oklch(81.1% 0.111 293.571);
+  --color-violet-800: oklch(89.4% 0.057 293.283);
+  --color-violet-900: oklch(94.3% 0.029 294.588);
+  --color-yellow-50: oklch(22% 0.035 98);
+  --color-yellow-100: oklch(26% 0.045 98);
+  --color-yellow-200: oklch(31% 0.055 98);
+  --color-yellow-300: oklch(40% 0.070 98);
+  --color-yellow-700: oklch(90.5% 0.182 98.111);
+  --color-yellow-800: oklch(94.5% 0.129 101.54);
+  --color-yellow-900: oklch(97.3% 0.071 103.193);
+  --color-blue-50: oklch(22% 0.042 255);
+  --color-blue-100: oklch(26% 0.054 255);
+  --color-blue-200: oklch(31% 0.066 255);
+  --color-blue-300: oklch(40% 0.084 255);
+  --color-blue-700: oklch(80.9% 0.105 251.813);
+  --color-blue-800: oklch(88.2% 0.059 254.128);
+  --color-blue-900: oklch(93.2% 0.032 255.585);
+  --color-indigo-50: oklch(22% 0.042 275);
+  --color-indigo-100: oklch(26% 0.054 275);
+  --color-indigo-200: oklch(31% 0.066 275);
+  --color-indigo-300: oklch(40% 0.084 275);
+  --color-indigo-700: oklch(78.5% 0.115 274.713);
+  --color-indigo-800: oklch(87% 0.065 274.039);
+  --color-indigo-900: oklch(93% 0.034 272.788);
+  --color-rose-50: oklch(22% 0.045 12);
+  --color-rose-100: oklch(26% 0.059 12);
+  --color-rose-200: oklch(31% 0.072 12);
+  --color-rose-300: oklch(40% 0.091 12);
+  --color-rose-700: oklch(81% 0.117 11.638);
+  --color-rose-800: oklch(89.2% 0.058 10.001);
+  --color-rose-900: oklch(94.1% 0.03 12.58);
+  --color-slate-50: #26272a;
+  --color-slate-100: #303134;
+  --color-slate-200: #3b3c40;
+  --color-slate-300: #474747;
+  --color-slate-400: #7c7c7c;
+  --color-slate-500: #9c9c9c;
+  --color-slate-600: #b9b9b9;
+  --color-slate-700: #d2d2d2;
+  --color-slate-800: #e4e4e4;
+  --color-slate-900: #f1f1f1;
+  --color-slate-950: #fafafa;
+  --color-gray-50: #26272a;
+  --color-gray-100: #303134;
+  --color-gray-200: #3b3c40;
+  --color-gray-300: #474747;
+  --color-gray-400: #7c7c7c;
+  --color-gray-500: #9c9c9c;
+  --color-gray-600: #b9b9b9;
+  --color-gray-700: #d2d2d2;
+  --color-gray-800: #e4e4e4;
+  --color-gray-900: #f1f1f1;
+  --color-gray-950: #fafafa;
+}
+
+/* 어두운 화면의 흰 바탕(bg-white)은 패널 색으로 — text-white(버튼 글자)는 흰색 그대로 두려고 --color-white는 바꾸지 않는다.
+   레이어 없는 규칙이라 Tailwind 유틸리티(@layer utilities)보다 앞선다 */
+.dark .bg-white { background-color: var(--color-panel); }
+.dark .bg-white\/95 { background-color: color-mix(in oklab, var(--color-panel) 95%, transparent); }
+.dark .bg-white\/70 { background-color: color-mix(in oklab, var(--color-panel) 70%, transparent); }
+.dark .hover\:bg-white:hover { background-color: var(--color-panel); }
+.dark .border-white { border-color: var(--color-panel); }
+/* 창 뒤 덮개·어두운 바탕은 뒤집지 않고 검은색으로 */
+.dark .bg-slate-900\/40 { background-color: rgb(0 0 0 / 0.55); }
+.dark .bg-slate-900 { background-color: #0d0d0d; }
+
+html, body {
+  background-color: var(--color-page);
+  color: var(--color-slate-800);
+}
+html.dark { color-scheme: dark; }
+
+/* 넓은 화면에는 왼쪽 아이콘 줄(72px)이 있어, 화면 전체 폭으로 넓히는 칸(w-screen, 내 정보 등)은 그만큼 뺀다 */
+@media (min-width: 48rem) {
+  main .w-screen { width: calc(100vw - 72px); }
+}
+
 /* 빠른 플릭이 끝에 닿아도 제스처가 페이지로 넘어가지 않게 타임라인 안에 가둔다 (바깥으로 넘어가면 방이 생겨도 돌아오지 않아 굳기 때문) */
 .timeline-vscroll {
   overscroll-behavior-y: contain;

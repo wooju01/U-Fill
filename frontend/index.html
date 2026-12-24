@@ -4,8 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>U-Fill</title>
+    <!-- 화면 모드(밝게·어둡게)를 그리기 전에 정해 깜빡이지 않게 (hooks/theme.js와 같은 저장 이름) -->
+    <script>
+      try {
+        var t = localStorage.getItem('ufill.theme')
+        if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark')
+      } catch (e) {}
+    </script>
   </head>
-  <body class="bg-slate-50">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

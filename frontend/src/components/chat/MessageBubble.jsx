@@ -105,10 +105,6 @@ function ReplyText({ text, cursor }) {
   })
 }
 
-function Avatar() {
-  return <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-base">💊</div>
-}
-
 // 말풍선 하나. 도우미 답변은 생각 과정 → 답변(타자 효과) → 근거 순서로 보여 준다.
 // 약 이름 제안 ("혹시 이 약인가요?"). 누르면 그 이름으로 다시 묻는다
 // 답 아래 화면 이동 버튼: 서버는 화면 이름(page)만 보내고 경로는 여기서 정한다
@@ -305,7 +301,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
           {!message.image && message.photoStored && <StoredPhoto messageId={message.id} conversationId={message.conversationId} />}
           {!message.image && message.photoSent && !message.photoStored && <div className={PHOTO_MARK}>📷 사진</div>}
           {message.content && (
-            <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 text-sm leading-6 text-white shadow-sm">
+            <div className="whitespace-pre-wrap rounded-3xl bg-mine px-5 py-3 text-[15px] leading-7 text-mine-text">
               {message.content}
             </div>
           )}
@@ -317,15 +313,15 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
   const working = message.pending && !message.content
   const finished = !message.pending && !typing
   return (
-    <div className="flex items-start gap-2">
-      <Avatar />
+    <div className="flex items-start">
+      {/* (어두운 화면) 도우미 그림 없이 말풍선만 — 예시 디자인 */}
       <div
-        className={`max-w-[85%] rounded-2xl rounded-tl-md px-4 py-3 text-sm leading-6 shadow-sm ${
+        className={`max-w-[92%] rounded-3xl px-5 py-4 text-[15px] leading-7 sm:max-w-[85%] ${
           message.emergency
             ? 'border border-red-300 bg-red-50 text-red-900'
             : message.failed
               ? 'border border-amber-200 bg-amber-50 text-amber-900'
-              : 'border border-slate-100 bg-white text-slate-800'
+              : 'bg-bubble text-slate-800'
         }`}
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
