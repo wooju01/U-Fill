@@ -36,6 +36,11 @@ DRUG_SCHEMA = {
     "required": ["fits", "line", "caution"],
 }
 CAUTION_TITLE = "**주의사항 및 부작용**"
+# (2026-12-24) 목록 줄('언제 먹는 약')에 임신·수유를 쓰면 임부에게 권하는 말이 된다 — 비타민 효능의 '임신·수유기 비타민 보급'을
+# 옮겨 '육체 피로가 느껴지거나 임신·수유 중일 때 복용하는 약이에요'라고 했음(chat-1226, 주의 줄에는 '임신 중이면 상의').
+# 이 낱말이 있으면 그 약만 한 번 다시 묻고, 그래도 있으면 그 약은 뺀다 (사람은 주의 줄에서만)
+PREGNANCY_WORDS = re.compile(r"임신|임부|임산부|수유")
+PREGNANCY_RETRY = "\n[Again] Your line mentioned pregnancy or breastfeeding. Write the line again without them."
 # 약을 하나도 정리하지 못했을 때 (AI 형식 오류·시간 초과)
 NO_DRUG_LINES = "찾은 약을 정리하지 못했어요. 아래 근거 카드를 누르면 약 정보를 볼 수 있어요."
 
@@ -65,16 +70,20 @@ def symptom_card_reply(
     question: str,
     turns: list[ChatTurn],
     cards: Sequence[tuple[str, str]],
+    focus: str = "",
 ) -> Generator[ChatEvent, None, str | None]:
     """약마다 따로 쓴 증상 답. 첫머리를 받지 못하면(형식 오류·지원 안 함) None — 예전처럼 한 번에 쓴다."""
     if not prompts.symptom_intro or not prompts.symptom_drug or not cards:
         return None
     names = ", ".join(name for name, _ in cards)
+    # 약 종류의 부작용 질문이면 두 지시에 같은 한 줄을 붙인다 (증상 질문용 첫머리·끝맺음이 맞지 않음)
+    note = prompts.symptom_type_note.format(drug_type=focus) if focus and prompts.symptom_type_note else ""
+    drug_prompt = prompts.symptom_drug.replace("\n[Label card]", note + "\n[Label card]") if note else prompts.symptom_drug
     context = "\n".join(card for _, card in cards)
     yield ChatEvent(type="answering", message="답변 첫머리를 쓰는 중")
     with error_stage("증상 답 첫머리"):
         intro = llm.chat_json_think(
-            prompts.symptom_intro.format(names=names), turns, INTRO_SCHEMA, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS
+            prompts.symptom_intro.format(names=names) + note, turns, INTRO_SCHEMA, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS
         )
     if not intro:
         logger.info("증상 답 약마다 쓰기: 첫머리 형식 오류 → 한 번에 쓰기")
@@ -90,18 +99,30 @@ def symptom_card_reply(
     listed = 0
     for i, (name, card) in enumerate(cards, 1):
         yield ChatEvent(type="answering", message=f"'{name}' 정리하는 중 ({i}/{len(cards)})")
+        got = None
         try:
             with error_stage(f"'{name}' 증상 답"):
-                got = llm.chat_json_think(
-                    prompts.symptom_drug.format(card=card),
-                    [ChatTurn("user", question)], DRUG_SCHEMA, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS,
-                )
+                extra = ""
+                for attempt in range(2):
+                    got = llm.chat_json_think(
+                        drug_prompt.format(card=card) + extra,
+                        [ChatTurn("user", question)], DRUG_SCHEMA, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS,
+                    )
+                    if not got:
+                        break
+                    if not PREGNANCY_WORDS.search(str(got.get("line", ""))):
+                        break
+                    logger.info("증상 답 약마다 쓰기: '%s' 목록 줄에 임신·수유 — %s", name, "다시 묻기" if not attempt else "뺌")
+                    if attempt:
+                        got = None  # 다시 물어도 목록 줄에 임신·수유면 그 약은 뺀다 (임부에게 권하는 말)
+                        break
+                    extra = PREGNANCY_RETRY
         except AppError as exc:
             # 한 약이 늦거나 실패해도 나머지 약은 그대로 (다른 약 답을 막지 않는다)
             logger.warning("증상 답 약마다 쓰기: '%s' 실패 (%s)", name, exc.code)
             continue
         if not got or got.get("fits") is False:
-            continue  # 형식 오류, 또는 AI가 질문에 맞지 않는 약이라고 봄
+            continue  # 형식 오류, AI가 질문에 맞지 않는 약이라고 봄, 다시 물어도 목록 줄에 임신·수유
         line = _checked(_clean(got.get("line", ""), name), card, flags)
         if not line:
             continue

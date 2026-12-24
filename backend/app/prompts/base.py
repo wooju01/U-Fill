@@ -65,6 +65,7 @@ class ChatPrompts:
     # 약 하나의 목록 줄·주의 줄 지시({card}). 비어 있으면 예전처럼 한 번에 쓴다
     symptom_intro: str = ""
     symptom_drug: str = ""
+    symptom_type_note: str = ""  # 약 종류의 부작용 질문일 때 symptom_intro·symptom_drug 뒤에 붙임 ({drug_type})
     # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
     length_markdown: str = ""
     length_whole_drug: str = ""  # 실험 모드: 약을 통째로 물을 때 (칸을 정하지 않음)

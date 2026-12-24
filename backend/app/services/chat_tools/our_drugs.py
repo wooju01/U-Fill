@@ -1,5 +1,6 @@
 """우리 약 데이터(DB) 검색: 질문 낱말·제형으로 약 고르기, 항목을 설명서 형식으로."""
 
+import logging
 import re
 
 from app.providers.web_search.text import keywords
@@ -30,6 +31,8 @@ def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
         or (len(head) >= 2 and head in text)
         or any(len(i) >= 2 and i in text for i in drug.ingredients)
     )
+
+logger = logging.getLogger(__name__)
 
 
 # 이름 뒤에 제형·함량만 붙은 기본 제품 ('타이레놀' → 타이레놀정500밀리그람 O, 우먼스타이레놀정·타이레놀콜드-에스정 X)
@@ -277,6 +280,9 @@ def previous_drugs_result(ctx: ToolContext, names: list[str]) -> ToolResult:
                 sources.append(ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name,
                                           section_type=section, source=source))
         blocks.append("\n".join(lines))
+    # (2026-12-24) 평가 때 세 약 중 하나만 근거로 붙은 일이 있어(chat-1329·1357, 직접 부르면 셋 다 찾음) 찾은 약·못 찾은 약을 남긴다
+    missed = [b.split("]")[0][1:] for b in blocks if b.endswith("우리 약 데이터에서 찾지 못함")]
+    logger.info("앞 답 약 비교: 받은 이름 %s · 못 찾음 %s", names[:PREVIOUS_MAX_DRUGS], missed)
     if not sources:
         return ToolResult("")
     # (2026-12-24) 읽는 법을 자료 머리에 — 사용법을 넣었는데도 '7세 이하 금지'만 보고 '7세 이상이면 복용 가능',

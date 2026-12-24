@@ -110,6 +110,8 @@ class ToolResult:
     symptom_section: str = ""
     # 증상(효능) 질문의 약별 카드 ((약 이름, 카드 글), …) — 답을 약마다 따로 쓸 때 그 약 카드만 AI에게 준다 (2026-12-24)
     symptom_cards: tuple[tuple[str, str], ...] = ()
+    # 약 종류의 부작용을 물었을 때('감기약 부작용이 뭐야') 그 약 종류 낱말 — 약마다 쓰는 답 지시에 '증상이 아니라 부작용 질문'을 붙인다
+    symptom_focus: str = ""
 
     # 허가가 끝난 약 안내 문장 (규칙이 답 맨 앞에 붙인다. AI에게는 넘기지 않는다)
     notices: tuple[str, ...] = ()

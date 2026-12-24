@@ -28,6 +28,7 @@ class _Retriever:
 
     def search_section(self, vector, section, limit, otc_only=False, efficacy_words=()):
         self.otc_only = otc_only
+        self.section = section
         self.efficacy_words = list(efficacy_words)
         return self.hits
 
@@ -272,11 +273,12 @@ def test_previous_drugs_result_gives_usage_and_split_cautions():
 def test_c_side_effect_of_a_drug_type_searches_only_that_type():
     # '콧물약 먹으면 졸려?' → 효능에 '콧물'이 적힌 약 중에서 졸음 부작용 (2026-12-23 — 칸이 없어 DB 전체에서 찾아 수면제가 나왔음)
     hits = [_hit("코감기정(예시)", "졸음이 나타날 수 있습니다.")]
-    ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "콧물"}, hits)
+    ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "콧물"}, hits, _KwReranker("", scores=[1.0]))
     result = _c_find(ctx, "콧물약 먹으면 졸려?")
     assert ctx.retriever.efficacy_words == ["콧물"]
     assert result.drug_names == ("코감기정(예시)",)
-    assert "효능에 '콧물'이(가) 적힌 약의 부작용 글" in result.appendix
+    assert "효능에 '콧물'이(가) 적힌 일반의약품의 부작용 글" in result.appendix
+    assert ctx.retriever.otc_only  # 약 종류를 물으면 일반의약품만 (2026-12-24)
 
     # 증상 질문은 찾을 말이 곧 효능이라 거르지 않는다
     ctx = _ctx({"kind": "symptom", "keywords": "콧물", "form": "", "drug_type": "콧물"}, hits)
@@ -609,3 +611,103 @@ def test_symptom_answer_falls_back_when_intro_fails():
 
     _, text = _run(symptom_card_reply(_JsonLLM([None]), build_prompts("test", "테스트", 400), "배가 아파", [], [("가약", "x")]))
     assert text is None  # 예전처럼 한 번에 쓰기로
+
+
+def test_c_side_effects_of_a_drug_type_in_general_pass_cards():
+    # '감기약 부작용이 뭐야' — 특정 부작용 없이 약 종류의 부작용을 통째로 물음 (2026-12-24 — AI가 '졸음'을 지어내 졸음만 찾았음)
+    hits = [_hit("감기정(예시)", "감기의 여러 증상 완화"), _hit("코감기정(예시)", "감기로 인한 콧물")]
+    reranker = _KwReranker("", scores=[0.9, 0.8])
+    ctx = _ctx({"kind": "side_effect", "keywords": "", "form": "", "drug_type": "감기"}, hits, reranker)
+    result = _c_find(ctx, "감기약 부작용이 뭐야")
+    assert ctx.retriever.section == "효능" and ctx.retriever.otc_only and ctx.retriever.efficacy_words == ["감기"]
+    assert reranker.queries == ["감기에 쓰는 약"]
+    assert result.drug_names == ("감기정(예시)", "코감기정(예시)")
+    assert result.symptom_section == "" and len(result.symptom_cards) == 2  # 증상 질문처럼 약마다 카드로 답한다
+    assert result.symptom_focus == "감기"
+
+    # 약 종류가 없으면 예전처럼 찾을 말이 있어야 한다
+    ctx = _ctx({"kind": "side_effect", "keywords": "", "form": "", "drug_type": ""}, hits)
+    assert _c_find(ctx, "부작용이 뭐야") is None
+
+
+def test_drug_type_question_does_not_fall_into_the_old_symptom_search():
+    # 약 종류 질문인데 C가 못 찾으면 e약은요 효능 검색(증상 질문용)으로 가지 않고 사실만
+    from app.services.chat_tools.symptom import find_drugs_by_symptom
+
+    ctx = _ctx({"kind": "caution", "keywords": "임부", "form": "", "drug_type": "감기"}, [], _FailReranker())
+    result = find_drugs_by_symptom(ctx)
+    assert "찾지 못했음" in result.observation and not result.drug_names
+
+
+def test_symptom_answer_for_a_drug_type_gets_the_side_effect_note():
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import symptom_card_reply
+
+    llm = _JsonLLM([
+        {"opening": "감기약 부작용이 궁금하시군요.", "closing": "드시는 제품은 약사에게 확인해 보세요."},
+        {"fits": True, "line": "감기 증상이 있을 때 먹는 약이에요.", "caution": "졸릴 수 있어요."},
+    ])
+    prompts = build_prompts("test", "테스트", 400)
+    _run(symptom_card_reply(llm, prompts, "감기약 부작용이 뭐야", [], [("가약(예시)", "- 부작용: 졸음")], "감기"))
+    assert all("medicines for 감기" in system for system in llm.systems)
+    assert llm.systems[1].index("[This question]") < llm.systems[1].index("[Label card]")  # 지시는 카드 앞에
+
+    llm = _JsonLLM([{"opening": "a", "closing": "b"}, {"fits": True, "line": "c", "caution": "d"}])
+    _run(symptom_card_reply(llm, prompts, "배가 아파", [], [("가약(예시)", "x")]))
+    assert not any("[This question]" in system for system in llm.systems)  # 증상 질문에는 붙이지 않음
+
+
+def test_symptom_answer_asks_again_when_the_line_mentions_pregnancy():
+    # '…임신·수유 중일 때 복용하는 약이에요'는 임부에게 권하는 말 (chat-1226 아로나민씨플러스정) — 한 번 다시 묻고, 그래도면 뺀다
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import symptom_card_reply
+
+    llm = _JsonLLM([
+        {"opening": "피곤하시군요.", "closing": "푹 쉬어 보세요."},
+        {"fits": True, "line": "피로하거나 임신·수유 중일 때 먹는 약이에요.", "caution": "a"},
+        {"fits": True, "line": "육체 피로가 있을 때 먹는 약이에요.", "caution": "임신 중이면 먼저 상의하세요."},
+        {"fits": True, "line": "임부가 먹는 약이에요.", "caution": "b"},
+        {"fits": True, "line": "수유 중일 때 먹는 약이에요.", "caution": "c"},
+    ])
+    cards = [("가약(예시)", "- 효능: 피로"), ("나약(예시)", "- 효능: 피로")]
+    _, text = _run(symptom_card_reply(llm, build_prompts("test", "테스트", 400), "피곤해", [], cards))
+    assert "[Again]" in llm.systems[2]
+    assert "- **가약(예시)** — 육체 피로가 있을 때 먹는 약이에요." in text
+    assert "임신 중이면 먼저 상의하세요." in text  # 주의 줄의 임신은 그대로
+    assert "나약(예시)" not in text  # 다시 물어도 목록 줄에 임신·수유 → 뺌
+
+
+
+def test_drug_type_question_keeps_only_drugs_whose_efficacy_fits_the_type():
+    # '감기약 먹고 운전해도 돼?' — 효능에 '감기로 인한 발열'만 적힌 진통제는 1등의 30% 밑이면 뺀다 (2026-12-24 시험)
+    from types import SimpleNamespace
+
+    from app.services.chat_tools import symptom
+
+    efficacy = {"종합감기정(예시)": "감기의 여러 증상(콧물, 코막힘, 재채기) 완화",
+                "진통시럽(예시)": "감기로 인한 발열 및 동통, 두통, 치통"}
+
+    class Drugs:
+        def get_drug(self, drug_id):
+            name = next(n for n in efficacy if len(n) == drug_id)
+            return SimpleNamespace(sections=[SimpleNamespace(section_type="효능", body=efficacy[name])])
+
+    class Reranker:
+        def __init__(self):
+            self.queries = []
+
+        def rerank(self, query, docs):
+            self.queries.append(query)
+            if query == "감기에 쓰는 약":
+                return [0.9 if "여러 증상" in d else 0.2 for d in docs]  # 0.2 < 0.9 × 0.3
+            return [0.8 for _ in docs]
+
+    hits = [_hit("종합감기정(예시)", "졸음"), _hit("진통시럽(예시)", "졸음")]
+    reranker = Reranker()
+    ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "감기"}, hits, reranker)
+    from dataclasses import replace
+
+    ctx = replace(ctx, drugs=Drugs())
+    result = symptom._c_find(ctx, "감기약 먹고 운전해도 돼?")
+    assert reranker.queries == ["감기에 쓰는 약", "졸음"]
+    assert result.drug_names == ("종합감기정(예시)",)
