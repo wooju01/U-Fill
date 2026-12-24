@@ -421,6 +421,14 @@ def _chat_events(
             yield ChatEvent(type="status", message="질문을 정리하는 중")
         kind = "emergency" if rule_emergency else question_kind(base_ctx)
         own_tools = any(h in _RECORD_TOOLS or h == "check_interactions" for h in hints)
+        # (2026-12-24 시험) 제품이 아니라 약 종류의 부작용·주의·병용을 물으면('감기약 먹고 운전해도 돼?') 계획 대신 증상 도구로.
+        # 계획은 '감기'로 식약처·우리 약·백과사전을 헛돌다 AI 일반 정보로 답했음(chat-1030, 161초). 약 이름은 없으므로
+        # 병용 힌트는 보지 않고 내 약·내 기록 힌트만 본다. 주의·병용은 찾을 말(사람·같이 먹는 것)이 있어야 한다
+        plan = base_ctx.question_plan.get("plan")
+        drug_type_question = bool(
+            kind in ("side_effect", "caution", "interaction") and plan is not None and plan.drug_type
+            and (plan.keywords or kind in ("side_effect", "caution")) and not any(h in _RECORD_TOOLS for h in hints)
+        )
         if kind == "none" and set(hints) <= {NO_TOOL}:
             yield from _small_talk()
             return
@@ -441,10 +449,10 @@ def _chat_events(
             )
             if shortcut:
                 done.append(_Step("search_our_drugs", step.query, step.query, thought, True, result))
-        elif kind in ("emergency", "food") or (kind == "symptom" and not own_tools):
+        elif kind in ("emergency", "food") or (kind == "symptom" and not own_tools) or drug_type_question:
             label = TOOLS[SYMPTOM_ACTION].label
             thought = {"emergency": "위급할 수 있는 상황이라 약을 찾지 않아요", "food": "음식·생활 질문이라 약을 찾지 않아요"}.get(
-                kind, "증상에 맞는 약을 찾아볼게요"
+                kind, "그 종류의 약을 찾아볼게요" if drug_type_question else "증상에 맞는 약을 찾아볼게요"
             )
             step = AgentStep(thought=thought, tool=label, query=question, found=False, by_rule=False)
             yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
@@ -626,7 +634,8 @@ def _chat_events(
     # 첫머리를 받지 못하면 None → 아래에서 예전처럼 한 번에 쓴다
     cards = [c for s in symptom_steps if not s.result.symptom_section for c in s.result.symptom_cards]
     if reply is None and loose_rules() and cards and len(symptom_steps) == 1 and not from_records:
-        reply = yield from symptom_card_reply(llm, prompts, question, turns, cards)
+        focus = next((s.result.symptom_focus for s in symptom_steps if s.result.symptom_focus), "")
+        reply = yield from symptom_card_reply(llm, prompts, question, turns, cards, focus)
     if reply is None:
         record_steps = [s for s in done if s.action in _RECORD_TOOLS and s.result.appendix]
         record_names = [n for s in record_steps for n in s.result.record_names]

@@ -61,6 +61,12 @@ C_THRESHOLD = 0.01
 # — 30%로는 못 거름. 속쓰림·복통은 위 5개가 1등의 85% 이상이라 0.7이면 그대로. 부작용 질문은 설명서 머리말
 # ('이상반응 … 위약과 비슷')이 1등(0.52)을 차지하고 정작 '졸음'이 적힌 지르텍이 0.14라, 상대 기준을 걸면 맞는 약이 빠져서 안 씀
 C_RELATIVE = {"symptom": 0.7}
+# (2026-12-24 시험) 약 종류의 부작용·주의·병용 질문('감기약 먹고 운전해도 돼?')은 먼저 효능 글을 '{종류}에 쓰는 약'으로 리랭커에
+# 보내 1등의 30% 밑을 뺀 뒤, 남은 약에서 그 항목을 찾는다. 효능 글자만 보면 '감기로 인한 발열'이 적힌 이부프로펜도 감기약으로
+# 통과해 위 5개 중 4개가 이부프로펜이었음(chat-1226·1329). 처음 30%로 했더니 이부프로펜(효능이 '관절염…'으로 시작, 0.26~0.37)이
+# 1등(0.892)의 30%를 넘어 30개 중 29개가 남았고, 졸음 점수는 모두 0.002~0.064라 이부프로펜이 다시 위로 옴(실측) →
+# 50%로 올리고, 남은 약은 두 점수를 곱한 순서로 고른다 (사용자 결정)
+C_TYPE_RELATIVE = 0.5
 # 리랭커에 보내는 질문 모양 (2026-12-23 시험). 낱말 하나('불면')만 보내면 '불면을 고치는 약'이라는 방향이 없어
 # 같은 주제의 반대 약('졸음에 사용')도 가깝게 봄. 실측: '속쓰림' 1등 0.64 → '속쓰림에 쓰는 약' 0.94
 C_QUERY = {
@@ -154,18 +160,32 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         if plan.kind in C_NOT_DRUG:
             notices = (EMERGENCY_NOTE,) if plan.kind == "emergency" else ()
             return ToolResult(C_NOT_DRUG[plan.kind], notices=notices)
-        if not plan.keywords:
+        # (2026-12-24 시험) 약 종류의 부작용을 통째로 물으면('감기약 부작용이 뭐야', 찾을 말 없음) 그 종류에 맞는 약을
+        # 효능으로 찾아 증상 질문처럼 카드로 넘긴다 — 카드에 부작용 칸이 있고 답은 약마다 따로 쓴다
+        # (같은 날) 약 종류의 주의 질문('임신 중인데 진통제 먹어도 돼?')도 같은 길 — 질문 정리가 사람 칸(임부)을 자주 비우거나
+        # 칸을 뒤바꿔서(실측: 찾을 말 '통증'·종류 '진통제') 찾을 말에 기대지 않고, 약마다 쓰는 AI가 사용자 말을 보고 카드에서 찾는다
+        type_only = bool(plan.drug_type) and (
+            (plan.kind == "side_effect" and not plan.keywords) or plan.kind == "caution"
+        )
+        if not plan.keywords and not type_only:
             return None
-        section = C_SECTION[plan.kind]
+        as_cards = plan.kind == "symptom" or type_only
+        rank_kind = "symptom" if as_cards else plan.kind
+        section = "효능" if type_only else C_SECTION[plan.kind]
         # 약 종류를 말했으면('콧물약 먹으면 졸려?') 효능에 그 낱말이 적힌 약 중에서만 찾는다. 증상 질문은 찾을 말이 곧 효능이라 안 씀
-        type_words = [] if plan.kind == "symptom" else [w for w in re.split(r"[,\s·/]+", plan.drug_type) if len(w) >= 2]
+        # 끝의 '약·제'는 뗀다 — 질문 정리가 종류에 '진통제'를 적으면 효능 글에 그 글자가 거의 없다
+        type_words = [] if plan.kind == "symptom" else [
+            w for w in (re.sub(r"(?<=..)[약제]$", "", x) for x in re.split(r"[,\s·/]+", plan.drug_type)) if len(w) >= 2
+        ]
+        word = (" ".join(type_words) or plan.drug_type) if type_only else plan.keywords
         with error_stage("증상 낱말 임베딩"):
-            vector = ctx.embedder.embed([plan.keywords])[0]
+            vector = ctx.embedder.embed([word])[0]
         with ctx.db_lock:
             # 증상에 먹을 약을 소개할 때는 일반의약품만 (2026-12-23 사용자 결정 — 실측: '명치 쓰림·메스꺼움'에
-            # 효능에 '구역·구토'가 적힌 정신과 약(클로르프로마진)·항암제가 나옴). 부작용·주의·병용 질문은 모든 약
+            # 효능에 '구역·구토'가 적힌 정신과 약(클로르프로마진)·항암제가 나옴). 약 종류('감기약')를 물을 때도 일반의약품만
+            # (2026-12-24 사용자 결정 — 사람들이 말하는 '감기약'은 약국에서 사는 약). 제품을 말하지 않은 부작용·주의·병용 질문만 모든 약
             hits = ctx.retriever.search_section(
-                vector, section, C_POOL_FORM if plan.form else C_POOL, otc_only=plan.kind == "symptom",
+                vector, section, C_POOL_FORM if plan.form else C_POOL, otc_only=plan.kind == "symptom" or bool(type_words),
                 efficacy_words=type_words,
             )
         if plan.form in C_FORM_WORDS:
@@ -174,27 +194,35 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         hits = hits[:C_RERANK]
         if not hits and type_words:
             # 그 종류의 약은 있는데 그 항목이 맞는 약이 없음 — 다른 약으로 채우지 않고 사실만 넘긴다 (말은 AI가)
-            return ToolResult(f"[찾은 결과] 우리 약 데이터에서 효능에 '{plan.drug_type}'이(가) 적힌 약 중 "
-                              f"{section}에 '{plan.keywords}'와(과) 맞는 약을 찾지 못했음.")
+            what = "" if type_only else f"{section}에 '{plan.keywords}'와(과) 맞는 "
+            return ToolResult(f"[찾은 결과] 우리 약 데이터의 일반의약품에서 효능에 '{plan.drug_type}'이(가) 적힌 약 중 "
+                              f"{what}약을 찾지 못했음.")
+        type_scores: dict[int, float] = {}
+        if type_words and not type_only and hits:
+            hits, type_scores = _type_filter(ctx, plan.drug_type, hits)
         if not hits:
             return None
         with error_stage("증상 약 리랭커"):
             scores = ctx.reranker.rerank(
-                C_QUERY[plan.kind].format(plan.keywords),
+                C_QUERY[rank_kind].format(word),
                 [f"{h.product_name} · {section}: {h.snippet[:C_DOC_CHARS]}" for h in hits],
             )
-        ranked = sorted(zip(hits, scores, strict=True), key=lambda x: -x[1])[:C_PICK]
+        # 약 종류 질문이면 '그 종류다운 정도 × 그 항목이 맞는 정도'로 순서를 정한다 (기준 검사는 항목 점수 그대로)
+        ranked = sorted(
+            zip(hits, scores, strict=True), key=lambda x: -x[1] * type_scores.get(x[0].drug_id, 1.0)
+        )[:C_PICK]
+        best = max(score for _, score in ranked)
         logger.info("증상 C 방식: %s · %s%s · 리랭커 1등 %.3f", plan.kind, section,
-                    f" · {plan.form}" if plan.form else "", ranked[0][1])
-        if ranked[0][1] < C_THRESHOLD:
+                    f" · {plan.form}" if plan.form else "", best)
+        if best < C_THRESHOLD:
             return None
-        floor = max(C_THRESHOLD, ranked[0][1] * C_RELATIVE.get(plan.kind, 0.0))
+        floor = max(C_THRESHOLD, best * C_RELATIVE.get(rank_kind, 0.0))
         picked = [h for h, score in ranked if score >= floor]
-        if plan.kind == "symptom":
+        if as_cards:
             picked = picked[:C_CARD_PICK]
         with ctx.db_lock:
             details = {h.drug_id: ctx.drug_repo.get_drug(h.drug_id) for h in picked}
-        if plan.kind == "symptom":
+        if as_cards:
             _fill_ingredients(ctx, details)
     except AppError as exc:
         # C가 실패해도 예전 방식으로 찾는다 (리랭커를 처음 받는 중·시간 초과 등)
@@ -206,16 +234,19 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         return "\n".join(s.body for s in d.sections if s.section_type in ("주의사항", "상호작용")) if d else ""
 
     drugs = [SymptomDrug(h.product_name, h.snippet, cautions(h.drug_id)) for h in picked]
-    terms = [plan.keywords]
-    among = f"효능에 '{plan.drug_type}'이(가) 적힌 약의 " if type_words else ""
-    basis = (f"**고른 기준** AI가 질문을 '{plan.keywords}'(으)로 정리하고, 우리 약 데이터에서 {among}{section} 글 중 "
+    terms = [word]
+    among = f"효능에 '{plan.drug_type}'이(가) 적힌 일반의약품의 " if type_words and not type_only else ""
+    basis = (f"**고른 기준** AI가 질문을 '{word}'(으)로 정리하고, 우리 약 데이터에서 {among}{section} 글 중 "
              "그 말과 가장 잘 맞는 약을 리랭커로 골랐어요. 근거 카드를 누르면 약 정보를 볼 수 있어요.")
+    if type_only:
+        basis = (f"**고른 기준** 약 종류 '{word}'에 쓰는 일반의약품을 우리 약 데이터의 효능 글로 찾아 리랭커로 골랐어요. "
+                 "부작용은 제품마다 달라 예로 보여 드려요. 근거 카드를 누르면 약 정보를 볼 수 있어요.")
     sources = [
         ChatSource(drug_id=h.drug_id, kind=h.kind, product_name=h.product_name, section_type=section, source=h.source)
         for h in picked
     ]
     cards: list[list[str]] = []
-    if plan.kind == "symptom":
+    if as_cards:
         shown = _quoted_subject("·".join(terms))
         cards = _cards(_c_card_drugs(picked, details))
         observation = _card_observation(
@@ -230,9 +261,10 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
             terms, drugs, question, [], where=C_WHERE, section=section, basis=basis, matched="맞는", quotes=False, closing=False
         ),
         drug_names=tuple(d.name for d in drugs),
-        symptom_section="" if plan.kind == "symptom" else section,
+        symptom_section="" if as_cards else section,
         # 부작용·주의·병용 질문은 카드가 없음 (약마다 따로 쓰지 않음)
         symptom_cards=_one_card_each(cards, drugs, question) if cards else (),
+        symptom_focus=f"{plan.kind}:{word}" if type_only else "",
     )
 
 
@@ -405,6 +437,26 @@ def _keyword_observation(plan: "_Plan", section: str, picked: list, details: dic
     return "\n".join(lines)
 
 
+def _type_filter(ctx: ToolContext, drug_type: str, hits: list) -> tuple[list, dict[int, float]]:
+    """약 종류 질문: 효능 글이 '{종류}에 쓰는 약'과 1등의 C_TYPE_RELATIVE배 이상 맞는 약만 남기고, 그 점수(약 번호별)도 준다."""
+    with ctx.db_lock:
+        details = {h.drug_id: ctx.drug_repo.get_drug(h.drug_id) for h in hits}
+
+    def efficacy(h) -> str:
+        d = details.get(h.drug_id)
+        return "\n".join(sec.body for sec in d.sections if sec.section_type == "효능") if d else ""
+
+    with error_stage("약 종류 리랭커"):
+        scores = ctx.reranker.rerank(
+            C_QUERY["symptom"].format(drug_type),
+            [f"{h.product_name} · 효능: {efficacy(h)[:C_DOC_CHARS]}" for h in hits],
+        )
+    floor = max(C_THRESHOLD, max(scores, default=0.0) * C_TYPE_RELATIVE)
+    kept = [(h, score) for h, score in zip(hits, scores, strict=True) if score >= floor]
+    logger.info("약 종류 거르기: '%s' %d개 → %d개 (1등 %.3f)", drug_type, len(hits), len(kept), max(scores, default=0.0))
+    return [h for h, _ in kept], {h.drug_id: score for h, score in kept}
+
+
 def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
     """증상 → 식약처 e약은요 효능 검색. AI는 검색어에 증상 낱말을 적고, 약은 규칙이 고른다(효능 첫 문장에 그 증상이 있는 약).
 
@@ -414,6 +466,10 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
     question = ctx.last_question or ctx.asked
     if (c_result := _c_find(ctx, question)) is not None:
         return c_result
+    plan = ctx.question_plan.get("plan")
+    if plan is not None and plan.kind in ("side_effect", "caution", "interaction") and plan.drug_type:
+        # 약 종류 질문인데 C가 못 찾음 — 예전 방식(e약은요 효능 검색)은 증상 질문용이라 증상 답이 되어 버린다. 사실만 넘긴다
+        return ToolResult(f"[찾은 결과] 우리 약 데이터에서 '{plan.drug_type}'에 쓰는 약 중 질문에 맞는 약을 찾지 못했음.")
     terms = symptom_query_terms(ctx.search_text, question)
     consult = [CONSULT_ONLY[t] for t in terms if t in CONSULT_ONLY]
     terms = [t for t in terms if t not in CONSULT_ONLY]
