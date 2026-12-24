@@ -301,7 +301,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
           {!message.image && message.photoStored && <StoredPhoto messageId={message.id} conversationId={message.conversationId} />}
           {!message.image && message.photoSent && !message.photoStored && <div className={PHOTO_MARK}>📷 사진</div>}
           {message.content && (
-            <div className="whitespace-pre-wrap rounded-3xl bg-mine px-5 py-3 text-[15px] leading-7 text-mine-text">
+            <div className="whitespace-pre-wrap rounded-3xl bg-bubble px-5 py-3 text-[15px] leading-7 text-slate-900">
               {message.content}
             </div>
           )}
@@ -314,14 +314,14 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
   const finished = !message.pending && !typing
   return (
     <div className="flex items-start">
-      {/* (어두운 화면) 도우미 그림 없이 말풍선만 — 예시 디자인 */}
+      {/* AI 답은 바탕색 없이 옅은 테두리 상자 (사용자 말은 회색 말풍선). 응급·실패는 색 상자 */}
       <div
-        className={`max-w-[92%] rounded-3xl px-5 py-4 text-[15px] leading-7 sm:max-w-[85%] ${
+        className={`text-[15px] leading-7 ${
           message.emergency
-            ? 'border border-red-300 bg-red-50 text-red-900'
+            ? 'max-w-[92%] rounded-3xl border border-red-300 bg-red-50 px-5 py-4 text-red-900 sm:max-w-[85%]'
             : message.failed
-              ? 'border border-amber-200 bg-amber-50 text-amber-900'
-              : 'bg-bubble text-slate-800'
+              ? 'max-w-[92%] rounded-3xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-900 sm:max-w-[85%]'
+              : 'max-w-[92%] rounded-3xl border border-slate-200 px-5 py-4 text-slate-900 sm:max-w-[85%]'
         }`}
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
