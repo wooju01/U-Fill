@@ -1,5 +1,5 @@
 // 페이지 이동 (결과를 이미 받아 둔 목록을 나눠 보여줄 때. 페이지를 넘겨도 API를 부르지 않는다)
-// 처음 · 이전 · 숫자 · 다음 · 끝. 숫자는 테두리 없이 글자만, 현재 페이지는 굵고 진하게
+// 처음 · 이전 · 숫자 · 다음 · 끝. 숫자는 둥근 버튼, 현재 페이지는 연회색 동그라미
 export default function Pagination({ page, total, pageSize, onChange }) {
   const pages = Math.ceil(total / pageSize)
   if (pages <= 1) return null
@@ -13,7 +13,7 @@ export default function Pagination({ page, total, pageSize, onChange }) {
       <button className={move} disabled={page <= 1} onClick={() => onChange(page - 1)}>이전</button>
       {numbers.map((n) => (
         <button key={n} onClick={() => onChange(n)} aria-current={n === page ? 'page' : undefined}
-          className={`px-1.5 py-1 text-sm ${n === page ? 'font-bold text-emerald-700 underline underline-offset-4' : 'text-slate-500 hover:text-slate-900'}`}>
+          className={`h-8 min-w-8 rounded-full px-2 text-sm transition-colors ${n === page ? 'bg-bubble font-semibold text-slate-900' : 'text-slate-500 hover:bg-bubble hover:text-slate-900'}`}>
           {n}
         </button>
       ))}

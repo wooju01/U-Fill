@@ -22,8 +22,8 @@ export function ComboAddButton({ drug }) {
       aria-pressed={inList}
       title={inList ? '조합확인 목록에서 빼기' : '조합확인 목록에 담기'}
       onClick={() => (inList ? removeCombo(key) : addCombo(drug.id, drug.product_name))}
-      className={`rounded border px-2 py-1 text-xs font-medium ${
-        inList ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-emerald-600 text-emerald-700 hover:bg-emerald-50'
+      className={`whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+        inList ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-600 hover:bg-bubble hover:text-slate-900'
       }`}
     >
       {inList ? '✓ 담음' : '＋ 조합확인'}
@@ -71,7 +71,7 @@ function ComboResult({ result }) {
     : ['견줄 수 있는 약이 2개가 안 돼 확인하지 못했어요', 'bg-slate-100 text-slate-800']
   return (
     <div className="mt-3 space-y-2" aria-live="polite">
-      <p className={`rounded p-2 text-sm font-semibold ${color}`}>{title}</p>
+      <p className={`rounded-2xl px-3 py-2.5 text-sm font-semibold ${color}`}>{title}</p>
       {data && <InteractionWarnings result={data} />}
       {notFound.length > 0 && (
         <p className="text-sm text-amber-800">약 정보를 찾지 못해 확인에서 빠진 약: {notFound.join(', ')}</p>
@@ -110,8 +110,8 @@ export default function ComboPanel() {
       </button>
     )}
     <aside id="combo-panel" aria-label="조합확인 목록"
-      className="mt-6 mb-16 scroll-mt-60 rounded-lg border border-slate-200 bg-white p-4 md:sticky md:top-28 md:mb-0 md:mt-0 md:max-h-[calc(100dvh-8rem)] md:overflow-y-auto">
-      <h2 className="font-semibold">조합확인</h2>
+      className="mt-6 mb-16 scroll-mt-60 rounded-3xl bg-panel p-5 ring-1 ring-slate-200 md:sticky md:top-28 md:mb-0 md:mt-0 md:max-h-[calc(100dvh-8rem)] md:overflow-y-auto">
+      <h2 className="text-[15px] font-semibold text-slate-900">조합확인</h2>
       <p className="mt-1 text-xs text-slate-500">함께 먹어도 되는지 볼 약을 2~{MAX_COMBO_DRUGS}개 고르세요.</p>
 
       <div className="mt-3 flex items-center justify-between">
@@ -136,7 +136,7 @@ export default function ComboPanel() {
       {picked.length === 0 && <p className="py-1 text-sm text-slate-500">검색 결과에서 ‘＋ 조합확인’을 누르면 여기에 담겨요.</p>}
       <ul>{picked.map((m) => <Row key={m.key} item={m} checked={!!checked[m.key]} full={full} onRemove={() => removeCombo(m.key)} />)}</ul>
 
-      <button type="button" className={`${buttonClass} mt-3 w-full`} disabled={selected.length < 2 || tooMany || loading}
+      <button type="button" className={`${buttonClass} mt-4 w-full rounded-full py-2.5`} disabled={selected.length < 2 || tooMany || loading}
         onClick={() => checkCombo(selected)}>
         {loading ? '확인하는 중…' : `조합 확인 (${selected.length}개 선택)`}
       </button>

@@ -14,7 +14,9 @@ export default function RequireAuth() {
       setState('deny')
       return
     }
-    setState('checking')
+    // 이미 확인된 뒤 화면을 옮길 때는 '확인 중'으로 바꾸지 않고 뒤에서 다시 확인한다.
+    // 바꾸면 화면이 한 번 사라졌다 다시 그려져, 옮겨 온 화면이 처음에 한 일(홈에서 넘긴 채팅 질문 등)이 날아간다
+    setState((prev) => (prev === 'ok' ? 'ok' : 'checking'))
     fetchMe()
       .then(() => setState('ok'))
       .catch(() => setState('deny'))

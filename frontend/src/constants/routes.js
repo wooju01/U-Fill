@@ -14,14 +14,14 @@ export const ROUTES = {
   pharmacies: '/pharmacies',
 }
 
-// 메뉴. 홈은 맨 위 'U-Fill'을 누르면 간다. 조합 확인·하루 일정은 메뉴에서 뺐고 경로는 남김(약 검색의 조합확인 목록이 대신함)
+// 메뉴 (icon은 components/common/Icon의 이름 — 넓은 화면 왼쪽 아이콘 줄). 홈은 맨 위 'U-Fill'을 누르면 간다. 조합 확인·하루 일정은 메뉴에서 뺐고 경로는 남김(약 검색의 조합확인 목록이 대신함)
 export const NAV_ITEMS = [
-  { to: ROUTES.search, label: '약 검색', desc: '사람 약·동물용 약·건강기능식품 (F02~F04, F06)' },
-  { to: ROUTES.chat, label: 'AI 채팅', desc: '약 정보를 근거로 묻고 답하기 (F07)' },
-  { to: ROUTES.medications, label: '내 정보', desc: '복용 중인 약 등록·조회 (F01)' },
-  { to: ROUTES.envelope, label: '약 봉투 사진', desc: '사진에서 약 이름 추출 (F05)' },
-  { to: ROUTES.pill, label: '알약 사진', desc: '알약 사진으로 무슨 약인지 찾기 (식약처 낱알식별 정보)' },
-  { to: ROUTES.pharmacies, label: '약국/병원 찾기', desc: '내 주변 약국·병원을 지도에서 찾기 (F13)' },
+  { to: ROUTES.search, icon: 'search', label: '약 검색', desc: '사람 약·동물용 약을 이름이나 증상으로' },
+  { to: ROUTES.chat, icon: 'chat', label: 'AI 채팅', desc: '식약처 설명서를 근거로 물어보기' },
+  { to: ROUTES.medications, icon: 'user', label: '내 정보', desc: '먹는 약과 진료 기록을 한곳에' },
+  { to: ROUTES.envelope, icon: 'doc', label: '약 봉투 사진', desc: '봉투를 찍으면 약 이름과 복용법을' },
+  { to: ROUTES.pill, icon: 'pill', label: '알약 사진', desc: '각인·모양·색으로 무슨 약인지' },
+  { to: ROUTES.pharmacies, icon: 'pin', label: '약국/병원 찾기', desc: '지금 문 연 곳을 지도에서' },
 ]
 
 // 휴대폰 아래 탭 (components/common/BottomTabs). 사진 탭은 약 봉투·알약을 고르는 시트를 연다
