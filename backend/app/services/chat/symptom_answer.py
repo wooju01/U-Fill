@@ -76,8 +76,11 @@ def symptom_card_reply(
     if not prompts.symptom_intro or not prompts.symptom_drug or not cards:
         return None
     names = ", ".join(name for name, _ in cards)
-    # 약 종류의 부작용 질문이면 두 지시에 같은 한 줄을 붙인다 (증상 질문용 첫머리·끝맺음이 맞지 않음)
-    note = prompts.symptom_type_note.format(drug_type=focus) if focus and prompts.symptom_type_note else ""
+    # 약 종류의 부작용·주의 질문이면 두 지시에 같은 한 줄을 붙인다 (증상 질문용 첫머리·끝맺음이 맞지 않음)
+    # focus는 '종류:낱말' (side_effect:감기 · caution:통증) — 질문 종류마다 붙일 한 줄이 다르다
+    kind, _, word = focus.partition(":")
+    template = prompts.symptom_caution_note if kind == "caution" else prompts.symptom_type_note
+    note = template.format(drug_type=word) if focus and template else ""
     drug_prompt = prompts.symptom_drug.replace("\n[Label card]", note + "\n[Label card]") if note else prompts.symptom_drug
     context = "\n".join(card for _, card in cards)
     yield ChatEvent(type="answering", message="답변 첫머리를 쓰는 중")

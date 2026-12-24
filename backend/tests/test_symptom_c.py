@@ -623,7 +623,7 @@ def test_c_side_effects_of_a_drug_type_in_general_pass_cards():
     assert reranker.queries == ["감기에 쓰는 약"]
     assert result.drug_names == ("감기정(예시)", "코감기정(예시)")
     assert result.symptom_section == "" and len(result.symptom_cards) == 2  # 증상 질문처럼 약마다 카드로 답한다
-    assert result.symptom_focus == "감기"
+    assert result.symptom_focus == "side_effect:감기"
 
     # 약 종류가 없으면 예전처럼 찾을 말이 있어야 한다
     ctx = _ctx({"kind": "side_effect", "keywords": "", "form": "", "drug_type": ""}, hits)
@@ -648,7 +648,7 @@ def test_symptom_answer_for_a_drug_type_gets_the_side_effect_note():
         {"fits": True, "line": "감기 증상이 있을 때 먹는 약이에요.", "caution": "졸릴 수 있어요."},
     ])
     prompts = build_prompts("test", "테스트", 400)
-    _run(symptom_card_reply(llm, prompts, "감기약 부작용이 뭐야", [], [("가약(예시)", "- 부작용: 졸음")], "감기"))
+    _run(symptom_card_reply(llm, prompts, "감기약 부작용이 뭐야", [], [("가약(예시)", "- 부작용: 졸음")], "side_effect:감기"))
     assert all("medicines for 감기" in system for system in llm.systems)
     assert llm.systems[1].index("[This question]") < llm.systems[1].index("[Label card]")  # 지시는 카드 앞에
 
@@ -711,3 +711,24 @@ def test_drug_type_question_keeps_only_drugs_whose_efficacy_fits_the_type():
     result = symptom._c_find(ctx, "감기약 먹고 운전해도 돼?")
     assert reranker.queries == ["감기에 쓰는 약", "졸음"]
     assert result.drug_names == ("종합감기정(예시)",)
+
+
+def test_drug_type_caution_question_passes_cards_without_keywords():
+    # '임신 중인데 진통제 먹어도 돼?' — 질문 정리가 사람 칸을 비우거나 뒤바꿔도 그 종류 약을 카드로 넘긴다 (2026-12-24)
+    hits = [_hit("진통정(예시)", "통증에 사용")]
+    reranker = _KwReranker("", scores=[0.9])
+    ctx = _ctx({"kind": "caution", "keywords": "", "form": "", "drug_type": "진통제"}, hits, reranker)
+    result = _c_find(ctx, "임신 중인데 진통제 먹어도 돼?")
+    assert ctx.retriever.section == "효능" and ctx.retriever.efficacy_words == ["진통"]  # 끝의 '제'는 뗌
+    assert reranker.queries == ["진통에 쓰는 약"]
+    assert len(result.symptom_cards) == 1 and result.symptom_focus == "caution:진통"
+
+
+def test_symptom_answer_for_a_drug_type_caution_gets_its_own_note():
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import symptom_card_reply
+
+    llm = _JsonLLM([{"opening": "a", "closing": "b"}, {"fits": True, "line": "c", "caution": "d"}])
+    _run(symptom_card_reply(llm, build_prompts("test", "테스트", 400), "임신 중인데 진통제", [], [("가약(예시)", "x")],
+                            "caution:진통"))
+    assert all("their own situation" in system for system in llm.systems)

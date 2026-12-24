@@ -427,7 +427,7 @@ def _chat_events(
         plan = base_ctx.question_plan.get("plan")
         drug_type_question = bool(
             kind in ("side_effect", "caution", "interaction") and plan is not None and plan.drug_type
-            and (plan.keywords or kind == "side_effect") and not any(h in _RECORD_TOOLS for h in hints)
+            and (plan.keywords or kind in ("side_effect", "caution")) and not any(h in _RECORD_TOOLS for h in hints)
         )
         if kind == "none" and set(hints) <= {NO_TOOL}:
             yield from _small_talk()

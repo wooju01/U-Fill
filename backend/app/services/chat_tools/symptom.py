@@ -162,15 +162,22 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
             return ToolResult(C_NOT_DRUG[plan.kind], notices=notices)
         # (2026-12-24 시험) 약 종류의 부작용을 통째로 물으면('감기약 부작용이 뭐야', 찾을 말 없음) 그 종류에 맞는 약을
         # 효능으로 찾아 증상 질문처럼 카드로 넘긴다 — 카드에 부작용 칸이 있고 답은 약마다 따로 쓴다
-        type_only = plan.kind == "side_effect" and not plan.keywords and bool(plan.drug_type)
+        # (같은 날) 약 종류의 주의 질문('임신 중인데 진통제 먹어도 돼?')도 같은 길 — 질문 정리가 사람 칸(임부)을 자주 비우거나
+        # 칸을 뒤바꿔서(실측: 찾을 말 '통증'·종류 '진통제') 찾을 말에 기대지 않고, 약마다 쓰는 AI가 사용자 말을 보고 카드에서 찾는다
+        type_only = bool(plan.drug_type) and (
+            (plan.kind == "side_effect" and not plan.keywords) or plan.kind == "caution"
+        )
         if not plan.keywords and not type_only:
             return None
         as_cards = plan.kind == "symptom" or type_only
         rank_kind = "symptom" if as_cards else plan.kind
-        word = plan.drug_type if type_only else plan.keywords
         section = "효능" if type_only else C_SECTION[plan.kind]
         # 약 종류를 말했으면('콧물약 먹으면 졸려?') 효능에 그 낱말이 적힌 약 중에서만 찾는다. 증상 질문은 찾을 말이 곧 효능이라 안 씀
-        type_words = [] if plan.kind == "symptom" else [w for w in re.split(r"[,\s·/]+", plan.drug_type) if len(w) >= 2]
+        # 끝의 '약·제'는 뗀다 — 질문 정리가 종류에 '진통제'를 적으면 효능 글에 그 글자가 거의 없다
+        type_words = [] if plan.kind == "symptom" else [
+            w for w in (re.sub(r"(?<=..)[약제]$", "", x) for x in re.split(r"[,\s·/]+", plan.drug_type)) if len(w) >= 2
+        ]
+        word = (" ".join(type_words) or plan.drug_type) if type_only else plan.keywords
         with error_stage("증상 낱말 임베딩"):
             vector = ctx.embedder.embed([word])[0]
         with ctx.db_lock:
@@ -257,7 +264,7 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         symptom_section="" if as_cards else section,
         # 부작용·주의·병용 질문은 카드가 없음 (약마다 따로 쓰지 않음)
         symptom_cards=_one_card_each(cards, drugs, question) if cards else (),
-        symptom_focus=word if type_only else "",
+        symptom_focus=f"{plan.kind}:{word}" if type_only else "",
     )
 
 

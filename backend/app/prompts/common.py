@@ -167,6 +167,16 @@ COMMON: dict[str, str] = dict(
     ),
     # (2026-12-24 시험) '감기약 부작용이 뭐야'처럼 약 종류의 부작용을 통째로 물으면, 그 종류의 일반의약품 3개를 예로 약마다 쓴다.
     # 증상을 말한 게 아니라서 첫머리의 '~일 수 있어요'·끝맺음의 경고 신호는 맞지 않음
+    # (같은 날) '임신 중인데 진통제 먹어도 돼?'처럼 약 종류를 사용자 상황과 함께 물으면, 그 종류의 약 3개를 예로 약마다 쓴다
+    symptom_caution_note=(
+    "\n[This question] The user asked whether a type of medicine (medicines for {drug_type}) is okay in their own "
+    "situation (in their message, e.g. pregnancy, a disease, age). The medicines are a few examples of that type from "
+    "our data. fits: true for any medicine of that type. Opening: say this briefly; do not guess causes of a symptom. "
+    "Line: say when it is taken. Caution: first say what the card says about the user's situation, keeping whether it "
+    "is under '먹으면 안 되는 사람' or '먹기 전에 상의할 사람'; if the card says nothing about it, say the card does "
+    "not mention it. Closing: skip the self-care tip and warning sign; say a doctor or pharmacist should confirm for "
+    "their situation."
+    ),
     symptom_type_note=(
     "\n[This question] The user did not describe a symptom; they asked about the side effects of a type of medicine "
     "(medicines for {drug_type}). The medicines are a few examples of that type from our data, and side effects differ "
