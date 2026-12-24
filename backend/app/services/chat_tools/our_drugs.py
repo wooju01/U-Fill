@@ -6,7 +6,16 @@ from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
 from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
-from app.services.chat_tools.labels import OTHER_PRODUCTS, _section_lines, _topics, asked_topics, narcotic_label, whole_drug_question
+from app.services.chat_tools.labels import (
+    OTHER_PRODUCTS,
+    _section_lines,
+    _topics,
+    asked_topics,
+    card_section,
+    caution_fields,
+    narcotic_label,
+    whole_drug_question,
+)
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
     """약이 질문에 나왔는지: 질문 낱말이 제품명에 그대로 들어 있거나, 제품명 첫 낱말·성분 이름이 질문에 있다.
@@ -224,7 +233,10 @@ def _candidates_result(drugs: list[DrugDetail], query: str) -> ToolResult:
 # 우리 약 검색은 설명서를 첫 약 하나만 넘겨서(이름 비슷한 다른 제품이 섞이지 않게), 계획 AI가 한 번 찾고 답하면
 # 나머지 약은 자료가 없어 비교를 못 했음(실측 chat-1115·1150: 위스타산 하나만 찾고 '비교는 어렵다').
 # 코드는 앞 답의 약마다 요점을 대 주고, 무엇이 맞는지 견주는 건 AI가 한다
-_PREVIOUS_SECTIONS = (("효능", 160), ("부작용", 260), ("주의사항", 260), ("상호작용", 160))
+# (2026-12-24) 사용법을 넣음 — 아이 나이 기준('만 8세 이상~15세 미만 1회 1정')은 사용법에만 있어 '그중에 아이도 먹을 수 있는 건?'에
+# '셋 다 7세 이하 금지'만 말했고, 0928에서는 6~8세 용법이 있는 로페시콘츄정을 아이가 못 먹는 약이라 함. 사용법은 증상 카드처럼
+# 300자까지 통째로(card_section), 주의사항은 앞 260자에서 자르지 않고 '먹으면 안 되는 사람'·'먹기 전에 상의할 사람'으로 나눔
+_PREVIOUS_SECTIONS = (("효능", 160), ("사용법", 0), ("부작용", 260), ("주의사항", 0), ("상호작용", 160))
 PREVIOUS_MAX_DRUGS = 6
 
 
@@ -257,12 +269,20 @@ def previous_drugs_result(ctx: ToolContext, names: list[str]) -> ToolResult:
             lines.append(f"- 성분: {', '.join(drug.ingredients)}")
         for section, limit in _PREVIOUS_SECTIONS:
             if body := _drug_section(drug, section):
-                lines.append(f"- {section}: {_cut(body, limit)}")
+                if section == "주의사항":
+                    lines += [f"- {label}: {text}" for label, text in caution_fields(body)]
+                else:
+                    lines.append(f"- {section}: {_cut(body, limit) if limit else card_section(body)}")
                 source = next(s.source for s in drug.sections if s.section_type == section)
                 sources.append(ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name,
                                           section_type=section, source=source))
         blocks.append("\n".join(lines))
     if not sources:
         return ToolResult("")
-    head = "[앞 답의 약 설명서 요점] 앞 답에서 보여 준 약마다 우리 약 데이터(식약처 설명서)의 항목을 줄였어요."
+    # (2026-12-24) 읽는 법을 자료 머리에 — 사용법을 넣었는데도 '7세 이하 금지'만 보고 '7세 이상이면 복용 가능',
+    # '7세 이하는 상의 후'로 거꾸로 말함(chat-1119, 사용법은 셋 다 '만 15세 이상'). 무엇이 맞는지는 그대로 AI가 정한다
+    head = ("[앞 답의 약 설명서 요점] 앞 답에서 보여 준 약마다 우리 약 데이터(식약처 설명서)의 항목을 줄였어요.\n"
+            "[읽는 법] 먹어도 되는 나이는 '사용법'에 적힌 나이뿐이에요. '먹으면 안 되는 사람'에 적힌 나이보다 많다고 먹어도 된다는 "
+            "뜻은 아니에요. 사용법에 없는 나이는 설명서에 먹는 법이 없는 거예요. '먹으면 안 되는 사람'에 있으면 먹으면 안 되고, "
+            "'먹기 전에 상의할 사람'에 있으면 먼저 의사나 약사와 상의해야 해요.")
     return ToolResult("\n\n".join([head, *blocks]), sources=sources)

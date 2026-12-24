@@ -59,6 +59,12 @@ class ChatPrompts:
     narcotic_rule: str = ""
     # (2026-12-23) 증상 도구가 부작용·주의사항·상호작용 글에서 찾은 결과로 답할 때 symptom_rule 대신 쓰는 지시 ({section})
     section_rule: str = ""
+    # 증상(효능) 답에만 도구 결과 뒤 맨 끝에 붙이는 짧은 다시 말하기 (2026-12-24 — 앞쪽 지시만으로는 카드 모양을 그대로 옮겼음)
+    symptom_tail: str = ""
+    # (2026-12-24 시험) 증상 답을 약마다 따로 쓸 때: 첫머리·끝맺음 지시({names}, 약 카드는 주지 않음)와
+    # 약 하나의 목록 줄·주의 줄 지시({card}). 비어 있으면 예전처럼 한 번에 쓴다
+    symptom_intro: str = ""
+    symptom_drug: str = ""
     # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
     length_markdown: str = ""
     length_whole_drug: str = ""  # 실험 모드: 약을 통째로 물을 때 (칸을 정하지 않음)
@@ -82,6 +88,8 @@ class ChatPrompts:
             rule = self.section_rule.format(section=symptom_section) if symptom_section and self.section_rule else self.symptom_rule
         head = self.answer_head + (self.web_rule if from_web else "") + rule
         text = (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
+        if symptom and not symptom_section and self.symptom_tail:
+            text += self.symptom_tail
         if missing_foods:
             foods = "·".join(missing_foods)
             fill = {"foods": foods, "foods_wa": foods + _wa(foods)}

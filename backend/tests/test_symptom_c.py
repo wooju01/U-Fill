@@ -236,6 +236,39 @@ def test_previous_drugs_result_gives_every_drug():
     assert {s.product_name for s in result.sources} == {"가정(예시)", "나정(예시)"}
 
 
+def test_previous_drugs_result_gives_usage_and_split_cautions():
+    # '그중에 아이도 먹을 수 있는 건?' — 나이 기준은 사용법에만 있어 넘긴다, 주의사항은 금지·상의로 나눠 자르지 않음 (2026-12-24)
+    from datetime import date
+
+    from app.schemas.drugs import DrugDetail, DrugSection
+    from app.services.chat_tools.our_drugs import previous_drugs_result
+
+    caution = "만 7세 이하의 어린이는 복용하지 마십시오. " + "가" * 300 + ". 이 약을 복용하기 전에 임부는 의사와 상의하십시오."
+    d = DrugDetail(id=1, kind="human", product_name="가정(예시)", source="식약처 e약은요", updated_at=date(2026, 1, 1),
+                   sections=[DrugSection(section_type="효능", body="설사에 사용합니다.", source="식약처 e약은요"),
+                             DrugSection(section_type="사용법", body="만 15세 이상 1회 2정, 만 8세 이상~15세 미만 1회 1정 복용합니다.",
+                                         source="식약처 e약은요"),
+                             DrugSection(section_type="주의사항", body=caution, source="식약처 e약은요")])
+
+    class Retriever:
+        def search_by_name(self, query, kind, top_k):
+            return [SearchHit(drug_id=1, kind="human", product_name="가정(예시)", section_type="효능",
+                              snippet="", score=1.0, source="식약처 e약은요")]
+
+    class Repo:
+        def get_drug(self, drug_id):
+            return d
+
+    ctx = ToolContext(
+        retriever=Retriever(), web=None, label=None, client=None, my_meds=None, user_id="1",
+        search_text="", query_vector=[], question="", last_question="", drugs=Repo(),
+    )
+    obs = previous_drugs_result(ctx, ["가정(예시)"]).observation
+    assert "- 사용법: 만 15세 이상 1회 2정, 만 8세 이상~15세 미만 1회 1정 복용합니다." in obs
+    assert "- 주의사항(먹으면 안 되는 사람):" in obs and "만 7세 이하" in obs
+    assert "- 주의사항(먹기 전에 상의할 사람): 이 약을 복용하기 전에 임부는 의사와 상의하십시오." in obs  # 뒤쪽도 잘리지 않음
+
+
 def test_c_side_effect_of_a_drug_type_searches_only_that_type():
     # '콧물약 먹으면 졸려?' → 효능에 '콧물'이 적힌 약 중에서 졸음 부작용 (2026-12-23 — 칸이 없어 DB 전체에서 찾아 수면제가 나왔음)
     hits = [_hit("코감기정(예시)", "졸음이 나타날 수 있습니다.")]
@@ -465,4 +498,114 @@ def test_card_splits_caution_into_do_not_take_and_ask_first():
     lines = _caution_lines(body)
     assert lines[0] == "- 주의사항(먹으면 안 되는 사람): 임부 및 수유부는 이 약을 복용하지 마십시오."
     assert lines[1].startswith("- 주의사항(먹기 전에 상의할 사람): 이 약을 복용하기 전에 15세 이하의 소아")
-    assert lines[2] == "- 주의사항(그 밖의 주의): 정해진 용법과 용량을 잘 지키십시오."
+    # 그 밖의 주의는 넣지 않음 (2026-12-24, 증상 답은 쓰는 칸만)
+    assert len(lines) == 2 and "정해진 용법" not in "".join(lines)
+
+
+def test_cards_are_one_per_drug_even_with_the_same_use():
+    # 효능이 같은 약도 묶지 않고 약마다 카드 한 장 (2026-12-24 — 묶은 줄에서 약마다 다른 '상의'·'금지'를 섞어 말했음)
+    from app.services.chat_tools.symptom import _CardDrug, _cards
+
+    def drug(name, ingredients, efficacy, caution):
+        sections = {"효능": efficacy, "주의사항": caution}
+        return _CardDrug(name, ingredients, lambda s, sections=sections: sections.get(s, ""))
+
+    cards = _cards([
+        drug("가약(예시)", ["가성분"], "이 약은 설사에 사용합니다.", "임부는 이 약을 복용하지 마십시오."),
+        drug("나약(예시)", ["나성분"], "이 약은 설사에 사용합니다.", "임부는 복용하기 전에 의사와 상의하십시오."),
+    ])
+    assert [c[0] for c in cards] == ["[가약(예시)]", "[나약(예시)]"]
+    assert "- 주의사항(먹으면 안 되는 사람): 임부는 이 약을 복용하지 마십시오." in cards[0]
+    assert "- 주의사항(먹기 전에 상의할 사람): 임부는 복용하기 전에 의사와 상의하십시오." in cards[1]
+
+
+def test_c_symptom_passes_only_top_three_cards():
+    # 증상 질문은 리랭커 위 3개만 카드로 (2026-12-24, 사용자 결정)
+    hits = [_hit("위" * (i + 1) + "정(예시)", "이 약은 속쓰림에 사용합니다.") for i in range(5)]  # 이름 길이가 약 번호
+    result = _c_find(_ctx({"kind": "symptom", "keywords": "속쓰림", "form": ""}, hits), "속이 쓰려")
+    assert result is not None and len(result.drug_names) == 3
+
+
+def test_caution_split_handles_missing_space_after_period():
+    # 마침표 뒤에 띄어쓰기가 없는 설명서도 문장을 나눈다 (싸이베린정 '…마십시오.이 약을 복용하기 전에…상의하십시오.')
+    from app.services.chat_tools.symptom import _caution_lines
+
+    lines = _caution_lines("만 7세 이하의 어린이는 복용하지 마십시오.이 약을 복용하기 전에 고령자는 상의하십시오.")
+    assert lines == ["- 주의사항(먹으면 안 되는 사람): 만 7세 이하의 어린이는 복용하지 마십시오.",
+                     "- 주의사항(먹기 전에 상의할 사람): 이 약을 복용하기 전에 고령자는 상의하십시오."]
+
+
+def test_symptom_answer_gets_a_short_reminder_at_the_end():
+    # 증상(효능) 답에만 도구 결과 뒤 맨 끝에 짧은 다시 말하기 (2026-12-24), 부작용 질문 답에는 붙이지 않음
+    from app.prompts.base import build_prompts
+
+    prompts = build_prompts("test", "테스트", 400)
+    text = prompts.answer("자료", "짧게", symptom=True)
+    assert text.endswith(prompts.symptom_tail) and "[Keep it short]" in text
+    assert "[Keep it short]" not in prompts.answer("자료", "짧게", symptom=True, symptom_section="부작용")
+    assert "[Keep it short]" not in prompts.answer("자료", "짧게")
+
+
+class _JsonLLM:
+    """chat_json_think에 정해진 답을 차례로 돌려준다. 받은 지시(system)를 남긴다."""
+
+    def __init__(self, answers):
+        self.answers, self.systems = list(answers), []
+
+    def chat_json_think(self, system, turns, schema, think_budget, max_tokens=None):
+        self.systems.append(system)
+        return self.answers.pop(0)
+
+
+def _run(gen):
+    events = []
+    while True:
+        try:
+            events.append(next(gen))
+        except StopIteration as stop:
+            return events, stop.value
+
+
+def test_symptom_answer_is_written_one_drug_at_a_time():
+    # 약마다 그 약 카드만 주고 따로 쓴 뒤 코드가 순서대로 붙인다 (2026-12-24 — 한 번에 주면 옆 약 내용을 섞었음, chat-0928)
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import CAUTION_TITLE, symptom_card_reply
+
+    llm = _JsonLLM([
+        {"opening": "배가 아프시군요.", "closing": "배를 따뜻하게 해 보세요."},
+        {"fits": True, "line": "- **가약(예시)** — 복통에 쓰는 약이에요.", "caution": "임부는 먹으면 안 돼요."},
+        {"fits": False, "line": "졸음에 쓰는 약이에요.", "caution": "운전 주의."},
+        {"fits": True, "line": "설사에 쓰는 약이에요.", "caution": "고령자는 먼저 상의하세요."},
+    ])
+    cards = [("가약(예시)", "- 효능: 복통 카드"), ("나약(예시)", "- 효능: 졸음 카드"), ("다약(예시)", "- 효능: 설사 카드")]
+    events, text = _run(symptom_card_reply(llm, build_prompts("test", "테스트", 400), "배가 아파", [], cards))
+    # 약마다 호출에는 그 약 카드만 들어간다
+    assert "복통 카드" in llm.systems[1] and "졸음 카드" not in llm.systems[1] and "설사 카드" not in llm.systems[1]
+    assert "카드" not in llm.systems[0]  # 첫머리·끝맺음에는 약 카드를 주지 않음
+    assert text == ("배가 아프시군요.\n\n- **가약(예시)** — 복통에 쓰는 약이에요.\n- **다약(예시)** — 설사에 쓰는 약이에요.\n\n"
+                    f"{CAUTION_TITLE}\n- **가약(예시)** — 임부는 먹으면 안 돼요.\n- **다약(예시)** — 고령자는 먼저 상의하세요.\n\n"
+                    "배를 따뜻하게 해 보세요.")
+    assert "".join(e.text for e in events if e.type == "delta") == text  # 화면에 보낸 글 = 최종 답
+    assert "나약(예시)" not in text  # AI가 맞지 않는다고 본 약은 뺌
+
+
+def test_symptom_answer_drops_ungrounded_numbers_per_drug():
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import symptom_card_reply
+
+    llm = _JsonLLM([
+        {"opening": "속이 쓰리시군요.", "closing": "기름진 음식은 피해 보세요."},
+        {"fits": True, "line": "속쓰림에 써요. 하루 5번 드세요.", "caution": "만 7세 이하는 먹으면 안 돼요."},
+    ])
+    _, text = _run(symptom_card_reply(
+        llm, build_prompts("test", "테스트", 400), "속이 쓰려", [], [("가약(예시)", "- 주의사항: 만 7세 이하 금지")]
+    ))
+    assert "하루 5번" not in text and "만 7세 이하는 먹으면 안 돼요." in text  # 카드에 있는 숫자는 그대로
+
+
+def test_symptom_answer_falls_back_when_intro_fails():
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import symptom_card_reply
+
+    _, text = _run(symptom_card_reply(_JsonLLM([None]), build_prompts("test", "테스트", 400), "배가 아파", [], [("가약", "x")]))
+    assert text is None  # 예전처럼 한 번에 쓰기로
