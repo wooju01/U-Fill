@@ -101,7 +101,7 @@ fn defaults_match_parity_table() {
     let s = Settings::from_map(&mock_vars(), false).unwrap();
     assert_eq!(s.chat_max_tokens, 512);
     assert_eq!(s.ocr_model, "datalab-to/surya-ocr-2.5");
-    assert_eq!(s.vision_model, "qwen-vl");
+    assert_eq!(s.vision_model, "qwen35");
     assert_eq!(s.web_search_provider, "wikipedia");
     assert_eq!(s.web_search_max_results, 3);
     assert_eq!(s.jwt_expire_minutes, 60);

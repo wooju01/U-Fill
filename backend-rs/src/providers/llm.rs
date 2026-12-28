@@ -142,6 +142,13 @@ impl LlamaCppLlm {
             "type": "json_schema",
             "json_schema": {"name": "plan", "schema": schema},
         });
+        if self.think_budget > 0 {
+            // 생각하는 모델은 JSON(계획·질문 정리 등)을 쓸 때 생각을 켜고 예산 0을 준다 — 바로 JSON을 쓴다.
+            // 서버에서 생각을 꺼도 몰래 생각해 한도를 다 쓰고 JSON이 잘릴 수 있다 (Python `_json_payload`와 같음).
+            // 칸 채우기(`chat_json_stream_parts`)는 아래에서 자기 예산으로 덮어쓴다.
+            payload["chat_template_kwargs"] = json!({"enable_thinking": true});
+            payload["thinking_budget_tokens"] = Value::from(0);
+        }
         payload
     }
 
@@ -263,8 +270,35 @@ impl LlamaCppLlm {
         Ok(parsed.filter(|v| v.is_object()))
     }
 
+    /// `chat_json`과 같지만 생각을 켜고 예산 0을 주어 바로 JSON을 쓰게 한다
+    /// (생각 예산이 없는 모델도 이 호출만은 바로 쓰게). Python `chat_json(no_think=True)`와 같음.
+    async fn chat_json_no_think(
+        &self,
+        system: &str,
+        turns: &[ChatTurn],
+        schema: &Value,
+        max_tokens: Option<u32>,
+    ) -> Result<Option<Value>, AppError> {
+        let tokens = max_tokens.unwrap_or(192);
+        let timeout = self
+            .timeout_secs
+            .max(f64::from(tokens) / JSON_MIN_TOKENS_PER_SECOND);
+        let mut payload = self.json_payload_with_schema(system, turns, schema, tokens);
+        payload["chat_template_kwargs"] = json!({"enable_thinking": true});
+        payload["thinking_budget_tokens"] = Value::from(0);
+        let data = http::post_json(&self.url(), &payload, timeout, self.model_opt()).await?;
+        let parsed = data
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_str)
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        Ok(parsed.filter(|v| v.is_object()))
+    }
+
     /// `chat_json`과 같지만 JSON을 쓰기 전에 `think_budget` 토큰까지 생각하게 한다
-    /// (생각하는 모델만, 짧은 판단에 쓰는 것). 생각하지 않는 모델이면 `chat_json`과 같다.
+    /// (생각하는 모델만, 짧은 판단에 쓰는 것). 생각하지 않는 모델이면 생각 끄고 바로 쓴다.
     /// Python `LlamaCppLLM.chat_json_think`와 같음.
     pub async fn chat_json_think(
         &self,
@@ -276,7 +310,10 @@ impl LlamaCppLlm {
     ) -> Result<Option<Value>, AppError> {
         // 생각하는 모델(think_budget이 있는 묶음)만 생각을 켠다. 생각 글(reasoning_content)은 버리고 JSON만 쓴다.
         if self.think_budget == 0 || think_budget == 0 {
-            return self.chat_json(system, turns, schema, max_tokens).await;
+            // 생각을 켜고 예산 0을 주면 바로 JSON을 쓴다 (Python `chat_json(no_think=True)`와 같음).
+            return self
+                .chat_json_no_think(system, turns, schema, max_tokens)
+                .await;
         }
         let tokens = max_tokens.unwrap_or(192) + think_budget;
         let mut payload = self.json_payload_with_schema(system, turns, schema, tokens);

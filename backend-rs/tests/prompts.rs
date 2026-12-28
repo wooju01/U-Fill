@@ -95,7 +95,7 @@ fn registered_models_have_labels() {
     );
     assert_eq!(
         preload_order(&models_jsonc).unwrap(),
-        ["bge-m3", "surya", "qwen-vl", "medgemma2"]
+        ["bge-m3", "surya", "qwen35", "medgemma2"]
     );
 }
 

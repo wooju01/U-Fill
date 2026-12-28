@@ -339,7 +339,8 @@ impl Settings {
                 300.0,
             )?,
             vision_base_url: parse_string(vars, &["VISION_BASE_URL"], ""),
-            vision_model: parse_string(vars, &["VISION_MODEL"], "qwen-vl"),
+            // 겉모습(모양·색·제형·분할선)과 각인을 함께 읽는 모델 (Python 기본값 `qwen35`와 같음).
+            vision_model: parse_string(vars, &["VISION_MODEL"], "qwen35"),
             vision_timeout_seconds: parse_num(
                 vars,
                 &["VISION_TIMEOUT_SECONDS"],

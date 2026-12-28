@@ -7,8 +7,10 @@
 //!   꺼져 있을 때만 띄운다. 따로 켜는 설정은 없다 — 이미 떠 있으면(직접 켠 서버) 그대로 쓴다.
 //! - 백엔드가 꺼져도 llama 서버는 끄지 않는다
 //!   (`--reload`로 백엔드가 다시 켜질 때마다 모델을 다시 올리면 수십 초씩 걸림).
-//! - 상태 파일은 저장소의 `.llm/`에 둔다: `llama-server.pid`(번호), `llama-server.log`(출력).
-//!   git에는 올리지 않는다.
+//! - 백엔드가 켜져 있는 동안 llama 서버가 꺼지거나 멈추면 다시 켠다(`watch`).
+//!   `stop`으로 일부러 끈 것은 켜지 않는다.
+//! - 상태 파일은 저장소의 `.llm/`에 둔다: `llama-server.pid`(번호), `llama-server.log`(출력),
+//!   `stopped`(`stop`으로 끈 표시). git에는 올리지 않는다.
 //! - 띄운 뒤 쓸 모델들을 VRAM에 맞게 조절하고(`models.jsonc` 순서대로 전부(999)부터 낮춰 올리기,
 //!   결과는 `models.local.jsonc`) 미리 올린다. 임베딩 → 같이 쓰는 채팅 모델 → 기본 채팅 모델 순이다.
 //! - 서버 상태 확인은 `providers::http::server_up`을 쓴다 (별도 `server_up`을 두지 않음).
@@ -20,6 +22,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
@@ -45,6 +51,17 @@ pub const POLL_SECONDS: f64 = 3.0;
 /// 한 번에 올리는 모델 수 (`--models-max`). 한 번에 하나만 올리므로
 /// 마지막에 올린 기본 채팅 모델이 메모리에 남아 첫 질문을 바로 받는다.
 pub const MODELS_MAX_DEFAULT: &str = "1";
+/// 켜져 있는 동안 지켜보기(watch): 확인 간격 (초).
+pub const WATCH_SECONDS: f64 = 10.0;
+/// 꺼진 것으로 볼 연속 실패 수.
+pub const DOWN_CHECKS: u32 = 2;
+/// 프로세스는 있는데 답이 없을 때 멈춘 것으로 볼 연속 실패 수
+/// (약 2분 — 바빠서 늦는 것과 가리려고 넉넉히).
+pub const HUNG_CHECKS: u32 = 10;
+/// 다시 켜도 안 살아나면 이만큼씩 늘려 가며 쉰다 (계속 띄우기를 되풀이하지 않게) (초).
+pub const RETRY_SECONDS: f64 = 30.0;
+/// 다시 켜기 실패 뒤 쉴 시간 상한 (초).
+pub const RETRY_MAX_SECONDS: f64 = 600.0;
 
 /// 저장소 기준 llama 서버 관련 경로들. `root`는 저장소 맨 위
 /// (Python `ROOT` = `backend/app/core/llm_server.py`의 세 단계 위와 같은 자리).
@@ -188,8 +205,14 @@ pub fn running_pid(paths: &LlmPaths) -> Option<u32> {
     None
 }
 
+/// `stop`으로 일부러 껐다는 표시. 있으면 watch가 다시 켜지 않는다 (`start`가 지운다).
+/// Python `_stopped_file`과 같음.
+pub fn stopped_file(paths: &LlmPaths) -> PathBuf {
+    paths.state_dir.join("stopped")
+}
+
 /// 끈다. 우리가 띄운 서버가 없으면 그 취지만 돌려준다.
-pub fn stop_server(paths: &LlmPaths) -> String {
+fn kill_server(paths: &LlmPaths) -> String {
     let Some(pid) = running_pid(paths) else {
         return "우리가 띄운 llama 서버가 없음 (직접 켠 서버는 그 터미널에서 끄세요)".to_string();
     };
@@ -215,6 +238,18 @@ pub fn stop_server(paths: &LlmPaths) -> String {
     format!("끔 (pid {pid})")
 }
 
+/// 일부러 끈다. watch가 다시 켜지 않게 표시를 남긴다. Python `stop`과 같음.
+pub fn stop_server(paths: &LlmPaths) -> String {
+    let result = kill_server(paths);
+    if std::fs::create_dir_all(&paths.state_dir).is_err() {
+        return format!("{result} (꺼짐 표시는 남기지 못함)");
+    }
+    if std::fs::write(stopped_file(paths), "").is_err() {
+        return format!("{result} (꺼짐 표시는 남기지 못함)");
+    }
+    result
+}
+
 /// 꺼져 있으면 띄우고 무엇을 했는지 한 줄로 돌려준다. 이미 떠 있으면 그대로 둔다.
 ///
 /// Python처럼 백엔드(또는 `--reload` 감시 프로세스)가 꺼져도 같이 꺼지지 않게 떼어 놓는다.
@@ -222,6 +257,7 @@ pub fn stop_server(paths: &LlmPaths) -> String {
 /// 자식으로 딸려 죽는 환경에서는 `scripts/start_llm.sh`를 직접 띄우라고 안내한다 (주석 명시).
 /// 로그는 `.llm/llama-server.log`에 덧붙인다.
 pub async fn start_server(settings: &Settings, paths: &LlmPaths) -> String {
+    let _ = std::fs::remove_file(stopped_file(paths));
     if is_healthy(&settings.llm_base_url).await {
         return "이미 떠 있음".to_string();
     }
@@ -1237,6 +1273,179 @@ pub async fn autostart(settings: &Settings, paths: &LlmPaths, wait_for_models: b
         });
     }
     "자동 실행 확인함".to_string()
+}
+
+/// 그 번호가 정말 llama 서버인지. 컴퓨터를 다시 켜면 예전 번호를 다른 프로그램이 쓸 수 있어
+/// 끄기 전에 확인한다. Python `_is_llama`와 같음.
+pub fn is_llama(pid: u32, paths: &LlmPaths) -> bool {
+    let text = if cfg!(windows) {
+        // Windows에서 실행 검증하지 않음.
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output();
+        match out {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).to_string(),
+            Err(_) => return false,
+        }
+    } else {
+        let out = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output();
+        match out {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).to_string(),
+            Err(_) => return false,
+        }
+    };
+    if text.contains("llama") {
+        return true;
+    }
+    paths
+        .script
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| text.contains(name))
+}
+
+/// 꺼진 llama 서버를 다시 띄우고 기본 채팅 모델을 올린다. 서버가 답하면 true.
+/// Python `_revive`와 같음.
+pub async fn revive(settings: &Settings, paths: &LlmPaths) -> bool {
+    let pid = running_pid(paths);
+    if let Some(id) = pid {
+        if is_llama(id, paths) {
+            tracing::warn!(
+                "llama 서버가 응답하지 않아 끄고 다시 켬: {}",
+                kill_server(paths)
+            );
+        } else {
+            // 다른 프로그램의 번호 — 건드리지 않고 표시만 지운다.
+            let _ = std::fs::remove_file(&paths.pid_file);
+        }
+    }
+    tracing::warn!(
+        "llama 서버가 꺼져 있어 다시 켬: {}",
+        start_server(settings, paths).await
+    );
+    if !wait_server(&settings.llm_base_url).await {
+        return false;
+    }
+    let order = match preload_order(&paths.models_file) {
+        Ok(order) => order,
+        Err(e) => {
+            tracing::warn!("모델 순서를 읽지 못해 미리 올리기를 건너뜀: {}", e.message);
+            return true;
+        }
+    };
+    let models = wanted_models(settings, &order);
+    // 마지막(기본 채팅) 모델만 올린다 — 나머지는 이미 받아 두었고 쓸 때 라우터가 올린다.
+    if let Some(last) = models.last() {
+        ensure_model(&root_url(&settings.llm_base_url), last, paths).await;
+    }
+    true
+}
+
+/// 다시 켜야 하는 연속 실패 수. 프로세스는 있는데 답이 없을 때(멈춤)는 넉넉히 본다.
+/// Python `_watch_loop`의 `HUNG_CHECKS if pid and _is_llama(pid) else DOWN_CHECKS` 자리.
+pub fn watch_threshold(running_is_llama: bool) -> u32 {
+    if running_is_llama {
+        HUNG_CHECKS
+    } else {
+        DOWN_CHECKS
+    }
+}
+
+/// 다시 켜기 실패 뒤 쉴 시간 (계속 띄우기를 되풀이하지 않게 두 배씩, 상한까지).
+/// Python `retry = min(retry * 2, RETRY_MAX_SECONDS)` 자리.
+pub fn next_retry_secs(retry: f64) -> f64 {
+    (retry * 2.0).min(RETRY_MAX_SECONDS)
+}
+
+/// 지켜보기 중단 손잡이. Python `watch`가 돌려주는 `threading.Event` 자리.
+#[derive(Debug, Clone)]
+pub struct WatchHandle {
+    stop: Arc<AtomicBool>,
+}
+
+impl WatchHandle {
+    /// 지켜보기를 멈춘다. 이미 멈췄으면 아무 일도 안 한다.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// 멈췄는지.
+    pub fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// 멈춤 표시를 보며 잔다. 멈추면 true.
+async fn sleep_or_stop(secs: f64, stop: &AtomicBool) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs.max(0.0));
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        tokio::time::sleep(remaining.min(Duration::from_secs(1))).await;
+        if stop.load(Ordering::Relaxed) {
+            return true;
+        }
+    }
+    stop.load(Ordering::Relaxed)
+}
+
+/// 켜져 있는 동안 llama 서버를 지켜보다가 꺼지면 다시 켠다 (Python `_watch_loop`와 같음).
+async fn watch_loop(settings: Settings, paths: LlmPaths, stop: Arc<AtomicBool>) {
+    let mut failures: u32 = 0;
+    let mut retry = RETRY_SECONDS;
+    loop {
+        tokio::time::sleep(Duration::from_secs_f64(WATCH_SECONDS)).await;
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if is_healthy(&settings.llm_base_url).await {
+            failures = 0;
+            retry = RETRY_SECONDS;
+            continue;
+        }
+        if stopped_file(&paths).exists() {
+            // 일부러 끈 것이라 켜져 있는 백엔드가 다시 켜지 않게.
+            failures = 0;
+            continue;
+        }
+        failures += 1;
+        let hung = running_pid(&paths).is_some_and(|id| is_llama(id, &paths));
+        if failures < watch_threshold(hung) {
+            continue;
+        }
+        failures = 0;
+        if revive(&settings, &paths).await {
+            tracing::info!("llama 서버가 다시 켜짐");
+            continue;
+        }
+        tracing::warn!(
+            "llama 서버를 다시 켜지 못함 — {retry:.0}초 뒤 다시 시도 (로그 {})",
+            log_name(&paths)
+        );
+        if sleep_or_stop(retry, &stop).await {
+            return;
+        }
+        retry = next_retry_secs(retry);
+    }
+}
+
+/// 백엔드가 켜져 있는 동안 llama 서버를 지켜보다가 꺼지면 다시 켠다. 돌려준 손잡이로 멈춘다.
+///
+/// AI를 mock으로 쓰면 아무것도 하지 않고 손잡이만 돌려준다 (Python `watch`와 같음).
+/// `main`의 lifespan에서 켜고 끌 때 쓴다 (배선은 호출하는 쪽에서).
+pub fn watch(settings: &Settings, paths: &LlmPaths) -> WatchHandle {
+    let handle = WatchHandle {
+        stop: Arc::new(AtomicBool::new(false)),
+    };
+    if settings.is_mock("llm") && settings.is_mock("embedding") {
+        return handle;
+    }
+    let stop = handle.stop.clone();
+    let settings = settings.clone();
+    let paths = paths.clone();
+    tokio::spawn(async move { watch_loop(settings, paths, stop).await });
+    handle
 }
 
 /// `ps` 한 줄 (pid·ppid·rss·vsz·etime·명령).
