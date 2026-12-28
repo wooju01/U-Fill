@@ -62,7 +62,7 @@ export default function Signup() {
         <input className={`${inputClass} w-full`} placeholder="별명 (선택)" value={form.nickname}
           onChange={(e) => setForm({ ...form, nickname: e.target.value })} maxLength={50} />
         <ErrorMessage error={error} />
-        <button className={`${buttonClass} w-full`}>가입하고 로그인</button>
+        <button className={`${buttonClass} w-full`}>가입 신청하기</button>
       </form>
       <p className="text-center text-sm text-slate-500">
         이미 계정이 있나요? <Link to={ROUTES.login} className="text-emerald-700 underline">로그인</Link>

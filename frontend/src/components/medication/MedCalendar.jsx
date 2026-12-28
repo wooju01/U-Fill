@@ -9,7 +9,7 @@ const keyOf = (d) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDat
 // 약을 받은 날(조제일자)은 초록 동그라미, 복용 중인 날은 초록 밑줄, 진찰만 있는 날은 점.
 // 표시된 날을 누르면 onPick(YYYYMMDD). '1년'을 누르면 12달 보기로 바뀌어 달을 고른다
 // marks: { [YYYYMMDD]: { meds, visits } }, takingDays: 복용 중인 날 Set
-export default function MedCalendar({ marks, takingDays, initialKey, selectedKey, onPick }) {
+export default function MedCalendar({ marks, takingDays, initialKey, selectedKey, onPick, defaultOpen = true }) {
   const today = new Date()
   const todayKey = keyOf(today)
   const start = initialKey && /^\d{8}$/.test(initialKey)
@@ -17,8 +17,8 @@ export default function MedCalendar({ marks, takingDays, initialKey, selectedKey
     : { y: today.getFullYear(), m: today.getMonth() }
   const [view, setView] = useState(start)
   const [yearMode, setYearMode] = useState(false)
-  // 처음엔 늘 펼친 채로 시작하고, 사용자가 접기 버튼으로 접을 수 있다
-  const [open, setOpen] = useState(true)
+  // 넓은 화면은 펼친 채로, 휴대폰은 맨 위에 있어 접힌 채로 시작한다(defaultOpen). 접기 버튼으로 바꿀 수 있다
+  const [open, setOpen] = useState(defaultOpen)
 
   function move(delta) {
     setView(({ y, m }) => {

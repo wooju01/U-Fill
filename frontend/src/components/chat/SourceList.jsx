@@ -14,18 +14,23 @@ function SourceCard({ tone, badge, title, sub, quotes = [], href, to }) {
     <>
       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white ${badges[tone]}`}>{badge}</span>
       <span className="min-w-0">
-        <span className="block truncate font-medium">{title}</span>
-        {sub && <span className="block truncate opacity-70">{sub}</span>}
+        {/* 휴대폰은 약 이름만(줄바꿈 허용), 항목·출처 설명과 원문 문장은 넓은 화면에서만 */}
+        <span className="block break-all font-medium sm:truncate">{title}</span>
+        {sub && <span className="hidden truncate opacity-70 sm:block">{sub}</span>}
         {/* 답의 근거가 된 설명서 원문 문장 (증상으로 약 찾기) */}
-        {quotes.map((q, i) => (
-          <span key={i} className="mt-0.5 block line-clamp-3 opacity-90">
-            {q.section}: “{q.text}”
+        {quotes.length > 0 && (
+          <span className="hidden sm:block">
+            {quotes.map((q, i) => (
+              <span key={i} className="mt-0.5 block line-clamp-3 opacity-90">
+                {q.section}: “{q.text}”
+              </span>
+            ))}
           </span>
-        ))}
+        )}
       </span>
     </>
   )
-  const cls = `flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs hover:brightness-95 ${tones[tone]}`
+  const cls = `flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs hover:brightness-95 ${tones[tone]}`
   if (to) return <Link to={to} className={cls}>{body}</Link>
   return <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>{body}</a>
 }
@@ -65,12 +70,12 @@ function groupWeb(list) {
 
 // 백과사전 카드: 제목은 첫 글로, 같은 제목 글이 더 있으면 아래에 '글 1 · 글 2 …' 링크
 function WebCard({ title, urls }) {
-  const cls = 'flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900'
+  const cls = 'flex min-w-0 items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900'
   return (
     <div className={cls}>
       <span className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">확인 필요</span>
       <span className="min-w-0">
-        <a href={urls[0]} target="_blank" rel="noopener noreferrer" className="block truncate font-medium hover:underline">
+        <a href={urls[0]} target="_blank" rel="noopener noreferrer" className="block break-all font-medium hover:underline sm:truncate">
           {title}
         </a>
         {urls.length > 1 && (

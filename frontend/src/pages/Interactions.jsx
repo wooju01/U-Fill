@@ -28,9 +28,12 @@ export default function Interactions() {
       {drugs.loading && <Loading />}
       <div className="space-y-1 text-sm">
         {drugs.data?.items.map((d) => (
-          <label key={d.id} className="flex items-center gap-2">
-            <input type="checkbox" checked={selected.includes(d.id)} onChange={() => toggle(d.id)} />
-            {d.product_name} <span className="text-slate-400">({d.ingredients.join(', ')})</span>
+          // 이름과 성분을 한 덩어리 글로 둔다 — 따로 두면 휴대폰에서 이름이 한 글자씩 줄바꿈됨
+          <label key={d.id} className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1 shrink-0" checked={selected.includes(d.id)} onChange={() => toggle(d.id)} />
+            <span className="min-w-0">
+              {d.product_name} <span className="text-slate-400">({d.ingredients.join(', ')})</span>
+            </span>
           </label>
         ))}
       </div>

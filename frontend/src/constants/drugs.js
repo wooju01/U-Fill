@@ -29,3 +29,10 @@ export function narcoticLabel(kind) {
   if (!kind) return ''
   return `마약류(${NARCOTIC_NAMES[kind] ?? kind})`
 }
+
+// 식약처 의약품안전나라의 약 상세 주소 (서버 providers/drug_label/mfds.py의 DETAIL_URL과 같게).
+// 품목기준코드(숫자 9자리)가 있는 사람 약만. 동물용 약의 item_code는 우리가 붙인 코드('AN-…')라 식약처에 없어 빈 값을 준다
+export function mfdsDetailUrl(item) {
+  if (item?.kind !== 'human' || !/^\d{9}$/.test(item.item_code ?? '')) return ''
+  return `https://nedrug.mfds.go.kr/pbp/CCBBB01/getItemDetail?itemSeq=${item.item_code}`
+}

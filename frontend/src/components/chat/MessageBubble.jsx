@@ -7,6 +7,7 @@ import DrugNameLink from '../drug/DrugNameLink.jsx'
 import { TraceFooter, ToolGroup, groupSteps } from './AgentTrace.jsx'
 import PhotoConfirm from './PhotoConfirm.jsx'
 import SourceList from './SourceList.jsx'
+import PhotoModal from '../common/PhotoModal.jsx'
 
 // 약을 통째로 물은 답변의 항목 이름 ('효능: …') — 굵게 보여 준다 (백엔드 chat_guard.OVERVIEW_LABELS와 같은 이름)
 const OVERVIEW_LABEL = /^(효능|용법|먹으면 안 되는 사람|조심할 사람|흔한 부작용|드물지만 심한 부작용|꼭 알아 둘 것|같이 먹을 때 주의|임부·어린이·고령자):/
@@ -103,10 +104,6 @@ function ReplyText({ text, cursor }) {
       </div>
     )
   })
-}
-
-function Avatar() {
-  return <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-base">💊</div>
 }
 
 // 말풍선 하나. 도우미 답변은 생각 과정 → 답변(타자 효과) → 근거 순서로 보여 준다.
@@ -270,6 +267,25 @@ function Suggestions({ items, onPick }) {
 }
 
 const PHOTO_IMG = 'max-h-48 rounded-2xl border border-slate-200 object-cover shadow-sm'
+
+// 보낸 사진: 누르면 약 봉투 화면과 같은 크게 보기 창 (확대·축소·끌어 옮기기, 사용자 요청)
+function ChatPhoto({ src }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="사진 크게 보기"
+        title="눌러서 크게 보기"
+        className="cursor-zoom-in rounded-2xl transition hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+      >
+        <img src={src} alt="첨부한 사진" className={PHOTO_IMG} />
+      </button>
+      {open && <PhotoModal url={src} title="보낸 사진" alt="채팅에 보낸 사진" onClose={() => setOpen(false)} />}
+    </>
+  )
+}
 const PHOTO_MARK = 'rounded-2xl rounded-br-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500'
 
 // 대화에 남긴 사진 (다시 열었을 때). 받지 못하면(지운 사진·동의 철회) '사진' 표시만
@@ -290,7 +306,7 @@ function StoredPhoto({ messageId, conversationId }) {
   }, [messageId, conversationId])
   if (missing) return <div className={PHOTO_MARK}>📷 사진 (지워졌어요)</div>
   if (!src) return <div className={PHOTO_MARK}>📷 사진 불러오는 중…</div>
-  return <img src={src} alt="첨부한 사진" className={PHOTO_IMG} />
+  return <ChatPhoto src={src} />
 }
 
 export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedPhoto }) {
@@ -301,11 +317,11 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
       <div className="flex justify-end">
         <div className="flex max-w-[80%] flex-col items-end gap-1.5">
           {/* 방금 올린 사진은 이 화면의 미리보기, 다시 열면 서버에 남긴 줄인 사진 (예전 대화는 '사진' 표시만) */}
-          {message.image && <img src={message.image} alt="첨부한 사진" className={PHOTO_IMG} />}
+          {message.image && <ChatPhoto src={message.image} />}
           {!message.image && message.photoStored && <StoredPhoto messageId={message.id} conversationId={message.conversationId} />}
           {!message.image && message.photoSent && !message.photoStored && <div className={PHOTO_MARK}>📷 사진</div>}
           {message.content && (
-            <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 text-sm leading-6 text-white shadow-sm">
+            <div className="whitespace-pre-wrap rounded-3xl bg-bubble px-5 py-3 text-[15px] leading-7 text-slate-900">
               {message.content}
             </div>
           )}
@@ -317,15 +333,15 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
   const working = message.pending && !message.content
   const finished = !message.pending && !typing
   return (
-    <div className="flex items-start gap-2">
-      <Avatar />
+    <div className="flex items-start">
+      {/* AI 답은 바탕색 없이 옅은 테두리 상자 (사용자 말은 회색 말풍선). 응급·실패는 색 상자 */}
       <div
-        className={`max-w-[85%] rounded-2xl rounded-tl-md px-4 py-3 text-sm leading-6 shadow-sm ${
+        className={`text-[15px] leading-7 ${
           message.emergency
-            ? 'border border-red-300 bg-red-50 text-red-900'
+            ? 'max-w-[92%] rounded-3xl border border-red-300 bg-red-50 px-5 py-4 text-red-900 sm:max-w-[85%]'
             : message.failed
-              ? 'border border-amber-200 bg-amber-50 text-amber-900'
-              : 'border border-slate-100 bg-white text-slate-800'
+              ? 'max-w-[92%] rounded-3xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-900 sm:max-w-[85%]'
+              : 'max-w-[92%] rounded-3xl border border-slate-200 px-5 py-4 text-slate-900 sm:max-w-[85%]'
         }`}
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
