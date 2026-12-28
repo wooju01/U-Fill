@@ -27,6 +27,7 @@ use crate::{
     errors::AppError,
     prompts::ChatPrompts,
     providers::{embedding::make_embedding, llm::Llm},
+    rate_limit::WS_MAX_MESSAGE_BYTES,
     routers::chat_agent,
     services::{
         chat::chat_events,
@@ -41,6 +42,10 @@ use crate::{
 
 /// 닫을 때 쓰는 인증 실패 코드 (파이썬 `WS_CLOSE_UNAUTHORIZED`와 같다).
 const WS_CLOSE_UNAUTHORIZED: u16 = 4401;
+/// 메시지가 1MB 상한을 넘었을 때 닫는 코드 (표준 `Message Too Big`).
+const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009;
+/// 연결 상한(전체·사용자별)을 넘었을 때 닫는 코드 (표준 `Try Again Later`).
+const WS_CLOSE_OVERLOAD: u16 = 1013;
 /// 토큰 첫 메시지를 기다리는 시간(초).
 const WS_AUTH_TIMEOUT_SECONDS: u64 = 10;
 /// 요청 형식이 올바르지 않을 때.
@@ -60,10 +65,28 @@ pub enum WsIn {
 }
 
 /// 소켓 읽기 결과. `Closed`는 끊김이고 `Invalid`는 JSON이 아니다.
+/// `TooBig`은 1MB 상한을 넘은 메시지다.
 pub enum Recv {
     Msg(WsIn),
     Invalid,
+    TooBig,
     Closed,
+}
+
+/// 프레임이 메시지 크기 상한(1MB)을 넘는지. 텍스트·바이너리 공통 기준이다.
+pub fn ws_frame_too_big(len: usize) -> bool {
+    len > WS_MAX_MESSAGE_BYTES
+}
+
+/// 텍스트 프레임 한 줄을 읽음값으로 바꾼다. 상한을 넘기면 `TooBig`이다.
+pub fn decode_ws_text(text: &str) -> Recv {
+    if ws_frame_too_big(text.len()) {
+        return Recv::TooBig;
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(body) => Recv::Msg(parse_in(&body)),
+        Err(_) => Recv::Invalid,
+    }
 }
 
 /// 테스트에서 가짜 소켓으로 바꾸는 전송 자리.
@@ -83,14 +106,17 @@ impl WsSession for AxumWs {
         loop {
             match self.socket.recv().await {
                 Some(Ok(Message::Text(text))) => {
-                    return match serde_json::from_str::<Value>(&text) {
-                        Ok(body) => Recv::Msg(parse_in(&body)),
-                        Err(_) => Recv::Invalid,
-                    };
+                    return decode_ws_text(&text);
+                }
+                Some(Ok(Message::Binary(data))) => {
+                    // 큰 바이너리로 상한을 우회하지 못하게 텍스트와 같은 잣대를 둔다.
+                    if ws_frame_too_big(data.len()) {
+                        return Recv::TooBig;
+                    }
                 }
                 Some(Ok(Message::Close(_))) | None => return Recv::Closed,
                 Some(Err(_)) => return Recv::Closed,
-                // 바이너리·ping 등은 무시하고 다음을 읽는다.
+                // ping 등은 무시하고 다음을 읽는다.
                 _ => {}
             }
         }
@@ -495,6 +521,16 @@ async fn send_invalid(session: &mut impl WsSession, details: Vec<Value>) {
 pub async fn run_session(session: &mut impl WsSession, answerer: &Answerer) {
     let first = match timeout(Duration::from_secs(WS_AUTH_TIMEOUT_SECONDS), session.recv()).await {
         Ok(Recv::Msg(WsIn::Auth { token })) => token,
+        Ok(Recv::TooBig) => {
+            let err = AppError::new(
+                "MESSAGE_TOO_BIG",
+                "한 번에 보낼 수 있는 길이를 넘었어요.",
+                413,
+            );
+            session.send_text(out_error(&err)).await;
+            session.close(WS_CLOSE_MESSAGE_TOO_BIG).await;
+            return;
+        }
         Ok(Recv::Msg(_)) => {
             let err = AppError::unauthorized();
             session.send_text(out_error(&err)).await;
@@ -515,9 +551,32 @@ pub async fn run_session(session: &mut impl WsSession, answerer: &Answerer) {
             return;
         }
     };
+    // 인증 뒤 사용자별 연결 상한(5). 세션이 끝나면 자리가 비어 다시 받을 수 있다.
+    let _ws_slot = match answerer
+        .state
+        .rate_limiter
+        .ws_join(&auth.user.id.to_string())
+    {
+        Ok(guard) => guard,
+        Err(err) => {
+            session.send_text(out_error(&err)).await;
+            session.close(WS_CLOSE_OVERLOAD).await;
+            return;
+        }
+    };
     session.send_text(out_json("ready", json!({}))).await;
     loop {
         match session.recv().await {
+            Recv::TooBig => {
+                let err = AppError::new(
+                    "MESSAGE_TOO_BIG",
+                    "한 번에 보낼 수 있는 길이를 넘었어요.",
+                    413,
+                );
+                session.send_text(out_error(&err)).await;
+                session.close(WS_CLOSE_MESSAGE_TOO_BIG).await;
+                return;
+            }
             Recv::Closed | Recv::Invalid => {
                 // JSON이 아니면 파이썬 `receive_json`처럼 세션을 닫는다.
                 // 끊김은 조용히 끝난다.
@@ -622,9 +681,22 @@ pub async fn run_session(session: &mut impl WsSession, answerer: &Answerer) {
 }
 
 /// `WS /api/v1/chat/ws`. 전역 로그인 확인 밖에 있어 첫 메시지로 토큰을 받는다.
+/// 전체 연결 상한(100, 인증 전 포함)을 넘으면 업그레이드 전에 503으로 거부한다.
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    let total_slot = match state.rate_limiter.ws_enter() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "지금 연결이 많습니다. 잠시 뒤에 다시 시도하세요.",
+            )
+                .into_response();
+        }
+    };
     let answerer = Answerer::of(&state);
     ws.on_upgrade(move |socket| async move {
+        // 연결이 살아 있는 동안 전체 자리 1개를 차지한다. 끊기면 비워진다.
+        let _total_slot = total_slot;
         let mut session = AxumWs { socket };
         run_session(&mut session, &answerer).await;
     })

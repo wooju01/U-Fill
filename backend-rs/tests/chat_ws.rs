@@ -608,3 +608,99 @@ async fn conversations_crud_matches_python() {
     let (status, _) = common::call(&app, "DELETE", &url, Some(&header), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// B 묶음: WS 상한 테스트 (전체 100·사용자당 5·메시지 1MB, 해제는 Drop).
+
+#[test]
+fn ws_total_limit_and_release() {
+    use std::sync::Arc;
+    use ufill::rate_limit::{RateLimiter, WS_MAX_CONNECTIONS};
+    let limiter = Arc::new(RateLimiter::new());
+    let mut held = Vec::new();
+    for _ in 0..WS_MAX_CONNECTIONS {
+        held.push(limiter.ws_enter().expect("상한 안에서는 들어간다"));
+    }
+    let err = limiter.ws_enter().expect_err("101번째는 거부된다");
+    assert_eq!(err.code, "TOO_MANY_REQUESTS");
+    // 전부 끊으면(가드 해제) 다시 받을 수 있다.
+    drop(held);
+    limiter.ws_enter().expect("해제 뒤에는 들어간다");
+}
+
+#[test]
+fn ws_per_user_limit_and_release() {
+    use std::sync::Arc;
+    use ufill::rate_limit::{RateLimiter, WS_MAX_PER_USER};
+    let limiter = Arc::new(RateLimiter::new());
+    let mut held = Vec::new();
+    for _ in 0..WS_MAX_PER_USER {
+        held.push(limiter.ws_join("7").expect("5개까지는 들어간다"));
+    }
+    let err = limiter.ws_join("7").expect_err("6번째는 거부된다");
+    assert_eq!(err.code, "TOO_MANY_REQUESTS");
+    // 다른 사용자는 영향받지 않는다.
+    limiter.ws_join("8").expect("다른 사용자는 들어간다");
+    // 하나를 끊으면(가드 해제) 다시 받을 수 있다.
+    held.pop();
+    limiter.ws_join("7").expect("해제 뒤에는 들어간다");
+}
+
+#[test]
+fn ws_decode_text_limits_size() {
+    use ufill::rate_limit::WS_MAX_MESSAGE_BYTES;
+    use ufill::routers::chat_ws::decode_ws_text;
+    // 딱 상한까지는 받고, 1바이트만 넘어도 거부한다.
+    let ok = "a".repeat(WS_MAX_MESSAGE_BYTES);
+    assert!(!matches!(decode_ws_text(&ok), Recv::TooBig));
+    let big = "a".repeat(WS_MAX_MESSAGE_BYTES + 1);
+    assert!(matches!(decode_ws_text(&big), Recv::TooBig));
+    // 작은 JSON은 종류대로 나눈다.
+    assert!(matches!(
+        decode_ws_text(r#"{"type": "ping"}"#),
+        Recv::Msg(WsIn::Ping)
+    ));
+    assert!(matches!(decode_ws_text("{{깨짐"), Recv::Invalid));
+}
+
+/// 상한을 넘긴 메시지는 안내 뒤 1009로 닫는다.
+#[tokio::test]
+async fn ws_oversize_message_closes_1009() {
+    let setup = setup("bigmsg").await;
+    let mut session = FakeSession::script(vec![
+        Recv::Msg(WsIn::Auth {
+            token: setup.token.clone(),
+        }),
+        Recv::TooBig,
+    ]);
+    run_session(&mut session, &answerer(&setup)).await;
+    let out = parse_out(&session.outbound);
+    assert_eq!(out[0]["type"], json!("ready"));
+    assert_eq!(out[1]["error"]["code"], json!("MESSAGE_TOO_BIG"));
+    assert_eq!(session.closes, vec![1009]);
+}
+
+/// 사용자당 5개를 넘긴 세션은 안내 뒤 1013으로 닫고, 끊으면 다시 받는다.
+#[tokio::test]
+async fn ws_user_limit_rejects_sixth_session() {
+    let setup = setup("crowded").await;
+    // 같은 사용자로 5자리를 미리 채운다.
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(setup.state.rate_limiter.ws_join("1").unwrap());
+    }
+    let mut session = FakeSession::script(vec![Recv::Msg(WsIn::Auth {
+        token: setup.token.clone(),
+    })]);
+    run_session(&mut session, &answerer(&setup)).await;
+    let out = parse_out(&session.outbound);
+    assert_eq!(out[0]["error"]["code"], json!("TOO_MANY_REQUESTS"));
+    assert_eq!(session.closes, vec![1013]);
+    // 하나가 끝나면(가드 해제) 새 세션이 준비까지 간다.
+    held.pop();
+    let mut session = FakeSession::script(vec![Recv::Msg(WsIn::Auth {
+        token: setup.token.clone(),
+    })]);
+    run_session(&mut session, &answerer(&setup)).await;
+    let out = parse_out(&session.outbound);
+    assert_eq!(out[0]["type"], json!("ready"));
+}

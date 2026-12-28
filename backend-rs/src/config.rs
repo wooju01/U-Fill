@@ -89,6 +89,8 @@ pub struct Settings {
     /// 요청만 `X-Forwarded-For` 첫 값을 클라이언트 IP로 쓴다.
     /// 비어 있으면 TCP 연결 주소를 그대로 쓴다.
     pub trusted_proxies: Vec<String>,
+    /// API 문서(`/docs`·`/openapi.json`) 노출 여부. 기본값은 꺼짐(운영).
+    pub enable_docs: bool,
 }
 
 /// 설정 읽기 실패. Python의 `ValidationError` 종료와 같은 취지다.
@@ -441,6 +443,7 @@ impl Settings {
             )?,
             log_level: parse_string(vars, &["LOG_LEVEL"], "INFO"),
             enable_plant: parse_bool(vars, &["ENABLE_PLANT"], "ENABLE_PLANT", false)?,
+            enable_docs: parse_bool(vars, &["ENABLE_DOCS"], "ENABLE_DOCS", false)?,
         })
     }
 

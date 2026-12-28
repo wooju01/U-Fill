@@ -12,7 +12,6 @@ pub struct HealthResponse {
     pub disclaimer: String,
     pub api: String,
     pub db: String,
-    pub mock_parts: Vec<String>,
 }
 
 #[utoipa::path(
@@ -21,17 +20,25 @@ pub struct HealthResponse {
     responses((status = 200, description = "살아 있음", body = HealthResponse)),
 )]
 pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
-    // DB 연결은 3단계에서 붙인다. 그 전까지는 내려가 있음(`down`)으로 답한다.
+    // DB는 실제 연결 확인 결과로 표시한다. 풀이 없으면 메모리 저장소 기준:
+    // mock 모드면 살아 있음(`up`), 그 밖(풀 없음·연결 실패)은 내려가 있음(`down`).
+    let db = match &state.pool {
+        Some(pool) => match crate::db::ping(pool).await {
+            Ok(()) => "up",
+            Err(_) => "down",
+        },
+        None => {
+            if state.use_mock_db() {
+                "up"
+            } else {
+                "down"
+            }
+        }
+    };
     Json(HealthResponse {
         disclaimer: DISCLAIMER.to_string(),
         api: "up".to_string(),
-        db: "down".to_string(),
-        mock_parts: state
-            .settings
-            .mock_parts()
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        db: db.to_string(),
     })
 }
 

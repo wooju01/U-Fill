@@ -233,3 +233,12 @@ async fn live_embedding_once() {
     assert_eq!(vectors.len(), 1);
     assert_eq!(vectors[0].len(), 1024);
 }
+
+/// B 묶음: 업스트림 오류 본문은 클라이언트에 내보내지 않고 상태만 남긴다.
+#[test]
+fn status_error_hides_body_keeps_status() {
+    let err = http::status_error("http://x/v1?key=비밀키", Some("m"), 500, "boom");
+    let details = err.details.as_ref().expect("details");
+    assert_eq!(details["http_status"], json!(500));
+    assert!(details.get("body").is_none(), "{details}");
+}

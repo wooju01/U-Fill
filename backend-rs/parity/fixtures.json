@@ -8,16 +8,7 @@
     "response": {
       "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
       "api": "up",
-      "db": "down",
-      "mock_parts": [
-        "llm",
-        "embedding",
-        "drug_db",
-        "web",
-        "ocr",
-        "pharmacy",
-        "vision"
-      ]
+      "db": "up"
     }
   },
   {

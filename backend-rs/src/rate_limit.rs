@@ -21,12 +21,23 @@ fn limit_for(endpoint: &str) -> Option<u32> {
     }
 }
 
+/// WS 연결 상한: 서버 전체 100 (인증 전 연결도 포함).
+pub const WS_MAX_CONNECTIONS: u32 = 100;
+/// WS 연결 상한: 인증 뒤 사용자당 5.
+pub const WS_MAX_PER_USER: u32 = 5;
+/// WS 메시지 크기 상한 1MB (텍스트·바이너리 합산 기준, 바이트).
+pub const WS_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
 /// 키(IP+엔드포인트)별 최근 요청 시각.
 #[derive(Debug, Default)]
 pub struct RateLimiter {
     attempts: Mutex<HashMap<String, VecDeque<Instant>>>,
     /// 사용자별 진행 중 채팅 수 (동시 1건 제한).
     inflight: Mutex<HashMap<String, u32>>,
+    /// WS 전체 연결 수 (인증 전 포함).
+    ws_total: Mutex<u32>,
+    /// WS 사용자별 연결 수 (인증 뒤).
+    ws_per_user: Mutex<HashMap<String, u32>>,
 }
 
 impl RateLimiter {
@@ -93,6 +104,73 @@ impl RateLimiter {
         busy.insert(key.clone(), 1);
         Ok(ChatGuard {
             inflight: &self.inflight,
+            key,
+        })
+    }
+}
+
+/// WS 전체 연결 자리표. 연결이 끊기면(`Drop`) 자리가 비어 다시 받을 수 있다.
+/// `Arc`를 들고 있어 소켓 future와 함께 옮겨도 된다.
+#[derive(Debug, Clone)]
+pub struct WsTotalGuard {
+    limiter: std::sync::Arc<RateLimiter>,
+}
+
+impl Drop for WsTotalGuard {
+    fn drop(&mut self) {
+        let mut total = self.limiter.ws_total.lock().expect("잠금 오류");
+        *total = total.saturating_sub(1);
+    }
+}
+
+/// WS 사용자별 연결 자리표. 세션이 끝나면(`Drop`) 자리가 비어 다시 받을 수 있다.
+#[derive(Debug, Clone)]
+pub struct WsUserGuard {
+    limiter: std::sync::Arc<RateLimiter>,
+    key: String,
+}
+
+impl Drop for WsUserGuard {
+    fn drop(&mut self) {
+        let mut per_user = self.limiter.ws_per_user.lock().expect("잠금 오류");
+        if let Some(n) = per_user.get_mut(&self.key) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                per_user.remove(&self.key);
+            }
+        }
+    }
+}
+
+impl RateLimiter {
+    /// WS 연결을 1자리 차지한다. 전체 상한(인증 전 포함)을 넘으면 429다.
+    /// 돌려준 가드가 살아 있는 동안 자리가 찬 것으로 친다 (RAII).
+    /// `Arc`로 감싸 소켓 future로 옮긴다 (`on_upgrade`는 `'static`을 요구한다).
+    pub fn ws_enter(self: &std::sync::Arc<Self>) -> Result<WsTotalGuard, AppError> {
+        let mut total = self.ws_total.lock().expect("잠금 오류");
+        if *total >= WS_MAX_CONNECTIONS {
+            return Err(AppError::too_many_requests());
+        }
+        *total += 1;
+        Ok(WsTotalGuard {
+            limiter: self.clone(),
+        })
+    }
+
+    /// WS 인증 뒤 사용자별 연결을 1자리 차지한다. 사용자당 상한을 넘으면 429다.
+    /// 돌려준 가드가 살아 있는 동안 자리가 찬 것으로 친다 (RAII).
+    pub fn ws_join(self: &std::sync::Arc<Self>, user_id: &str) -> Result<WsUserGuard, AppError> {
+        let key = format!("ws:{user_id}");
+        let mut per_user = self.ws_per_user.lock().expect("잠금 오류");
+        if per_user.get(&key).is_some_and(|&n| n >= WS_MAX_PER_USER) {
+            return Err(AppError::too_many_requests());
+        }
+        per_user
+            .entry(key.clone())
+            .and_modify(|n| *n += 1)
+            .or_insert(1);
+        Ok(WsUserGuard {
+            limiter: self.clone(),
             key,
         })
     }

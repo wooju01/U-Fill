@@ -1,6 +1,7 @@
 //! 라우터 조립. Python `main.create_app`의 자리다.
 //!
-//! 공개: `/health`, `/docs`, `/openapi.json`, `/api/v1/auth/*`(핸들러가 토큰을 직접 본다).
+//! 공개: `/health`, `/api/v1/auth/*`(핸들러가 토큰을 직접 본다).
+//! `/docs`·`/openapi.json`은 `ENABLE_DOCS=true`일 때만 공개한다.
 //! 그 밖의 `/api/v1` 아래는 로그인 필수다. 인증 검사는 보호 라우터에만 걸고
 //! fallback(404)은 인증 밖에 둔다 (Python Starlette와 순서가 같다:
 //! 라우트 매칭 먼저, 로그인 확인은 그 다음).
@@ -195,20 +196,41 @@ pub fn build_router(state: AppState) -> Router {
         .merge(pill_photo_router::openapi_router())
         .merge(chat_router::openapi_router());
     let (router, api) = openapi_router.split_for_parts();
-    let router = router.merge(SwaggerUi::new("/docs").url("/openapi.json", api));
+    // API 문서는 `ENABLE_DOCS=true`일 때만 노출한다 (기본값 꺼짐, 운영).
+    let router = if state.settings.enable_docs {
+        router.merge(SwaggerUi::new("/docs").url("/openapi.json", api))
+    } else {
+        router
+    };
 
     // 요청 ID 미들웨어는 `layer`로 걸어 fallback(404)까지 감싼다
     // (`route_layer`는 fallback을 빼놓는다). 인증은 보호 라우터에만 걸고
-    // fallback은 인증 밖에 둔다.
+    // fallback은 인증 밖에 둔다. 보안 헤더도 같은 층에 둔다
+    // (Caddy가 내려가 있어 백엔드가 직접 내보낸다. HSTS는 HTTPS 종단
+    // 몫이라 넣지 않는다. 프론트 정적 파일 쪽은 Caddy 재기동 때 별도로 한다).
     Router::<AppState>::new()
         .merge(router)
         .merge(auth_router::router())
         .merge(chat_ws_router::router())
         .merge(protected)
         .fallback(fallback_404)
+        .layer(middleware::from_fn(security_headers_middleware))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             request_id_middleware,
         ))
         .with_state(state)
+}
+
+/// 보안 응답 헤더. Caddy 대신 백엔드가 직접 내보낸다.
+async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    res
 }

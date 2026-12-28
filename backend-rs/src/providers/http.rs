@@ -225,13 +225,14 @@ async fn connection_error(
 }
 
 /// HTTP 상태 오류. Python `_status_error`와 같음.
+/// 클라이언트 응답에는 본문을 빼고 `http_status`만 남긴다 (외부 응답문 노출 방지).
+/// 본문은 서버 로그에만 남기고, URL은 쿼리(키가 실리는 자리)를 떼고 찍는다.
 pub fn status_error(url: &str, model: Option<&str>, status: u16, body: &str) -> AppError {
     let mut extra = Map::new();
     extra.insert("http_status".to_string(), Value::from(status));
-    extra.insert(
-        "body".to_string(),
-        Value::String(body.chars().take(300).collect()),
-    );
+    let shown: String = body.chars().take(300).collect();
+    let bare_url = url.split('?').next().unwrap_or(url);
+    tracing::warn!("업스트림 오류 status={status} url={bare_url} body={shown}");
     if status == 400
         && CONTEXT_WORDS
             .iter()

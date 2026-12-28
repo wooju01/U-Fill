@@ -68,7 +68,17 @@
 | 56 | `GET /api/v1/summary` | 일치 | tests/misc_apis.rs 빈 목록 대조 | 4단계·unchecked식은 Python과 동일 |
 | 57 | `GET /api/v1/supplements` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
 | 58 | `GET /api/v1/supplements/{drug_id}` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
-| 59 | `GET /health` | 일치 | `tests/health.rs` 픽스처 정합 | 1단계 |
+| 59 | `GET /health` | 일치 | `tests/health.rs` 픽스처 정합 (B묶음: `mock_parts` 제거, `db` 실측. `schemas/health.rs`는 Python 거울로 유지) | 1단계·B |
+
+## B 묶음 (Rust 신규·변경, Python 대응 없음 — 의도적. 59개 집계 밖)
+
+| 부품 | 상태 | 검증 방법 |
+|---|---|---|
+| WS 메시지 상한 1MB 초과 시 안내 + 1009 종료 (텍스트·바이너리 공통 잣대) | 일치 | tests/chat_ws.rs 크기 경계·1009 재현 |
+| WS 연결 상한 전체 100 (인증 전 포함, 초과 503) + 사용자당 5 (초과 안내 + 1013 종료) | 일치 | tests/chat_ws.rs 상한·해제(가드 Drop) 재현 |
+| 업스트림 오류 본문 클라이언트 제거 (`http_status`만, body는 서버 로그 + URL 쿼리 제거) | 일치 | tests/providers_llm.rs 본문 부재·상태 존재 |
+| `/docs`·`/openapi.json` `ENABLE_DOCS` 플래그 (기본 꺼짐, `.env.example` 등록) | 일치 | tests/health.rs 404·200 대조 |
+| 보안 헤더 (`nosniff`·`DENY`·`no-referrer`, HSTS 제외) 백엔드 미들웨어 | 일치 | tests/health.rs 헤더 대조. 프론트 정적 파일 쪽은 Caddy 몫(재기동 때) |
 
 ## 승인제·A 묶음 (Rust 신규, Python 대응 없음 — 승인제 설계 승인에 따른 의도적 추가. 59개 집계 밖)
 

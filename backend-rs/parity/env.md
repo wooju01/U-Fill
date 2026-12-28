@@ -48,6 +48,7 @@
 | DRUG_LABEL_TIMEOUT_SECONDS | - | 30.0 |
 | LOG_LEVEL | - | INFO |
 | ENABLE_PLANT | - | False |
+| ENABLE_DOCS | - | False |
 
 주의: `POSTGRES_USER`·`POSTGRES_PASSWORD`·`POSTGRES_DB`는 docker-compose용이며
 `Settings`가 읽지 않는다. DB 접속은 `DATABASE_URL` 하나로만 읽는다.
