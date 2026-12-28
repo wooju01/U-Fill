@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
-import { getToken, login, signup } from '../api'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import { getToken, signup } from '../api'
 import { ROUTES } from '../constants/routes.js'
 import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
 import { buttonClass, inputClass } from '../styles/classes.js'
@@ -15,11 +15,12 @@ function toDisplayError(err) {
 }
 
 export default function Signup() {
-  const navigate = useNavigate()
   const [params] = useSearchParams()
   const next = safeNext(params.get('next'))
   const [form, setForm] = useState({ login_id: '', password: '', nickname: '' })
   const [error, setError] = useState(null)
+  // 가입 신청이 접수되면 자동 로그인 대신 승인 대기 안내를 보여준다 (승인 전 로그인은 403).
+  const [done, setDone] = useState(null)
 
   // 이미 로그인했으면 폼 대신 원래 화면으로 돌려보낸다
   if (getToken()) return <Navigate to={next} replace />
@@ -28,12 +29,26 @@ export default function Signup() {
     e.preventDefault()
     setError(null)
     try {
-      await signup({ login_id: form.login_id, password: form.password, nickname: form.nickname || null })
-      await login({ login_id: form.login_id, password: form.password })
-      navigate(next)
+      const body = await signup({ login_id: form.login_id, password: form.password, nickname: form.nickname || null })
+      setDone(body.message || '신청을 접수했습니다.')
     } catch (err) {
       setError(toDisplayError(err))
     }
+  }
+
+  if (done) {
+    return (
+      <div className="mx-auto max-w-sm space-y-4">
+        <PageTitle>회원가입</PageTitle>
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
+          <p>{done}</p>
+          <p className="mt-2">같은 아이디로 다시 신청해도 접수된 것으로만 보입니다.</p>
+        </div>
+        <p className="text-center text-sm text-slate-500">
+          <Link to={ROUTES.login} className="text-emerald-700 underline">로그인하러 가기</Link>
+        </p>
+      </div>
+    )
   }
 
   return (

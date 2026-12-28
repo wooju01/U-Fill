@@ -51,6 +51,8 @@ fn test_user(login_id: &str) -> User {
         password_hash: "해시".to_string(),
         nickname: Some("별명".to_string()),
         created_at: Utc::now(),
+        status: "approved".to_string(),
+        is_admin: false,
     }
 }
 

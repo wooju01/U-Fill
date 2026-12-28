@@ -261,12 +261,12 @@ async fn signup(
     let value: &Value = &body;
     let (login_id, password, nickname) = validate_signup(value)?;
     let (users, _, _, _, _, _, _) = repos(&state);
-    let user = services::auth::signup(&users, &login_id, &password, nickname).await?;
+    services::auth::signup(&users, &login_id, &password, nickname).await?;
     Ok((
         StatusCode::CREATED,
         Json(SignupResponse {
             disclaimer: default_disclaimer(),
-            user,
+            message: "신청을 접수했습니다. 관리자 승인 후 로그인할 수 있습니다.".to_string(),
         }),
     ))
 }

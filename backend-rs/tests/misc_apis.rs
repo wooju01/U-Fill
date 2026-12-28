@@ -7,8 +7,9 @@ use serde_json::json;
 
 #[tokio::test]
 async fn 일정_시간대별로_묶는다() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity").await;
     let want = common::fixture("schedule");
     let (status, body) = common::call(
         &app,
@@ -24,8 +25,9 @@ async fn 일정_시간대별로_묶는다() {
 
 #[tokio::test]
 async fn 요약_빈목록이면_안내한줄() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity").await;
     let want = common::fixture("summary");
     let (status, body) = common::call(&app, "GET", "/api/v1/summary", Some(&auth), None).await;
     assert_eq!(status, StatusCode::OK);
@@ -34,8 +36,9 @@ async fn 요약_빈목록이면_안내한줄() {
 
 #[tokio::test]
 async fn 조합경고_mock_판정과_설명() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity").await;
     let want = common::fixture("interactions_mock");
     let (status, body) = common::call(
         &app,
@@ -51,8 +54,9 @@ async fn 조합경고_mock_판정과_설명() {
 
 #[tokio::test]
 async fn 조합경고_설명없이_판정만() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity").await;
     let (status, body) = common::call(
         &app,
         "POST",
@@ -68,8 +72,9 @@ async fn 조합경고_설명없이_판정만() {
 
 #[tokio::test]
 async fn 조합경고_약하나면_422() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity").await;
     let (status, body) = common::call(
         &app,
         "POST",
@@ -95,8 +100,9 @@ async fn 조합경고_약하나면_422() {
 
 #[tokio::test]
 async fn 조합경고_스물한개면_422() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity").await;
     let ids: Vec<i64> = (1..=21).collect();
     let (status, body) = common::call(
         &app,

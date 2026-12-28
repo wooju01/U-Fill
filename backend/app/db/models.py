@@ -124,6 +124,10 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(100))
     nickname: Mapped[str | None] = mapped_column(String(50))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # 승인제: pending(대기)/approved(승인)/rejected(거절). 가입하면 pending.
+    status: Mapped[str] = mapped_column(Text, default="pending")
+    # 관리자 플래그. 최초 관리자는 마이그레이션 뒤 수동 SQL로 지정한다.
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Medication(Base):

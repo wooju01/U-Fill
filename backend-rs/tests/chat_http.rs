@@ -55,9 +55,10 @@ async fn body_text(res: axum::response::Response) -> (StatusCode, String) {
 #[tokio::test]
 async fn chat_models_matches_fixture() {
     strict();
-    let app = ufill::app::build_router(common::mock_state());
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
     // 모델 목록도 로그인이 필요하다 (전역 로그인 확인 안에 있다).
-    let auth = common::login_header(&app, "testuser").await;
+    let auth = common::login_header(&state, &app, "testuser").await;
     let (status, text) = body_text(
         app.clone()
             .oneshot(
@@ -79,8 +80,9 @@ async fn chat_models_matches_fixture() {
 #[tokio::test]
 async fn chat_answer_matches_fixture() {
     strict();
-    let app = ufill::app::build_router(common::mock_state());
-    let auth = common::login_header(&app, "testuser").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "testuser").await;
     let req = common::fixture("chat_answer")["request"].clone();
     let (status, text) = body_text(
         app.clone()
@@ -106,8 +108,9 @@ async fn chat_answer_matches_fixture() {
 #[tokio::test]
 async fn chat_stream_matches_fixture() {
     strict();
-    let app = ufill::app::build_router(common::mock_state());
-    let auth = common::login_header(&app, "testuser").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "testuser").await;
     let req = common::fixture("chat_stream")["request"].clone();
     let (status, text) = body_text(
         app.clone()
@@ -147,8 +150,9 @@ async fn chat_stream_matches_fixture() {
 #[tokio::test]
 async fn chat_validation_matches_python() {
     strict();
-    let app = ufill::app::build_router(common::mock_state());
-    let auth = common::login_header(&app, "testuser").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "testuser").await;
     let cases = [
         (
             serde_json::json!({}),
@@ -209,7 +213,8 @@ async fn chat_validation_matches_python() {
 #[tokio::test]
 async fn chat_models_needs_login() {
     strict();
-    let app = ufill::app::build_router(common::mock_state());
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
     let (status, _) = common::call(&app, "GET", "/api/v1/chat/models", None, None).await;
     assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
 }
@@ -226,8 +231,8 @@ async fn chat_models_unknown_llama_means_available() {
         "http://127.0.0.1:9/v1".to_string(),
     );
     let state = AppState::new_mock(Settings::from_map(&vars, false).unwrap());
-    let app = ufill::app::build_router(state);
-    let auth = common::login_header(&app, "testuser").await;
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "testuser").await;
     let (status, body) = common::call(&app, "GET", "/api/v1/chat/models", Some(&auth), None).await;
     assert_eq!(status, axum::http::StatusCode::OK);
     let models = body["models"].as_array().unwrap();

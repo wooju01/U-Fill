@@ -100,8 +100,8 @@ async fn post_multipart(
 }
 
 /// 로그인 + 건강정보 동의를 마친 헤더 (사진 분석은 동의가 있어야 한다).
-async fn agreed_header(app: &axum::Router) -> String {
-    let auth = common::login_header(app, "photo").await;
+async fn agreed_header(state: &ufill::state::AppState, app: &axum::Router) -> String {
+    let auth = common::login_header(state, app, "photo").await;
     let req = Request::builder()
         .method("POST")
         .uri("/api/v1/consents/health_info")
@@ -125,8 +125,9 @@ fn photo_part() -> Part<'static> {
 
 #[tokio::test]
 async fn envelope_matches_fixture_over_http() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let (status, _, bytes) =
         post_multipart(&app, "/api/v1/ocr/envelope", &auth, &[photo_part()]).await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -140,8 +141,9 @@ async fn envelope_matches_fixture_over_http() {
 
 #[tokio::test]
 async fn envelope_stream_matches_fixture_lines() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let (status, headers, bytes) =
         post_multipart(&app, "/api/v1/ocr/envelope/stream", &auth, &[photo_part()]).await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -167,8 +169,9 @@ async fn envelope_stream_matches_fixture_lines() {
 
 #[tokio::test]
 async fn check_name_matches_fixture_over_http() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let body = serde_json::json!({"name": "타이레놀정500밀리그람"});
     let req = Request::builder()
         .method("POST")
@@ -192,8 +195,9 @@ async fn check_name_matches_fixture_over_http() {
 
 #[tokio::test]
 async fn check_name_empty_is_422() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let body = serde_json::json!({"name": ""});
     let req = Request::builder()
         .method("POST")
@@ -217,8 +221,9 @@ async fn check_name_empty_is_422() {
 
 #[tokio::test]
 async fn identify_matches_fixture_over_http() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let (status, _, bytes) = post_multipart(
         &app,
         "/api/v1/pills/identify",
@@ -269,8 +274,9 @@ async fn post_photo(app: &axum::Router, auth: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn chat_photo_matches_fixture_over_http() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let got = post_photo(&app, &auth).await;
     assert_eq!(
         common::scrub_request_id(got),
@@ -281,8 +287,9 @@ async fn chat_photo_matches_fixture_over_http() {
 
 #[tokio::test]
 async fn chat_photo_card_mark_matches_fixture_over_http() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let posted = post_photo(&app, &auth).await;
     let message_id = posted["message_id"]
         .as_i64()
@@ -310,8 +317,9 @@ async fn chat_photo_card_mark_matches_fixture_over_http() {
 
 #[tokio::test]
 async fn chat_photos_unknown_is_404() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let req = Request::builder()
         .method("GET")
         .uri("/api/v1/chat/photos/999999")
@@ -334,8 +342,9 @@ async fn chat_photos_unknown_is_404() {
 /// 동의 없이 사진을 올리면 건강정보 동의 403이다 (읽기 전).
 #[tokio::test]
 async fn chat_photo_without_consent_is_403() {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "nobody").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "nobody").await;
     let (status, _, bytes) =
         post_multipart(&app, "/api/v1/chat/photo", &auth, &[photo_part()]).await;
     assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
@@ -350,8 +359,9 @@ async fn chat_photo_without_consent_is_403() {
 /// 그림이 아닌 파일을 올리면 400이다.
 #[tokio::test]
 async fn chat_photo_non_image_is_400() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let (status, _, bytes) = post_multipart(
         &app,
         "/api/v1/chat/photo",
@@ -376,8 +386,9 @@ async fn chat_photo_non_image_is_400() {
 /// 카드가 없는 번호에 표시하면 404다.
 #[tokio::test]
 async fn chat_photo_card_missing_is_404() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     let body = serde_json::json!({"used": true});
     let req = Request::builder()
         .method("PATCH")
@@ -401,8 +412,9 @@ async fn chat_photo_card_missing_is_404() {
 
 #[tokio::test]
 async fn chat_photo_bytes_are_served_as_jpeg() {
-    let app = common::test_app();
-    let auth = agreed_header(&app).await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
     post_photo(&app, &auth).await;
     // 새 상태라 사용자 말이 1번이다 (질문 1번·답 2번).
     let req = Request::builder()

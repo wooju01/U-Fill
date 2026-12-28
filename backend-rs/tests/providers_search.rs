@@ -15,8 +15,9 @@ use ufill::providers::web_search::{
 
 /// 픽스처 하나를 실제 앱에 그대로 때려 비교한다.
 async fn check_fixture(name: &str) {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "hong").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "hong").await;
     let f = common::fixture(name);
     let method = f["method"].as_str().expect("method가 있어야 한다");
     let path = f["path"].as_str().expect("path가 있어야 한다");
@@ -86,8 +87,9 @@ async fn 동물검색_mock_픽스처와_같다() {
 async fn 스트림_줄순서가_픽스처와_같다() {
     use axum::{body::Body, extract::Request};
     use tower::ServiceExt;
-    let app = common::test_app();
-    let auth = common::login_header(&app, "hong").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "hong").await;
     let f = common::fixture("search_stream_typo");
     let req = Request::builder()
         .method("GET")

@@ -7,13 +7,14 @@ mod common;
 
 use axum::http::StatusCode;
 
-use common::{call, fixture, login_header, scrub_request_id, test_app};
+use common::{call, fixture, login_header, scrub_request_id};
 
 /// 픽스처 하나를 실제 앱에 그대로 때려 비교한다.
 /// 변동값(`request_id`·약 상세 `updated_at`)은 픽스처 표기대로 가린다.
 async fn check_fixture(name: &str) {
-    let app = test_app();
-    let auth = login_header(&app, "hong").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = login_header(&state, &app, "hong").await;
     let f = fixture(name);
     let method = f["method"].as_str().expect("method가 있어야 한다");
     let path = f["path"].as_str().expect("path가 있어야 한다");
@@ -106,8 +107,9 @@ async fn 식물약은_501이다() {
 
 #[tokio::test]
 async fn 사람약_없는_번호는_404다() {
-    let app = test_app();
-    let auth = login_header(&app, "hong").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = login_header(&state, &app, "hong").await;
     let (status, body) = call(&app, "GET", "/api/v1/drugs/human/9999", Some(&auth), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "NOT_FOUND");
@@ -117,8 +119,9 @@ async fn 사람약_없는_번호는_404다() {
 #[tokio::test]
 async fn 풀리지_않는_이름은_id_없이_돌아온다() {
     // 4단계는 이름 정확 일치만 풀고 공공 API를 부르지 않는다.
-    let app = test_app();
-    let auth = login_header(&app, "hong").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = login_header(&state, &app, "hong").await;
     let (status, body) = call(
         &app,
         "POST",

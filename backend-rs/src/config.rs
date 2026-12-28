@@ -85,6 +85,10 @@ pub struct Settings {
     pub drug_label_timeout_seconds: f64,
     pub log_level: String,
     pub enable_plant: bool,
+    /// 신뢰하는 프록시 (콤마 구분 IP·CIDR). 여기 들어간 프록시 뒤에서 온
+    /// 요청만 `X-Forwarded-For` 첫 값을 클라이언트 IP로 쓴다.
+    /// 비어 있으면 TCP 연결 주소를 그대로 쓴다.
+    pub trusted_proxies: Vec<String>,
 }
 
 /// 설정 읽기 실패. Python의 `ValidationError` 종료와 같은 취지다.
@@ -423,6 +427,12 @@ impl Settings {
             )?,
 
             request_timeout_seconds,
+            trusted_proxies: parse_string(vars, &["TRUSTED_PROXIES"], "")
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
             drug_label_timeout_seconds: parse_num(
                 vars,
                 &["DRUG_LABEL_TIMEOUT_SECONDS"],

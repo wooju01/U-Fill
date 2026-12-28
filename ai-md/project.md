@@ -39,7 +39,7 @@
 | 알약 | 알약 사진으로 약 찾기 — 앞면(필수)·뒷면(선택) 사진(사진 위를 끌어 알약 한 알을 네모로 고르면 그 부분만 원본 해상도로 잘라 보냄)을 Qwen2.5-VL 3B가 읽어 각인·모양·색·분할선·제형만 JSON으로 뽑고(약 이름은 묻지 않음), 우리 DB의 식약처 낱알식별 정보와 견줘 일치도(각인 60·모양 15·색 15·분할선 5·제형 5) 순으로 후보 5개 + 약사 확인 안내. 캡슐끼리는 경질·연질, 타원형·장방형을 가리지 않음(AI가 자주 틀림). 각인을 읽었으면 각인(pg_trgm)으로 찾고 모양·색은 점수에만, 각인이 없으면 모양·색으로 거름. 낱알식별 API는 각인·모양·색으로 거르지 못해 전체를 DB에 받아 둠(`scripts/ingest_pill_id.py`, 약 2만 5천 건 1~2분), 가장 잘 맞는 약이 60점 미만이고 마지막으로 받은 지 7일이 지났으면 뒤에서 전체를 다시 받음. 화면은 메뉴 '알약 사진' | `POST /api/v1/pills/identify` | 실제 Qwen2.5-VL (`MOCK_VISION`, 8080 라우터 `qwen-vl`) + 식약처 낱알식별 정보(`PILL_ID_API_KEY`, 0018 `pill_identities`), `MOCK_DRUG_DB=true`면 예시 알약 |
 | 확장 | 식물용 약 정보 | `GET /api/v1/drugs/plant` | 비활성 (501) |
 | 동의 | 민감정보(건강정보) 저장 동의서 하나(`health_info`): 심평원 PDF 가져오기·약 봉투 사진. 전문·버전은 DB(`consent_forms`, 버전별 행)에 두고 새 버전은 행을 추가한다. 화면은 `GET`으로 받아 보고 `POST`로 동의하며 동의 여부는 `privacy_consents`에 기록. `DELETE /api/v1/consents/{key}`로 철회하면 동의 기록과 저장된 진료·투약 정보(내 약·진찰 기록), 채팅에 올린 사진을 함께 지운다 (복구 불가). 내 정보 화면 왼쪽 '⚙ 설정'을 펼치면 '한쪽에 볼 카드 수'와 따로 접었다 펼 수 있는 '위험 구역' (동의 철회하기·회원탈퇴, 두 번 묻고 경고) | `GET/POST/DELETE /api/v1/consents/{key}` | 로그인 필수 (사용자별) |
-| 인증 | 회원가입·로그인·내 정보·로그아웃·회원탈퇴 (`DELETE /api/v1/auth/me`가 계정과 저장된 모든 사용자 정보를 함께 지움, 복구 불가) | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout`·`DELETE /api/v1/auth/me` | 메모리 저장 (JWT, 세션별 폐기) |
+| 인증 | 회원가입(관리자 승인제: 신청 접수 후 `/admin`에서 승인해야 로그인 가능, 가입 화면에 대기 안내)·로그인·내 정보·로그아웃·회원탈퇴 (`DELETE /api/v1/auth/me`가 계정과 저장된 모든 사용자 정보를 함께 지움, 복구 불가) | `POST /api/v1/auth/signup`·`POST /api/v1/auth/login`, `GET /api/v1/auth/me`·`POST /api/v1/auth/logout`·`DELETE /api/v1/auth/me`, 관리자 `GET /api/v1/admin/users`·`POST /api/v1/admin/users/{id}/approve|reject` | 메모리 저장 (JWT, 세션별 폐기) |
 
 ## 실행
 

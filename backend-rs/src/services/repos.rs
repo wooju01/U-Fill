@@ -87,6 +87,27 @@ impl Users {
             Self::Sql(repo) => repo.delete(user_id).await.map_err(internal),
         }
     }
+
+    pub async fn set_status(&self, user_id: i64, status: &str) -> Result<bool, AppError> {
+        match self {
+            Self::Mock(repo) => Ok(repo.lock().expect("잠금 오류").set_status(user_id, status)),
+            Self::Sql(repo) => repo.set_status(user_id, status).await.map_err(internal),
+        }
+    }
+
+    pub async fn list_by_status(&self, status: &str) -> Result<Vec<AuthUser>, AppError> {
+        match self {
+            Self::Mock(repo) => Ok(repo.lock().expect("잠금 오류").list_by_status(status)),
+            Self::Sql(repo) => repo.list_by_status(status).await.map_err(internal),
+        }
+    }
+
+    pub async fn set_admin(&self, user_id: i64, is_admin: bool) -> Result<bool, AppError> {
+        match self {
+            Self::Mock(repo) => Ok(repo.lock().expect("잠금 오류").set_admin(user_id, is_admin)),
+            Self::Sql(repo) => repo.set_admin(user_id, is_admin).await.map_err(internal),
+        }
+    }
 }
 
 /// 세션(폐기) 저장소.

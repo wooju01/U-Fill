@@ -25,6 +25,8 @@ fn limit_for(endpoint: &str) -> Option<u32> {
 #[derive(Debug, Default)]
 pub struct RateLimiter {
     attempts: Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// 사용자별 진행 중 채팅 수 (동시 1건 제한).
+    inflight: Mutex<HashMap<String, u32>>,
 }
 
 impl RateLimiter {
@@ -59,6 +61,102 @@ impl RateLimiter {
         }
         Ok(())
     }
+
+    /// 사용자별 분당 횟수. `endpoint`는 `"chat"`처럼 고정 키다.
+    /// HTTP·WS가 같은 키를 써서 합산된다.
+    pub fn check_user(&self, endpoint: &str, user_id: &str, limit: u32) -> Result<(), AppError> {
+        let key = format!("user:{endpoint}:{user_id}");
+        let now = Instant::now();
+        let mut all = self.attempts.lock().expect("잠금 오류");
+        let queue = all.entry(key).or_default();
+        while queue
+            .front()
+            .is_some_and(|t| now.duration_since(*t).as_secs() >= 60)
+        {
+            queue.pop_front();
+        }
+        if queue.len() >= limit as usize {
+            return Err(AppError::too_many_requests());
+        }
+        queue.push_back(now);
+        Ok(())
+    }
+
+    /// 사용자별 동시 채팅 1건 제한. 이미 진행 중이면 429다.
+    /// 돌려준 가드가 살아 있는 동안 자리가 찬 것으로 친다 (RAII).
+    pub fn begin_chat(&self, user_id: &str) -> Result<ChatGuard<'_>, AppError> {
+        let key = format!("chat:{user_id}");
+        let mut busy = self.inflight.lock().expect("잠금 오류");
+        if busy.get(&key).is_some_and(|&n| n > 0) {
+            return Err(AppError::chat_busy());
+        }
+        busy.insert(key.clone(), 1);
+        Ok(ChatGuard {
+            inflight: &self.inflight,
+            key,
+        })
+    }
+}
+
+/// 진행 중 채팅 자리표. 떨어지면(`Drop`) 자리가 비어서 다음 질문을 받는다.
+#[derive(Debug)]
+pub struct ChatGuard<'a> {
+    inflight: &'a Mutex<HashMap<String, u32>>,
+    key: String,
+}
+
+impl Drop for ChatGuard<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.inflight.lock().expect("잠금 오류");
+        if let Some(n) = busy.get_mut(&self.key) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                busy.remove(&self.key);
+            }
+        }
+    }
+}
+
+/// 미들웨어가 뽑은 클라이언트 IP (프록시 뒤 주소를 고친 값).
+#[derive(Debug, Clone)]
+pub struct ClientIp(pub String);
+
+/// 클라이언트 IP를 정한다. 신뢰 목록에 든 프록시 뒤에서 온 요청만
+/// `X-Forwarded-For` 첫 값을 쓰고, 그 밖에는 TCP 연결 주소를 쓴다.
+/// 둘 다 없으면 `None`이다 (추출기는 `"unknown"`으로 둔다).
+/// Python `request.client.host or "unknown"`과 같은 취지다.
+pub fn resolve_client_ip(
+    peer: Option<std::net::SocketAddr>,
+    forwarded_for: Option<&str>,
+    trusted: &[String],
+) -> Option<String> {
+    let peer_ip = peer.map(|s| s.ip());
+    if !trusted.is_empty()
+        && let Some(peer_ip) = peer_ip
+        && trusted.iter().any(|t| trust_match(t, &peer_ip))
+        && let Some(first) = forwarded_for
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        // 위조 방지는 위 `trust_match`가 맡는다. 값이 IP가 아니면 TCP 주소를 쓴다.
+        if first.parse::<std::net::IpAddr>().is_ok() {
+            return Some(first.to_string());
+        }
+    }
+    peer_ip.map(|ip| ip.to_string())
+}
+
+/// 신뢰 목록 한 줄과 대조한다. `1.2.3.4`처럼 똑같거나 `10.0.0.0/8` 안에 들면 참이다.
+fn trust_match(rule: &str, peer: &std::net::IpAddr) -> bool {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return false;
+    }
+    if let Ok(net) = rule.parse::<ipnet::IpNet>() {
+        return net.contains(peer);
+    }
+    rule.parse::<std::net::IpAddr>().is_ok_and(|addr| &addr == peer)
 }
 
 /// 요청 IP. TCP 정보가 없으면(테스트) `"unknown"`이다 (Python `request.client.host or "unknown"`과 동일).
@@ -72,6 +170,10 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Ip {
         _: &S,
     ) -> Result<Self, Self::Rejection> {
         use axum::extract::ConnectInfo;
+        // 미들웨어가 프록시를 걷어낸 값을 먼저 쓴다.
+        if let Some(resolved) = parts.extensions.get::<ClientIp>() {
+            return Ok(Self(resolved.0.clone()));
+        }
         let ip = parts
             .extensions
             .get::<ConnectInfo<std::net::SocketAddr>>()

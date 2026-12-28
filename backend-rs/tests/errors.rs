@@ -61,6 +61,8 @@ fn test_app() -> (Router, String) {
             password_hash: "해시".to_string(),
             nickname: None,
             created_at: chrono::Utc::now(),
+            status: "approved".to_string(),
+            is_admin: false,
         })
     };
     let token = ufill::auth::create_access_token(
@@ -80,7 +82,10 @@ fn test_app() -> (Router, String) {
             &state,
         ))
         .fallback(fallback_404)
-        .layer(middleware::from_fn(request_id_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_id_middleware,
+        ))
         .with_state(state);
     (app, format!("Bearer {token}"))
 }

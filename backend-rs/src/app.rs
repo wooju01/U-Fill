@@ -21,7 +21,8 @@ use crate::{
     auth,
     errors::{AppError, ErrorBody, RequestId, error_response},
     routers::{
-        auth as auth_router, chat as chat_router, chat_agent as chat_agent_router,
+        admin as admin_router, auth as auth_router, chat as chat_router,
+        chat_agent as chat_agent_router,
         chat_ws as chat_ws_router, consents as consents_router,
         drugs_animal as drugs_animal_router, drugs_human as drugs_human_router,
         drugs_plant as drugs_plant_router, foods as foods_router,
@@ -40,8 +41,13 @@ const REQUEST_ID_HEADER: &str = "x-request-id";
 
 /// 요청마다 ID를 붙이고 응답 헤더로 돌려준다 (Python `add_request_id`와 동일).
 /// 없으면 만든다. 오류 응답 본문에도 같은 값이 들어간다.
+/// 덤으로 클라이언트 IP도 뽑아 둔다 (신뢰 프록시 뒤면 `X-Forwarded-For` 첫 값).
 /// `layer`로 걸어 fallback(404)까지 감싼다 (`route_layer`는 fallback을 빼놓는다).
-pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
+pub async fn request_id_middleware(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     let request_id = req
         .headers()
         .get(REQUEST_ID_HEADER)
@@ -50,6 +56,23 @@ pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
         .map(|v| v.to_string())
         .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
     req.extensions_mut().insert(RequestId(request_id.clone()));
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0);
+    let forwarded = req
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if let Some(ip) = crate::rate_limit::resolve_client_ip(
+        peer,
+        forwarded.as_deref(),
+        &state.settings.trusted_proxies,
+    ) {
+        req.extensions_mut()
+            .insert(crate::rate_limit::ClientIp(ip));
+    }
     let mut res = next.run(req).await;
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         res.headers_mut().insert(REQUEST_ID_HEADER, value);
@@ -130,6 +153,7 @@ pub fn build_router(state: AppState) -> Router {
     // 보호 라우터: 그 밖의 전부. 모듈마다 `protect`로 감싸 merge한다
     // (빈 라우터에 `route_layer`를 걸면 패닉이 나므로 모듈별로 건다).
     let protected = Router::<AppState>::new()
+        .merge(protect(admin_router::router(), &state))
         .merge(protect(consents_router::router(), &state))
         .merge(protect(medications_router::router(), &state))
         .merge(protect(drugs_human_router::router(), &state))
@@ -151,6 +175,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let openapi_router: OpenApiRouter<AppState> = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(health::openapi_router())
+        .merge(admin_router::openapi_router())
         .merge(auth_router::openapi_router())
         .merge(consents_router::openapi_router())
         .merge(medications_router::openapi_router())
@@ -181,6 +206,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(chat_ws_router::router())
         .merge(protected)
         .fallback(fallback_404)
-        .layer(middleware::from_fn(request_id_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_id_middleware,
+        ))
         .with_state(state)
 }

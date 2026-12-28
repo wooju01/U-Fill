@@ -2686,6 +2686,7 @@ dependencies = [
  "dotenvy",
  "encoding_rs",
  "futures-util",
+ "ipnet",
  "jsonwebtoken",
  "pgvector",
  "regex",

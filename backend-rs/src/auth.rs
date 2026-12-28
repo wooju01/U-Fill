@@ -118,6 +118,8 @@ pub struct AuthContext {
     pub user: crate::schemas::auth::UserPublic,
     pub sid: String,
     pub login_at: DateTime<Utc>,
+    /// 관리자 여부. 승인 API 경계에서 쓴다 (응답에는 내보내지 않음).
+    pub is_admin: bool,
 }
 
 /// Bearer 토큰을 검증하고 현재 로그인 사용자·세션을 돌려준다.
@@ -174,6 +176,10 @@ pub async fn authenticate(
     if revoked {
         return Err(AppError::revoked_token());
     }
+    // 발급 뒤 상태가 바뀌었으면(승인 취소·거절) 토큰도 무효다. 로그인 게이트와 이중 방어.
+    if user.status != "approved" {
+        return Err(AppError::invalid_token());
+    }
     Ok(AuthContext {
         user: crate::schemas::auth::UserPublic {
             id: user.id,
@@ -183,5 +189,6 @@ pub async fn authenticate(
         },
         sid: claims.sid,
         login_at: claims.login_at,
+        is_admin: user.is_admin,
     })
 }

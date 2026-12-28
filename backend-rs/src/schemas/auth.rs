@@ -96,6 +96,10 @@ pub struct User {
     pub nickname: Option<String>,
     #[serde(with = "naive_datetime")]
     pub created_at: DateTime<Utc>,
+    /// 승인 상태 (`pending`/`approved`/`rejected`). 가입하면 `pending`이다.
+    pub status: String,
+    /// 관리자 플래그. DB에서 직접 지정한다.
+    pub is_admin: bool,
 }
 
 impl User {
@@ -123,12 +127,13 @@ impl UserPublic {
     }
 }
 
-/// 회원가입 응답.
+/// 회원가입 응답. 신규·기존 ID를 구분하지 않는다 (계정 열거 방지).
+/// 가입하면 `pending`이라 토큰은 주지 않는다.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignupResponse {
     #[serde(default = "default_disclaimer")]
     pub disclaimer: String,
-    pub user: UserPublic,
+    pub message: String,
 }
 
 impl SignupResponse {
@@ -136,6 +141,18 @@ impl SignupResponse {
     pub fn validate(&self) -> Result<(), String> {
         Ok(())
     }
+}
+
+/// 관리자용 사용자 한 줄 (대기 목록).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminUserItem {
+    pub id: i64,
+    pub login_id: String,
+    #[serde(default)]
+    pub nickname: Option<String>,
+    pub status: String,
+    #[serde(with = "naive_datetime")]
+    pub created_at: DateTime<Utc>,
 }
 
 /// 로그인 응답.

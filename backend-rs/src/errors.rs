@@ -139,6 +139,38 @@ impl AppError {
         )
     }
 
+    /// 승인 대기 중이라 로그인할 수 없음 (403). 승인제.
+    pub fn pending_approval() -> Self {
+        Self::new(
+            "PENDING_APPROVAL",
+            "관리자 승인 대기 중입니다. 승인 후 로그인할 수 있습니다.",
+            403,
+        )
+    }
+
+    /// 가입이 거절된 계정 (403). 사유는 돌려주지 않는다.
+    pub fn account_rejected() -> Self {
+        Self::new(
+            "ACCOUNT_REJECTED",
+            "가입이 거절된 계정입니다. 다른 아이디로 다시 신청하세요.",
+            403,
+        )
+    }
+
+    /// 권한 없음 (403). 관리자 전용 경로에서 쓴다.
+    pub fn forbidden() -> Self {
+        Self::new("FORBIDDEN", "권한이 없습니다.", 403)
+    }
+
+    /// 지금 답을 만들고 있어 동시에 물을 수 없음 (429). 사용자당 1건 제한.
+    pub fn chat_busy() -> Self {
+        Self::new(
+            "CHAT_BUSY",
+            "지금 답을 만들고 있어요. 끝난 뒤 다시 물어보세요.",
+            429,
+        )
+    }
+
     /// 예상 못한 실패 (500). DB 오류 등. Python `_unexpected_error`와 같다.
     pub fn internal() -> Self {
         Self::new("INTERNAL_ERROR", "서버 내부 오류가 발생했습니다.", 500)

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (login_id, password_hash, nickname)\n               VALUES ($1, $2, $3)\n               RETURNING id, login_id, password_hash, nickname, created_at",
+  "query": "SELECT id, login_id, password_hash, nickname, created_at, status, is_admin AS \"is_admin: bool\" FROM users WHERE status = $1 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -57,13 +57,33 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "is_admin: bool",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Varchar",
-        "Varchar",
-        "Varchar"
+        "Text"
       ]
     },
     "nullable": [
@@ -71,8 +91,10 @@
       false,
       false,
       true,
+      false,
+      false,
       false
     ]
   },
-  "hash": "31fab9e22ddf868023f4a6cb27b047b089aa28bd932710adbcc51736f7294eaf"
+  "hash": "45eb19fce807fbd7fbaf183634b27cf9b2583e80fc8da821a0c556b3609d9bf5"
 }

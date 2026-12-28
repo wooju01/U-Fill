@@ -31,12 +31,7 @@
     "status": 201,
     "response": {
       "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
-      "user": {
-        "id": 1,
-        "login_id": "parity",
-        "nickname": null,
-        "created_at": "<VOLATILE>"
-      }
+      "message": "신청을 접수했습니다. 관리자 승인 후 로그인할 수 있습니다."
     }
   },
   {
@@ -2616,5 +2611,39 @@
         }
       }
     ]
+  },
+  {
+    "name": "error_pending_approval",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "request": {
+      "login_id": "waiter",
+      "password": "<REDACTED>"
+    },
+    "status": 403,
+    "response": {
+      "code": "PENDING_APPROVAL",
+      "message": "관리자 승인 대기 중입니다. 승인 후 로그인할 수 있습니다.",
+      "status": 403,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "error_account_rejected",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "request": {
+      "login_id": "denied",
+      "password": "<REDACTED>"
+    },
+    "status": 403,
+    "response": {
+      "code": "ACCOUNT_REJECTED",
+      "message": "가입이 거절된 계정입니다. 다른 아이디로 다시 신청하세요.",
+      "status": 403,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
   }
 ]

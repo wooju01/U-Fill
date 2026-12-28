@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, login_id, password_hash, nickname, created_at FROM users WHERE login_id = $1",
+  "query": "SELECT id, login_id, password_hash, nickname, created_at, status, is_admin AS \"is_admin: bool\" FROM users WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -57,11 +57,33 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "is_admin: bool",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Int4"
       ]
     },
     "nullable": [
@@ -69,8 +91,10 @@
       false,
       false,
       true,
+      false,
+      false,
       false
     ]
   },
-  "hash": "3239157c3a1ed8517d1506eef96467357c643778cf4f45416b1ea040edc621d9"
+  "hash": "2a812c51a681b63077dccc74f3144bafde8cdc69fc60061bf9d9382198c8090f"
 }

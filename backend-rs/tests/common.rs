@@ -33,15 +33,41 @@ pub fn mock_state() -> AppState {
     AppState::new_mock(Settings::from_map(&mock_vars(), false).unwrap())
 }
 
+/// 테스트용 승인. 가입(`pending`)한 계정을 `approved`로 바꾼다.
+pub async fn approve_user(state: &AppState, login_id: &str) {
+    use ufill::repositories::users::UsersRepository;
+    let mut users = state.mem.users.lock().expect("잠금 오류");
+    let user = users
+        .get_by_login_id(login_id)
+        .unwrap_or_else(|| panic!("가입되지 않은 아이디: {login_id}"));
+    assert!(users.set_status(user.id, "approved"), "승인 실패");
+}
+
+/// 테스트용 관리자 지정 (승인 + 플래그).
+pub async fn make_admin(state: &AppState, login_id: &str) {
+    use ufill::repositories::users::UsersRepository;
+    let mut users = state.mem.users.lock().expect("잠금 오류");
+    let user = users
+        .get_by_login_id(login_id)
+        .unwrap_or_else(|| panic!("가입되지 않은 아이디: {login_id}"));
+    assert!(users.set_status(user.id, "approved"), "승인 실패");
+    assert!(users.set_admin(user.id, true), "관리자 지정 실패");
+}
+
 /// mock 앱. `build_router`로 실제 라우터를 올려 픽스처와 비교한다.
 #[allow(dead_code)]
 pub fn test_app() -> axum::Router {
     ufill::app::build_router(mock_state())
 }
 
-/// 로그인해서 Bearer 헤더를 만든다. 매번 새 앱 상태라 id는 1부터다.
+/// 가입·승인·로그인해서 Bearer 헤더를 만든다. 매번 새 앱 상태라 id는 1부터다.
+/// 가입은 `pending`이라 테스트에서 승인한 뒤 로그인한다.
 #[allow(dead_code)]
-pub async fn login_header(app: &axum::Router, login_id: &str) -> String {
+pub async fn login_header(
+    state: &AppState,
+    app: &axum::Router,
+    login_id: &str,
+) -> String {
     use axum::{
         body::{Body, to_bytes},
         extract::Request,
@@ -56,6 +82,7 @@ pub async fn login_header(app: &axum::Router, login_id: &str) -> String {
         .unwrap();
     let res = app.clone().oneshot(signup).await.unwrap();
     assert_eq!(res.status(), axum::http::StatusCode::CREATED);
+    approve_user(state, login_id).await;
     let login = Request::builder()
         .method("POST")
         .uri("/api/v1/auth/login")

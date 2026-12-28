@@ -111,7 +111,7 @@ async fn setup(login_id: &str) -> Setup {
     strict();
     let state = common::mock_state();
     let app = build_router(state.clone());
-    let header = common::login_header(&app, login_id).await;
+    let header = common::login_header(&state, &app, login_id).await;
     let token = header.strip_prefix("Bearer ").unwrap().to_string();
     Setup { state, token }
 }
@@ -360,7 +360,7 @@ async fn ws_resume_others_is_404() {
     let setup = setup("testuser").await;
     // 같은 서버에 다른 사용자로 가입한다.
     let app = build_router(setup.state.clone());
-    let header = common::login_header(&app, "other").await;
+    let header = common::login_header(&setup.state, &app, "other").await;
     let other_token = header.strip_prefix("Bearer ").unwrap().to_string();
     let answerer = answerer(&setup);
     let mut first = FakeSession::ask(&setup.token, ask_body(None, QUESTION));
@@ -533,7 +533,7 @@ async fn conversations_crud_matches_python() {
     strict();
     let state = common::mock_state();
     let app = build_router(state.clone());
-    let header = common::login_header(&app, "testuser").await;
+    let header = common::login_header(&state, &app, "testuser").await;
     // 로그인 필수.
     let (status, _) = common::call(&app, "GET", "/api/v1/chat/conversations", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

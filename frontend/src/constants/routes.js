@@ -3,6 +3,7 @@ export const ROUTES = {
   home: '/',
   login: '/login',
   signup: '/signup',
+  admin: '/admin',
   search: '/search',
   drugDetail: (kind, id) => `/drugs/${kind}/${id}`,
   medications: '/medications',

@@ -159,6 +159,7 @@ fn authed_router() -> axum::Router {
         },
         sid: "test-sid".to_string(),
         login_at: Utc::now(),
+        is_admin: false,
     };
     ufill::routers::search_stream::router()
         .layer(Extension(ctx))

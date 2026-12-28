@@ -43,8 +43,9 @@ async fn run_fixture(
     uri: &str,
     body: Option<serde_json::Value>,
 ) {
-    let app = common::test_app();
-    let auth = common::login_header(&app, "parity2").await;
+    let state = common::mock_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = common::login_header(&state, &app, "parity2").await;
     for (setup_method, setup_uri, setup_body) in setups {
         let (status, _) =
             common::call(&app, &setup_method, &setup_uri, Some(&auth), setup_body).await;

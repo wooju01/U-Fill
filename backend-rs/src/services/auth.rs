@@ -19,33 +19,37 @@ fn public_of(user: &User) -> UserPublic {
     }
 }
 
-/// 가입. 아이디가 있으면 409, 비밀번호가 72바이트를 넘으면 422다.
-/// 이미 있는 아이디라도 해시를 한 번 돌려 시간 차이를 줄인다 (Python과 동일).
+/// 가입 신청. 신규·기존 ID를 구분하지 않고 항상 성공을 돌린다 (계정 열거 방지).
+/// 이미 있는 아이디라도 해시를 한 번 돌려 시간 차이를 맞춘다.
+/// 가입하면 `pending`이라 로그인은 승인 뒤에 된다. 비밀번호가 72바이트를 넘으면 422다.
 pub async fn signup(
     users: &Users,
     login_id: &str,
     password: &str,
     nickname: Option<String>,
-) -> Result<UserPublic, AppError> {
+) -> Result<(), AppError> {
     if password.len() > 72 {
         // 스키마 검증을 우회해 직접 호출되는 경우를 위한 이중 방어 (bcrypt 72바이트 한계).
         return Err(AppError::password_too_long());
     }
     if users.get_by_login_id(login_id).await?.is_some() {
+        // 거절 계정의 같은 ID 재신청도 여기서 막힌다 (똑같은 성공 응답).
         let _ = auth_core::hash_password(password);
-        return Err(AppError::duplicate_login_id());
+        return Ok(());
     }
     let now = Utc::now();
-    let user = users
+    users
         .add(User {
             id: users.next_id().await?,
             login_id: login_id.to_string(),
             password_hash: auth_core::hash_password(password),
             nickname,
             created_at: now,
+            status: "pending".to_string(),
+            is_admin: false,
         })
         .await?;
-    Ok(public_of(&user))
+    Ok(())
 }
 
 /// 로그인. 맞으면 사용자·토큰을 함께 돌린다.
@@ -64,6 +68,13 @@ pub async fn login(
     };
     if !auth_core::verify_password(password, &user.password_hash) {
         return Err(AppError::invalid_credentials());
+    }
+    // 승인 전에는 토큰 발급 자체를 막는다. 상태별 안내를 구분한다.
+    if user.status == "pending" {
+        return Err(AppError::pending_approval());
+    }
+    if user.status == "rejected" {
+        return Err(AppError::account_rejected());
     }
     let sid = uuid::Uuid::new_v4().simple().to_string();
     let token = auth_core::create_access_token(

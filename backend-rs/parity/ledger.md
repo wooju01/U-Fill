@@ -4,16 +4,17 @@
 제외는 이유를 여기에 적은 것만 제외로 친다. 상태: 미착수/진행/일치/차이 있음/제외.
 라우터 파일 19개(`routers/*.py`)는 라우트 행으로만 세고 파일 행을 따로 두지 않는다 (중복 계산 방지).
 기준 커밋 `9f30521`, 6단계 종료 시점 (2026-12-22).
+승인제 반영 후: 라우터 59개 중 일치 58·차이 있음 1(`POST /api/v1/auth/signup`, 의도적. 아래 승인제 절 신규 7부품은 59개 집계 밖).
 
 ## 라우터 59개 (`parity/routes.txt`·`openapi.json` 기준)
 
 | # | 부품 (메서드 경로) | 상태 | 검증 방법 | 비고 |
 |---|---|---|---|---|
-| 1 | `POST /api/v1/auth/login` | 일치 | tests/auth_api.rs 픽스처 대조 | 4단계 |
+| 1 | `POST /api/v1/auth/login` | 일치 | tests/auth_api.rs 픽스처 대조 (승인 뒤 로그인. 미승인은 아래 승인제 절) | 4단계·승인제 |
 | 2 | `POST /api/v1/auth/logout` | 일치 | tests/auth_api.rs 픽스처 대조 | 4단계 |
 | 3 | `DELETE /api/v1/auth/me` | 일치 | tests/auth_api.rs 픽스처 대조 | 4단계 |
 | 4 | `GET /api/v1/auth/me` | 일치 | tests/auth_api.rs 픽스처 대조 | 4단계 |
-| 5 | `POST /api/v1/auth/signup` | 일치 | tests/auth_api.rs 픽스처·422 대조 | 4단계 |
+| 5 | `POST /api/v1/auth/signup` | 차이 있음 | 승인제 일반 응답(`{disclaimer, message}`, 항상 201)으로 의도적 변경. Python(구 형·409)은 동결. tests/auth_api.rs 픽스처·422 대조 | 승인제 |
 | 6 | `POST /api/v1/chat` | 일치 | tests/chat_http.rs 픽스처 대조 (mock) | 8-1·mock 경로. 본문 JSON 파싱 실패 시 `ctx.error` 문구는 파서별 상이 |
 | 7 | `GET /api/v1/chat/conversations` | 일치 | `tests/chat_http.rs` 대화 4종 (mock 저장소. 실DB 경로는 `repositories_live` CRUD) | 8-2 |
 | 8 | `DELETE /api/v1/chat/conversations/{conversation_id}` | 일치 | `tests/chat_http.rs` 대화 4종 (mock 저장소) | 8-2 |
@@ -69,6 +70,18 @@
 | 58 | `GET /api/v1/supplements/{drug_id}` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
 | 59 | `GET /health` | 일치 | `tests/health.rs` 픽스처 정합 | 1단계 |
 
+## 승인제·A 묶음 (Rust 신규, Python 대응 없음 — 승인제 설계 승인에 따른 의도적 추가. 59개 집계 밖)
+
+| 부품 | 상태 | 검증 방법 |
+|---|---|---|
+| `POST /api/v1/auth/signup` 일반 응답 (신규·기존 ID 구분 없이 항상 201 `{disclaimer, message}`, 중복 경로 더미 bcrypt 1회) | 일치 | tests/approval.rs 타이밍 균일화 (같은 상태·같은 본문) |
+| `POST /api/v1/auth/login` 승인 게이트 (pending→403 `PENDING_APPROVAL`, rejected→403 `ACCOUNT_REJECTED`, 승인 전 토큰 발급 차단) | 일치 | tests/approval.rs 4종 + 픽스처 `error_pending_approval`·`error_account_rejected` |
+| `GET /api/v1/admin/users`·`POST .../{id}/approve`·`POST .../{id}/reject` (관리자만, `is_admin`. 상태전이는 pending에서만) | 일치 | tests/approval.rs 전 과정 (목록→승인→로그인, 거절→재신청 차단, 비관리자 403) |
+| 미승인 토큰 무효 (서명 위조·승인 취소 후 토큰은 401) | 일치 | tests/approval.rs 위조 토큰 401 |
+| 채팅 사용자별 rate limit (분당 6건·동시 1건, HTTP·WS 합산 키 `user:chat:{id}`/`chat:{id}`, 초과 429 `TOO_MANY_REQUESTS`/`CHAT_BUSY` + 재시도 안내) | 일치 | tests/approval.rs 7번째 429 |
+| `TRUSTED_PROXIES` (기본 빈값, 신뢰 프록시 뒤에서만 XFF 첫 값, 그 밖엔 peer IP) | 일치 | tests/approval.rs 단위 4종 |
+| 프론트 `/admin` (대기 목록·승인·거절, 비관리자는 안내) + 가입 화면 승인 대기 안내 | 일치 | 프론트 빌드 통과 (브라우저 렌더링 미확인) |
+
 ## 실시간 계약 (HTTP 라우트와 별도: 라우트 매칭·프로토콜이 다르다)
 
 | 부품 | 상태 | 검증 방법 |
@@ -92,10 +105,10 @@
 |---|---|---|---|---
 | `core/config.py` | `config.rs` | 일치 | `tests/config.rs` 10개 (+psycopg 제거·엄격 파싱·dotenv 탐색) |
 | `core/errors.py` | `errors.rs` | 일치 | tests/errors.rs 7개+auth_api·422 4종 HTTP 대조 |
-| `core/exceptions.py` | `errors.rs` | 일치 | `tests/errors.rs` 7개 + 오류 픽스처 4종 HTTP 대조 (422·로그인 실패 포함) | 1단계 |
+| `core/exceptions.py` | `errors.rs` | 일치 | `tests/errors.rs` 7개 + 오류 픽스처 6종 HTTP 대조 (422·로그인 실패·승인대기·거절 포함). `PENDING_APPROVAL`·`ACCOUNT_REJECTED`·`FORBIDDEN`·`CHAT_BUSY` 추가 | 1단계·승인제 |
 | `core/llm_server.py` | `llm_server.rs` | 일치 | tests/llm_server.rs 9개 + 실기동 1회 (macOS) |
 | `core/logging.py` | `main.rs`(tracing) | 일치 | tracing 배선 + `llm_server::ensure` 자동 실행 (5-2) | 5단계 |
-| `core/rate_limit.py` | `rate_limit.rs` | 일치 | auth signup·login에 배선. 전용 한계(429) 픽스처는 없음 | 4단계 |
+| `core/rate_limit.py` | `rate_limit.rs` | 일치 | auth signup·login + 채팅 사용자별(분당 6·동시 1, HTTP·WS 합산). tests/approval.rs 429 대조. `TRUSTED_PROXIES`·`ClientIp` 추가 (Python 대응 없음) | 4단계·승인제 |
 | `core/security.py` | `auth.rs` | 일치 | `tests/auth_spike.rs` 3개. Python→Rust 해시 3·토큰 8, Rust→Python 해시·토큰 각 1, 슬라이딩·절대수명·폐기(실DB) |
 | `core/uuid7.py` | `uuid7.rs` | 일치 | `tests/db_types.rs` 형식 1개 + 라이브 hex 배치 1개 |
 | `db/database.py` | `db.rs` | 일치 | 풀·`RepoError`·`tests/db_types.rs` 라이브 4개 (timestamptz·JSONB·uuid7) |
@@ -157,7 +170,7 @@
 | `repositories/ocr_jobs.py` | `repositories/ocr_jobs.rs` | 일치 | `tests/repositories2.rs` InMemory + 실DB 저장→멱등→삭제(`repositories_live`). hex→UUID 파싱 실패는 인자 오류 |
 | `repositories/pill_identities.py` | `repositories/pill_identities.rs` | 일치 | `tests/repositories2.rs` InMemory + 실DB 적재→검색→삭제(`repositories_live`) |
 | `repositories/sessions.py` | `repositories/sessions.rs` | 일치 | `tests/repositories1.rs` + 실DB 폐기→조회(`repositories_live`) |
-| `repositories/users.py` | `repositories/users.rs` | 일치 | `tests/repositories1.rs` + 실DB 쓰기→읽기→삭제(`repositories_live`) |
+| `repositories/users.py` | `repositories/users.rs` | 일치 | `tests/repositories1.rs` + 실DB 쓰기→읽기→삭제(`repositories_live`). `status`·`is_admin`·`set_status`·`set_admin`·`list_by_status` 추가 (Python 대응 없음) | 승인제 |
 | `rules/chat_guard/audience.py` | `backend-rs/src/rules/chat_guard/audience.rs` | 일치 | `tests/rules_guard*.rs` 게이트 케이스 |
 | `rules/chat_guard/food.py` | `backend-rs/src/rules/chat_guard/food.rs` | 일치 | `tests/rules_guard*.rs` 게이트 케이스 |
 | `rules/chat_guard/grounding.py` | `backend-rs/src/rules/chat_guard/grounding.rs` | 일치 | `tests/rules_guard*.rs` 게이트 케이스 |
@@ -175,7 +188,7 @@
 | `rules/pharmacy_hours.py` | `backend-rs/src/rules/pharmacy_hours.rs` | 일치 | 포팅 + 예시 테스트 + 5-1 약국/병원 픽스처 대조 | 5단계 |
 | `rules/pill_match.py` | `backend-rs/src/rules/pill_match.rs` | 일치 | 포팅 + tests/pill_chat_photo.rs 23개 (분할선·NFKC·한 글자 기호) |
 | `rules/symptoms.py` | `backend-rs/src/rules/symptoms.rs` | 일치 | 4·7·8단계 사용 + 오타 교정 증상 차단(운영본 D diff) | 4·7·8·10단계 |
-| `schemas/auth.py` | `backend-rs/src/schemas/auth.rs` | 일치 | `tests/schemas.rs` |
+| `schemas/auth.py` | `backend-rs/src/schemas/auth.rs` | 일치 | `tests/schemas.rs`. `SignupResponse`→`{disclaimer, message}` 변경 + `AdminUserItem`·`status`·`is_admin` 추가 (Python 대응 없음) | 승인제 |
 | `schemas/care_visits.py` | `backend-rs/src/schemas/care_visits.rs` | 일치 | `tests/schemas.rs` |
 | `schemas/chat.py` | `backend-rs/src/schemas/chat.rs` | 일치 | `tests/schemas.rs` |
 | `schemas/chat_history.py` | `backend-rs/src/schemas/chat_history.rs` | 일치 | `tests/schemas.rs` |
@@ -194,7 +207,7 @@
 | `schemas/schedule.py` | `backend-rs/src/schemas/schedule.rs` | 일치 | `tests/schemas.rs` |
 | `schemas/search.py` | `backend-rs/src/schemas/search.rs` | 일치 | `tests/schemas.rs` |
 | `schemas/summary.py` | `backend-rs/src/schemas/summary.rs` | 일치 | `tests/schemas.rs` |
-| `services/auth.py` | `services/auth.rs` | 일치 | tests/auth_api.rs 5종+spike |
+| `services/auth.py` | `services/auth.rs` | 일치 | tests/auth_api.rs 5종+spike. 승인 게이트(pending·rejected 차단, 가입 일반 응답+더미 해싱)는 Python 대응 없음 | 4단계·승인제 |
 | `services/care_visits.py` | `services/care_visits.rs` | 일치 | tests/medications.rs visits 4종 |
 | `services/chat/correct.py` | `services/chat/correct.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
 | `services/chat/flow.py` | `services/chat/flow.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |

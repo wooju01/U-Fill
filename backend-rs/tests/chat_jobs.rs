@@ -114,7 +114,7 @@ async fn start_answer_saves_question_and_pending() {
     strict();
     let state = common::mock_state();
     let app = build_router(state.clone());
-    let _header = common::login_header(&app, "testuser").await;
+    let _header = common::login_header(&state, &app, "testuser").await;
     let history = mock_history(&state);
     let answerer = Answerer::of(&state);
     let job = answerer

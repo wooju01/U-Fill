@@ -1095,6 +1095,10 @@ async fn post_chat(
     body: Bytes,
 ) -> Result<Json<ChatResponse>, AppError> {
     let body = parse_chat_request(&body)?;
+    // 사용자별 채팅 제한 (WS와 합산: 분당 6건·동시 1건).
+    let uid = auth.user.id.to_string();
+    state.rate_limiter.check_user("chat", &uid, 6)?;
+    let _chat_slot = state.rate_limiter.begin_chat(&uid)?;
     let handle = Handle::current();
     let slot = Arc::new(ErrorSlot::default());
     let factory = ctx_factory(
@@ -1138,6 +1142,10 @@ async fn post_chat_stream(
     body: Bytes,
 ) -> Result<Response, AppError> {
     let body = parse_chat_request(&body)?;
+    // 사용자별 채팅 제한 (WS와 합산: 분당 6건·동시 1건).
+    let uid = auth.user.id.to_string();
+    state.rate_limiter.check_user("chat", &uid, 6)?;
+    let _chat_slot = state.rate_limiter.begin_chat(&uid)?;
     let handle = Handle::current();
     let slot = Arc::new(ErrorSlot::default());
     let factory = ctx_factory(
