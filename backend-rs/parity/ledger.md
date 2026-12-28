@@ -90,7 +90,7 @@
 | 리트리버 확장 (`search_section`·효능어·`_word_pattern`, 가드·규칙 추가) | 일치 | tests/rules_c.rs 13종 |
 | 약 검색 (`word` 스테이지·증상/병 지름길·LATE·`answer` 제거·`match:word`) | 일치 | tests/search_c.rs 11종 + 구 테스트 신 프로토콜로 갱신 |
 | 알약 3단계 (`look→imprint→candidates`, Qwen3.5 단일, 밝기·부분일치·근사모양) | 일치 | tests/pill_c.rs 20종 + HTTP 3단계 재현 |
-| 동물약 (미착수) | 미착수 | 다음 덩어리 |
+| 동물약 파서·분류·브랜치 | 일치 | tests/animal_c.rs 26종 (실DB 미검증) |
 | llama watch·think budget·vision 기본값·모델 등록 | 일치 | tests/infra_c.rs 10종 + main 배선 |
 
 ## 승인제·A 묶음 (Rust 신규, Python 대응 없음 — 승인제 설계 승인에 따른 의도적 추가. 59개 집계 밖)

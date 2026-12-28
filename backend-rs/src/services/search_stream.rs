@@ -15,9 +15,17 @@ use serde_json::{Value, json};
 
 use crate::{
     errors::AppError,
-    rules::symptoms::SYMPTOMS,
+    rag::retriever::mock_animal_words,
+    rules::{animal_query::parse_animal_query, symptoms::SYMPTOMS},
     schemas::search::SearchHit,
-    services::{mock_clients::LlmClient, mock_data, search::log_semantic_scores},
+    services::{
+        mock_clients::LlmClient,
+        mock_data,
+        search::{
+            ANIMAL_BY_CLASS, ANIMAL_NAME_SIMILARITY, ANIMAL_NO_EFFICACY, ANIMAL_SOURCE,
+            log_semantic_scores,
+        },
+    },
 };
 
 /// Python `services/search._SYSTEM`과 같다 (mock 설명용으로 둔다).
@@ -182,6 +190,89 @@ fn done_event() -> Value {
     json!( {"type": "done"})
 }
 
+/// 동물용 약 검색. Python `_animal_stream`과 같다.
+///
+/// 효능 글이 없어 의미 검색을 하면 상관없는 약이 나오므로 제품명·성분에 적힌 글자로만 찾는다.
+/// 제품명이 맞는 약 → 성분에 적힌 약·약 종류('항생제')의 성분이 든 약 → (한 낱말이면) 공공 API → 비슷한 제품명(오타).
+///
+/// adapt: 동기 자리라 동물 낱말 조회는 mock 자료(`mock_animal_words`)에서 찾는다. 실DB 연결 때 검색기 자리를 붙인다.
+fn animal_search_stream(query: &str, top_k: usize, deps: &StreamDeps) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let parsed = parse_animal_query(query);
+    let one_word = looks_like_product_name(query);
+    let named: Vec<SearchHit> = match (deps.search_by_name)(query, Some("animal"), top_k) {
+        Ok(found) => found.into_iter().filter(|h| h.score >= 1.0).collect(),
+        Err(error) => {
+            out.push(error_event(&error));
+            out.push(done_event());
+            return out;
+        }
+    };
+    let named_empty = named.is_empty();
+    let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
+    let mut written = mock_animal_words(&mock_data::mock_drugs(), &parsed, top_k);
+    written.retain(|h| !seen.contains(&h.drug_id));
+    let mut hits = named;
+    hits.extend(written);
+    hits.truncate(top_k);
+    if !hits.is_empty() {
+        out.push(hits_event("db", &hits));
+        if !parsed.classes.is_empty() {
+            let mut message = ANIMAL_BY_CLASS.to_string();
+            if hits.len() >= top_k {
+                message = format!(
+                    "맞는 약이 많아 {top_k}개까지만 보여 드려요. 성분 이름으로 검색하면 더 좁혀 볼 수 있어요. {message}"
+                );
+            }
+            out.push(json!({"type": "warning", "source": ANIMAL_SOURCE, "message": message}));
+        } else if named_empty && !one_word {
+            out.push(
+                json!({"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}),
+            );
+        }
+        out.push(done_event());
+        return out;
+    }
+    if let Some(api_search) = deps.api_search
+        && parsed.classes.is_empty()
+    {
+        for (source, found) in api_search(query, Some("animal"), false) {
+            match found {
+                None => out.push(api_warning(&source, false)),
+                Some(found) => {
+                    out.push(api_hits_event(&source, &found));
+                    hits.extend(found);
+                }
+            }
+        }
+    }
+    if hits.is_empty() {
+        let least = if one_word {
+            0.0
+        } else {
+            ANIMAL_NAME_SIMILARITY
+        };
+        match (deps.search_by_name)(query, Some("animal"), top_k) {
+            Ok(found) => {
+                hits = found.into_iter().filter(|h| h.score >= least).collect();
+            }
+            Err(error) => {
+                out.push(error_event(&error));
+                out.push(done_event());
+                return out;
+            }
+        }
+        out.push(hits_event("semantic", &hits));
+        if hits.is_empty() || !one_word {
+            out.push(
+                json!({"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}),
+            );
+        }
+    }
+    out.push(done_event());
+    out
+}
+
 /// 통합 검색 스트림. 사건 순서는 Python `unified_search_stream`과 같다.
 /// - 저장된 정보에 제품명이 그대로 맞는 약이 있으면: db → (DUR만 있으면 db 한 번 더) → done
 /// - 없으면: api 결과마다 hits(api) → 못 찾았으면 word(효능 글 일치) → semantic → done
@@ -199,6 +290,10 @@ pub fn unified_search_stream(
     top_k: usize,
     deps: &StreamDeps,
 ) -> Vec<Value> {
+    // 동물용 약은 효능 글이 없어 따로 찾는다. Python `unified_search_stream`의 animal 분기와 같다.
+    if kind == Some("animal") {
+        return animal_search_stream(query, top_k, deps);
+    }
     let mut out: Vec<Value> = Vec::new();
     // 1) 저장된 정보에서 제품명이 그대로 맞는 약을 먼저 찾는다 (임베딩 없이, 바로).
     let saved: Vec<SearchHit> = match (deps.search_by_name)(query, kind, top_k) {

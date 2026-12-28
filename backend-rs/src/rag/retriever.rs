@@ -14,6 +14,8 @@ use sqlx::Row;
 use crate::{
     db::PgPool,
     errors::AppError,
+    rules::animal_classes::class_pattern_matches,
+    rules::animal_query::{AnimalQuery, species_query_mentioned, word_mentioned},
     schemas::{drugs::DrugDetail, search::SearchHit},
 };
 
@@ -74,6 +76,17 @@ pub trait Retriever {
         limit: usize,
     ) -> impl std::future::Future<Output = Result<Vec<SearchHit>, AppError>> + Send {
         let _ = (words, limit);
+        async { Ok(Vec::new()) }
+    }
+
+    /// 제품명·성분에 찾을 낱말이 모두 적힌 동물용 약 (임베딩 없이 DB에서 바로). 약 하나당 하나.
+    /// Python `search_animal_words`와 같다. 기본은 빈 목록.
+    fn search_animal_words(
+        &self,
+        query: &AnimalQuery,
+        limit: usize,
+    ) -> impl std::future::Future<Output = Result<Vec<SearchHit>, AppError>> + Send {
+        let _ = (query, limit);
         async { Ok(Vec::new()) }
     }
 }
@@ -180,6 +193,142 @@ pub fn search_by_efficacy_words_query(words: &[String]) -> (String, Vec<String>)
         n + 4
     );
     (sql, binds)
+}
+
+/// 동물용 약 낱말 검색 SQL. Python `PgVectorRetriever.search_animal_words`와 같다.
+///
+/// 동물을 말했으면 그 동물이 적힌 약만 본다 (적히지 않은 약은 다른 동물 약일 수 있어 뺀다).
+/// $1.. 찾을 낱말 정규식(제품명·성분), 그다음 약 종류 성분 정규식(성분만),
+/// 그다음 미리보기 길이, 마지막 개수.
+pub fn search_animal_words_sql(words: usize, classes: usize) -> String {
+    let ingredients = "array_to_string(d.ingredients, ' ')";
+    let mut conds = vec!["d.kind = 'animal'".to_string()];
+    for i in 0..words {
+        conds.push(format!(
+            "(d.product_name || ' ' || {ingredients}) ~* ${}",
+            i + 1
+        ));
+    }
+    for i in 0..classes {
+        conds.push(format!("{ingredients} ~* ${}", words + i + 1));
+    }
+    // 약 종류는 수천 개가 맞을 수 있어, 한 성분만 늘어서지 않게 성분마다 하나씩 돌아가며 보여 준다.
+    let order = if classes > 0 {
+        format!(
+            "row_number() OVER (PARTITION BY {ingredients} ORDER BY length(d.product_name), d.id), "
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "SELECT d.id AS drug_id, d.kind AS kind, d.product_name AS product_name, \
+            d.permit_status AS permit_status, s.section_type AS section_type, \
+            s.source AS source, s.body AS body \
+        FROM drugs d \
+        JOIN LATERAL ( \
+            SELECT section_type, source, left(body, ${}) AS body FROM drug_sections \
+            WHERE drug_id = d.id ORDER BY id LIMIT 1 \
+        ) s ON true \
+        WHERE {} \
+        ORDER BY {order}length(d.product_name), d.product_name, d.id LIMIT ${}",
+        words + classes + 1,
+        conds.join(" AND "),
+        words + classes + 2
+    )
+}
+
+/// mock 동물용 약 낱말 찾기. `MockRetriever`는 원본처럼 비워 두고, 동기 mock 경로(스트림·검색 mock)가 쓴다.
+///
+/// 제품명·성분에 찾을 낱말이 모두 적혀 있어야 하고, 약 종류는 성분에만 견준다.
+/// Python `search_animal_words`의 조건·순서(종류가 있으면 성분별 돌아가며)와 같다.
+pub fn mock_animal_words(
+    drugs: &[DrugDetail],
+    query: &AnimalQuery,
+    top_k: usize,
+) -> Vec<SearchHit> {
+    if query.words.is_empty() && query.species.is_none() && query.classes.is_empty() {
+        return Vec::new();
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, drug) in drugs.iter().enumerate() {
+        if drug.kind != "animal" {
+            continue;
+        }
+        let haystack = format!("{} {}", drug.product_name, drug.ingredients.join(" "));
+        if query
+            .species
+            .as_deref()
+            .is_some_and(|s| !species_query_mentioned(s, &haystack))
+        {
+            continue;
+        }
+        if !query.words.iter().all(|w| word_mentioned(w, &haystack)) {
+            continue;
+        }
+        let ingredients = drug.ingredients.join(" ");
+        if !query
+            .classes
+            .iter()
+            .all(|c| class_pattern_matches(c, &ingredients))
+        {
+            continue;
+        }
+        if query.classes.is_empty() {
+            order.push(i);
+        } else if let Some(group) = groups.iter_mut().find(|(key, _)| *key == ingredients) {
+            group.1.push(i);
+        } else {
+            groups.push((ingredients, vec![i]));
+        }
+    }
+    if query.classes.is_empty() {
+        // 제품명 짧은 순.
+        order.sort_by_key(|&i| {
+            (
+                drugs[i].product_name.chars().count(),
+                drugs[i].product_name.clone(),
+                drugs[i].id,
+            )
+        });
+    } else {
+        // 성분마다 하나씩 돌아가며 (PARTITION BY + row_number와 같다).
+        for (_, group) in groups.iter_mut() {
+            group.sort_by_key(|&i| {
+                (
+                    drugs[i].product_name.chars().count(),
+                    drugs[i].product_name.clone(),
+                    drugs[i].id,
+                )
+            });
+        }
+        let depth = groups.iter().map(|(_, g)| g.len()).max().unwrap_or(0);
+        for round in 0..depth {
+            for (_, group) in groups.iter() {
+                if let Some(&i) = group.get(round) {
+                    order.push(i);
+                }
+            }
+        }
+    }
+    order
+        .into_iter()
+        .take(top_k)
+        .filter_map(|i| {
+            let drug = &drugs[i];
+            drug.sections.first().map(|section| SearchHit {
+                drug_id: drug.id,
+                kind: drug.kind.clone(),
+                product_name: drug.product_name.clone(),
+                section_type: section.section_type.clone(),
+                snippet: section.body.clone(),
+                score: 1.0,
+                source: section.source.clone(),
+                match_: "word".to_string(),
+                permit_status: drug.permit_status.clone(),
+            })
+        })
+        .collect()
 }
 
 /// 약 하나당 결과 하나. Python `PgVectorRetriever.search`의 `seen` 모음과 같다.
@@ -634,6 +783,43 @@ impl Retriever for SqlRetriever {
                     .map_err(|_| AppError::internal())?,
             };
             hits.push(Self::hit(row, name_score, "name"));
+        }
+        Ok(hits)
+    }
+
+    async fn search_animal_words(
+        &self,
+        query: &AnimalQuery,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, AppError> {
+        // 동물을 말했으면 그 동물이 적힌 약만 본다. 찾을 낱말·종류가 모두 비면 빈 목록.
+        let written: Vec<&str> = query
+            .words
+            .iter()
+            .map(String::as_str)
+            .chain(query.species.as_deref())
+            .collect();
+        if written.is_empty() && query.classes.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut qb =
+            sqlx::QueryBuilder::new(search_animal_words_sql(written.len(), query.classes.len()));
+        for word in &written {
+            qb.push_bind(*word);
+        }
+        for class in &query.classes {
+            qb.push_bind(class);
+        }
+        qb.push_bind(SNIPPET_CHARS);
+        qb.push_bind(limit as i64);
+        let rows = qb
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| AppError::internal())?;
+        let mut hits = Vec::with_capacity(rows.len());
+        for r in rows {
+            hits.push(Self::read_row(&r, 1.0, "word")?);
         }
         Ok(hits)
     }

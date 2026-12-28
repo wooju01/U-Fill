@@ -2,6 +2,8 @@
 //!
 //! `chat_guard`는 다른 작업자가 만든다.
 
+pub mod animal_classes;
+pub mod animal_query;
 pub mod chat_guard;
 pub mod drug_classes;
 pub mod intake_limits;

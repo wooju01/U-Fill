@@ -4,13 +4,16 @@
 //! 실DB 경로(`MOCK_DRUG_DB=false`)는 임베딩 + `rag::retriever::SqlRetriever`로 찾는다.
 //! 공공 API 적재(`load_by_name`)·실시간 스트리밍(`/search/stream`)은 통합 때 연결한다.
 
+use std::collections::HashSet;
+
 use crate::{
     errors::AppError,
     providers::{
         embedding::make_embedding,
         llm::{Llm, make_llm},
     },
-    rag::retriever::{Retriever, SqlRetriever},
+    rag::retriever::{Retriever, SqlRetriever, mock_animal_words},
+    rules::animal_query::{AnimalQuery, parse_animal_query},
     schemas::{
         common::default_disclaimer,
         search::{SearchHit, SearchResponse},
@@ -21,6 +24,17 @@ use crate::{
 
 const SYSTEM: &str = "검색된 약 정보만 근거로, 의학적 판단 없이 2문장 이내로 설명하라.";
 const NOT_FOUND: &str = "관련 정보를 찾지 못했습니다.";
+
+/// 동물용 약 자료 출처. Python `providers/public_data/animal_csv.SOURCE`와 같다.
+pub const ANIMAL_SOURCE: &str = "농림축산검역본부 동물용의약품 허가";
+/// 동물용 약 자료에는 효능·대상 동물 칸이 없어 제품명·성분에 적힌 글자로만 찾는다는 안내.
+/// Python `services/search.ANIMAL_NO_EFFICACY`와 같다.
+pub const ANIMAL_NO_EFFICACY: &str = "동물용 약 자료에는 어떤 병에 쓰는지(효능)와 대상 동물이 따로 적혀 있지 않아서, 제품명이나 성분에 검색어가 적힌 약만 찾을 수 있어요. 성분으로 찾을 때는 동물 이름을 빼고 검색해 보세요. 증상에 맞는 약은 동물병원에서 확인해 주세요.";
+/// 약 종류 이름을 대표 성분으로 찾았다는 안내. Python `services/search.ANIMAL_BY_CLASS`와 같다.
+pub const ANIMAL_BY_CLASS: &str = "약 종류 이름은 대표 성분으로 찾은 결과예요. 자료에 약 종류가 적혀 있지 않아서 목록에 없는 성분의 약은 빠질 수 있어요. 어떤 약을 쓸지는 수의사와 상담하세요.";
+/// 문장 검색에서 오타로 볼 만큼 제품명이 비슷한 기준.
+/// Python `services/search._ANIMAL_NAME_SIMILARITY`와 같다.
+pub const ANIMAL_NAME_SIMILARITY: f64 = 0.65;
 
 /// 의미 검색 코사인 점수를 로그에 남긴다 (실제 사용에서 점수가 어떻게 나오는지 보려고).
 /// Python `_log_semantic_scores`와 같다.
@@ -52,10 +66,91 @@ pub async fn unified_search(
     kind: Option<&str>,
     top_k: usize,
 ) -> Result<SearchResponse, AppError> {
+    // 동물용 약은 효능 글이 없어 의미 검색을 쓰지 않고 제품명·성분에 적힌 글자로만 찾는다.
+    if kind == Some("animal") {
+        return animal_search(state, query, top_k).await;
+    }
     if state.settings.is_mock("drug_db") {
         return Ok(mock_search_response(query, kind, top_k));
     }
     real_search(state, query, kind, top_k).await
+}
+
+/// 동물용 약 검색. Python `_animal_stream`의 저장된-정보 부분과 같다.
+///
+/// 제품명이 맞는 약 → 성분에 적힌 약·약 종류의 성분이 든 약. 의미 검색은 상관없는 약을 내므로 쓰지 않고,
+/// 공공 API·오타 분기는 스트림(`search_stream`)이 맡는다.
+async fn animal_search(
+    state: &AppState,
+    query: &str,
+    top_k: usize,
+) -> Result<SearchResponse, AppError> {
+    let q = query.trim();
+    let parsed = parse_animal_query(q);
+    let mut hits = if state.settings.is_mock("drug_db") {
+        mock_animal_search(q, &parsed, top_k)
+    } else {
+        real_animal_search(state, q, &parsed, top_k).await?
+    };
+    hits.truncate(top_k);
+    let llm = make_llm(&state.settings, None);
+    let answer = answer(&llm, q, &hits).await?;
+    Ok(SearchResponse {
+        disclaimer: default_disclaimer(),
+        query: query.to_string(),
+        answer,
+        hits,
+    })
+}
+
+/// 실DB 동물용 약 검색. Python `_animal_stream`의 저장된-정보 부분과 같다.
+async fn real_animal_search(
+    state: &AppState,
+    query: &str,
+    parsed: &AnimalQuery,
+    top_k: usize,
+) -> Result<Vec<SearchHit>, AppError> {
+    let pool = state.pool.clone().ok_or_else(AppError::internal)?;
+    let retriever = SqlRetriever::new(pool);
+    let named: Vec<SearchHit> = retriever
+        .search_by_name(query, Some("animal"), top_k)
+        .await?
+        .into_iter()
+        .filter(|h| h.score >= 1.0)
+        .collect();
+    let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
+    let mut written = retriever.search_animal_words(parsed, top_k).await?;
+    written.retain(|h| !seen.contains(&h.drug_id));
+    Ok(named.into_iter().chain(written).collect())
+}
+
+/// mock 동물용 약 검색: 제품명이 맞는 약 + 낱말·종류가 맞는 약.
+fn mock_animal_search(query: &str, parsed: &AnimalQuery, top_k: usize) -> Vec<SearchHit> {
+    let drugs = mock_data::mock_drugs();
+    let mut named = Vec::new();
+    if !query.is_empty() {
+        for drug in drugs.iter().filter(|d| d.kind == "animal") {
+            if drug.product_name.contains(query)
+                && let Some(section) = drug.sections.first()
+            {
+                named.push(SearchHit {
+                    drug_id: drug.id,
+                    kind: drug.kind.clone(),
+                    product_name: drug.product_name.clone(),
+                    section_type: section.section_type.clone(),
+                    snippet: section.body.clone(),
+                    score: 1.0,
+                    source: section.source.clone(),
+                    match_: "name".to_string(),
+                    permit_status: drug.permit_status.clone(),
+                });
+            }
+        }
+    }
+    let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
+    let mut written = mock_animal_words(&drugs, parsed, top_k);
+    written.retain(|h| !seen.contains(&h.drug_id));
+    named.into_iter().chain(written).collect()
 }
 
 /// 실DB 경로. Python `unified_search`와 같다.
