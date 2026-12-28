@@ -43,10 +43,31 @@ async fn run_fixture(
     uri: &str,
     body: Option<serde_json::Value>,
 ) {
+    run_fixture_inner(name, setups, method, uri, body, None).await;
+}
+
+/// `today`가 있으면 준비 본문·기대 응답의 고정 조제일자(`20261222`)를
+/// 그 날짜로 바꿔 실행일 기준 상대 날짜로 검증한다 (오늘약처럼 오늘을 가리는 경우).
+async fn run_fixture_inner(
+    name: &str,
+    setups: Vec<(String, String, Option<serde_json::Value>)>,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+    today: Option<String>,
+) {
+    let shift = |value: serde_json::Value| match &today {
+        None => value,
+        Some(day) => {
+            let raw = serde_json::to_string(&value).expect("본문 직렬화");
+            serde_json::from_str(&raw.replace("20261222", day)).expect("본문 역직렬화")
+        }
+    };
     let state = common::mock_state();
     let app = ufill::app::build_router(state.clone());
     let auth = common::login_header(&state, &app, "parity2").await;
     for (setup_method, setup_uri, setup_body) in setups {
+        let setup_body = setup_body.map(&shift);
         let (status, _) =
             common::call(&app, &setup_method, &setup_uri, Some(&auth), setup_body).await;
         assert!(status.is_success(), "{name} 준비 호출 실패: {status}");
@@ -59,7 +80,7 @@ async fn run_fixture(
     );
     let mut actual = common::scrub_request_id(actual);
     actual = common::scrub_dates(actual, "2026-12-22", "2026-11-23");
-    let mut expected = wanted["response"].clone();
+    let mut expected = shift(wanted["response"].clone());
     expected = common::scrub_request_id(expected);
     expected = common::scrub_dates(expected, "2026-12-22", "2026-11-23");
     fill_volatile(&mut expected, &actual);
@@ -169,12 +190,15 @@ async fn 복약_일자삭제() {
 
 #[tokio::test]
 async fn 복약_오늘약() {
-    run_fixture(
+    // 조제일=오늘이면 복용일수 안에 들어 언제 돌려도 오늘약에 나온다.
+    let today = chrono::Local::now().format("%Y%m%d").to_string();
+    run_fixture_inner(
         "meds_current",
         setup_med(),
         "GET",
         "/api/v1/medications/current",
         None,
+        Some(today),
     )
     .await;
 }

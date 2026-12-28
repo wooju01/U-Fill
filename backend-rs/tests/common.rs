@@ -21,6 +21,9 @@ pub fn mock_vars() -> HashMap<String, String> {
         ("MOCK_WEB", "true"),
         ("MOCK_OCR", "true"),
         ("MOCK_PHARMACY", "true"),
+        // 영업 판정 고정 시각 (화요일 낮 12시, 예시 약국·병원 전부 영업 중).
+        // 낮·밤 어느 때 돌려도 근처약국·근처병원 픽스처와 같은 결과가 나온다.
+        ("MOCK_NOW", "2026-12-22T12:00"),
         ("MOCK_VISION", "true"),
         ("USE_MOCK_DB", "true"),
     ]

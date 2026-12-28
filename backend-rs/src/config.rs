@@ -39,6 +39,9 @@ pub struct Settings {
     pub mock_ocr: bool,
     pub mock_vision: bool,
     pub mock_pharmacy: bool,
+    /// 테스트 전용 고정 시각 (`YYYY-MM-DDTHH:MM`, KST 기준). 있으면 약국·병원
+    /// 영업 판정이 실제 시각 대신 이 시각을 쓴다. 없으면 지금 시각을 쓴다 (운영).
+    pub mock_now: Option<String>,
 
     pub ocr_base_url: String,
     pub ocr_model: String,
@@ -329,6 +332,7 @@ impl Settings {
             mock_ocr: parse_bool(vars, &["MOCK_OCR"], "MOCK_OCR", false)?,
             mock_vision: parse_bool(vars, &["MOCK_VISION"], "MOCK_VISION", false)?,
             mock_pharmacy: parse_bool(vars, &["MOCK_PHARMACY"], "MOCK_PHARMACY", false)?,
+            mock_now: get(vars, &["MOCK_NOW"]).filter(|v| !v.trim().is_empty()),
 
             ocr_base_url: parse_string(vars, &["OCR_BASE_URL"], ""),
             ocr_model: parse_string(vars, &["OCR_MODEL"], "datalab-to/surya-ocr-2.5"),

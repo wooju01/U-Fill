@@ -5,7 +5,7 @@
 //! 위치 둘레 예시로 대신한다 (Python `McpPharmacyFinder._from_areas`의 "예시 데이터면 None" 자리).
 //! 실조회(`MOCK_PHARMACY=false`)는 5단계라 501을 낸다.
 
-use chrono::{Datelike, FixedOffset, Utc};
+use chrono::{Datelike, FixedOffset, NaiveDateTime, TimeZone, Utc};
 
 use crate::{
     errors::AppError,
@@ -171,6 +171,23 @@ fn today_hours(sample: &Sample, weekday: u32) -> (String, String) {
         .unwrap_or_default()
 }
 
+/// 테스트 고정 시각. `Settings.mock_now`(`MOCK_NOW`, `YYYY-MM-DDTHH:MM`, KST 기준)를
+/// 읽어 영업 판정의 `now`로 쓴다. 없으면 `None` (호출 쪽이 지금 시각을 쓴다).
+/// 형식이 틀리면 내부 오류로 알린다 (테스트 전용 값이라 운영에는 닿지 않는다).
+fn mock_now(
+    state: &AppState,
+) -> Option<Result<chrono::DateTime<FixedOffset>, AppError>> {
+    let raw = state.settings.mock_now.as_ref()?;
+    let parsed = NaiveDateTime::parse_from_str(raw.trim(), "%Y-%m-%dT%H:%M");
+    Some(match parsed {
+        Ok(naive) => match KST.from_local_datetime(&naive).single() {
+            Some(zoned) => Ok(zoned),
+            None => Err(AppError::internal()),
+        },
+        Err(_) => Err(AppError::internal()),
+    })
+}
+
 /// 소수 여섯째 자리로. Python `round(lat + dlat, 6)` 자리다.
 fn round6(v: f64) -> f64 {
     (v * 1_000_000.0).round() / 1_000_000.0
@@ -194,7 +211,11 @@ pub async fn find_nearby(
         NEARBY_LIMIT
     };
     let kst: FixedOffset = *KST;
-    let now = Utc::now().with_timezone(&kst);
+    // 테스트 고정 시각(`MOCK_NOW`)이 있으면 그 시각으로 판정한다. 없으면 지금 시각 (운영).
+    let now = match mock_now(&state) {
+        Some(fixed) => fixed?,
+        None => Utc::now().with_timezone(&kst),
+    };
     let weekday = now.weekday().number_from_monday();
     let naive = now.naive_local();
     let prefix = id_prefix(kind);
