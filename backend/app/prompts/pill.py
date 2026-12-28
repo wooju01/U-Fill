@@ -1,6 +1,9 @@
 """알약 사진 읽기 프롬프트 (표준 라이브러리만 쓴다). 두 지시 모두 Qwen3.5-4B에 따로 묻는다 (사용자 결정 2026-12-24, 12-23에는 MedGemma 2 E4B).
 
 ① 겉모습(모양·색·제형·분할선) — `PILL_LOOK`
+   분할선 칸에는 무엇이 분할선인지 설명을 붙였다(사용자 결정 2026-12-28). 실측(자나팜정 뒷면 원본 1장): 칸 이름만 주면
+   또렷한 분할선을 '없음'으로 읽고(원형으로 자름·타원형으로 세움 둘 다), 설명을 붙이면 세 가지 자르기 모두 '있음'.
+   분할선 없는 알약에 '있음'을 지어내는지는 아직 재지 않았다
 ② 각인 — `PILL_IMPRINT` (답의 다른 칸은 버리고 각인만 쓴다)
 
 prompts/common.py와 같은 규칙: 지시는 영어, 예시 답은 넣지 않는다.
@@ -21,7 +24,9 @@ from app.rules.pill_match import EN_COLORS, EN_FORMS, EN_LINES, EN_SHAPES
 PILL_LOOK = (
     "This photo shows one pill, cropped. Describe only its appearance, not any letters or numbers on it. "
     'Answer in JSON with keys: "form" (tablet / hard capsule / soft capsule), "shape", '
-    '"colors" (the color of the pill itself, not the package or reflections), "score_line". '
+    '"colors" (the color of the pill itself, not the package or reflections), '
+    '"score_line" (a straight groove pressed across the pill, a break line: "single" if one line crosses it, '
+    '"cross" if two lines cross, "none" only if the surface has no groove). '
     "Use an empty string if you cannot tell."
 )
 

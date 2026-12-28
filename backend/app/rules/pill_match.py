@@ -20,6 +20,20 @@ REFRESH_DAYS = 7
 IMPRINT_MATCH = 0.8
 IMPRINT_DIFFERENT = 0.5
 
+# 부분 일치 (사용자 결정 2026-12-28, 약 봉투 이름 찾기의 '잘 읽은 부분이 들어간 약이 3개 이하' 규칙과 같은 생각):
+# 사진에서 읽은 각인(2글자 이상)이 식약처 각인에 그대로 들어 있고, 그 글자가 들어간 약이 DB 전체에 3개 이하면
+# 각인이 맞은 것으로 본다. 그 글자가 드물수록 높게(1개 0.9 · 2개 0.85 · 3개 0.8, 모두 '각인 맞음' 0.8 이상),
+# 글자가 똑같은 약(1.0)보다는 낮게. 흔한 글자('신' 19개, 'R' 3,093개)와 한 글자는 지금처럼 글자 비교만.
+# 실측: 쿨넥신캡슐은 식약처 각인이 '쿨넥신 쿨넥신'이라 '쿨넥신'을 완벽히 읽어도 0.67, 뒤 두 글자 '넥신'은 0.5였음
+# ('넥신'이 들어간 각인은 DB에 2개)
+PART_MIN = 2
+PART_MATCH_LIMIT = 3
+PART_SCORES = {1: 0.9, 2: 0.85, 3: 0.8}
+# 읽은 각인이 어느 약에도 들어 있지 않으면(글자를 틀리게 읽음) 앞·뒤 한 글자를 뺀 글자로 한 번 더 본다
+# (약 봉투 name_variants와 같은 생각, 사용자 결정 2026-12-28). 한 글자를 버린 만큼 덜 확실해 점수에서 0.05를 뺀다
+# ('풀넥신' → '넥신' 2개 → 0.8). 뺀 글자도 2글자 이상·3개 이하일 때만
+VARIANT_PENALTY = 0.05
+
 # 식약처 각인 칸에 섞여 오는 표시 ('V분할선T', '마크분할선C8', 'TONEX-F 마크', 'Λ')
 _MARK_WORDS = re.compile(r"마크|분할선")
 _NOT_KEY = re.compile(r"[^0-9A-Z가-힣]")
@@ -85,6 +99,26 @@ def similarity(a: str, b: str) -> float:
     if not a or not b:
         return 0.0
     return SequenceMatcher(None, a, b).ratio()
+
+
+def part_score(count: int) -> float:
+    """읽은 각인이 들어간 약 수 → 부분 일치 점수 (없거나 3개 넘으면 0)."""
+    return PART_SCORES.get(count, 0.0)
+
+
+def variants(key: str) -> list[str]:
+    """앞·뒤 한 글자를 뺀 각인 ('풀넥신' → '넥신', '풀넥'). 2글자보다 짧으면 뺀다."""
+    return [v for v in dict.fromkeys((key[1:], key[:-1])) if len(v) >= PART_MIN]
+
+
+def imprint_similarity(read: str, side: str, rare: dict[str, list[tuple[str, float]]] | None = None) -> float:
+    """다듬은 각인 두 개의 닮은 정도. rare(읽은 각인 → [(드문 부분 글자, 점수)])의 글자가 식약처 각인에 들어 있으면 그 점수까지 올린다."""
+    s = similarity(read, side)
+    if rare and read and side and read != side:
+        for part, score in rare.get(read, []):
+            if part in side:
+                s = max(s, score)
+    return s
 
 
 @dataclass(frozen=True)
@@ -156,8 +190,13 @@ def has_imprint(front: Look, back: Look | None) -> bool:
     return bool(imprint_key(front.imprint) or (back and imprint_key(back.imprint)))
 
 
-def _imprint_score(front: Look, back: Look | None, pill: Pill) -> float:
+def _imprint_score(
+    front: Look, back: Look | None, pill: Pill, rare: dict[str, list[tuple[str, float]]] | None = None,
+) -> float:
     """사진은 앞면·뒷면이 바뀌어 찍혔을 수 있어 두 방향 중 더 닮은 쪽을 쓴다."""
+    def similarity(a: str, b: str) -> float:
+        return imprint_similarity(a, b, rare)
+
     pf, cf, cb = imprint_key(front.imprint), imprint_key(pill.print_front), imprint_key(pill.print_back)
     if back is None:
         # 한 면만 찍었으면 식약처의 앞면·뒷면 중 더 닮은 쪽 (한쪽 면에만 각인이 있는 약은 빈 면과 견주지 않는다)
@@ -170,8 +209,12 @@ def _imprint_score(front: Look, back: Look | None, pill: Pill) -> float:
     return max(same, flipped)
 
 
-def score_pill(front: Look, back: Look | None, pill: Pill) -> Match:
-    """일치도와 맞은 칸·다른 칸. 사진에서 못 읽은 칸(빈 글)은 점수도 주지 않고 '다름'에도 넣지 않는다."""
+def score_pill(
+    front: Look, back: Look | None, pill: Pill, rare: dict[str, list[tuple[str, float]]] | None = None,
+) -> Match:
+    """일치도와 맞은 칸·다른 칸. 사진에서 못 읽은 칸(빈 글)은 점수도 주지 않고 '다름'에도 넣지 않는다.
+
+    rare: 읽은 각인 → [(드문 부분 글자, 점수)] (서비스가 DB에서 세어 넘김, 위 PART_*·VARIANT_PENALTY 설명)."""
     total = 0.0
     matched: list[str] = []
     different: list[str] = []
@@ -179,7 +222,7 @@ def score_pill(front: Look, back: Look | None, pill: Pill) -> Match:
     # 사진에서 각인을 못 읽었으면 각인 점수는 매기지 않는다 — 각인이 있는데 AI가 못 읽었을 수 있다
     # (실측: 한글 각인 캡슐을 빈칸으로 읽자 '각인 없는 약과 맞음'으로 하얀 정제들이 88점이 됨). 그래서 최고 40점
     if has_imprint(front, back):
-        imp = _imprint_score(front, back, pill)
+        imp = _imprint_score(front, back, pill, rare)
         total += WEIGHTS["각인"] * imp
         if imp >= IMPRINT_MATCH:
             matched.append("각인")

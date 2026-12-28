@@ -3,6 +3,7 @@ import io
 import json
 
 import httpx
+import pytest
 from PIL import Image
 
 from app.providers.public_data.pill_id import PillIdApiClient, to_identity
@@ -11,6 +12,7 @@ from app.providers.vision.llamacpp import LlamaVision, brightness, prepare_image
 from app.repositories.pill_identities import InMemoryPillIdentitiesRepository
 from app.rules.pill_match import Look, Pill, color_set, form_kind, imprint_key, light_plan, needs_refresh, score_pill
 from app.schemas.pill import PillIdentity, PillLook
+from app.services import pill_photo as service
 from app.services.pill_photo import find_candidates, refresh_all, search
 from tests.conftest import assert_error, assert_ok
 
@@ -332,3 +334,50 @@ def test_imprint_api_passes_turned_flag(client, auth_headers):
     files = {"front": ("front.jpg", _png(), "image/png")}
     body = assert_ok(client.post("/api/v1/pills/imprint", files=files, data={"front_turned": "true"}, headers=auth_headers))
     assert body["front"] == "EX"
+
+
+def test_rare_part_of_imprint_counts_as_match():
+    """읽은 각인이 드문 부분으로 들어 있으면 각인 맞음 (쿨넥신캡슐 각인 '쿨넥신 쿨넥신', 사용자 결정 2026-12-28)."""
+    pill = Pill(print_front="쿨넥신 쿨넥신", drug_shape="장방형", color_front="갈색", form_name="경질캡슐제")
+    look = Look("넥신", "장방형", "갈색", "", "경질캡슐")
+    assert "각인" not in score_pill(look, None, pill).matched  # 부분 일치 정보 없으면 0.5
+    m = score_pill(look, None, pill, {"넥신": [("넥신", 0.85)]})
+    assert "각인" in m.matched and m.score == round(60 * 0.85 + 15 + 15 + 5)
+    # 글자가 똑같은 약이 부분 일치보다 높다
+    exact = Pill(print_front="넥신", drug_shape="장방형", color_front="갈색", form_name="경질캡슐제")
+    assert score_pill(look, None, exact, {"넥신": [("넥신", 0.85)]}).score > m.score
+
+
+def test_find_candidates_uses_part_match_only_when_rare():
+    repo = InMemoryPillIdentitiesRepository([
+        PillIdentity(item_seq="1", item_name="쿨넥신캡슐 (예시)", print_front="쿨넥신 쿨넥신", drug_shape="장방형",
+                     color_front="갈색", form_name="경질캡슐제"),
+        PillIdentity(item_seq="2", item_name="가나캡슐 (예시)", print_front="AB", drug_shape="장방형",
+                     color_front="갈색", form_name="경질캡슐제"),
+    ])
+    look = PillLook(imprint="넥신", shape="장방형", color="갈색", form="경질캡슐")
+    found, _ = service.find_candidates(repo, look, None)
+    assert found[0].item_name == "쿨넥신캡슐 (예시)" and "각인" in found[0].matched
+    # 한 글자·흔한 글자는 부분 일치로 올리지 않는다
+    assert service._rare_parts(repo, ["신"]) == {}
+    many = InMemoryPillIdentitiesRepository([
+        PillIdentity(item_seq=str(i), item_name=f"{i} (예시)", print_front=f"R{i}") for i in range(4)
+    ])
+    assert service._rare_parts(many, ["R1"]) == {"R1": [("R1", 0.9)]}
+    assert service._rare_parts(many, ["R"]) == {}
+
+
+def test_misread_first_letter_finds_pill_by_dropping_one_letter():
+    """읽은 각인이 어느 약에도 없으면 앞·뒤 한 글자를 빼고 본다 ('풀넥신' → '넥신', 사용자 결정 2026-12-28)."""
+    repo = InMemoryPillIdentitiesRepository([
+        PillIdentity(item_seq="1", item_name="쿨넥신캡슐 (예시)", print_front="쿨넥신 쿨넥신", drug_shape="장방형",
+                     color_front="갈색", form_name="경질캡슐제"),
+        PillIdentity(item_seq="2", item_name="가나캡슐 (예시)", print_front="AB", drug_shape="장방형",
+                     color_front="갈색", form_name="경질캡슐제"),
+    ])
+    parts = service._rare_parts(repo, ["풀넥신"])
+    assert dict(parts["풀넥신"])["넥신"] == pytest.approx(0.85)
+    found, _ = service.find_candidates(repo, PillLook(imprint="풀넥신", shape="장방형", color="갈색", form="경질캡슐"), None)
+    assert found[0].item_name == "쿨넥신캡슐 (예시)" and "각인" in found[0].matched
+    # 읽은 글자가 그대로 들어 있는 약이 있으면 한 글자 빼기는 하지 않는다
+    assert service._rare_parts(repo, ["쿨넥신"]) == {"쿨넥신": [("쿨넥신", 0.9)]}

@@ -4,7 +4,8 @@
 1. 겉모습: 앞면(필수)·뒷면(선택) 사진에서 모양·색·분할선·제형을 읽는다 (Qwen3.5-4B, 먼저 화면에 보여 줌)
 2. 각인: 같은 사진에서 각인만 따로 묻는다 (Qwen3.5-4B). 사용자가 확인하고 고칠 수 있고, 못 읽었으면 직접 넣는다
 3. 약 찾기(AI 없음): 각인(pg_trgm 유사도 1,000개)과 모양·색으로 고른 후보를 합쳐 규칙(rules/pill_match)이 일치도를 매겨
-   5개까지 보여 준다. 각인을 고치면 이 단계만 다시 부른다
+   5개까지 보여 준다. 읽은 각인(2글자 이상)이 들어간 약이 DB에 3개 이하면 그 약들은 각인이 맞은 것으로 본다(부분 일치,
+   2026-12-28 — '쿨넥신 쿨넥신'에 '넥신', 어느 약에도 없는 글자면 앞·뒤 한 글자를 빼고 — '풀넥신' → '넥신'). 각인을 고치면 이 단계만 다시 부른다
 마지막으로 전체를 받은 지 7일이 지났으면 뒤에서 전체를 다시 받는다 (점수와 상관없이, 화면은 지금 결과를 바로).
 낱알식별 API는 각인·모양·색으로 거르지 못해서(실측) 사진마다 부르지 않고 전체를 DB에 받아 둔다.
 """
@@ -17,7 +18,8 @@ from typing import Protocol
 from app.providers.public_data.base import PillIdClient
 from app.providers.vision.base import VisionProvider
 from app.rules.pill_match import (
-    LOW_SCORE, Look, Pill, color_set, has_imprint, imprint_key, needs_refresh, score_pill, shape_group,
+    LOW_SCORE, PART_MIN, VARIANT_PENALTY, Look, Pill, color_set, has_imprint, imprint_key, needs_refresh, part_score, score_pill,
+    shape_group, variants,
 )
 from app.schemas.pill import (
     PillCandidate, PillCandidatesResponse, PillIdentity, PillImprintResponse, PillLook, PillLookResponse,
@@ -41,6 +43,7 @@ class PillRepo(Protocol):
     def find_by_imprint(self, keys: list[str], limit: int) -> list[PillIdentity]: ...
     def find_by_look(self, shapes: set[str], colors: set[str], limit: int) -> list[PillIdentity]: ...
     def count(self) -> int: ...
+    def count_containing(self, key: str) -> int: ...
     def last_refresh(self) -> datetime | None: ...
     def record_refresh(self, total: int) -> None: ...
 
@@ -67,6 +70,26 @@ def _by_look(repo: PillRepo, front: PillLook, back: PillLook | None) -> list[Pil
     return repo.find_by_look(shapes, colors, LOOK_LIMIT) if shapes or colors else []
 
 
+def _rare_parts(repo: PillRepo, keys: list[str]) -> dict[str, list[tuple[str, float]]]:
+    """읽은 각인(2글자 이상)마다 [(드문 부분 글자, 점수)] (rules/pill_match.PART_*).
+
+    그 글자가 들어간 약이 3개 이하면 그 글자 그대로. 어느 약에도 없으면(틀리게 읽음) 앞·뒤 한 글자를 뺀 글자로 같은 기준,
+    점수는 VARIANT_PENALTY만큼 낮게 ('풀넥신' → '넥신'). 4개 이상 들어 있는 흔한 글자는 줄여 봐도 더 흔해서 보지 않는다.
+    """
+    found: dict[str, list[tuple[str, float]]] = {}
+    for k in keys:
+        if len(k) < PART_MIN:
+            continue
+        count = repo.count_containing(k)
+        if score := part_score(count):
+            found[k] = [(k, score)]
+        elif count == 0:
+            parts = [(v, round(s - VARIANT_PENALTY, 2)) for v in variants(k) if (s := part_score(repo.count_containing(v)))]
+            if parts:
+                found[k] = parts
+    return found
+
+
 def find_candidates(repo: PillRepo, front: PillLook, back: PillLook | None) -> tuple[list[PillCandidate], bool]:
     """(일치도 순 후보 5개, 각인 없이 모양·색으로만 찾았는지).
 
@@ -76,16 +99,20 @@ def find_candidates(repo: PillRepo, front: PillLook, back: PillLook | None) -> t
     f, b = _look(front), (_look(back) if back else None)
     if has_imprint(f, b):
         keys = list(dict.fromkeys(k for k in (imprint_key(front.imprint), imprint_key(back.imprint) if back else "") if k))
-        found = repo.find_by_imprint(keys, IMPRINT_LIMIT)
+        rare = _rare_parts(repo, keys)
+        # 앞·뒤 한 글자를 뺀 드문 글자로 찾은 약도 후보에 (읽은 글자 그대로는 비슷한 글자에 걸리지 않을 수 있음)
+        parts = [part for k in keys for part, _ in rare.get(k, []) if part != k]
+        found = repo.find_by_imprint(list(dict.fromkeys(keys + parts)), IMPRINT_LIMIT)
         seen = {p.item_seq for p in found}
         found += [p for p in _by_look(repo, front, back) if p.item_seq not in seen]
         no_imprint = False
     else:
+        rare = {}
         found = _by_look(repo, front, back)
         no_imprint = True
     scored = []
     for p in found:
-        m = score_pill(f, b, _pill(p))
+        m = score_pill(f, b, _pill(p), rare)
         scored.append(PillCandidate(
             item_seq=p.item_seq, item_name=p.item_name, entp_name=p.entp_name, image_url=p.image_url, chart=p.chart,
             print_front=p.print_front, print_back=p.print_back, drug_shape=p.drug_shape,

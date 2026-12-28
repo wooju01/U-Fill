@@ -16,6 +16,9 @@ const FIELDS = [
   ['form', '제형'],
 ]
 
+// 분할선 값(식약처 표기) → 화면 글
+const LINE_LABELS = { '-': '한 줄', '+': '십자' }
+
 // 고른 사진을 미리 보여 줄 브라우저 안 주소 (사진을 바꾸거나 화면을 떠나면 푼다)
 function usePreview(file) {
   const [url, setUrl] = useState(null)
@@ -359,7 +362,12 @@ function Elapsed({ text }) {
 }
 
 function LookTable({ front, back }) {
-  const show = (look, key) => look?.[key] || <span className="text-slate-400">읽지 못함</span>
+  // 분할선은 식약처 표기('-' 한 줄, '+' 십자)로 오므로 화면에서는 말로 바꿔 보여 준다 ('-'가 빈칸처럼 보였음)
+  const show = (look, key) => {
+    const value = look?.[key]
+    if (!value) return <span className="text-slate-400">읽지 못함</span>
+    return key === 'line' ? LINE_LABELS[value] ?? value : value
+  }
   return (
     <table className="w-full text-sm">
       <thead>

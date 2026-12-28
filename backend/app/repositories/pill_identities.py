@@ -27,6 +27,7 @@ class PillIdentitiesRepository(Protocol):
     def find_by_imprint(self, keys: list[str], limit: int = CANDIDATE_LIMIT) -> list[PillIdentity]: ...
     def find_by_look(self, shapes: set[str], colors: set[str], limit: int = CANDIDATE_LIMIT) -> list[PillIdentity]: ...
     def count(self) -> int: ...
+    def count_containing(self, key: str) -> int: ...
     def last_refresh(self) -> datetime | None: ...
     def record_refresh(self, total: int) -> None: ...
 
@@ -59,6 +60,10 @@ class InMemoryPillIdentitiesRepository:
 
     def count(self) -> int:
         return len(self._items)
+
+    def count_containing(self, key: str) -> int:
+        """다듬은 각인(앞면·뒷면)에 key가 그대로 들어 있는 약 수."""
+        return sum(1 for p in self._items.values() if key and (key in imprint_key(p.print_front) or key in imprint_key(p.print_back)))
 
     def last_refresh(self) -> datetime | None:
         return self._refreshed
@@ -131,6 +136,13 @@ class SqlPillIdentitiesRepository:
 
     def count(self) -> int:
         return self.session.scalar(select(func.count()).select_from(PillIdentityRow)) or 0
+
+    def count_containing(self, key: str) -> int:
+        """다듬은 각인(앞면·뒷면)에 key가 그대로 들어 있는 약 수."""
+        if not key:
+            return 0
+        cond = or_(PillIdentityRow.print_front_key.contains(key), PillIdentityRow.print_back_key.contains(key))
+        return self.session.scalar(select(func.count()).select_from(PillIdentityRow).where(cond)) or 0
 
     def last_refresh(self) -> datetime | None:
         return self.session.scalar(select(func.max(PillIdentityRefresh.finished_at)))
