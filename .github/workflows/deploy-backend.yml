@@ -1,0 +1,98 @@
+# U-Fill 백엔드 CD (Rust 배포) — 이 서버(192.168.0.3, macOS)에서만 돈다.
+# dev-rs 푸시 때 backend-rs/**·backend/** 변경이면: 저장소 갱신 →
+# alembic upgrade head → cargo build --release → Rust 재시작 → /health 확인.
+# 서버의 backend/.env는 untracked라 건드리지 않는다 (아래 갱신 단계는
+# fetch + reset --hard만 쓰고 actions/checkout·git clean을 쓰지 않는다).
+name: backend
+
+on:
+  push:
+    branches: [dev-rs]
+    paths:
+      - "backend-rs/**"
+      - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ufill-backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, ufill-backend]
+    timeout-minutes: 45
+    env:
+      DEPLOY_DIR: /Users/home/Server/U-Fill-Backend/repo
+      WORKSPACE: /Users/home/Server/U-Fill-Backend
+      BRANCH: dev-rs
+      PATH: /Users/home/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: 저장소 갱신 (.env 유지)
+        run: |
+          cd "$DEPLOY_DIR"
+          git fetch origin "$BRANCH"
+          git reset --hard "$GITHUB_SHA"
+          git log --oneline -1
+          echo "--- 서버 로컬 변경 (있으면 안 됨) ---"
+          git status --porcelain=v1 | head -20
+
+      - name: backend/.env 확인
+        run: |
+          test -f "$DEPLOY_DIR/backend/.env" \
+            || { echo "backend/.env가 서버에 없다. .env.example을 보고 만들어라."; exit 1; }
+
+      - name: 의존성 설치 (alembic용)
+        working-directory: ${{ env.DEPLOY_DIR }}/backend
+        run: uv sync --frozen
+
+      - name: DB 마이그레이션
+        working-directory: ${{ env.DEPLOY_DIR }}/backend
+        run: uv run --frozen --no-sync alembic upgrade head
+
+      - name: Rust 빌드
+        working-directory: ${{ env.DEPLOY_DIR }}/backend-rs
+        run: SQLX_OFFLINE=true cargo build --release --locked
+
+      - name: Rust 재시작
+        run: |
+          PIDFILE="$WORKSPACE/ufill.pid"
+          BIN="$DEPLOY_DIR/backend-rs/target/release/ufill"
+          if [ -f "$PIDFILE" ]; then
+            PID=$(cat "$PIDFILE")
+            if ps -p "$PID" -o command= 2>/dev/null | grep -q "target/release/ufill"; then
+              echo "기존 프로세스 $PID 종료"
+              kill "$PID"
+              for _ in $(seq 1 30); do
+                ps -p "$PID" >/dev/null 2>&1 || break
+                sleep 1
+              done
+              if ps -p "$PID" >/dev/null 2>&1; then
+                echo "30초 안에 안 죽어서 강제 종료"
+                kill -9 "$PID"
+              fi
+            else
+              echo "pid 파일의 프로세스는 ufill이 아님 (건드리지 않음)"
+            fi
+            rm -f "$PIDFILE"
+          fi
+          mkdir -p "$WORKSPACE/logs"
+          cd "$DEPLOY_DIR"
+          nohup "$BIN" >>"$WORKSPACE/logs/rust.out.log" 2>>"$WORKSPACE/logs/rust.err.log" </dev/null &
+          echo $! > "$PIDFILE"
+          echo "시작: pid $(cat "$PIDFILE")"
+
+      - name: /health 확인
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/health || true)
+            if [ "$code" = "200" ]; then
+              echo "살아 있음 (시도 $i)"
+              curl -s http://127.0.0.1:8000/health
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "/health가 1분 안에 200을 안 돌려줌"
+          exit 1
