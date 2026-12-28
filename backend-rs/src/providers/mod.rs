@@ -15,4 +15,5 @@ pub mod embedding;
 pub mod http;
 pub mod llm;
 pub mod ocr;
+pub mod rerank;
 pub mod vision;

@@ -470,6 +470,23 @@ pub fn _med_name(med: &Medication) -> String {
         .to_string()
 }
 
+/// 보여 준 약을 `ctx`에 남긴다 (이름, 우리 약 번호). 같은 약은 한 번만.
+/// 증상 도구가 '내 약 중 ○○' 질문에서 이 약들만 보게 한다.
+pub fn _remember_my_drugs(ctx: &ToolContext, meds: &[Medication], ids: &HashMap<String, i64>) {
+    let mut seen: HashMap<String, Option<i64>> = HashMap::new();
+    for m in meds {
+        let name = _plain_name(&_med_name(m));
+        if name.is_empty() || seen.contains_key(&name) {
+            continue;
+        }
+        let id = m
+            .drug_id
+            .or_else(|| ids.get(&_core_name(&_med_name(m))).copied());
+        seen.insert(name, id);
+    }
+    *ctx.my_drugs.lock().expect("잠금 오류") = seen.into_iter().collect();
+}
+
 /// 내가 등록한 복약 목록. 오늘 먹는 약과 지난 약(최근 조제일 순, 날짜별로 묶음)을
 /// 나눈다.
 pub fn get_my_meds(ctx: &ToolContext) -> ToolResult {
@@ -624,6 +641,13 @@ pub fn get_my_meds(ctx: &ToolContext) -> ToolResult {
                 days.len() - _PAST_DATES_LIMIT
             ));
         }
+    }
+    // 증상 도구가 '내 약 중 ○○' 질문에서 이 약들만 보게 (지금 먹는 약이 있으면
+    // 그것만, 없으면 보여 준 지난 약).
+    if current.is_empty() {
+        _remember_my_drugs(ctx, &shown_past, &ids);
+    } else {
+        _remember_my_drugs(ctx, &current, &ids);
     }
     let mut shown = current;
     shown.extend(shown_past);
@@ -1290,6 +1314,8 @@ pub fn get_my_records_by_dates(ctx: &ToolContext, period: Option<(String, String
             record_names.push(n);
         }
     }
+    // 날짜별 기록에서 보여 준 약도 증상 도구가 '내 약 중 ○○' 질문에서 보게 한다.
+    _remember_my_drugs(ctx, &shown, &ids);
     let mut shown_days: Vec<String> = shown
         .iter()
         .filter_map(|m| _parse_day(&m.dispense_date))

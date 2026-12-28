@@ -35,11 +35,11 @@ pub use safety::{
     claims_no_side_effects, cut_fabricated_turns, drop_contradicting_no_info, drop_dose_advice,
     drop_leading_join, drop_number_sentences, drop_overconfident, emergency_pre_check,
     emergency_reply, has_overconfident_claim, is_dose_advice, is_fabricated_turn,
-    is_instruction_echo, no_info_note, strip_tool_echo, ungrounded_numbers,
+    is_instruction_echo, is_thought_leak, no_info_note, strip_tool_echo, ungrounded_numbers,
 };
 pub use text::{
-    _NAME_SIMILAR, _NAME_WORD, _has_batchim, _plain_name, drug_link, mentions_name,
-    strip_drug_links,
+    _NAME_SIMILAR, _NAME_WORD, _has_batchim, _plain_name, compact_code_lists, drug_link,
+    mentions_name, strip_drug_links,
 };
 pub use tone::{
     _BANMAL_EO, _BANMAL_IYA, _BANMAL_YA, _BOLD, _END, _ENDINGS, _IPNIDA, _LIST_MARK, _NOT_YA,

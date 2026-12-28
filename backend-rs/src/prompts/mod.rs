@@ -11,6 +11,7 @@ pub mod base;
 pub mod common;
 pub mod loader;
 pub mod pill;
+pub mod symptom_search;
 
 pub use base::{ChatPrompts, build_prompts};
 pub use loader::{
@@ -18,6 +19,7 @@ pub use loader::{
     preload_order, render_ini,
 };
 pub use pill::{PILL_LOOK, pill_look_schema};
+pub use symptom_search::{REWRITE, REWRITE_FORMS, REWRITE_KINDS, rewrite_schema};
 
 use std::collections::BTreeMap;
 use std::path::Path;

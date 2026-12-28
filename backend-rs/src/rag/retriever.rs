@@ -43,6 +43,143 @@ pub trait Retriever {
         kind: Option<&str>,
         top_k: usize,
     ) -> impl std::future::Future<Output = Result<Vec<SearchHit>, AppError>> + Send;
+
+    /// 사람 약에서 그 항목(효능·부작용 등)의 조각만 의미 검색한다. 약 하나당 하나, snippet은 그 항목 본문 전체.
+    /// 기본은 빈 목록 (지원하지 않는 검색기면 부르는 쪽이 다른 방법으로 찾는다).
+    fn search_section(
+        &self,
+        query_vector: &[f32],
+        section: &str,
+        limit: usize,
+        otc_only: bool,
+        efficacy_words: &[String],
+    ) -> impl std::future::Future<Output = Result<Vec<SearchHit>, AppError>> + Send {
+        let _ = (query_vector, section, limit, otc_only, efficacy_words);
+        async { Ok(Vec::new()) }
+    }
+
+    /// 사람 약의 효능 글에 나오는 말인지 ('심근경색'). 기본은 아니오.
+    fn is_efficacy_word(
+        &self,
+        word: &str,
+    ) -> impl std::future::Future<Output = Result<bool, AppError>> + Send {
+        let _ = word;
+        async { Ok(false) }
+    }
+
+    /// 효능 글에 그 말이 그대로 적힌 사람 약 (임베딩 없이 DB에서 바로). 약 하나당 하나. 기본은 빈 목록.
+    fn search_by_efficacy_words(
+        &self,
+        words: &[String],
+        limit: usize,
+    ) -> impl std::future::Future<Output = Result<Vec<SearchHit>, AppError>> + Send {
+        let _ = (words, limit);
+        async { Ok(Vec::new()) }
+    }
+}
+
+/// 낱말이 시작하는 자리에서만 맞는 정규식 ('반하'가 '수반하는'에 걸리지 않게). 글자 사이 띄어쓰기는 무시한다.
+/// Python `_word_pattern`과 같다.
+#[allow(non_snake_case)] // Python 이름 그대로 (계약 동결)
+pub fn _word_pattern(word: &str) -> String {
+    let escaped: Vec<String> = word
+        .chars()
+        .map(|c| regex::escape(&c.to_string()))
+        .collect();
+    format!("(^|[^가-힣A-Za-z0-9]){}", escaped.join("\\s*"))
+}
+
+/// 항목 조각 의미 검색 SQL. Python `search_section`과 같다.
+///
+/// 약마다 그 항목 조각 하나씩 보고, 리랭커에 넘길 글은 그 약의 그 항목 본문(가장 짧은 것).
+/// $1 질문 벡터, $2 항목(효능·부작용…), $3 일반의약품만, $4 효능 낱말 좁힘 여부,
+/// $5 효능에 있어야 할 낱말들(`ILIKE ANY`, $4가 거짓이면 쓰이지 않음), $6 개수.
+pub fn search_section_sql() -> &'static str {
+    "WITH ranked AS ( \
+        SELECT d.id AS drug_id, d.kind AS kind, d.product_name AS product_name, \
+            d.permit_status AS permit_status, s.section_type AS section_type, \
+            s.source AS source, \
+            (c.embedding <=> $1)::float8 AS distance \
+        FROM drug_chunks c \
+        JOIN drug_sections s ON s.id = c.section_id \
+        JOIN drugs d ON d.id = s.drug_id \
+        WHERE c.embedding IS NOT NULL AND d.kind = 'human' AND s.section_type = $2 \
+            AND (NOT $3 OR d.etc_otc IS DISTINCT FROM '전문의약품') \
+            AND (NOT $4 OR EXISTS ( \
+                SELECT 1 FROM drug_sections e WHERE e.drug_id = d.id AND e.section_type = '효능' \
+                    AND e.body ILIKE ANY(CAST($5 AS text[])))) \
+    ), best AS ( \
+        SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, distance \
+    ) \
+    SELECT b.*, (SELECT body FROM drug_sections \
+        WHERE drug_id = b.drug_id AND section_type = $2 ORDER BY length(body) LIMIT 1) AS body \
+    FROM best b ORDER BY distance LIMIT $6"
+}
+
+/// 견줄 효능 글. DUR의 효능은 '약효 분류: …. 성분: ….'이라 성분 이름이 걸리지 않게 성분 앞까지만 보고,
+/// 나머지는 화면에 보이는 앞부분만 본다. Python `_EFFICACY_TEXT`와 같다.
+fn _efficacy_text(dur_param: &str, snippet_param: &str) -> String {
+    format!(
+        "CASE WHEN s.source = {dur_param} THEN split_part(s.body, '성분:', 1) \
+        ELSE left(s.body, {snippet_param}) END"
+    )
+}
+
+/// 효능 낱말 확인 SQL을 만든다. Python `is_efficacy_word`와 같다.
+///
+/// 자리는 $1 찾을 정규식(`_word_pattern`), $2 낱말(성분 이름 제외용), $3 DUR 출처, $4 미리보기 길이.
+pub fn is_efficacy_word_sql() -> String {
+    format!(
+        "SELECT EXISTS ( \
+            SELECT 1 FROM drug_sections s JOIN drugs d ON d.id = s.drug_id \
+            WHERE d.kind = 'human' AND s.section_type = '효능' AND {} ~* $1 \
+        ) AND NOT EXISTS (SELECT 1 FROM drugs WHERE kind = 'human' AND $2 = ANY(ingredients))",
+        _efficacy_text("$3", "$4")
+    )
+}
+
+/// 효능 낱말 검색 자리(SQL, 묶을 값 차례대로 — 낱말 정규식들, 합친 정규식).
+/// Python `search_by_efficacy_words`의 자리·값 부분과 같다.
+///
+/// SQL의 나머지 자리(합친 정규식 다음)는 DUR 출처·미리보기 길이·개수 차례다.
+/// 낱말이 비면 부르지 않는다 (빈 `AND ()`가 되므로).
+pub fn search_by_efficacy_words_query(words: &[String]) -> (String, Vec<String>) {
+    let n = words.len();
+    let eff = _efficacy_text(&format!("${}", n + 2), &format!("${}", n + 3));
+    let matched: Vec<String> = (1..=n).map(|i| format!("({eff} ~* ${i})")).collect();
+    let patterns: Vec<String> = words.iter().map(|w| _word_pattern(w)).collect();
+    let any_inner: Vec<String> = patterns
+        .iter()
+        .map(|p| p.replacen("(^|", "(?:^|", 1))
+        .collect();
+    let binds: Vec<String> = patterns
+        .into_iter()
+        .chain(std::iter::once(format!("(?:{})", any_inner.join("|"))))
+        .collect();
+    let found_sum = (1..=n)
+        .map(|i| format!("({eff} ~* ${i})::int"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let sql = format!(
+        "WITH matched AS ( \
+            SELECT s.drug_id, s.section_type, s.source, s.body, d.kind, d.product_name, d.permit_status, \
+                {found_sum} AS found, \
+                (s.source = ${}) AS dur, \
+                length(substring(regexp_replace({eff}, '^\\s*이 약은\\s*', '') FROM '(?i)^(.*?)' || ${})) AS place \
+            FROM drug_sections s JOIN drugs d ON d.id = s.drug_id \
+            WHERE d.kind = 'human' AND s.section_type = '효능' AND ({}) \
+        ), best AS ( \
+            SELECT DISTINCT ON (drug_id) * FROM matched ORDER BY drug_id, found DESC, dur, place \
+        ) \
+        SELECT drug_id, kind, product_name, permit_status, section_type, source, left(body, ${}) AS body \
+        FROM best ORDER BY found DESC, dur, place, length(body), product_name, drug_id LIMIT ${}",
+        n + 2,
+        n + 1,
+        matched.join(" OR "),
+        n + 3,
+        n + 4
+    );
+    (sql, binds)
 }
 
 /// 약 하나당 결과 하나. Python `PgVectorRetriever.search`의 `seen` 모음과 같다.
@@ -307,6 +444,117 @@ impl SqlRetriever {
                     .map_err(|_| AppError::internal())?,
             };
             hits.push(Self::hit(row, 1.0 - distance, "semantic"));
+        }
+        Ok(hits)
+    }
+
+    /// 행 → `HitRow`. Python `_hit`의 재료 묶음과 같다.
+    fn read_row(
+        r: &sqlx::postgres::PgRow,
+        score: f64,
+        match_: &str,
+    ) -> Result<SearchHit, AppError> {
+        let row = HitRow {
+            drug_id: r
+                .try_get::<i32, _>("drug_id")
+                .map_err(|_| AppError::internal())? as i64,
+            kind: r.try_get("kind").map_err(|_| AppError::internal())?,
+            product_name: r
+                .try_get("product_name")
+                .map_err(|_| AppError::internal())?,
+            section_type: r
+                .try_get("section_type")
+                .map_err(|_| AppError::internal())?,
+            snippet: r.try_get("body").map_err(|_| AppError::internal())?,
+            source: r.try_get("source").map_err(|_| AppError::internal())?,
+            permit_status: r
+                .try_get("permit_status")
+                .map_err(|_| AppError::internal())?,
+        };
+        Ok(Self::hit(row, score, match_))
+    }
+
+    /// 항목 조각 의미 검색. Python `search_section`과 같다.
+    pub async fn search_section(
+        &self,
+        query_vector: &[f32],
+        section: &str,
+        limit: usize,
+        otc_only: bool,
+        efficacy_words: &[String],
+    ) -> Result<Vec<SearchHit>, AppError> {
+        let embedding = pgvector::Vector::from(query_vector.to_vec());
+        // efficacy_words: 효능에 이 낱말 중 하나가 적힌 약만 ('콧물약 먹으면 졸려?' → 효능에 '콧물'이 있는 약의 부작용).
+        // 좁히지 않을 때는 더미 '%'를 묶는다 (NOT $4가 먼저 걸러 쓰이지 않음 — 원본과 같게).
+        let likes: Vec<String> = efficacy_words.iter().map(|w| format!("%{w}%")).collect();
+        let likes = if likes.is_empty() {
+            vec!["%".to_string()]
+        } else {
+            likes
+        };
+        let rows = sqlx::query(search_section_sql())
+            .bind(embedding)
+            .bind(section)
+            .bind(otc_only)
+            .bind(!efficacy_words.is_empty())
+            .bind(likes)
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| AppError::internal())?;
+        let mut hits = Vec::with_capacity(rows.len());
+        for r in rows {
+            let distance: f64 = r.try_get("distance").map_err(|_| AppError::internal())?;
+            hits.push(Self::read_row(&r, 1.0 - distance, "semantic")?);
+        }
+        Ok(hits)
+    }
+
+    /// 효능 글에 나오는 말인지. Python `is_efficacy_word`와 같다.
+    pub async fn is_efficacy_word(&self, word: &str) -> Result<bool, AppError> {
+        // 성분 이름('비타민E')은 효능 글에 나와도 증상·병 이름이 아니다.
+        // SQL 글자는 고정 틀(자리 번호만 개수 따라 바뀜)이라 `QueryBuilder`로 묶는다.
+        let mut qb = sqlx::QueryBuilder::new(is_efficacy_word_sql());
+        qb.push_bind(_word_pattern(word));
+        qb.push_bind(word);
+        qb.push_bind(crate::repositories::drugs::DUR_SOURCE);
+        qb.push_bind(SNIPPET_CHARS);
+        let row = qb
+            .build()
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|_| AppError::internal())?;
+        row.try_get::<bool, _>(0).map_err(|_| AppError::internal())
+    }
+
+    /// 효능 글에 그 말이 그대로 적힌 사람 약. Python `search_by_efficacy_words`와 같다.
+    ///
+    /// 순서: 말한 증상이 많이 적힌 약 → 설명 글이 있는 약(DUR은 약효 분류뿐이라 뒤로) → 그 말이 앞쪽에 적힌 약(주된 효능)
+    /// → 효능 글이 짧은 약.
+    pub async fn search_by_efficacy_words(
+        &self,
+        words: &[String],
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, AppError> {
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        let (sql, binds) = search_by_efficacy_words_query(words);
+        let mut qb = sqlx::QueryBuilder::new(sql);
+        for b in &binds {
+            qb.push_bind(b);
+        }
+        qb.push_bind(crate::repositories::drugs::DUR_SOURCE);
+        qb.push_bind(SNIPPET_CHARS);
+        qb.push_bind(limit as i64);
+        let rows = qb
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| AppError::internal())?;
+        let mut hits = Vec::with_capacity(rows.len());
+        for r in rows {
+            hits.push(Self::read_row(&r, 1.0, "word")?);
         }
         Ok(hits)
     }

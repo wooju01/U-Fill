@@ -157,6 +157,95 @@ pub fn strip_drug_links(text: &str) -> String {
     _DRUG_LINK.replace_all(text, "$1").into_owned()
 }
 
+// 코드가 답 아래에 붙인 목록 — 증상 근거('**근거** … - **약** — 효능 원문: …', 고른 기준, 상담 안내)와
+// 내 기록('**2026년 12월 11일에 받은 약**' + '- **약** · 마약류(…) — 효능')
+static _EVIDENCE_HEAD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\*\*근거\*\*").unwrap());
+static _EVIDENCE_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^- \*\*(.+?)\*\* — ").unwrap());
+static _EVIDENCE_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)\A\*\*근거\*\*[^\n]*?이에요: (.+)$").unwrap());
+static _BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(.+?)\*\*").unwrap());
+static _RECORD_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\*\*(\d{4}년 \d{1,2}월 \d{1,2}일)에 받은 약\*\*\s*$").unwrap()
+});
+static _RECORD_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^- \*\*(.+?)\*\*( · 마약류)?").unwrap());
+
+/// AI에게 넘기는 대화 기록에서 코드가 붙인 목록을 한 줄로 줄인다 (화면·DB의 답은 그대로).
+///
+/// 목록을 그대로 넘기면 다음 답에서 AI가 그 모양을 흉내 내 근거 목록을 또 쓰거나 앞 답을 되풀이했다.
+/// 통째로 빼면 '그중에 마약류는?'·'그중 위에 부담이 덜한 건?'에서 어느 약인지 모르므로 약 이름은 남긴다 —
+/// 내 기록 답은 AI 글에 약 이름이 없고 목록에만 있다.
+pub fn compact_code_lists(text: &str) -> String {
+    let mut text = text.to_string();
+    if let Some(head) = _EVIDENCE_HEAD.find(&text).map(|m| m.start()) {
+        let rest = text[head..].to_string();
+        let line_names: Vec<String> = _EVIDENCE_LINE
+            .captures(&rest)
+            .map(|caps| {
+                _BOLD
+                    .captures_iter(&caps[1])
+                    .map(|c| c[1].to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let item_names: Vec<String> = _EVIDENCE_ITEM
+            .captures_iter(&rest)
+            .map(|caps| caps[1].to_string())
+            .collect();
+        // 앞에서 본 이름이 먼저 (원본 `dict.fromkeys`의 넣은 순서와 같게).
+        let mut names: Vec<String> = Vec::new();
+        for name in line_names.into_iter().chain(item_names) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let tail = if names.is_empty() {
+            String::new()
+        } else {
+            format!("[앞 답에서 보여 준 약: {}]", names.join(", "))
+        };
+        text = format!("{}\n\n{tail}", text[..head].trim_end())
+            .trim()
+            .to_string();
+    }
+    if let Some(first) = _RECORD_HEAD.find(&text).map(|m| m.start()) {
+        let heads: Vec<regex::Captures<'_>> = _RECORD_HEAD.captures_iter(&text).collect();
+        let mut days: Vec<String> = Vec::new();
+        for (i, caps) in heads.iter().enumerate() {
+            let block_start = caps.get(0).unwrap().end();
+            let block_end = heads
+                .get(i + 1)
+                .map(|next| next.get(0).unwrap().start())
+                .unwrap_or(text.len());
+            let items: Vec<String> = _RECORD_ITEM
+                .captures_iter(&text[block_start..block_end])
+                .map(|item| {
+                    let name = item[1].to_string();
+                    if item.get(2).is_some() {
+                        format!("{name}(마약류)")
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            if !items.is_empty() {
+                days.push(format!("{}: {}", &caps[1], items.join(", ")));
+            }
+        }
+        let tail = if days.is_empty() {
+            String::new()
+        } else {
+            format!("[앞 답에서 보여 준 내 약 — {}]", days.join(" / "))
+        };
+        text = format!("{}\n\n{tail}", text[..first].trim_end())
+            .trim()
+            .to_string();
+    }
+    text
+}
+
 /// 문장 사이 글자(마침표 등 뒤 공백, 줄바꿈)로 나누되 사이 글자도 함께 돌려준다.
 ///
 /// 파이썬 `re.split(r"((?<=[.!?。])[ \t]+|\n+)", ...)`와 같은 차례를 돌려준다:

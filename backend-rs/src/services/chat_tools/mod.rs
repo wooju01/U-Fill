@@ -19,7 +19,10 @@ pub mod symptom;
 
 /// 약 이름이 아닌 음식 낱말. `plan`·`labels`가 질문에서 약 이름을 가릴 때 쓴다.
 pub use crate::rules::chat_guard::food::FOOD_WORDS;
-pub use base::{_ANIMAL_WORDS, _NAME_POOL, ToolContext, ToolResult, loose_rules, set_loose_rules};
+pub use base::{
+    _ANIMAL_WORDS, _NAME_POOL, PlanLlm, QuestionPlan, SaveIngredients, SectionEmbedder,
+    SectionReranker, ToolContext, ToolResult, loose_rules, set_loose_rules,
+};
 pub use interactions::{
     _MY_MEDS_WORDS, _TABOO_LIST_MAX, _TABOO_REASON_MAX, _my_drugs, _named, _real_taboos, _squash,
     _taboo_hits, _taboo_list, _taboo_matches, check_interactions,
@@ -27,17 +30,17 @@ pub use interactions::{
 pub use labels::{
     _COMPACT_TOPICS, _DEFAULT_TOPICS, _ENGLISH_NOTE, _ITEM_BREAK, _NO_SECTION_LINE, _OVERVIEW_ITEM,
     _OVERVIEW_LIMITS, _SECTION_LIMIT, _TOPIC_EVIDENCE, _TOPICS, _label_result, _section_lines,
-    _topics, asked_topics, compact_items, lookup_drug_label, missing_topics, search_encyclopedia,
-    shorten, whole_drug_question,
+    _topics, CARD_CUT_NOTE, CARD_WHOLE, asked_topics, card_section, caution_fields, compact_items,
+    lookup_drug_label, missing_topics, search_encyclopedia, shorten, whole_drug_question,
 };
 pub use our_drugs::{
     _ASKED_FORM, _BASIC_REST, _drug_section, _find_drugs, _mentions, _our_drug_result, _rank,
-    asked_form, has_our_drug, search_our_drugs,
+    PREVIOUS_MAX_DRUGS, asked_form, has_our_drug, previous_drugs_result, search_our_drugs,
 };
 pub use records::{
     _DAY_RE, _RECORD_DATES_LIMIT, _RECORD_DATES_QUERY_LIMIT, _marked, _med_record_line,
-    _narcotic_summary, _parse_dates, _parse_day, _visit_record_line, get_my_meds, get_my_records,
-    get_my_records_by_dates, list_my_record_dates,
+    _narcotic_summary, _parse_dates, _parse_day, _remember_my_drugs, _visit_record_line,
+    get_my_meds, get_my_records, get_my_records_by_dates, list_my_record_dates,
 };
 pub use registry::{ANSWER, DB_TOOLS, NO_TOOL, SEARCH_CHAIN, TOOLS, Tool, run_tool};
-pub use symptom::find_drugs_by_symptom;
+pub use symptom::{EMERGENCY_NOTE, emergency_result, find_drugs_by_symptom, question_kind};

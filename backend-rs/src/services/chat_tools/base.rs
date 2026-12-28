@@ -19,6 +19,7 @@
 //! - `LOOSE_RULES`는 전역 `Mutex<bool>` + `set_loose_rules`로 바꿨다
 //!   (파이썬은 모듈 상수 직접 대입, 테스트가 모드별로 바꾼다).
 
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
@@ -52,6 +53,21 @@ pub fn set_loose_rules(value: bool) {
 /// 제품명 일치 검색 (임베딩 없이). 파이썬 `Retriever.search_by_name`과 같다.
 pub trait Retriever: Send + Sync {
     fn search_by_name(&self, query: &str, kind: Option<&str>, top_k: usize) -> Vec<SearchHit>;
+
+    /// 항목 조각 의미 검색 (증상 C 방식). 질문 벡터·항목(효능·부작용…)·개수·
+    /// 일반의약품만·효능에 있어야 할 낱말들. 파이썬 `Retriever.search_section`과
+    /// 같다. 지원하지 않으면 빈 목록 (기본 구현 — 예전 가짜가 그대로 돈다).
+    fn search_section(
+        &self,
+        vector: &[f64],
+        section: &str,
+        limit: usize,
+        otc_only: bool,
+        efficacy_words: &[String],
+    ) -> Vec<SearchHit> {
+        let _ = (vector, section, limit, otc_only, efficacy_words);
+        Vec::new()
+    }
 }
 
 /// 웹 보충 검색. 파이썬 `WebSearchProvider.search`와 같다.
@@ -73,7 +89,92 @@ pub trait LabelStore: Send + Sync {
 
     /// 효능 문장에 `term`이 들어간 약. 지원하지 않거나 실패하면 빈 목록.
     fn find_by_efficacy(&self, term: &str, max_results: usize) -> Vec<DrugLabel>;
+
+    /// 품목기준코드의 주성분 이름들 (증상 카드 빈 성분 채우기).
+    /// 파이썬 `DrugLabelProvider.ingredients_of`와 같다. 지원하지 않으면 `None`
+    /// (기본 구현 — 카드에 '확인하지 못함'으로 쓴다).
+    fn ingredients_of(&self, item_code: &str) -> Option<Vec<String>> {
+        let _ = item_code;
+        None
+    }
 }
+
+/// 증상 C 방식의 질문 정리 (AI가 정한 종류·찾을 낱말·제형·약 종류).
+/// 파이썬 `services/chat_tools/symptom.py::_Plan`과 같다.
+#[derive(Debug, Clone, Default)]
+pub struct QuestionPlan {
+    /// `symptom`·`side_effect`·`caution`·`interaction`·`food`·`emergency`·
+    /// `previous`·`drug`·`none` 중 하나.
+    pub kind: String,
+    /// 찾을 낱말 (없으면 빈 글 — 약 종류를 통째로 물을 때).
+    pub keywords: String,
+    /// `바르는`·`어린이` 또는 빈 글.
+    pub form: String,
+    /// 약 종류가 쓰이는 증상 ('콧물약' → 콧물). 없으면 빈 글.
+    pub drug_type: String,
+}
+
+impl QuestionPlan {
+    /// AI 질문 정리 JSON을 읽는다. 종류가 틀리면 `None`.
+    /// 파이썬 `_ask_plan`의 형식 검사가 여기 있다.
+    pub fn from_value(value: &serde_json::Value) -> Option<Self> {
+        let kind = value.get("kind")?.as_str()?.to_string();
+        if !matches!(
+            kind.as_str(),
+            "symptom"
+                | "side_effect"
+                | "caution"
+                | "interaction"
+                | "food"
+                | "emergency"
+                | "previous"
+                | "drug"
+                | "none"
+        ) {
+            return None;
+        }
+        let plain = |key: &str| {
+            value
+                .get(key)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        Some(Self {
+            kind,
+            keywords: plain("keywords"),
+            form: plain("form"),
+            drug_type: plain("drug_type"),
+        })
+    }
+}
+
+/// 질문 정리 LLM (증상 C 방식). 도구 안에서 동기 호출이라 비동기 제공자를
+/// 묶은 자리를 받는다. 파이썬 `LLMProvider.chat_json_think` 중 질문 정리에
+/// 쓰는 부분과 같다 (지시·질문만 넘기고 종류·낱말·제형·약 종류를 돌려받는다).
+pub trait PlanLlm: Send + Sync {
+    /// 질문 정리를 한다. 지원하지 않거나 형식이 틀리면 `None` (예전 방식으로).
+    fn chat_json_think(&self, system: &str, content: &str) -> Option<QuestionPlan>;
+}
+
+/// 항목 조각 임베딩 (증상 C 방식). 파이썬 `EmbeddingProvider.embed` 중
+/// 찾을 말 하나를 벡터로 바꾸는 부분과 같다.
+pub trait SectionEmbedder: Send + Sync {
+    /// 찾을 말을 벡터로. 실패하면 `None` (예전 방식으로).
+    fn embed(&self, word: &str) -> Option<Vec<f64>>;
+}
+
+/// 리랭커 (증상 C 방식). 파이썬 `Reranker.rerank`와 같다.
+pub trait SectionReranker: Send + Sync {
+    /// 질문에 맞는 순서대로 점수. 실패하면 `None` (예전 방식으로).
+    fn rerank(&self, query: &str, docs: &[String]) -> Option<Vec<f32>>;
+}
+
+/// 식약처에서 받은 성분을 품목기준코드로 DB에 저장 (따로 연 DB 세션).
+/// 파이썬 `tool_context_factory`의 `save_ingredients`와 같다. mock DB면 `None`.
+pub type SaveIngredients = Arc<dyn Fn(String, Vec<String>) + Send + Sync>;
 
 /// 우리 약 데이터 + mock 예시 DUR 규칙 제공자. 파이썬 `DrugsRepository`와
 /// `PublicDataClient`가 겹치는 자리(`get_drug`·`search_drugs` + `get_dur_rules`)다.
@@ -88,6 +189,13 @@ pub trait DrugSource: Send + Sync {
     fn names_containing(&self, kind: &str, part: &str, limit: usize) -> Vec<String> {
         let _ = (kind, part, limit);
         Vec::new()
+    }
+
+    /// 약 번호의 성분을 DB에 저장 (증상 카드가 식약처에서 받아 채운 성분).
+    /// 파이썬 `DrugsRepository.set_ingredients`와 같다. 지원하지 않으면 무시
+    /// (기본 구현 — 저장소 쪽이 붙일 때까지 늦은 조회 저장은 버린다).
+    fn set_ingredients(&self, drug_id: i64, names: Vec<String>) {
+        let _ = (drug_id, names);
     }
 }
 
@@ -136,6 +244,22 @@ pub struct ToolContext {
     pub date_memos: Option<Arc<dyn DateMemosRepository + Send + Sync>>,
     /// 우리 DB를 쓰는 도구는 이 잠금 안에서 하나씩 돈다 (`run_tool`).
     pub db_lock: Arc<Mutex<()>>,
+    // 증상으로 약 찾기의 C 방식(AI가 질문 정리 → 우리 DB 그 항목에서 찾기 →
+    // 리랭커). 하나라도 없으면 예전 방식(e약은요)만.
+    pub llm: Option<Arc<dyn PlanLlm>>,
+    pub embedder: Option<Arc<dyn SectionEmbedder>>,
+    pub reranker: Option<Arc<dyn SectionReranker>>,
+    /// 식약처에서 받은 성분을 품목기준코드로 DB에 저장 (따로 연 DB 세션 —
+    /// 답이 끝난 뒤 늦게 온 조회도 저장할 수 있게). 비우면(mock DB·테스트)
+    /// 늦은 조회는 버린다.
+    pub save_ingredients: Option<SaveIngredients>,
+    /// C 방식 질문 정리 결과를 한 질문 안에서 다시 쓰려고 담아 둔다
+    /// (계획 앞에서 한 번 정리하면 도구가 다시 묻지 않음).
+    pub question_plan: Arc<Mutex<Option<QuestionPlan>>>,
+    /// 이번 질문에 '내 약·내 기록'이 보여 준 약: (이름, 우리 약 번호 또는 없음).
+    /// 비어 있으면 내 약 도구를 부르지 않음. 있으면 증상 도구는 우리 약 데이터
+    /// 전체가 아니라 이 약들의 설명서에서만 찾는다.
+    pub my_drugs: Arc<Mutex<Vec<(String, Option<i64>)>>>,
 }
 
 impl ToolContext {
@@ -177,6 +301,15 @@ pub struct ToolResult {
     pub notices: Vec<String>,
     /// 식약처가 제때 답하지 않아 없는 약인지 알 수 없음.
     pub lookup_failed: bool,
+    /// 증상 도구가 효능이 아닌 항목(부작용·주의사항·상호작용) 글에서 찾았으면
+    /// 그 항목 이름 — 답 지시를 그 항목 전용으로 바꾼다.
+    pub symptom_section: String,
+    /// 증상(효능) 질문의 약별 카드 ((약 이름, 카드 글), …) — 답을 약마다 따로
+    /// 쓸 때 그 약 카드만 AI에게 준다.
+    pub symptom_cards: Vec<(String, String)>,
+    /// 약 종류의 부작용을 물었을 때('감기약 부작용이 뭐야') 그 약 종류 낱말 —
+    /// 약마다 쓰는 답 지시에 '증상이 아니라 부작용 질문'을 붙인다.
+    pub symptom_focus: String,
 }
 
 impl ToolResult {

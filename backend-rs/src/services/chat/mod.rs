@@ -18,6 +18,7 @@ pub mod multi;
 pub mod overview;
 pub mod plan;
 pub mod reply;
+pub mod symptom_answer;
 
 pub use crate::services::chat_tools::{ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS};
 pub use correct::{
@@ -43,6 +44,10 @@ pub use plan::{
 pub use reply::{
     _deltas, _done, _find_sentence_end, _guard_reply, _split_sentences, _stream_reply, _unfinished,
     permit_notice, tidy_reply, unsure_suggestions, with_notice,
+};
+pub use symptom_answer::{
+    CAUTION_TITLE, NUMBER_DROPPED_NOTE, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS,
+    symptom_card_reply,
 };
 
 use serde_json::Value;
@@ -94,6 +99,18 @@ pub trait ChatLlm: Send + Sync {
         schema: &Value,
         max_tokens: u32,
     ) -> impl std::future::Future<Output = Result<Vec<(String, String)>, AppError>> + Send;
+
+    /// 생각해 보고 JSON 스키마에 맞는 답을 받는다 (질문 정리·증상 답 약마다 쓰기).
+    /// 생각 예산·최대 토큰은 실물이 알아서 쓴다. 기본 구현은 생각 없이
+    /// `chat_json`으로 받는다 (파이썬 `chat_json_think`의 think_budget=0과 같다).
+    fn chat_json_think(
+        &self,
+        system: &str,
+        turns: &[ChatTurn],
+        schema: &Value,
+    ) -> impl std::future::Future<Output = Result<Option<Value>, AppError>> + Send {
+        self.chat_json(system, turns, schema)
+    }
 }
 
 /// 에이전트가 쓰는 임베딩 자리. 질문·약 이름 벡터를 미리 한 번만 만든다.

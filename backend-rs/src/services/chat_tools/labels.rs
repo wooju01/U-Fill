@@ -429,6 +429,112 @@ fn _product_title_prefix(title: &str) -> Option<String> {
     }
 }
 
+// 증상 카드·비교 질문 자료가 같이 쓰는 한 항목 길이 (시험값 300).
+pub const CARD_WHOLE: usize = 300; // 이 길이 이하면 통째로
+pub const CARD_CUT_NOTE: &str = " (뒷부분 줄임 — 전체는 근거 카드)";
+
+/// 한 항목: 짧으면 통째로, 길면 번호 항목마다 앞머리만, 그래도 길면 문장
+/// 끝에서 자르고 줄였다고 적는다.
+pub fn card_section(body: &str) -> String {
+    let body = body.trim();
+    if body.chars().count() <= CARD_WHOLE {
+        return body.to_string();
+    }
+    let text = compact_items(body, _OVERVIEW_ITEM);
+    let text = if text.chars().count() > CARD_WHOLE {
+        shorten(&text, CARD_WHOLE)
+            .strip_suffix(" …(이하 생략)")
+            .unwrap_or(&text)
+            .to_string()
+    } else {
+        text
+    };
+    text + CARD_CUT_NOTE
+}
+
+// 설명서 주의사항 문장을 끝맺는 말로 가른다: 먹지 말라는 문장 / 먹기 전에 상의하라는 문장.
+static _CAUTION_BAN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("(?:복용|사용|투여|투약|섭취)하지\\s*(?:마십시오|마세요|말\\s*것|말\\s*아야)")
+        .expect("고정 정규식")
+});
+static _CAUTION_ASK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("상의(?:하십시오|하세요|할\\s*것|해야)").expect("고정 정규식"));
+fn _caution_sentences(body: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0;
+    // `regex`는 전후방탐색을 못 써서 직접 나눈다: 줄바꿈·'마침표+공백'·'다./요./오. 뒤 글자'.
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let (at, c) = chars[i];
+        let boundary = if c == '\n' {
+            Some(at + 1)
+        } else if (c == '.' || c == '。')
+            && matches!(chars.get(i + 1), Some((_, n)) if n.is_whitespace())
+        {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].1.is_whitespace() {
+                j += 1;
+            }
+            Some(if j < chars.len() {
+                chars[j].0
+            } else {
+                body.len()
+            })
+        } else if c == '.'
+            && i >= 2
+            && matches!(chars[i - 1].1, '다' | '요' | '오')
+            && matches!(chars.get(i + 1), Some((_, n)) if !n.is_whitespace() && !n.is_ascii_digit())
+        {
+            Some(at + 1)
+        } else {
+            None
+        };
+        if let Some(end) = boundary {
+            let piece = body[start..at + c.len_utf8()].trim().to_string();
+            if !piece.is_empty() {
+                out.push(piece);
+            }
+            start = end;
+            while start < body.len() && !body.is_char_boundary(start) {
+                start += 1;
+            }
+            i = chars
+                .iter()
+                .position(|(a, _)| *a >= start)
+                .unwrap_or(chars.len());
+        } else {
+            i += 1;
+        }
+    }
+    let tail = body[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail.to_string());
+    }
+    out
+}
+
+/// 주의사항에서 '먹으면 안 되는 사람' / '먹기 전에 상의할 사람' 문장만 나눠
+/// 담는다 (문장은 원문 그대로). 한 덩어리로 넘기면 작은 모델이 '복용하지
+/// 마십시오'와 '…는 상의하십시오'를 섞어 잘못 말했음. 그 밖의 주의는 넣지
+/// 않음 — 증상 답은 약 여러 개를 견주는 일이라 카드를 옮기다 끊겼음.
+pub fn caution_fields(body: &str) -> Vec<(String, String)> {
+    let mut ban: Vec<String> = Vec::new();
+    let mut ask: Vec<String> = Vec::new();
+    for sentence in _caution_sentences(body) {
+        if _CAUTION_BAN.is_match(&sentence) {
+            ban.push(sentence);
+        } else if _CAUTION_ASK.is_match(&sentence) {
+            ask.push(sentence);
+        }
+    }
+    [("먹으면 안 되는 사람", ban), ("먹기 전에 상의할 사람", ask)]
+        .into_iter()
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(label, part)| (format!("주의사항({label})"), card_section(&part.join(" "))))
+        .collect()
+}
+
 /// 백과사전(네이버 지식백과·위키백과) 검색. 확인되지 않은 정보로 취급한다.
 pub fn search_encyclopedia(ctx: &ToolContext) -> ToolResult {
     let results = ctx.web.search(&ctx.search_text, ctx.web_max_results);

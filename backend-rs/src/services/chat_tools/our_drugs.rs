@@ -13,7 +13,8 @@ use crate::schemas::drugs::DrugDetail;
 
 use super::base::{_ANIMAL_WORDS, _NAME_POOL, ToolContext, ToolResult, is_other_drug, loose_rules};
 use super::labels::{
-    _section_lines, _topics, OTHER_PRODUCTS, asked_topics, narcotic_label, whole_drug_question,
+    _section_lines, _topics, OTHER_PRODUCTS, asked_topics, card_section, caution_fields,
+    narcotic_label, whole_drug_question,
 };
 
 /// 약이 질문에 나왔는지: 질문 낱말이 제품명에 그대로 들어 있거나, 제품명 첫 낱말·
@@ -446,6 +447,123 @@ pub fn _clearly_named(drug: &DrugDetail, query: &str) -> bool {
             || (name.starts_with(w) && _BASIC_REST.is_match(&name[w.len().min(name.len())..]))
             || (w.chars().count() >= 3 && ingredients.iter().any(|i| i.starts_with(w)))
     })
+}
+
+// 앞 답에서 보여 준 약끼리 견주는 질문('그중에 위에 부담 덜한 건?')의 자료.
+// 우리 약 검색은 설명서를 첫 약 하나만 넘겨서 비교를 못 했음 → 코드가 앞 답의
+// 약마다 요점을 대 주고, 무엇이 맞는지 견주는 건 AI가 한다.
+// 사용법을 넣음 — 아이 나이 기준은 사용법에만 있음. 주의사항은 앞 260자에서
+// 자르지 않고 '먹으면 안 되는 사람'·'먹기 전에 상의할 사람'으로 나눔.
+static _PREVIOUS_SECTIONS: &[(&str, usize)] = &[
+    ("효능", 160),
+    ("사용법", 0),
+    ("부작용", 260),
+    ("주의사항", 0),
+    ("상호작용", 160),
+];
+pub const PREVIOUS_MAX_DRUGS: usize = 6;
+
+/// 글을 `limit`자 안에서 문장 끝으로 자른다 (못 자르면 `limit`자 + …).
+fn _cut(text: &str, limit: usize) -> String {
+    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= limit {
+        return text;
+    }
+    let head: Vec<char> = chars[..limit].to_vec();
+    // '. '·'다.'·'요.' 중 가장 뒤에 나온 것의 끝 (글자 단위 — 한글은 바이트가 아님).
+    let mut end = 0usize;
+    for (n, window) in head.windows(2).enumerate() {
+        if (window[0] == '.' && window[1] == ' ')
+            || (window[0] == '다' && window[1] == '.')
+            || (window[0] == '요' && window[1] == '.')
+        {
+            end = n + 2;
+        }
+    }
+    if end > limit / 2 {
+        head[..end].iter().collect::<String>().trim().to_string()
+    } else {
+        head.iter().collect::<String>().trim_end().to_string() + "…"
+    }
+}
+
+/// 앞 답의 약 이름마다 우리 약 데이터에서 그 약(제품명이 같은 약)을 찾아 항목
+/// 요점을 한꺼번에 넘긴다.
+pub fn previous_drugs_result(ctx: &ToolContext, names: &[String]) -> ToolResult {
+    static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new("\\s").expect("고정 정규식"));
+    let mut blocks: Vec<String> = Vec::new();
+    let mut sources: Vec<ChatSource> = Vec::new();
+    for name in names.iter().take(PREVIOUS_MAX_DRUGS) {
+        let plain = SPACE.replace_all(name, "").to_string();
+        let mut drug: Option<DrugDetail> = None;
+        for hit in ctx.retriever.search_by_name(name, None, _NAME_POOL) {
+            if SPACE.replace_all(&hit.product_name, "") == plain {
+                drug = ctx.drug_repo().and_then(|repo| repo.get_drug(hit.drug_id));
+                break;
+            }
+        }
+        let Some(drug) = drug else {
+            blocks.push(format!("[{name}] 우리 약 데이터에서 찾지 못함"));
+            continue;
+        };
+        let mut lines = vec![format!("[{}]", drug.product_name)];
+        if !drug.ingredients.is_empty() {
+            lines.push(format!("- 성분: {}", drug.ingredients.join(", ")));
+        }
+        for (section, limit) in _PREVIOUS_SECTIONS {
+            let body = _drug_section(&drug, section);
+            if body.is_empty() {
+                continue;
+            }
+            if *section == "주의사항" {
+                lines.extend(
+                    caution_fields(&body)
+                        .into_iter()
+                        .map(|(label, text)| format!("- {label}: {text}")),
+                );
+            } else {
+                let text = if *limit == 0 {
+                    card_section(&body)
+                } else {
+                    _cut(&body, *limit)
+                };
+                lines.push(format!("- {section}: {text}"));
+            }
+            if let Some(src) = drug
+                .sections
+                .iter()
+                .find(|s| &s.section_type == section)
+                .map(|s| s.source.clone())
+            {
+                sources.push(ChatSource {
+                    drug_id: drug.id,
+                    kind: drug.kind.clone(),
+                    product_name: drug.product_name.clone(),
+                    section_type: section.to_string(),
+                    source: src,
+                });
+            }
+        }
+        blocks.push(lines.join("\n"));
+    }
+    if sources.is_empty() {
+        return ToolResult::default();
+    }
+    // 읽는 법을 자료 머리에 — 사용법에 없는 나이는 먹는 법이 없는 거고,
+    // '먹으면 안 되는 사람'에 있으면 먹으면 안 됨. 무엇이 맞는지는 AI가 정한다.
+    let head = "[앞 답의 약 설명서 요점] 앞 답에서 보여 준 약마다 우리 약 데이터(식약처 설명서)의 항목을 줄였어요.\n\
+        [읽는 법] 먹어도 되는 나이는 '사용법'에 적힌 나이뿐이에요. '먹으면 안 되는 사람'에 적힌 나이보다 많다고 먹어도 된다는 \
+        뜻은 아니에요. 사용법에 없는 나이는 설명서에 먹는 법이 없는 거예요. '먹으면 안 되는 사람'에 있으면 먹으면 안 되고, \
+        '먹기 전에 상의할 사람'에 있으면 먼저 의사나 약사와 상의해야 해요.";
+    ToolResult {
+        observation: std::iter::once(head.to_string())
+            .chain(blocks)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        sources,
+        ..Default::default()
+    }
 }
 
 /// 검색어 낱말이 이름에 들어간 약 후보만 넘기고, 질문한 약인지는 AI가 고른다.

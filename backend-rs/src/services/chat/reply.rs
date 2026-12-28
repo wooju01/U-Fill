@@ -10,7 +10,7 @@ use crate::{
     providers::llm::ChatTurn,
     rules::chat_guard::{
         DOSE_NOTE, SAFETY_NOTE, cut_fabricated_turns, drop_leading_join, has_overconfident_claim,
-        is_fabricated_turn, paragraphize, soften_endings, ungrounded_numbers,
+        is_fabricated_turn, is_thought_leak, paragraphize, soften_endings, ungrounded_numbers,
     },
     rules::chat_guard::{
         audience::{LOOKUP_FAILED_NOTE, no_self_stop},
@@ -382,6 +382,10 @@ pub async fn _stream_reply(
         let on_new_line = new_line;
         if !loose_rules() && is_fabricated_turn(&sentence) {
             return Ok((events, (raw, false, flags)));
+        }
+        if !sent.is_empty() && is_thought_leak(&sentence) {
+            // 한국어 답 뒤에 영어 생각이 새어 나옴 — 그 뒤는 받지 않는다 (안전망, 두 모드 모두).
+            return Ok((events, (sent.join(""), false, flags)));
         }
         let key: String = sentence.replace(char::is_whitespace, "");
         if !loose_rules() && seen.contains(&key) {

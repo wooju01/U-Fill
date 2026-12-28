@@ -97,6 +97,12 @@ fn blank_ctx() -> ToolContext {
         care_visits: None,
         date_memos: None,
         db_lock: Arc::new(Mutex::new(())),
+        llm: None,
+        embedder: None,
+        reranker: None,
+        save_ingredients: None,
+        question_plan: Arc::new(Mutex::new(None)),
+        my_drugs: Arc::new(Mutex::new(Vec::new())),
     }
 }
 

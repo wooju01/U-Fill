@@ -31,11 +31,14 @@ use crate::{
     config::Settings,
     errors::{AppError, RequestId},
     llm_server,
-    prompts::{ChatPrompts, PromptRegistry, load_from_dir, model_defaults},
+    prompts::{
+        ChatPrompts, PromptRegistry, load_from_dir, model_defaults, symptom_search::rewrite_schema,
+    },
     providers::{
         drug_label::{DrugLabel, DrugLabelProvider, LabelList, make_drug_label},
         embedding::{Embedding, make_embedding},
         llm::{ChatTurn, Llm, make_llm},
+        rerank::{Rerank, make_reranker},
         web_search::{NameSuggestion, WebResult, WebSearch, WebSearchProvider, make_web_search},
     },
     rag::retriever::{MockRetriever, Retriever as RagRetriever, SqlRetriever},
@@ -66,8 +69,9 @@ use crate::{
         chat_tools::{
             ToolContext,
             base::{
-                ComboTaboos, DrugSource as ChatDrugSource, LabelStore as ChatLabelStore,
-                Retriever as ChatRetriever, WebSearch as ChatWebSearch,
+                ComboTaboos, DrugSource as ChatDrugSource, LabelStore as ChatLabelStore, PlanLlm,
+                QuestionPlan, Retriever as ChatRetriever, SectionEmbedder, SectionReranker,
+                WebSearch as ChatWebSearch,
             },
         },
         mock_clients::{DrugCatalog, MockDrugCatalog},
@@ -251,6 +255,68 @@ impl ChatLabelStore for LabelChat {
     fn find_by_efficacy(&self, term: &str, max_results: usize) -> Vec<DrugLabel> {
         self.handle
             .block_on(self.inner.find_by_efficacy(term, max_results as i64))
+    }
+
+    fn ingredients_of(&self, item_code: &str) -> Option<Vec<String>> {
+        match &self.inner {
+            DrugLabelProvider::Mock => None,
+            DrugLabelProvider::Live(client) => {
+                self.handle.block_on(client.ingredients_of(item_code))
+            }
+        }
+    }
+}
+
+/// 질문 정리용 LLM (증상 C 방식). 비동기 제공자를 `Blocker`로 묶는다.
+/// 기본 채팅 모델로 정리한다 (mock 여부는 `MOCK_LLM` 설정이 정한다).
+struct LlmPlan {
+    inner: Arc<Llm>,
+    handle: Blocker,
+}
+
+impl PlanLlm for LlmPlan {
+    fn chat_json_think(&self, system: &str, content: &str) -> Option<QuestionPlan> {
+        let schema = rewrite_schema();
+        let turns = vec![ChatTurn::user(content)];
+        let value = self
+            .handle
+            .block_on(
+                self.inner
+                    .chat_json_think(system, &turns, &schema, 128, None),
+            )
+            .ok()??;
+        QuestionPlan::from_value(&value)
+    }
+}
+
+/// 찾을 말 임베딩 (증상 C 방식). `MOCK_EMBEDDING` 설정이 mock·실물을 정한다.
+struct EmbedSec {
+    inner: Arc<Embedding>,
+    handle: Blocker,
+}
+
+impl SectionEmbedder for EmbedSec {
+    fn embed(&self, word: &str) -> Option<Vec<f64>> {
+        let vectors = self
+            .handle
+            .block_on(self.inner.embed(&[word.to_string()]))
+            .ok()?;
+        vectors
+            .into_iter()
+            .next()
+            .map(|v| v.into_iter().map(f64::from).collect())
+    }
+}
+
+/// 리랭커 (증상 C 방식). 임베딩과 같은 라우터라 `MOCK_EMBEDDING`을 따른다.
+struct RerankSec {
+    inner: Arc<Rerank>,
+    handle: Blocker,
+}
+
+impl SectionReranker for RerankSec {
+    fn rerank(&self, query: &str, docs: &[String]) -> Option<Vec<f32>> {
+        self.handle.block_on(self.inner.rerank(query, docs)).ok()
     }
 }
 
@@ -669,6 +735,20 @@ pub(crate) fn ctx_factory(
         }));
     let combo: Option<ComboTaboos> = None;
     let client = mock_db.then(|| drugs.clone());
+    // 증상 C 방식 자리: 질문 정리는 기본 채팅 모델, 임베딩·리랭커는 같은 라우터.
+    // mock·실물은 각자 `MOCK_LLM`·`MOCK_EMBEDDING` 설정이 정한다.
+    let plan_llm: Arc<dyn PlanLlm> = Arc::new(LlmPlan {
+        inner: Arc::new(make_llm(&state.settings, None)),
+        handle: Blocker::of(&handle),
+    });
+    let section_embedder: Arc<dyn SectionEmbedder> = Arc::new(EmbedSec {
+        inner: Arc::new(make_embedding(&state.settings)),
+        handle: Blocker::of(&handle),
+    });
+    let section_reranker: Arc<dyn SectionReranker> = Arc::new(RerankSec {
+        inner: Arc::new(make_reranker(&state.settings)),
+        handle: Blocker::of(&handle),
+    });
     move |search_text: String, query_vector: Vec<f64>| ToolContext {
         retriever: retriever.clone(),
         web: web.clone(),
@@ -689,6 +769,13 @@ pub(crate) fn ctx_factory(
         care_visits: visits.clone(),
         date_memos: memos.clone(),
         db_lock: Arc::new(Mutex::new(())),
+        llm: Some(plan_llm.clone()),
+        embedder: Some(section_embedder.clone()),
+        reranker: Some(section_reranker.clone()),
+        // 성분 저장은 저장소 쪽(`set_ingredients_by_code`)이 붙을 때까지 비운다.
+        save_ingredients: None,
+        question_plan: Arc::new(Mutex::new(None)),
+        my_drugs: Arc::new(Mutex::new(Vec::new())),
     }
 }
 

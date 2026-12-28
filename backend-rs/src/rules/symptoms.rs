@@ -419,16 +419,25 @@ fn _first_break(prev: Option<char>, ch: char) -> bool {
     ch == '\n' || (matches!(prev, Some('.' | '!' | '?')) && ch.is_whitespace())
 }
 
-/// 설명서 효능 첫 문장 (원본 `_FIRST_SENTENCE.split(text, maxsplit=1)[0]`과 같게).
+// 번호 목록 머리 ('1. ', '1) ', '①') — 식약처 허가정보 효능은 '1. 다음 질병으로 인한 기침, 가래 …\n2. …' 모양이라
+// 그대로 자르면 첫 문장이 '1.'만 남았음(2026-12-22 실측: 시네츄라시럽·에페리손 근거가 '"1."')
+/// 번호 목록 머리.
+pub static _LIST_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:\d{1,2}\s*[.)]|[\u2460-\u2473])\s*").expect("정규식 오류")
+});
+
+/// 설명서 효능 첫 문장 (원본 `_FIRST_SENTENCE.split(_LIST_HEAD.sub(text.strip()), maxsplit=1)[0]`과 같게).
 fn _first_sentence(text: &str) -> String {
+    let stripped = _LIST_HEAD.replace_all(text.trim(), "");
+    let stripped: &str = stripped.as_ref();
     let mut prev: Option<char> = None;
-    for (i, ch) in text.char_indices() {
+    for (i, ch) in stripped.char_indices() {
         if _first_break(prev, ch) {
-            return text[..i].trim().to_string();
+            return stripped[..i].trim().to_string();
         }
         prev = Some(ch);
     }
-    text.trim().to_string()
+    stripped.trim().to_string()
 }
 
 // 낱말 앞에 원인이 붙음 ('멀미에 의한 어지러움·구토·두통') — 그 증상 자체에 쓰는 약이 아니다
@@ -566,7 +575,7 @@ pub fn alcohol_quote(drug: &SymptomDrug) -> String {
 }
 
 /// 따옴표 + 받침에 맞춘 주격 조사 ("'졸음'이", "'피로'가").
-fn _quoted_subject(word: &str) -> String {
+pub fn _quoted_subject(word: &str) -> String {
     let last = word.chars().last().unwrap_or(' ');
     let particle = if ('가'..='힣').contains(&last) && !(last as u32 - 0xAC00).is_multiple_of(28)
     {
@@ -629,6 +638,27 @@ pub fn symptom_query_terms(query: &str, question: &str) -> Vec<String> {
     }
 }
 
+/// '식약처 e약은요에서 효능에 '두통'이 적힌 약' / C 방식은 '…에서 효능 글이 '두통'과 잘 맞는 약'.
+pub fn _found_what(
+    where_: &str,
+    section: &str,
+    terms: &[String],
+    shown: &str,
+    matched: &str,
+) -> String {
+    if matched == "적힌" {
+        return format!("{where_}에서 {section}에 {shown} 적힌 약");
+    }
+    let word = terms.join("·");
+    let last = word.chars().last().unwrap_or('가');
+    let josa = if ('가'..='힣').contains(&last) && !(last as u32 - 0xAC00).is_multiple_of(28) {
+        "과"
+    } else {
+        "와"
+    };
+    format!("{where_}에서 {section} 글이 '{word}'{josa} 잘 맞는 약")
+}
+
 /// AI에게 넘길 도구 결과: 찾은 약과 효능 원문 (+ 술 이야기면 음주 주의 원문, 상담만 안내하는 증상의 안내).
 pub fn symptom_observation(
     terms: &[String],
@@ -636,19 +666,43 @@ pub fn symptom_observation(
     question: &str,
     consult: &[String],
 ) -> String {
+    symptom_observation_full(
+        terms,
+        drugs,
+        question,
+        consult,
+        "식약처 e약은요",
+        "효능",
+        "적힌",
+    )
+}
+
+/// AI에게 넘길 도구 결과 (C 방식 자리 옮김용): where·section·matched를 바꿔 쓴다.
+///
+/// where·section·matched: C 방식(우리 약 데이터의 그 항목 + 리랭커)이면 '우리 약 데이터 … 맞는' 식으로 바꿔 쓴다.
+pub fn symptom_observation_full(
+    terms: &[String],
+    drugs: &[SymptomDrug],
+    question: &str,
+    consult: &[String],
+    where_: &str,
+    section: &str,
+    matched: &str,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     if !terms.is_empty() {
         let shown = _quoted_subject(&terms.join("·"));
         if !drugs.is_empty() {
             lines.push(format!(
-                "식약처 e약은요에서 효능에 {shown} 적힌 약 {}개:",
+                "{} {}개:",
+                _found_what(where_, section, terms, &shown, matched),
                 drugs.len()
             ));
             for d in drugs {
                 lines.push(format!("- {}: {}", d.name, efficacy_quote(d)));
             }
         } else {
-            lines.push(format!("식약처 e약은요에서 효능에 {shown} 적힌 약을 찾지 못함. 약 이름을 말하지 말고 약사 상담을 권한다."));
+            lines.push(format!("{where_}에서 {section}에 {shown} 적힌 약을 찾지 못함. 약 이름을 말하지 말고 약사 상담을 권한다."));
         }
     }
     if _ALCOHOL(question) {
@@ -672,26 +726,72 @@ pub fn symptom_evidence(
     question: &str,
     consult: &[String],
 ) -> String {
+    symptom_evidence_full(
+        terms,
+        drugs,
+        question,
+        consult,
+        "식약처 e약은요",
+        "효능",
+        "",
+        "적힌",
+        true,
+        true,
+    )
+}
+
+/// AI 답 아래에 규칙이 붙이는 근거 (C 방식 자리 옮김용): where·section·basis·matched·quotes·closing을 바꿔 쓴다.
+///
+/// quotes=false면 원문 목록 대신 약 이름 한 줄만 — 원문은 근거 카드에서 본다.
+/// closing=false면 끝의 정해진 안내를 붙이지 않음 — 그 말은 AI가 답 지시대로 쓴다.
+#[allow(clippy::too_many_arguments)]
+pub fn symptom_evidence_full(
+    terms: &[String],
+    drugs: &[SymptomDrug],
+    question: &str,
+    consult: &[String],
+    where_: &str,
+    section: &str,
+    basis: &str,
+    matched: &str,
+    quotes: bool,
+    closing: bool,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !terms.is_empty() {
         let shown = _quoted_subject(&terms.join("·"));
         if !drugs.is_empty() {
-            let mut block = format!(
-                "**근거** 식약처 e약은요에서 효능에 {shown} 적힌 약이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
-            );
-            let list: Vec<String> = drugs
-                .iter()
-                .map(|d| format!("- **{}** — 효능 원문: “{}”", d.name, efficacy_quote(d)))
-                .collect();
-            block += &list.join("\n");
-            parts.push(block);
-            parts.push(format!(
-                "**고른 기준** 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요\
-                (감기약처럼 여러 증상 중 하나이거나 원인이 붙은 약은 뒤로). 근거 카드를 누르면 설명서 전체를 볼 수 있어요."
-            ));
+            let found = _found_what(where_, section, terms, &shown, matched);
+            let listed = if quotes {
+                format!(
+                    "**근거** {found}이에요. 따옴표 안은 설명서 원문이고, 고르는 건 약사와 상의하세요.\n"
+                ) + &drugs
+                    .iter()
+                    .map(|d| format!("- **{}** — {section} 원문: “{}”", d.name, efficacy_quote(d)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                format!(
+                    "**근거** {found}이에요: {}. {section} 원문은 근거 카드를 누르면 볼 수 있어요.",
+                    drugs
+                        .iter()
+                        .map(|d| format!("**{}**", d.name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            parts.push(listed);
+            parts.push(if basis.is_empty() {
+                format!(
+                    "**고른 기준** 효능 첫 문장에 {shown} 직접 적힌 약 중 그 증상을 위한 약을 먼저 골랐어요\
+                    (감기약처럼 여러 증상 중 하나이거나 원인이 붙은 약은 뒤로). 근거 카드를 누르면 설명서 전체를 볼 수 있어요."
+                )
+            } else {
+                basis.to_string()
+            });
         } else {
             parts.push(format!(
-                "식약처 e약은요에서 효능에 {shown} 적힌 약을 찾지 못했어요. \
+                "{where_}에서 {section}에 {shown} 적힌 약을 찾지 못했어요. \
                 약국에서 약사에게 증상을 말하고 상담해 보세요. 증상이 계속되거나 심해지면 병원에 가 보세요."
             ));
         }
@@ -734,7 +834,7 @@ pub fn symptom_evidence(
     if _LASTING.is_match(question) {
         parts.push(LASTING_NOTE.to_string());
     }
-    if !drugs.is_empty() {
+    if !drugs.is_empty() && closing {
         parts.push(SYMPTOM_CONSULT.to_string());
     }
     parts.join("\n\n")
@@ -1085,4 +1185,54 @@ pub fn wants_record_import(text: &str) -> bool {
         return true;
     }
     _RECORD_FETCH.is_match(text) && !_RECORD_ASK.is_match(text)
+}
+
+static _KEYWORD_SPLIT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[,\s·/]+").expect("정규식 오류"));
+
+/// 설명서 글에서 찾을 말(AI가 질문 정리로 정한 낱말)이 나온 곳만 앞뒤 width글자씩 원문 그대로 (최대 limit곳).
+///
+/// 부작용·주의사항 질문에 약마다 글 전체를 넘기면 AI가 수십 개 부작용 목록을 통째로 옮기다 답 한도에서 끊겼음.
+/// 무엇을 찾을지는 AI가 정하고 코드는 그 말이 있는 곳만 잘라 준다. 없으면 빈 목록.
+pub fn keyword_excerpts(text: &str, keywords: &str, width: usize, limit: usize) -> Vec<String> {
+    let words: Vec<Vec<char>> = _KEYWORD_SPLIT
+        .split(keywords)
+        .filter(|w| w.chars().count() >= 2)
+        .map(|w| w.chars().collect())
+        .collect();
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    // 원본은 글자 자리(char 기준)로 자른다 (`m.start() - width`).
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for word in &words {
+        let mut i = 0;
+        while i + word.len() <= n && spans.len() < limit {
+            if chars[i..i + word.len()] == word[..] {
+                let s = i.saturating_sub(width);
+                let e = (i + word.len() + width).min(n);
+                // 겹치는 곳은 건너뛴다 (원본은 바로 앞 구간하고만 견준다).
+                if spans.last().is_none_or(|last| s > last.1) {
+                    spans.push((s, e));
+                }
+            }
+            i += 1;
+        }
+        if spans.len() >= limit {
+            break;
+        }
+    }
+    spans.sort();
+    spans
+        .iter()
+        .map(|(s, e)| {
+            let body: String = chars[*s..*e].iter().collect();
+            let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!(
+                "{}{}{}",
+                if *s > 0 { "…" } else { "" },
+                body,
+                if *e < n { "…" } else { "" }
+            )
+        })
+        .collect()
 }

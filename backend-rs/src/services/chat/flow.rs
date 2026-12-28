@@ -23,9 +23,9 @@ use crate::{
             overview::{is_overview_reply, summarize_overview},
             safety::{
                 NO_SOURCE_REPLY, SAFETY_NOTE, SUGGEST_REPLY, UNGROUNDED_REPLY, WEB_NUMBER_REPLY,
-                emergency_pre_check, emergency_reply,
+                check_message, emergency_pre_check, emergency_reply,
             },
-            text::strip_drug_links,
+            text::{compact_code_lists, strip_drug_links},
             tone::{flatten_markdown, paragraphize, soften_endings},
         },
         drug_classes::ensure_interaction_caution,
@@ -57,10 +57,16 @@ use crate::{
             _answer_context, _deltas, _done, _guard_reply, _stream_reply, permit_notice,
             unsure_suggestions, with_notice,
         },
+        symptom_answer::symptom_card_reply,
     },
     services::chat_tools::{
-        ANSWER, NO_TOOL, TOOLS, ToolContext, asked_topics, has_our_drug, labels::NARCOTIC_MARK,
-        loose_rules, missing_topics, records::_pretty_day, run_tool,
+        ANSWER, NO_TOOL, TOOLS, ToolContext, asked_topics, has_our_drug,
+        labels::NARCOTIC_MARK,
+        loose_rules, missing_topics,
+        our_drugs::previous_drugs_result,
+        records::_pretty_day,
+        run_tool,
+        symptom::{emergency_result, question_kind},
     },
     uuid7::uuid7hex,
 };
@@ -98,6 +104,26 @@ fn _without_repeated_question(turns: &[ChatTurn]) -> Vec<ChatTurn> {
     }
     kept.push(turns[turns.len() - 1].clone());
     kept
+}
+
+/// 앞 답에 코드가 붙인 약 목록(증상 근거)의 약 이름. 대화 기록 줄이기와 같은
+/// 규칙으로 읽는다.
+fn _previous_names(answer: &str) -> Vec<String> {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[앞 답에서 보여 준 약: ([^\]]+)\]").unwrap());
+    match RE.captures(&compact_code_lists(answer)) {
+        Some(caps) => caps
+            .get(1)
+            .map(|m| {
+                m.as_str()
+                    .split(", ")
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => Vec::new(),
+    }
 }
 
 static _LISTED_EFFICACY: LazyLock<Regex> =
@@ -635,7 +661,177 @@ async fn _chat_events(
     } else {
         MAX_STEPS
     };
-    for _ in 0..max_steps {
+    // 증상 질문 지름길: 약 이름 없는 질문은 계획보다 먼저 AI가 질문을 정리한다
+    // (C 방식, 질문 종류). 증상·음식·응급이면 계획 단계 없이 증상 도구(C) 결과로
+    // 바로 답한다 — 계획을 두 번 부르지 않아 빨라짐. 응급이면 도구가 119 안내를 붙인다.
+    let mut shortcut = false;
+    let rule_emergency = loose_rules() && check_message(&question).emergency;
+    if rule_emergency
+        || (loose_rules()
+            && names.is_empty()
+            && !has_our_drug(&{
+                let mut ctx = base_ctx.clone();
+                ctx.search_text = question.clone();
+                ctx
+            }))
+    {
+        if !rule_emergency {
+            events.push(ChatEvent {
+                event_type: "status".to_string(),
+                message: "질문을 정리하는 중".to_string(),
+                step: None,
+                text: None,
+                response: None,
+                error: None,
+            });
+        }
+        let kind = if rule_emergency {
+            Some("emergency".to_string())
+        } else {
+            question_kind(&base_ctx)
+        };
+        let own_tools = hints
+            .iter()
+            .any(|h| _RECORD_TOOLS.contains(&h.as_str()) || h == "check_interactions");
+        // 제품이 아니라 약 종류의 부작용·주의·병용을 물으면 계획 대신 증상 도구로.
+        // 약 종류 질문은 약 이름이 없으므로 병용 힌트는 보지 않고 내 약·내 기록 힌트만 본다.
+        let plan = base_ctx.question_plan.lock().expect("잠금 오류").clone();
+        let drug_type_question = matches!(
+            kind.as_deref(),
+            Some("side_effect" | "caution" | "interaction")
+        ) && plan.as_ref().is_some_and(|p| !p.drug_type.is_empty())
+            && (plan.as_ref().is_some_and(|p| !p.keywords.is_empty())
+                || matches!(kind.as_deref(), Some("side_effect" | "caution")))
+            && !hints.iter().any(|h| _RECORD_TOOLS.contains(&h.as_str()));
+        if matches!(kind.as_deref(), Some("none")) && hints == [NO_TOOL.to_string()] {
+            let (mut talk_events, response) = _small_talk(llm, prompts, &turns, &question).await?;
+            events.append(&mut talk_events);
+            events.push(_done(response));
+            return Ok(events);
+        }
+        // 앞 답의 약 비교: 계획이 한 약만 찾고 답해서 비교를 못 했음 → 코드가
+        // 앞 답 약들의 설명서 요점을 대 준다.
+        let last_answer = messages[..messages.len().saturating_sub(1)]
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant" && !m.content.trim().is_empty())
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        let prev_names = if kind.as_deref() == Some("previous") {
+            _previous_names(&last_answer)
+        } else {
+            Vec::new()
+        };
+        if !prev_names.is_empty() {
+            let label = TOOLS["search_our_drugs"].label.to_string();
+            let thought = "앞 답에서 보여 준 약들의 설명서를 함께 볼게요".to_string();
+            let step = AgentStep {
+                thought: thought.clone(),
+                tool: label.clone(),
+                query: prev_names.join(", "),
+                found: false,
+                by_rule: true,
+                failed: false,
+                anchor: None,
+            };
+            events.push(ChatEvent {
+                event_type: "tool".to_string(),
+                message: format!("{label} 찾는 중"),
+                step: Some(step.clone()),
+                text: None,
+                response: None,
+                error: None,
+            });
+            let result = {
+                let _guard = base_ctx.db_lock.lock().expect("잠금 오류");
+                previous_drugs_result(&base_ctx, &prev_names)
+            };
+            shortcut = !result.observation.is_empty();
+            events.push(ChatEvent {
+                event_type: "tool_done".to_string(),
+                message: format!("{label}: {}", if shortcut { "찾음" } else { "결과 없음" }),
+                step: Some(AgentStep {
+                    query: step.query.clone(),
+                    found: shortcut,
+                    ..step
+                }),
+                text: None,
+                response: None,
+                error: None,
+            });
+            if shortcut {
+                done.push(_Step {
+                    action: "search_our_drugs".to_string(),
+                    query: step.query.clone(),
+                    ai_query: step.query.clone(),
+                    thought,
+                    by_rule: true,
+                    result,
+                });
+            }
+        } else if matches!(kind.as_deref(), Some("emergency" | "food"))
+            || (matches!(kind.as_deref(), Some("symptom")) && !own_tools)
+            || drug_type_question
+        {
+            let label = TOOLS[SYMPTOM_ACTION].label.to_string();
+            let thought = match kind.as_deref() {
+                Some("emergency") => "위급할 수 있는 상황이라 약을 찾지 않아요".to_string(),
+                Some("food") => "음식·생활 질문이라 약을 찾지 않아요".to_string(),
+                _ if drug_type_question => "그 종류의 약을 찾아볼게요".to_string(),
+                _ => "증상에 맞는 약을 찾아볼게요".to_string(),
+            };
+            let step = AgentStep {
+                thought: thought.clone(),
+                tool: label.clone(),
+                query: question.clone(),
+                found: false,
+                by_rule: false,
+                failed: false,
+                anchor: None,
+            };
+            events.push(ChatEvent {
+                event_type: "tool".to_string(),
+                message: format!("{label} 찾는 중"),
+                step: Some(step.clone()),
+                text: None,
+                response: None,
+                error: None,
+            });
+            let result = if rule_emergency {
+                emergency_result()
+            } else {
+                let replaced = ToolContext {
+                    search_text: question.clone(),
+                    ..base_ctx.clone()
+                };
+                run_tool(SYMPTOM_ACTION, &replaced)
+            };
+            shortcut = !result.observation.is_empty();
+            events.push(ChatEvent {
+                event_type: "tool_done".to_string(),
+                message: format!("{label}: {}", if shortcut { "찾음" } else { "결과 없음" }),
+                step: Some(AgentStep {
+                    query: step.query.clone(),
+                    found: shortcut,
+                    ..step
+                }),
+                text: None,
+                response: None,
+                error: None,
+            });
+            if shortcut {
+                done.push(_Step {
+                    action: SYMPTOM_ACTION.to_string(),
+                    query: question.clone(),
+                    ai_query: question.clone(),
+                    thought,
+                    by_rule: false,
+                    result,
+                });
+            }
+        }
+    }
+    for _ in 0..(if shortcut { 0 } else { max_steps }) {
         events.push(ChatEvent {
             event_type: "thinking".to_string(),
             message: "다음에 할 일을 생각하는 중".to_string(),
@@ -1156,6 +1352,31 @@ async fn _chat_events(
             reply = Some(overview);
         }
     }
+    // 증상(효능) 답은 약마다 그 약 카드만 주고 따로 쓴다 — 한 번에 주면 옆 약
+    // 내용을 섞었음. 첫머리를 받지 못하면 아래에서 예전처럼 한 번에 쓴다.
+    if reply.is_none() && loose_rules() && !from_records {
+        let cards: Vec<(String, String)> = symptom_steps
+            .iter()
+            .filter(|s| s.result.symptom_section.is_empty())
+            .flat_map(|s| s.result.symptom_cards.iter().cloned())
+            .collect();
+        if !cards.is_empty() && symptom_steps.len() == 1 {
+            let focus = symptom_steps
+                .iter()
+                .find_map(|s| {
+                    if s.result.symptom_focus.is_empty() {
+                        None
+                    } else {
+                        Some(s.result.symptom_focus.clone())
+                    }
+                })
+                .unwrap_or_default();
+            let (mut card_events, card_reply) =
+                symptom_card_reply(llm, prompts, &question, &turns, &cards, &focus).await?;
+            events.append(&mut card_events);
+            reply = card_reply;
+        }
+    }
     if reply.is_none() {
         let record_steps: Vec<&&_Step> = used
             .iter()
@@ -1176,7 +1397,18 @@ async fn _chat_events(
         } else {
             _answer_length(prompts, &question, false)
         };
-        let system = prompts.answer(
+        // 증상 도구가 효능이 아닌 항목 글에서 찾았으면 그 항목 전용 지시로 답한다.
+        let symptom_section = symptom_steps
+            .iter()
+            .find_map(|s| {
+                if s.result.symptom_section.is_empty() {
+                    None
+                } else {
+                    Some(s.result.symptom_section.clone())
+                }
+            })
+            .unwrap_or_default();
+        let system = prompts.answer_with_section(
             shown_context,
             &length,
             from_web,
@@ -1185,6 +1417,7 @@ async fn _chat_events(
             false,
             from_records,
             context.contains(NARCOTIC_MARK),
+            &symptom_section,
         );
         let record_efficacies: Vec<String> = record_steps
             .iter()

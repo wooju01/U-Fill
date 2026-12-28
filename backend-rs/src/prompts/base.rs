@@ -20,6 +20,12 @@ pub const FIELD_NAMES: &[&str] = &[
     "web_rule",
     "answer_tail",
     "symptom_rule",
+    "section_rule",
+    "symptom_tail",
+    "symptom_intro",
+    "symptom_drug",
+    "symptom_caution_note",
+    "symptom_type_note",
     "record_rule",
     "missing_food_rule",
     "missing_food_alcohol",
@@ -103,6 +109,18 @@ pub struct ChatPrompts {
     pub answer_tail: String,
     /// 증상으로 약 찾기 결과로 답할 때 덧붙이는 지시.
     pub symptom_rule: String,
+    /// 증상 도구가 부작용·주의사항·상호작용 글에서 찾은 결과로 답할 때 symptom_rule 대신 쓰는 지시 (`{section}`).
+    pub section_rule: String,
+    /// 증상(효능) 답에만 도구 결과 뒤 맨 끝에 붙이는 짧은 다시 말하기.
+    pub symptom_tail: String,
+    /// 증상 답을 약마다 따로 쓸 때: 첫머리·끝맺음 지시 (`{names}`, 약 카드는 주지 않음).
+    pub symptom_intro: String,
+    /// 약 하나의 목록 줄·주의 줄 지시 (`{card}`).
+    pub symptom_drug: String,
+    /// 약 종류의 주의 질문일 때 (`{drug_type}`).
+    pub symptom_caution_note: String,
+    /// 약 종류의 부작용 질문일 때 symptom_intro·symptom_drug 뒤에 붙임 (`{drug_type}`).
+    pub symptom_type_note: String,
     /// 내 약·내 기록 결과로 답할 때 맨 끝에 붙이는 지시 (작은 모델은 끝 지시를 잘 따른다).
     pub record_rule: String,
     /// 질문한 음식이 찾은 자료에 없을 때 맨 끝에 붙이는 지시 (`{foods}`, 자료에 술 주의가 있으면 `{alcohol}`).
@@ -150,16 +168,54 @@ impl ChatPrompts {
         records: bool,
         narcotic: bool,
     ) -> String {
+        self.answer_with_section(
+            context,
+            length,
+            from_web,
+            symptom,
+            missing_foods,
+            label_alcohol,
+            records,
+            narcotic,
+            "",
+        )
+    }
+
+    /// `answer`에 증상 항목(`symptom_section`) 자리를 더한 판
+    /// (파이썬 `ChatPrompts.answer`와 같다 — 빈 문자열이면 효능 지시).
+    /// 기존 호출 자리(`flow.rs`·`multi.rs`·`prompts.rs`)를 그대로 두려고
+    /// `answer`는 이 함수에 `""`를 넘긴다.
+    #[allow(clippy::too_many_arguments)] // 파이썬 시그니처 그대로 (계약 동결)
+    pub fn answer_with_section<S: AsRef<str>>(
+        &self,
+        context: &str,
+        length: &str,
+        from_web: bool,
+        symptom: bool,
+        missing_foods: &[S],
+        label_alcohol: bool,
+        records: bool,
+        narcotic: bool,
+        symptom_section: &str,
+    ) -> String {
         let mut head = String::with_capacity(self.answer_head.len() + 512);
         head.push_str(&self.answer_head);
         if from_web {
             head.push_str(&self.web_rule);
         }
+        // 증상 도구 결과: 효능 글이면 증상 지시, 부작용 등 다른 항목 글이면 그 항목 전용 지시.
         if symptom {
-            head.push_str(&self.symptom_rule);
+            if !symptom_section.is_empty() && !self.section_rule.is_empty() {
+                head.push_str(&fill(&self.section_rule, &[("section", symptom_section)]));
+            } else {
+                head.push_str(&self.symptom_rule);
+            }
         }
         let template = format!("{head}[도구 결과]\n{{context}}{}", self.answer_tail);
         let mut text = fill(&template, &[("context", context), ("length", length)]);
+        if symptom && symptom_section.is_empty() && !self.symptom_tail.is_empty() {
+            text.push_str(&self.symptom_tail);
+        }
         if !missing_foods.is_empty() {
             let foods: Vec<&str> = missing_foods.iter().map(|s| s.as_ref()).collect();
             let foods = foods.join("·");
@@ -205,6 +261,18 @@ impl ChatPrompts {
         map.insert("web_rule".to_string(), self.web_rule.clone());
         map.insert("answer_tail".to_string(), self.answer_tail.clone());
         map.insert("symptom_rule".to_string(), self.symptom_rule.clone());
+        map.insert("section_rule".to_string(), self.section_rule.clone());
+        map.insert("symptom_tail".to_string(), self.symptom_tail.clone());
+        map.insert("symptom_intro".to_string(), self.symptom_intro.clone());
+        map.insert("symptom_drug".to_string(), self.symptom_drug.clone());
+        map.insert(
+            "symptom_caution_note".to_string(),
+            self.symptom_caution_note.clone(),
+        );
+        map.insert(
+            "symptom_type_note".to_string(),
+            self.symptom_type_note.clone(),
+        );
         map.insert("record_rule".to_string(), self.record_rule.clone());
         map.insert(
             "missing_food_rule".to_string(),
@@ -284,6 +352,12 @@ pub fn build_prompts(
         web_rule: get("web_rule")?,
         answer_tail: get("answer_tail")?,
         symptom_rule: get("symptom_rule")?,
+        section_rule: get("section_rule")?,
+        symptom_tail: get("symptom_tail")?,
+        symptom_intro: get("symptom_intro")?,
+        symptom_drug: get("symptom_drug")?,
+        symptom_caution_note: get("symptom_caution_note")?,
+        symptom_type_note: get("symptom_type_note")?,
         record_rule: get("record_rule")?,
         missing_food_rule: get("missing_food_rule")?,
         missing_food_alcohol: get("missing_food_alcohol")?,

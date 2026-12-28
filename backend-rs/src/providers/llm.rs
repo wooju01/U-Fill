@@ -263,6 +263,39 @@ impl LlamaCppLlm {
         Ok(parsed.filter(|v| v.is_object()))
     }
 
+    /// `chat_json`과 같지만 JSON을 쓰기 전에 `think_budget` 토큰까지 생각하게 한다
+    /// (생각하는 모델만, 짧은 판단에 쓰는 것). 생각하지 않는 모델이면 `chat_json`과 같다.
+    /// Python `LlamaCppLLM.chat_json_think`와 같음.
+    pub async fn chat_json_think(
+        &self,
+        system: &str,
+        turns: &[ChatTurn],
+        schema: &Value,
+        think_budget: u32,
+        max_tokens: Option<u32>,
+    ) -> Result<Option<Value>, AppError> {
+        // 생각하는 모델(think_budget이 있는 묶음)만 생각을 켠다. 생각 글(reasoning_content)은 버리고 JSON만 쓴다.
+        if self.think_budget == 0 || think_budget == 0 {
+            return self.chat_json(system, turns, schema, max_tokens).await;
+        }
+        let tokens = max_tokens.unwrap_or(192) + think_budget;
+        let mut payload = self.json_payload_with_schema(system, turns, schema, tokens);
+        payload["chat_template_kwargs"] = json!({"enable_thinking": true});
+        payload["thinking_budget_tokens"] = Value::from(think_budget);
+        let timeout = self
+            .timeout_secs
+            .max(f64::from(tokens) / JSON_MIN_TOKENS_PER_SECOND);
+        let data = http::post_json(&self.url(), &payload, timeout, self.model_opt()).await?;
+        let parsed = data
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_str)
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        Ok(parsed.filter(|v| v.is_object()))
+    }
+
     /// `chat_json`과 같지만 JSON 글을 만들어지는 대로 조각으로 돌려준다.
     pub async fn chat_json_stream(
         &self,
@@ -393,6 +426,26 @@ impl Llm {
             // mock은 JSON 강제 답이 없어 호출하는 쪽이 규칙 기반으로 대신 정한다.
             Self::Mock => Ok(None),
             Self::Live(inner) => inner.chat_json(system, turns, schema, max_tokens).await,
+        }
+    }
+
+    /// mock은 JSON 강제 답이 없어 호출하는 쪽이 규칙 기반으로 대신 정한다
+    /// (Python `MockLLM`은 `chat_json`을 두지 않아 base가 `None`을 돌려준다).
+    pub async fn chat_json_think(
+        &self,
+        system: &str,
+        turns: &[ChatTurn],
+        schema: &Value,
+        think_budget: u32,
+        max_tokens: Option<u32>,
+    ) -> Result<Option<Value>, AppError> {
+        match self {
+            Self::Mock => Ok(None),
+            Self::Live(inner) => {
+                inner
+                    .chat_json_think(system, turns, schema, think_budget, max_tokens)
+                    .await
+            }
         }
     }
 

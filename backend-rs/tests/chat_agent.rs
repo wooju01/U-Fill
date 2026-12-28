@@ -328,6 +328,12 @@ fn test_prompts() -> ChatPrompts {
         narcotic_rule: "[마약류 주의]".to_string(),
         length_markdown: "write a markdown list".to_string(),
         length_whole_drug: "whole drug".to_string(),
+        section_rule: "[section]".to_string(),
+        symptom_tail: "[tail]".to_string(),
+        symptom_intro: "[intro]".to_string(),
+        symptom_drug: "[drug]".to_string(),
+        symptom_caution_note: "[caution]".to_string(),
+        symptom_type_note: "[typenote]".to_string(),
     }
 }
 
@@ -582,6 +588,12 @@ fn test_ctx() -> ToolContext {
         care_visits: None,
         date_memos: None,
         db_lock: Arc::new(Mutex::new(())),
+        llm: None,
+        embedder: None,
+        reranker: None,
+        save_ingredients: None,
+        question_plan: Arc::new(Mutex::new(None)),
+        my_drugs: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
