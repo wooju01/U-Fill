@@ -13,28 +13,31 @@ use axum::{body::Body, extract::Request};
 use tower::ServiceExt;
 
 /// 실서버용 설정: LLM·임베딩·비전만 실제로, 나머지는 예시(mock).
+/// `LIVE_LLM_URL`이 있으면 그 주소를 쓴다 (기본 `http://localhost:8080/v1`).
 fn live_vars() -> HashMap<String, String> {
+    let base =
+        std::env::var("LIVE_LLM_URL").unwrap_or("http://localhost:8080/v1".to_string());
+    let vision = std::env::var("LIVE_VISION_MODEL").unwrap_or("qwen-vl".to_string());
     [
         (
-            "DATABASE_URL",
-            "postgresql+psycopg://test:test@localhost:5432/test",
+            "DATABASE_URL".to_string(),
+            "postgresql+psycopg://test:test@localhost:5432/test".to_string(),
         ),
-        ("LLM_BASE_URL", "http://localhost:8080/v1"),
-        ("VISION_MODEL", "qwen-vl"),
-        ("JWT_SECRET_KEY", "test-only-secret"),
-        ("EMBEDDING_DIM", "1024"),
-        ("REQUEST_TIMEOUT_SECONDS", "600"),
-        ("MOCK_LLM", "false"),
-        ("MOCK_EMBEDDING", "false"),
-        ("MOCK_DRUG_DB", "true"),
-        ("MOCK_WEB", "true"),
-        ("MOCK_OCR", "true"),
-        ("MOCK_PHARMACY", "true"),
-        ("MOCK_VISION", "false"),
-        ("USE_MOCK_DB", "true"),
+        ("LLM_BASE_URL".to_string(), base),
+        ("VISION_MODEL".to_string(), vision),
+        ("JWT_SECRET_KEY".to_string(), "test-only-secret".to_string()),
+        ("EMBEDDING_DIM".to_string(), "1024".to_string()),
+        ("REQUEST_TIMEOUT_SECONDS".to_string(), "600".to_string()),
+        ("MOCK_LLM".to_string(), "false".to_string()),
+        ("MOCK_EMBEDDING".to_string(), "false".to_string()),
+        ("MOCK_DRUG_DB".to_string(), "true".to_string()),
+        ("MOCK_WEB".to_string(), "true".to_string()),
+        ("MOCK_OCR".to_string(), "true".to_string()),
+        ("MOCK_PHARMACY".to_string(), "true".to_string()),
+        ("MOCK_VISION".to_string(), "false".to_string()),
+        ("USE_MOCK_DB".to_string(), "true".to_string()),
     ]
-    .iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into_iter()
     .collect()
 }
 

@@ -37,7 +37,8 @@ fn test_vars() -> HashMap<String, String> {
             "DATABASE_URL",
             "postgresql+psycopg://test:test@localhost:5432/test",
         ),
-        ("LLM_BASE_URL", "http://localhost:8080/v1"),
+        // 남이 8080에 서버를 띄워도 흔들리지 않게 닫힌 포트를 쓴다.
+        ("LLM_BASE_URL", "http://localhost:1/v1"),
         ("JWT_SECRET_KEY", "test-only-secret"),
         ("EMBEDDING_DIM", "8"),
         ("REQUEST_TIMEOUT_SECONDS", "1"),
