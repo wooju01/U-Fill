@@ -1,0 +1,184 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, user_id, visit_date, institution, department, visit_type,\n                      disease_code, disease_name, visit_days, total_cost,\n                      benefit_amount, self_cost, row_hash, created_at\n               FROM care_visits WHERE user_id = $1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "visit_date",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "visit_date"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "institution",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "institution"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "department",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "department"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "visit_type",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "visit_type"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "disease_code",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "disease_code"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "disease_name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "disease_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "visit_days",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "visit_days"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "total_cost",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "total_cost"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "benefit_amount",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "benefit_amount"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "self_cost",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "self_cost"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "row_hash",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "row_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "care_visits",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "e9cd3480c67d9bb64964f91a9cec159f82532c83ff573f348b471eefda7626b6"
+}

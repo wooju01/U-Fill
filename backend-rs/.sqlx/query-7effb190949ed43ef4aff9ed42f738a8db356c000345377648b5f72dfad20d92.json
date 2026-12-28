@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO drugs (kind, product_name, company_name, item_code, image_url,\n                        ingredients, efficacy_group, etc_otc, permit_status, narcotic_kind, source, updated_at)\n                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12, now()))\n                    RETURNING id AS \"id: i32\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "TextArray",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7effb190949ed43ef4aff9ed42f738a8db356c000345377648b5f72dfad20d92"
+}

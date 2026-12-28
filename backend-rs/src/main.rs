@@ -1,0 +1,72 @@
+use std::net::SocketAddr;
+
+use tracing_subscriber::EnvFilter;
+use ufill::{
+    app::build_router,
+    config::{Settings, startup_warnings},
+    state::AppState,
+};
+
+#[tokio::main]
+async fn main() {
+    let settings = Settings::from_env().unwrap_or_else(|err| {
+        eprintln!("종료: {err}");
+        std::process::exit(1);
+    });
+
+    let filter =
+        EnvFilter::try_new(settings.log_level.clone()).unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+
+    for warning in startup_warnings(&settings) {
+        tracing::warn!("{warning}");
+    }
+
+    // mock DB 모드면 풀 없이 메모리 저장소로, 실DB 모드면 연결 풀을 만든다.
+    let state = if settings.use_mock_db {
+        AppState::new_mock(settings)
+    } else {
+        let pool = ufill::db::connect(&settings.database_url)
+            .await
+            .unwrap_or_else(|err| {
+                eprintln!("종료: DB에 붙지 못했습니다: {err}");
+                std::process::exit(1);
+            });
+        AppState {
+            settings,
+            pool: Some(pool),
+            mem: std::sync::Arc::new(ufill::state::MemRepos::new()),
+            rate_limiter: std::sync::Arc::new(ufill::rate_limit::RateLimiter::new()),
+            chat_jobs: std::sync::Arc::new(ufill::services::chat_jobs::ChatJobs::default()),
+        }
+    };
+    // 서버가 다시 켜지면 만들던 답은 이어 갈 수 없으므로 error로 바꾼다
+    // (Python `lifespan`의 `fail_interrupted_answers`와 같다). mock DB는
+    // 메모리에만 있어 정리할 것이 없다.
+    if !state.settings.use_mock_db
+        && let Some(pool) = &state.pool
+    {
+        let changed =
+            ufill::repositories::chat_history::SqlChatHistoryRepository::new(pool.clone())
+                .fail_pending()
+                .await
+                .unwrap_or(0);
+        if changed > 0 {
+            tracing::warn!("서버가 다시 켜져 중단된 답변 {changed}건을 error로 바꿨습니다");
+        }
+    }
+    let app = build_router(state);
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], 8000));
+    tracing::info!("listening on {addr}");
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .unwrap_or_else(|err| {
+            eprintln!("종료: 8000번 포트를 열 수 없습니다: {err}");
+            std::process::exit(1);
+        });
+    axum::serve(listener, app).await.unwrap_or_else(|err| {
+        eprintln!("종료: 서버 오류: {err}");
+        std::process::exit(1);
+    });
+}

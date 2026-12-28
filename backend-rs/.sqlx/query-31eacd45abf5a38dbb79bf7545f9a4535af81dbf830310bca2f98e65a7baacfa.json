@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ingredient AS \"ingredient: String\",\n                ingredient_en AS \"ingredient_en: String\", reason AS \"reason: String\",\n                products AS \"products: Vec<String>\"\n                FROM drug_combo_taboos WHERE drug_id = $1 ORDER BY ingredient, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ingredient: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drug_combo_taboos",
+            "name": "ingredient"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ingredient_en: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drug_combo_taboos",
+            "name": "ingredient_en"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reason: String",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drug_combo_taboos",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "products: Vec<String>",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "drug_combo_taboos",
+            "name": "products"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "31eacd45abf5a38dbb79bf7545f9a4535af81dbf830310bca2f98e65a7baacfa"
+}

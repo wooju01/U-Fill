@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT product_name AS \"product_name: String\" FROM drugs\n            WHERE kind = 'human' AND product_name ILIKE '%' || $1 || '%'\n            ORDER BY product_name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "product_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7aa35e114db469201dd88ed120706207063a7a40ae15814c40ef98d1166c242e"
+}

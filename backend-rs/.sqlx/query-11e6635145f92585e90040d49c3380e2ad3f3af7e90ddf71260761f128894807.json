@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM chat_photos WHERE message_id IN (\n                    SELECT chat_messages.id FROM chat_messages\n                    JOIN chat_conversations\n                        ON chat_conversations.id = chat_messages.conversation_id\n                    WHERE chat_conversations.user_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "11e6635145f92585e90040d49c3380e2ad3f3af7e90ddf71260761f128894807"
+}

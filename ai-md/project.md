@@ -44,8 +44,10 @@
 ## 실행
 
 - Backend: `cd backend && uv run uvicorn app.main:app --reload` → http://localhost:8000/docs (최초 1회는 `uv sync`, DB 테이블은 `uv run alembic upgrade head`)
+- Backend (Rust 포팅본, 같은 API): `cd backend-rs && cargo run --offline` (.env는 `backend/.env`를 읽음)
 - Frontend: `cd frontend && npm run dev` → http://localhost:5173 (`/api`는 백엔드로 프록시)
-- 테스트: `cd backend && python -m pytest -q` (DB 없이 동작)
+- 테스트: `cd backend && python -m pytest -q` (DB 없이 동작), Rust는 `cd backend-rs && cargo test --offline`
+- 적재 스크립트 Rust본: `cd backend-rs && cargo run --offline --bin <ingest_e_drug|ingest_dur|ingest_animal_csv|ingest_pill_id|backfill_ingredients|backfill_narcotic|ensure_models> -- [인자]` (인자는 Python과 같음. `setup_db.py`·`start_llm.sh`/`.ps1`·`chat_eval.py`는 언어 무관이라 Python·셸 그대로 씀)
 - AI 채팅 답변 품질 확인: 백엔드·llama 서버를 켠 뒤 `python3 scripts/chat_eval.py`(채팅은 로그인 필요: 실행할 때 아이디·비밀번호를 묻고, `CHAT_EVAL_LOGIN_ID`·`CHAT_EVAL_PASSWORD` 환경 변수로도 줄 수 있음. 몇 개만은 `--only <id>`, 다른 채팅 모델로는 `--model <모델>`) (질문은 `scripts/chat_eval_cases.json`, 실험 모드용 새 지문은 `--cases scripts/chat_eval_cases_v2.json`(28개, 분류별 점수), 보고서는 `eval-results/`, git 제외). 실측으로 고친 사례를 새로 찾으면 질문을 추가한다
 
 ### 임베딩 서버 (bge-m3, llama.cpp `llama-server`)
@@ -73,3 +75,5 @@
    - 동물용의약품·의약외품만 넣고 의료기기는 뺀다. CSV에 적응증이 없어 효능 문장 없이 '허가정보'(구분·성분·업종·허가번호·허가일·업체) 항목 하나만 둔다.
    - 예전 허가결과 파일(2019)은 2023 파일을 넣은 뒤 `--unlisted`로 넣는다. 2019 파일에만 있는 약(약 630건)은 '2023 허가 목록에 없음'(허가 취소 가능)으로 저장되고, 2023 파일을 넣을 때 이미 있던 약은 '있음'으로 고친다.
    - 통합 검색의 동물용 약 실시간 조회: `.env`에 `ANIMAL_API_URL=https://api.odcloud.kr/api`, `ANIMAL_API_KEY`(공공데이터포털 3037261 활용신청 키). 기본 자료는 2019-09-30이라, DB(2023 CSV)에 없던 약은 `drugs.permit_status`='2023 허가 목록에 없음'(허가 취소 가능성, 실제 취소 여부는 모름)으로 저장하고 화면에 경고로 보여준다. CSV 약은 '2023 허가 목록에 있음'. 최신 자료 15112723을 활용신청하면 `ANIMAL_API_PATH=15112723/v1/uddi:1747c22b-7e47-4f72-a5c3-978100066f96`로 바꾼다(새 약은 '있음').
+6. 낱알식별·백필: `uv run python -m scripts.ingest_pill_id` (멈춘 쪽은 `--start-page`, 약 2만 5천 건 1~2분), `uv run python -m scripts.backfill_ingredients [--limit 50]` (빈 성분만, 못 찾은 약은 다음 실행 때 다시 봄), `uv run python -m scripts.backfill_narcotic [--limit 100]` (마약류 구분 NULL만)
+   - Rust본은 `cd backend-rs && cargo run --offline --bin <이름> -- [같은 인자]` (위 3~6항 전부. `--pages`·`--start-page`·`--rows`·`--name`·`--force`·`--no-embed`·`--unlisted`·`--limit`·`--workers` 동일)

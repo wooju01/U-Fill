@@ -1,0 +1,90 @@
+//! 채팅 모델별 프롬프트 묶음 등록부 (파이썬 `backend/app/prompts/__init__.py`를 옮김).
+//!
+//! 새 모델 넣을 때: `models.jsonc`의 models에 한 묶음 추가 → ini 다시 만들기 → 질문 세트로 확인 →
+//! `default_chat`을 바꿈. 등록은 파일을 읽어 자동으로 된다.
+//! 등록되지 않은 모델은 시험하지 않은 프롬프트로 답하지 않고 오류를 낸다.
+//!
+//! 파이썬과 달리 전역 정적 로딩을 하지 않는다: `load_from_dir`로 `models.jsonc`
+//! 경로를 받아 읽는다. 호출할 때마다 같은 경로를 넘기면 된다.
+
+pub mod base;
+pub mod common;
+pub mod loader;
+pub mod pill;
+
+pub use base::{ChatPrompts, build_prompts};
+pub use loader::{
+    load_packs, load_prompts, load_think_budgets, loads_jsonc, model_defaults, pack_to_prompts,
+    preload_order, render_ini,
+};
+pub use pill::{PILL_LOOK, pill_look_schema};
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use crate::errors::AppError;
+
+/// `models.jsonc`에서 읽은 프롬프트·생각 예산 묶음 한 벌.
+#[derive(Debug, Clone)]
+pub struct PromptRegistry {
+    prompts: BTreeMap<String, ChatPrompts>,
+    think_budgets: BTreeMap<String, i64>,
+    overview_think_budgets: BTreeMap<String, i64>,
+}
+
+/// `models.jsonc` 경로에서 묶음 한 벌을 읽는다 (등록 시점).
+pub fn load_from_dir(models_jsonc: &Path) -> Result<PromptRegistry, AppError> {
+    Ok(PromptRegistry {
+        prompts: loader::load_prompts(models_jsonc)?,
+        think_budgets: loader::load_think_budgets(models_jsonc, "think_budget")?,
+        overview_think_budgets: loader::load_think_budgets(models_jsonc, "overview_think_budget")?,
+    })
+}
+
+impl PromptRegistry {
+    /// 모델 이름 → 프롬프트 묶음. 등록 안 된 모델은 `PROMPTS_NOT_FOUND` 오류를 낸다.
+    pub fn prompts_for(&self, model: &str) -> Result<&ChatPrompts, AppError> {
+        self.prompts
+            .get(model)
+            .ok_or_else(|| prompts_not_found(model))
+    }
+
+    /// 답 쓰기에서 모델이 먼저 생각할 토큰 수 (없으면 0 = 생각 안 함).
+    pub fn think_budget_for(&self, model: &str) -> i64 {
+        self.think_budgets.get(model).copied().unwrap_or(0)
+    }
+
+    /// 항목별 정리(칸 채우기)에서 먼저 생각할 토큰 수 (없으면 0 = 생각 켜지 않음).
+    pub fn overview_think_budget_for(&self, model: &str) -> i64 {
+        self.overview_think_budgets.get(model).copied().unwrap_or(0)
+    }
+
+    /// 든 모델 이름 목록.
+    pub fn model_names(&self) -> Vec<&str> {
+        self.prompts.keys().map(|name| name.as_str()).collect()
+    }
+}
+
+/// 등록되지 않은 모델을 가리키는 오류 (파이썬 `chat_model_parts`의 자리).
+/// 다른 모델용 프롬프트를 쓰지 않고 바로 실패한다.
+pub fn prompts_not_found(model: &str) -> AppError {
+    AppError::new(
+        "PROMPTS_NOT_FOUND",
+        format!(
+            "채팅 모델 '{model}'에 맞춘 프롬프트가 없어요. models.jsonc(저장소 맨 위)에 묶음을 더하세요."
+        ),
+        500,
+    )
+}
+
+/// 검증용: 모델명 → 필드명→문자열. 호출자가 파이썬 출력과 바이트 단위로 맞추는 용도다.
+/// (읽기에 실패하면 바로 멈춘다: 검증 도구가 조용히 빈 표를 내지 않게.)
+pub fn render_all(models_jsonc: &Path) -> BTreeMap<String, BTreeMap<String, String>> {
+    match loader::load_prompts(models_jsonc) {
+        Ok(prompts) => prompts
+            .into_iter()
+            .map(|(name, chat)| (name, chat.to_map()))
+            .collect(),
+        Err(error) => panic!("render_all: 모델 묶음을 읽지 못했어요: {}", error.message),
+    }
+}

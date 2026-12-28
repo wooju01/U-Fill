@@ -1,0 +1,162 @@
+//! F06 통합 검색. Python `services/search.unified_search`의 대응이다.
+//!
+//! mock 경로(`MOCK_DRUG_DB=true`)는 글자 포함 여부로 예시 약 8개에서 찾는다.
+//! 실DB 경로(`MOCK_DRUG_DB=false`)는 임베딩 + `rag::retriever::SqlRetriever`로 찾는다.
+//! 공공 API 적재(`load_by_name`)·실시간 스트리밍(`/search/stream`)은 통합 때 연결한다.
+
+use crate::{
+    errors::AppError,
+    providers::{
+        embedding::make_embedding,
+        llm::{Llm, make_llm},
+    },
+    rag::retriever::{Retriever, SqlRetriever},
+    schemas::{
+        common::default_disclaimer,
+        search::{SearchHit, SearchResponse},
+    },
+    services::{mock_clients::LlmClient, mock_data},
+    state::AppState,
+};
+
+const SYSTEM: &str = "검색된 약 정보만 근거로, 의학적 판단 없이 2문장 이내로 설명하라.";
+const NOT_FOUND: &str = "관련 정보를 찾지 못했습니다.";
+
+/// 통합 검색. `kind`가 있으면 사람·동물로 좁혀 검색 (`None`이면 전체).
+pub async fn unified_search(
+    state: &AppState,
+    query: &str,
+    kind: Option<&str>,
+    top_k: usize,
+) -> Result<SearchResponse, AppError> {
+    if state.settings.is_mock("drug_db") {
+        return Ok(mock_search_response(query, kind, top_k));
+    }
+    real_search(state, query, kind, top_k).await
+}
+
+/// 실DB 경로. Python `unified_search`와 같다.
+async fn real_search(
+    state: &AppState,
+    query: &str,
+    kind: Option<&str>,
+    top_k: usize,
+) -> Result<SearchResponse, AppError> {
+    let pool = state.pool.clone().ok_or_else(AppError::internal)?;
+    let q = query.trim();
+    let embedder = make_embedding(&state.settings);
+    let llm = make_llm(&state.settings, None);
+    let retriever = SqlRetriever::new(pool);
+    let owned = q.to_string();
+    let mut vectors = embedder.embed(std::slice::from_ref(&owned)).await?;
+    let vector = if vectors.is_empty() {
+        Vec::new()
+    } else {
+        vectors.remove(0)
+    };
+    let hits = only_exact_if_any(retriever.search(q, &vector, kind, top_k).await?);
+    let answer_text = answer(&llm, q, &hits).await?;
+    Ok(SearchResponse {
+        disclaimer: default_disclaimer(),
+        query: query.to_string(),
+        answer: answer_text,
+        hits,
+    })
+}
+
+/// mock 경로 응답. 기존 픽스처(`search_human`)와 같은 모양을 유지한다.
+fn mock_search_response(query: &str, kind: Option<&str>, top_k: usize) -> SearchResponse {
+    let q = query.trim();
+    let hits = only_exact_if_any(mock_search(q, kind, top_k));
+    let answer = if hits.is_empty() {
+        NOT_FOUND.to_string()
+    } else {
+        let context: Vec<&str> = hits.iter().map(|h| h.snippet.as_str()).collect();
+        LlmClient::generate(SYSTEM, &format!("질문: {q}\n근거: {}", context.join(" / ")))
+    };
+    SearchResponse {
+        disclaimer: default_disclaimer(),
+        query: query.to_string(),
+        answer,
+        hits,
+    }
+}
+
+/// 띄어쓰기 없는 짧은 검색어만 제품명으로 보고 API를 부른다. Python `looks_like_product_name`과 같다.
+pub fn looks_like_product_name(query: &str) -> bool {
+    let q = query.trim();
+    let len = q.chars().count();
+    (2..=30).contains(&len) && !q.chars().any(|c| c.is_whitespace())
+}
+
+/// AI 설명. Python `_answer`와 같다.
+async fn answer(llm: &Llm, query: &str, hits: &[SearchHit]) -> Result<String, AppError> {
+    if hits.is_empty() {
+        return Ok(NOT_FOUND.to_string());
+    }
+    let context: Vec<&str> = hits.iter().map(|h| h.snippet.as_str()).collect();
+    llm.generate(
+        SYSTEM,
+        &format!("질문: {query}\n근거: {}", context.join(" / ")),
+    )
+    .await
+}
+
+/// 제품명 검색이면(이름에 검색어가 그대로 들어간 약이 있으면) 그 약들만 보여 준다.
+///
+/// 의미 검색 결과로 빈자리를 채우면 '콜대원'에 상관없는 약이 섞인다.
+/// Python `_only_exact_if_any`와 같다.
+pub fn only_exact_if_any(hits: Vec<SearchHit>) -> Vec<SearchHit> {
+    let exact: Vec<SearchHit> = hits
+        .iter()
+        .filter(|h| h.match_ == "name" && h.score >= 1.0)
+        .cloned()
+        .collect();
+    if exact.is_empty() { hits } else { exact }
+}
+
+/// 벡터 대신 단순 글자 포함 여부로 찾는 mock. Python `MockRetriever.search`와 같다.
+fn mock_search(query: &str, kind: Option<&str>, top_k: usize) -> Vec<SearchHit> {
+    let q = query.trim();
+    let mut hits = Vec::new();
+    for drug in mock_data::mock_drugs() {
+        if let Some(k) = kind
+            && drug.kind != k
+        {
+            continue;
+        }
+        // 질문이 이름의 일부이거나, 문장 속에 성분명·제품명(첫 단어)이 들어 있으면 일치로 본다
+        let mut keywords: Vec<String> = drug.ingredients.clone();
+        if let Some(first) = drug.product_name.split(' ').next() {
+            keywords.push(first.to_string());
+        }
+        let name_match = drug.product_name.contains(q)
+            || keywords.iter().any(|i| q.contains(i) || i.contains(q));
+        for section in &drug.sections {
+            if name_match || section.body.contains(q) {
+                hits.push(SearchHit {
+                    drug_id: drug.id,
+                    kind: drug.kind.clone(),
+                    product_name: drug.product_name.clone(),
+                    section_type: section.section_type.clone(),
+                    snippet: section.body.clone(),
+                    score: if name_match { 0.9 } else { 0.5 },
+                    source: section.source.clone(),
+                    match_: if name_match {
+                        "name".to_string()
+                    } else {
+                        "semantic".to_string()
+                    },
+                    permit_status: None,
+                });
+            }
+        }
+    }
+    // 점수 높은 순 (같은 점수는 mock 약 순서 유지)
+    hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    hits.into_iter().take(top_k).collect()
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO drug_combo_taboos (drug_id, ingredient, ingredient_en, reason, products)\n                    VALUES ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f47be58fa8d5f22fc7bd406e3bf5a7a1715769fcc3357d981402c13029dd6a43"
+}

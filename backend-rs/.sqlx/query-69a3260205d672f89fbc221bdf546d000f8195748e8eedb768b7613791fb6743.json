@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id: i32\", conversation_id AS \"conversation_id: i32\",\n                role AS \"role: String\", content AS \"content: String\",\n                status AS \"status: String\", extra AS \"extra: Value\",\n                created_at AS \"created_at: chrono::DateTime<chrono::Utc>\"\n                FROM chat_messages WHERE conversation_id = $1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "conversation_id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "conversation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "content: String",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "extra: Value",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "extra"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at: chrono::DateTime<chrono::Utc>",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "chat_messages",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "69a3260205d672f89fbc221bdf546d000f8195748e8eedb768b7613791fb6743"
+}

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT product_name AS \"product_name: String\",\n                word_similarity($1, product_name)::float8 AS \"word_sim!: f64\"\n            FROM drugs\n            WHERE kind = 'human'\n                AND (similarity($1, product_name) >= 0.3 OR word_similarity($1, product_name) >= 0.6)\n            ORDER BY word_similarity($1, product_name) DESC LIMIT 3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "word_sim!: f64",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "197d366d11cac39f327f938908317f909aa18971eb23a50ec9599c51b50e2d8f"
+}

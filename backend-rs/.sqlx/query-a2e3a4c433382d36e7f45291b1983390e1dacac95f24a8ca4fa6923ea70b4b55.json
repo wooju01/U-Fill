@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT product_name AS \"product_name: String\" FROM drugs\n                WHERE kind = $1 AND strpos(product_name, $2) = 1\n                GROUP BY product_name\n                ORDER BY min(length(regexp_replace(product_name, '\\([^)]*\\)', '', 'g'))),\n                    length(product_name), product_name\n                LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "product_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a2e3a4c433382d36e7f45291b1983390e1dacac95f24a8ca4fa6923ea70b4b55"
+}
