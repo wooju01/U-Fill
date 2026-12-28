@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useApi } from '../hooks/useApi.js'
-import WarningBadge from '../components/common/WarningBadge.jsx'
+import InteractionWarnings from '../components/drug/InteractionWarnings.jsx'
 import { ErrorMessage, Loading, PageTitle } from '../components/common/Status.jsx'
 import { checkInteractions, searchDrugs } from '../api'
 import { buttonClass } from '../styles/classes.js'
@@ -24,13 +24,16 @@ export default function Interactions() {
   const result = state.data
   return (
     <div className="space-y-4">
-      <PageTitle feature="F08·F09">약 조합 확인</PageTitle>
+      <PageTitle>약 조합 확인</PageTitle>
       {drugs.loading && <Loading />}
       <div className="space-y-1 text-sm">
         {drugs.data?.items.map((d) => (
-          <label key={d.id} className="flex items-center gap-2">
-            <input type="checkbox" checked={selected.includes(d.id)} onChange={() => toggle(d.id)} />
-            {d.product_name} <span className="text-slate-400">({d.ingredients.join(', ')})</span>
+          // 이름과 성분을 한 덩어리 글로 둔다 — 따로 두면 휴대폰에서 이름이 한 글자씩 줄바꿈됨
+          <label key={d.id} className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1 shrink-0" checked={selected.includes(d.id)} onChange={() => toggle(d.id)} />
+            <span className="min-w-0">
+              {d.product_name} <span className="text-slate-400">({d.ingredients.join(', ')})</span>
+            </span>
           </label>
         ))}
       </div>
@@ -42,20 +45,7 @@ export default function Interactions() {
       <ErrorMessage error={state.error} />
       {result && (
         <div className="space-y-3">
-          {result.contraindications.map((c, i) => (
-            <div key={`c${i}`} className="rounded-lg border border-red-200 bg-white p-4 text-sm">
-              <WarningBadge level="danger">병용금기</WarningBadge>
-              <p className="mt-1 font-semibold">{c.drug_a} + {c.drug_b}</p>
-              <p>{c.ingredient_a} · {c.ingredient_b} — {c.description}</p>
-            </div>
-          ))}
-          {result.duplicates.map((d, i) => (
-            <div key={`d${i}`} className="rounded-lg border border-amber-200 bg-white p-4 text-sm">
-              <WarningBadge>효능군 중복 · {d.efficacy_group}</WarningBadge>
-              <p className="mt-1 font-semibold">{d.drugs.join(', ')}</p>
-              <p>{d.description}</p>
-            </div>
-          ))}
+          <InteractionWarnings result={result} />
           <p className="rounded bg-slate-100 p-3 text-sm">{result.explanation}</p>
         </div>
       )}

@@ -1,6 +1,7 @@
 """공공데이터 mock. 모든 데이터는 예시이며 실제 약 정보가 아니다."""
 
 from datetime import date
+from difflib import SequenceMatcher
 
 from app.providers.public_data.base import PublicDataClient
 from app.rules.interaction_rules import InteractionRule
@@ -68,8 +69,61 @@ class MockPublicDataClient(PublicDataClient):
     def get_drug(self, drug_id: int) -> DrugDetail | None:
         return next((d for d in MOCK_DRUGS if d.id == drug_id), None)
 
+    def names_containing(self, kind: DrugKind, part: str, limit: int) -> list[str]:
+        """제품명에 글자가 그대로 들어 있는 약 이름 (mock)."""
+        return [d.product_name for d in MOCK_DRUGS if d.kind == kind and part and part in d.product_name][:limit]
+
+    def names_starting(self, kind: DrugKind, prefix: str, limit: int) -> list[str]:
+        """제품명이 이 글자로 시작하는 약 이름, 짧은 것부터 (mock)."""
+        names = [d.product_name for d in MOCK_DRUGS if d.kind == kind and prefix and d.product_name.startswith(prefix)]
+        return sorted(names, key=len)[:limit]
+
+    def names_by_letters(self, kind: DrugKind, name: str, limit: int) -> list[str]:
+        """자음·모음으로 쪼개 견줘 닮은 제품명 (mock)."""
+        from app.repositories.drugs import closest_by_letters
+
+        return closest_by_letters(name, [d.product_name for d in MOCK_DRUGS if d.kind == kind], limit)
+
+    def ids_by_names(self, kind: DrugKind, names: list[str]) -> dict[str, int]:
+        """약 이름 → 약 번호 (mock)."""
+        from app.repositories.drugs import pick_ids
+
+        return pick_ids(names, [(d.id, d.product_name) for d in MOCK_DRUGS if d.kind == kind])
+
+    def similar_names(self, kind: DrugKind, name: str, limit: int) -> list[str]:
+        """비슷한 제품명 (mock: 글자 비슷함 0.5 이상)."""
+        scored = [
+            (SequenceMatcher(None, name.strip(), d.product_name).ratio(), d.product_name)
+            for d in MOCK_DRUGS
+            if d.kind == kind
+        ]
+        return [n for score, n in sorted(scored, reverse=True) if score >= 0.5][:limit]
+
     def get_food_cautions(self, drug_id: int) -> list[FoodCaution]:
         return MOCK_FOOD_CAUTIONS.get(drug_id, [])
 
     def get_dur_rules(self) -> list[InteractionRule]:
         return list(MOCK_DUR_RULES)
+
+
+# ─── 낱알식별 정보 mock (실제 약이 아닌 예시) ───
+from app.providers.public_data.base import PillIdClient  # noqa: E402
+from app.schemas.pill import PillIdentity  # noqa: E402
+
+MOCK_PILLS = [
+    PillIdentity(item_seq="900000001", item_name="해열진통정 500mg (예시)", entp_name="예시제약", print_front="EX", print_back="500",
+                 drug_shape="장방형", color_front="하양", line_front="-", form_name="필름코팅정", chart="흰색의 장방형 필름코팅정"),
+    PillIdentity(item_seq="900000002", item_name="소화캡슐 (예시)", entp_name="예시제약", print_front="SOHWA",
+                 drug_shape="장방형", color_front="노랑", color_back="하양", form_name="경질캡슐", chart="상부 노랑, 하부 하양의 경질캡슐"),
+    PillIdentity(item_seq="900000003", item_name="비타민연질캡슐 (예시)", entp_name="예시제약", print_front="VT",
+                 drug_shape="타원형", color_front="주황", form_name="연질캡슐", chart="주황색의 타원형 연질캡슐"),
+    PillIdentity(item_seq="900000004", item_name="무각인정 (예시)", entp_name="예시제약",
+                 drug_shape="원형", color_front="하양", form_name="나정", chart="흰색의 원형 정제"),
+]
+
+
+class MockPillIdClient(PillIdClient):
+    """예시 알약 4개를 한 페이지로 준다."""
+
+    def fetch_page(self, page: int, rows: int = 500) -> tuple[int, list[PillIdentity]]:
+        return len(MOCK_PILLS), (list(MOCK_PILLS) if page == 1 else [])

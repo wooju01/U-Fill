@@ -15,3 +15,16 @@ __pycache__/
 # Node
 node_modules/
 dist/
+backend/data/
+
+# AI 채팅 질문 세트 결과 (scripts/chat_eval.py)
+eval-results/
+
+# llama 서버 자동 실행 상태(pid·로그, backend/app/core/llm_server.py)
+.llm/
+
+# 기계별 모델 조절값 (scripts/ensure_models.py가 VRAM에 맞게 정함)
+models.local.jsonc
+
+# 약 봉투 사진 샘플 (환자 이름·병원 등 개인정보가 있을 수 있음)
+SAMPLE/
