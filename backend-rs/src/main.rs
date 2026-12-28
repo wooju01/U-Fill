@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use tracing_subscriber::EnvFilter;
 use ufill::{
@@ -57,7 +57,8 @@ async fn main() {
     }
     let app = build_router(state);
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], 8000));
+    // 모든 인터페이스에서 받는다 (localhost 헬스 확인 + LAN 프록시).
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8000);
     tracing::info!("listening on {addr}");
     let listener = tokio::net::TcpListener::bind(addr)
         .await

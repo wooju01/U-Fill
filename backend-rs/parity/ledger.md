@@ -100,7 +100,7 @@
 | `core/uuid7.py` | `uuid7.rs` | 일치 | `tests/db_types.rs` 형식 1개 + 라이브 hex 배치 1개 |
 | `db/database.py` | `db.rs` | 일치 | 풀·`RepoError`·`tests/db_types.rs` 라이브 4개 (timestamptz·JSONB·uuid7) |
 | `dependencies.py` | `state.rs` | 일치 | `state.rs`+`services/repos.rs` 조립 (provider mock-or-실물 조건 유지) | 5단계 |
-| `main.py` | `app.rs`·`main.rs` | 일치 | 라우터 59종 + WS 등록, 재시작 `fail_pending` 정리, llm 자동 실행 | 4·5·8단계 |
+| `main.py` | `app.rs`·`main.rs` | 차이 있음 | 라우터 59종 + WS 등록, 재시작 `fail_pending` 정리, llm 자동 실행 (일치). 바인딩만 차이: Rust 0.0.0.0:8000 (12-28, LAN 프록시용) | 4·5·8단계 |
 | `mcp_servers/encyclopedia.py` | `bin/encyclopedia_server.rs` | 일치 | tests/mcp_tools.rs 입출력 대조 + Python 실기동 1회 + Rust 스모크 |
 | `mcp_servers/pharmacy.py` | `bin/pharmacy_server.rs` | 일치 | tests/mcp_tools.rs 입출력 대조 (6개 도구) + Rust 스모크 |
 | `prompts/base.py` | `backend-rs/src/prompts/base.rs` | 일치 | 문자열 diff 0 + `tests/prompts.rs` 13개 |
@@ -237,9 +237,9 @@
 
 ## 집계
 
-전체 205개 중 일치 201개, 차이 0개, 제외 3개 (진행 1개, 미착수 0개).
+전체 205개 중 일치 199개, 차이 2개, 제외 3개 (진행 1개, 미착수 0개).
 
-내역: HTTP 라우터 59개(일치 59) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 135·진행 1·미착수 0) + 제외 3개.
+내역: HTTP 라우터 59개(일치 59) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 133·차이 2·진행 1·미착수 0) + 제외 3개.
 
 ## 전환 전 검증 메모 (실환경)
 
