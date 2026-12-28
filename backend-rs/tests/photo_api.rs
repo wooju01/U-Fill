@@ -220,37 +220,56 @@ async fn check_name_empty_is_422() {
 }
 
 #[tokio::test]
-async fn identify_matches_fixture_over_http() {
+/// 알약 3단계(look → imprint → candidates)를 실제 HTTP로 한 번에 돈다 (mock 비전).
+/// 구 `/identify`는 dev에서 삭제되어 라우터도 없앰. 픽스처 대신 인라인 기대값을 쓴다.
+async fn pill_three_steps_over_http() {
     let state = common::mock_state();
     let app = ufill::app::build_router(state.clone());
     let auth = agreed_header(&state, &app).await;
+    let front = Part::File {
+        name: "front",
+        filename: "front.png",
+        content_type: "image/png",
+        data: &PNG,
+    };
+
+    // ① 겉모습: 각인 칸은 비고 밝힘 없음 (mock).
+    let (status, _, bytes) = post_multipart(&app, "/api/v1/pills/look", &auth, &[front]).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let look: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON이어야 한다");
+    assert_eq!(look["front"]["shape"], serde_json::json!("장방형"));
+    assert_eq!(look["front"]["imprint"], serde_json::json!(""));
+    assert_eq!(look["brightened"], serde_json::json!(false));
+
+    // ② 각인: mock 예시 각인.
     let (status, _, bytes) = post_multipart(
         &app,
-        "/api/v1/pills/identify",
+        "/api/v1/pills/imprint",
         &auth,
-        &[
-            Part::File {
-                name: "front",
-                filename: "front.png",
-                content_type: "image/png",
-                data: &PNG,
-            },
-            Part::File {
-                name: "back",
-                filename: "back.png",
-                content_type: "image/png",
-                data: &PNG,
-            },
-        ],
+        &[Part::File {
+            name: "front",
+            filename: "front.png",
+            content_type: "image/png",
+            data: &PNG,
+        }],
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
-    let got: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON이어야 한다");
-    assert_eq!(
-        common::scrub_request_id(got),
-        common::expected("pills_identify"),
-        "알약 사진 찾기"
-    );
+    let imprint: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON이어야 한다");
+    assert_eq!(imprint["front"], serde_json::json!("EX"));
+
+    // ③ 찾기: 읽은 겉모습 그대로 보내 후보를 받는다.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/pills/candidates")
+        .header("authorization", &auth)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({"front": look["front"]}).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), axum::http::StatusCode::OK);
 }
 
 /// 채팅 사진 한 번 올리고 카드 번호를 돌려준다 (새 상태라 대화 1번·질문 1번·답 2번).

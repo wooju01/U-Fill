@@ -61,10 +61,10 @@
 | 49 | `POST /api/v1/ocr/envelope/stream` | 일치 | tests/photo_api.rs NDJSON 줄 순서·형식 대조 | mock 경로. 버퍼 모아 보내기 (진행 중 취소 미연결) |
 | 50 | `POST /api/v1/pharmacies/nearby` | 일치 | tests/providers_search.rs 픽스처 대조 | 5-1·평일 낮 값 |
 | 51 | `GET /api/v1/pharmacies/{pharmacy_id}` | 일치 | tests/providers_search.rs 픽스처 대조(신규 캡처) | 5-1 |
-| 52 | `POST /api/v1/pills/identify` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. SQL 모드 refresh·공개 조회 연결은 다음 단계. 실서버 미호출 |
+| 52 | `POST /api/v1/pills/identify` | 제외 | dev(9be0cb1)에서 삭제됨. 3단계(`look→imprint→candidates`)로 대체, 아래 dev 따라가기 절 | mock 경로. SQL 모드 refresh·공개 조회 연결은 다음 단계. 실서버 미호출 |
 | 53 | `POST /api/v1/schedule` | 일치 | tests/misc_apis.rs 픽스처 대조 | 4단계 |
 | 54 | `GET /api/v1/search` | 일치 | tests/providers_search.rs 픽스처 대조 | 5-1·mock 경로 |
-| 55 | `GET /api/v1/search/stream` | 일치 | tests/providers_search.rs 줄 순서·형식 + tests/search_stream.rs 5건 | 6단계·mock 경로 |
+| 55 | `GET /api/v1/search/stream` | 일치 | tests/providers_search.rs 줄 순서·형식 + tests/search_stream.rs (dev 따라가기: `answer` 제거·`word` 스테이지·LATE 경고) | 6단계·mock 경로·dev 따라가기 |
 | 56 | `GET /api/v1/summary` | 일치 | tests/misc_apis.rs 빈 목록 대조 | 4단계·unchecked식은 Python과 동일 |
 | 57 | `GET /api/v1/supplements` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
 | 58 | `GET /api/v1/supplements/{drug_id}` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
@@ -79,6 +79,18 @@
 | 업스트림 오류 본문 클라이언트 제거 (`http_status`만, body는 서버 로그 + URL 쿼리 제거) | 일치 | tests/providers_llm.rs 본문 부재·상태 존재 |
 | `/docs`·`/openapi.json` `ENABLE_DOCS` 플래그 (기본 꺼짐, `.env.example` 등록) | 일치 | tests/health.rs 404·200 대조 |
 | 보안 헤더 (`nosniff`·`DENY`·`no-referrer`, HSTS 제외) 백엔드 미들웨어 | 일치 | tests/health.rs 헤더 대조. 프론트 정적 파일 쪽은 Caddy 몫(재기동 때) |
+
+## dev 따라가기 (dev 9be0cb1 기능의 Rust 포팅. 59개 집계 밖, 덩어리별 커밋)
+
+| 부품 | 상태 | 검증 방법 |
+|---|---|---|
+| 채팅 C방식 (REWRITE→의미검색→리랭커, 약마다 카드, 지름길·이전비교·내약한정) | 진행 | tests/chat_c.rs 13종 통과. `save_ingredients` DB 저장은 미연결 |
+| 프롬프트 C (`symptom_search` 신규, `symptom_rule` 교체 등) | 일치 | tests/prompts_c.rs 10종, 원문 대조 |
+| 리랭커 (`bge-reranker`, mock·llamacpp) | 일치 | tests/prompts_c.rs (mock 1등·파싱) |
+| 리트리버 확장 (`search_section`·효능어·`_word_pattern`, 가드·규칙 추가) | 일치 | tests/rules_c.rs 13종 |
+| 약 검색 (`word` 스테이지·증상/병 지름길·LATE·`answer` 제거·`match:word`) | 일치 | tests/search_c.rs 11종 + 구 테스트 신 프로토콜로 갱신 |
+| 알약 3단계 (`look→imprint→candidates`, Qwen3.5 단일, 밝기·부분일치·근사모양) | 일치 | tests/pill_c.rs 20종 + HTTP 3단계 재현 |
+| 동물약·llama watch·think budget (미착수) | 미착수 | 다음 덩어리 |
 
 ## 승인제·A 묶음 (Rust 신규, Python 대응 없음 — 승인제 설계 승인에 따른 의도적 추가. 59개 집계 밖)
 

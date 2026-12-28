@@ -21,6 +21,8 @@ pub static WEIGHTS: &[(&str, f64)] = &[
 ];
 /// 이 점수보다 낮고 마지막으로 받은 지 오래됐으면 낱알식별 데이터를 다시 받는다.
 pub const REFRESH_SCORE: i64 = 60;
+/// 가장 잘 맞는 약도 이 점수보다 낮으면 화면에 '맞는 약을 못 찾았을 수 있어요'.
+pub const LOW_SCORE: i64 = 60;
 /// 다시 받는 기준이 되는 날수.
 pub const REFRESH_DAYS: f64 = 7.0;
 // 각인이 이만큼 닮았으면 '맞음', 이보다 낮으면 '다름'
@@ -243,6 +245,68 @@ fn _matching_blocks(a: &[char], b: &[char]) -> Vec<(usize, usize, usize)> {
         .collect()
 }
 
+// 부분 일치 (사용자 결정 2026-12-28, 약 봉투 이름 찾기의 '잘 읽은 부분이 들어간 약이 3개 이하' 규칙과 같은 생각):
+// 사진에서 읽은 각인(2글자 이상)이 식약처 각인에 그대로 들어 있고, 그 글자가 들어간 약이 DB 전체에 3개 이하면
+// 각인이 맞은 것으로 본다. 그 글자가 드물수록 높게(1개 0.9 · 2개 0.85 · 3개 0.8, 모두 '각인 맞음' 0.8 이상),
+// 글자가 똑같은 약(1.0)보다는 낮게. 흔한 글자와 한 글자는 지금처럼 글자 비교만.
+pub const PART_MIN: usize = 2;
+/// 부분 일치로 보는 약 수 상한 (이하일 때만).
+pub const PART_MATCH_LIMIT: i64 = 3;
+/// 들어간 약 수 → 부분 일치 점수.
+pub static PART_SCORES: &[(i64, f64)] = &[(1, 0.9), (2, 0.85), (3, 0.8)];
+// 읽은 각인이 어느 약에도 들어 있지 않으면(글자를 틀리게 읽음) 앞·뒤 한 글자를 뺀 글자로 한 번 더 본다.
+// 한 글자를 버린 만큼 덜 확실해 점수에서 0.05를 뺀다.
+pub const VARIANT_PENALTY: f64 = 0.05;
+
+/// 읽은 각인이 들어간 약 수 → 부분 일치 점수 (없거나 3개 넘으면 0).
+pub fn part_score(count: i64) -> f64 {
+    PART_SCORES
+        .iter()
+        .find(|(n, _)| *n == count)
+        .map(|(_, s)| *s)
+        .unwrap_or(0.0)
+}
+
+/// 앞·뒤 한 글자를 뺀 각인 ('풀넥신' → '넥신', '풀넥'). 2글자보다 짧으면 뺀다.
+pub fn variants(key: &str) -> Vec<String> {
+    let chars: Vec<char> = key.chars().collect();
+    let mut out = Vec::new();
+    if chars.len() >= 1 {
+        for v in [
+            chars[1..].iter().collect::<String>(),
+            chars[..chars.len().saturating_sub(1)]
+                .iter()
+                .collect::<String>(),
+        ] {
+            if v.chars().count() >= PART_MIN && !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+/// 읽은 각인 → [(드문 부분 글자, 점수)]. 서비스가 DB에서 세어 넘긴다.
+pub type RareParts = std::collections::HashMap<String, Vec<(String, f64)>>;
+
+/// 다듬은 각인 두 개의 닮은 정도. `rare`(읽은 각인 → [(드문 부분 글자, 점수)])의 글자가
+/// 식약처 각인에 들어 있으면 그 점수까지 올린다.
+pub fn imprint_similarity(read: &str, side: &str, rare: Option<&RareParts>) -> f64 {
+    let mut s = similarity(read, side);
+    if let Some(rare) = rare {
+        if !read.is_empty() && !side.is_empty() && read != side {
+            if let Some(parts) = rare.get(read) {
+                for (part, score) in parts {
+                    if side.contains(part.as_str()) {
+                        s = s.max(*score);
+                    }
+                }
+            }
+        }
+    }
+    s
+}
+
 /// 다듬은 각인 두 개의 닮은 정도 (0~1). 둘 다 없으면 1, 한쪽만 없으면 0.
 pub fn similarity(a: &str, b: &str) -> f64 {
     if a.is_empty() && b.is_empty() {
@@ -338,6 +402,17 @@ pub fn same_shape(shape: &str, form: &str, pill_shape: &str, pill_form_name: &st
             .all(|s| CAPSULE_SHAPES.contains(s))
 }
 
+/// 정제끼리 타원형·장방형이면 '비슷한 모양'(모양 점수 절반). AI가 길쭉한 정제를 둘 중 아무거나로 읽어서
+/// (실측: 식약처 '장방형'인 낙센에프정을 '타원형'으로 읽어 85점, 사용자 결정 2026-12-22).
+pub fn near_shape(shape: &str, form: &str, pill_shape: &str, pill_form_name: &str) -> bool {
+    !is_capsule(form)
+        && !is_capsule(&form_kind(pill_form_name))
+        && shape != pill_shape
+        && [shape, pill_shape]
+            .iter()
+            .all(|s| CAPSULE_SHAPES.contains(s))
+}
+
 /// 사진에서 각인을 읽었는지 (앞면·뒷면 중 하나라도).
 pub fn has_imprint(front: &Look, back: Option<&Look>) -> bool {
     !imprint_key(&front.imprint).is_empty()
@@ -347,7 +422,7 @@ pub fn has_imprint(front: &Look, back: Option<&Look>) -> bool {
 }
 
 /// 사진은 앞면·뒷면이 바뀌어 찍혔을 수 있어 두 방향 중 더 닮은 쪽을 쓴다.
-fn _imprint_score(front: &Look, back: Option<&Look>, pill: &Pill) -> f64 {
+fn _imprint_score(front: &Look, back: Option<&Look>, pill: &Pill, rare: Option<&RareParts>) -> f64 {
     let pf = imprint_key(&front.imprint);
     let cf = imprint_key(&pill.print_front);
     let cb = imprint_key(&pill.print_back);
@@ -364,27 +439,41 @@ fn _imprint_score(front: &Look, back: Option<&Look>, pill: &Pill) -> f64 {
                 let s = if cf.is_empty() {
                     0.0
                 } else {
-                    similarity(&pf, &cf)
+                    imprint_similarity(&pf, &cf, rare)
                 };
                 let t = if cb.is_empty() {
                     0.0
                 } else {
-                    similarity(&pf, &cb)
+                    imprint_similarity(&pf, &cb, rare)
                 };
                 s.max(t)
             }
         }
         Some(b) => {
             let pb = imprint_key(&b.imprint);
-            let same = (similarity(&pf, &cf) + similarity(&pb, &cb)) / 2.0;
-            let flipped = (similarity(&pf, &cb) + similarity(&pb, &cf)) / 2.0;
+            let same =
+                (imprint_similarity(&pf, &cf, rare) + imprint_similarity(&pb, &cb, rare)) / 2.0;
+            let flipped =
+                (imprint_similarity(&pf, &cb, rare) + imprint_similarity(&pb, &cf, rare)) / 2.0;
             same.max(flipped)
         }
     }
 }
 
 /// 일치도와 맞은 칸·다른 칸. 사진에서 못 읽은 칸(빈 글)은 점수도 주지 않고 '다름'에도 넣지 않는다.
+/// 예전 1단계 응답(`PillIdentifyResponse`)이 쓰는 자리라 `rare` 없이 부른다.
 pub fn score_pill(front: &Look, back: Option<&Look>, pill: &Pill) -> Match {
+    score_pill_with_rare(front, back, pill, None)
+}
+
+/// 일치도와 맞은 칸·다른 칸. `rare`(읽은 각인 → [(드문 부분 글자, 점수)])가 있으면 부분 일치까지 본다.
+/// 3단계 약 찾기(`services::pill_photo::search`)가 쓰는 자리다.
+pub fn score_pill_with_rare(
+    front: &Look,
+    back: Option<&Look>,
+    pill: &Pill,
+    rare: Option<&RareParts>,
+) -> Match {
     let mut total = 0.0;
     let mut matched: Vec<String> = Vec::new();
     let mut different: Vec<String> = Vec::new();
@@ -392,7 +481,7 @@ pub fn score_pill(front: &Look, back: Option<&Look>, pill: &Pill) -> Match {
     // 사진에서 각인을 못 읽었으면 각인 점수는 매기지 않는다 — 각인이 있는데 AI가 못 읽었을 수 있다.
     // 그래서 최고 40점.
     if has_imprint(front, back) {
-        let imp = _imprint_score(front, back, pill);
+        let imp = _imprint_score(front, back, pill, rare);
         total += WEIGHTS[0].1 * imp;
         if imp >= IMPRINT_MATCH {
             matched.push("각인".to_string());
@@ -419,6 +508,8 @@ pub fn score_pill(front: &Look, back: Option<&Look>, pill: &Pill) -> Match {
         if same_shape(shape, form, &pill.drug_shape, &pill.form_name) {
             total += WEIGHTS[1].1;
             matched.push("모양".to_string());
+        } else if near_shape(shape, form, &pill.drug_shape, &pill.form_name) {
+            total += WEIGHTS[1].1 / 2.0;
         } else {
             different.push("모양".to_string());
         }
@@ -479,6 +570,7 @@ pub fn score_pill(front: &Look, back: Option<&Look>, pill: &Pill) -> Match {
 /// 가장 잘 맞는 약의 점수가 60 미만이고(후보가 없으면 0점) 마지막으로 받은 지 7일이 넘었거나 받은 적이 없으면 다시 받는다.
 ///
 /// 각인을 못 읽은 사진은 최고 40점이라 늘 60 미만이므로, 자료가 하나도 없을 때(days None)만 받는다.
+/// 예전 1단계 응답(`PillIdentifyResponse`)이 쓰는 자리라 둔다.
 pub fn needs_refresh(
     top_score: Option<i64>,
     days_since_refresh: Option<f64>,
@@ -491,4 +583,35 @@ pub fn needs_refresh(
         return false;
     }
     days_since_refresh.is_none() || days_since_refresh.unwrap_or(0.0) > REFRESH_DAYS
+}
+
+/// 마지막으로 전체를 받은 지 7일이 넘었거나 받은 적이 없으면 다시 받는다 (점수와 상관없이).
+/// 3단계 약 찾기(`services::pill_photo::search`)가 쓰는 자리다.
+pub fn needs_refresh_days(days_since_refresh: Option<f64>) -> bool {
+    days_since_refresh.is_none_or(|days| days > REFRESH_DAYS)
+}
+
+// ─── 사진 밝기 (실측 2026-12-21: 일부러 어둡게 만든 알약 7조각) ───
+// 자른 사진의 '가장 밝은 부분'(밝기 상위 5% 값, 0~255)으로 판정한다. 알약이 아니라 사진 전체를 보므로 검은 알약도
+// 배경 덕에 어둡다고 잘못 보지 않는다. 원본 199~233, 빛 25% 105~124, 8% 63~73, 2.5% 37~43.
+// 빛 25%는 밝기를 올려도 차이가 없었고, 8%는 올리면 색·모양이 나아졌고, 2.5%는 올려도 각인을 틀리게 읽었다('125' → 'K251').
+/// 이 이상이면 그대로 둔다.
+pub const LIGHT_OK: f64 = 90.0;
+/// 이보다 어두우면 다시 찍기 안내.
+pub const LIGHT_MIN: f64 = 50.0;
+/// 밝기를 올릴 때 알약 바깥(배경) 밝기를 이만큼으로.
+pub const LIGHT_TARGET: f64 = 110.0;
+/// 빛을 최대 몇 배까지 (선형 빛 기준).
+pub const LIGHT_MAX_GAIN: f64 = 8.0;
+
+/// ('ok' | 'brighten' | 'too_dark', 빛 배수). 대비·회전·키우기·반사광 보정은 하지 않는다 — 각인을 더 틀리게 읽음(실측).
+pub fn light_plan(bright95: f64, edge_median: f64) -> (&'static str, f64) {
+    if bright95 >= LIGHT_OK {
+        return ("ok", 1.0);
+    }
+    if bright95 < LIGHT_MIN {
+        return ("too_dark", 1.0);
+    }
+    let gain = (LIGHT_TARGET / edge_median.max(1.0)).powf(2.2);
+    ("brighten", gain.min(LIGHT_MAX_GAIN).max(1.0))
 }

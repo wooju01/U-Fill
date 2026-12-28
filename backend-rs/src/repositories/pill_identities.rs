@@ -29,6 +29,7 @@ pub trait PillIdentitiesRepository {
     fn find_by_imprint(&self, keys: &[String], limit: i64) -> Vec<PillIdentity>;
     fn find_by_look(&self, shapes: &[String], colors: &[String], limit: i64) -> Vec<PillIdentity>;
     fn count(&self) -> i64;
+    fn count_containing(&self, key: &str) -> i64;
     fn last_refresh(&self) -> Option<DateTime<Utc>>;
     fn record_refresh(&self, total: i64);
 }
@@ -144,6 +145,22 @@ impl PillIdentitiesRepository for InMemoryPillIdentitiesRepository {
     fn count(&self) -> i64 {
         let inner = self.inner.lock().expect("잠금 오류");
         inner.items.len() as i64
+    }
+
+    /// 다듬은 각인(앞면·뒷면)에 key가 그대로 들어 있는 약 수.
+    fn count_containing(&self, key: &str) -> i64 {
+        if key.is_empty() {
+            return 0;
+        }
+        let inner = self.inner.lock().expect("잠금 오류");
+        inner
+            .items
+            .values()
+            .filter(|p| {
+                pill_match::imprint_key(&p.print_front).contains(key)
+                    || pill_match::imprint_key(&p.print_back).contains(key)
+            })
+            .count() as i64
     }
 
     fn last_refresh(&self) -> Option<DateTime<Utc>> {
@@ -443,6 +460,23 @@ impl SqlPillIdentitiesRepository {
             .await
             .map_err(RepoError::from)?;
         Ok(row.count)
+    }
+
+    /// 다듬은 각인(앞면·뒷면)에 key가 그대로 들어 있는 약 수.
+    pub async fn count_containing(&self, key: &str) -> Result<i64, RepoError> {
+        if key.is_empty() {
+            return Ok(0);
+        }
+        // 새 쿼리는 동적 쿼리로 쓴다 (`sqlx::query!`는 오프라인 캐시에 없는 새 쿼리에서 깨짐).
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS c FROM pill_identities WHERE strpos(print_front_key, $1) > 0 OR strpos(print_back_key, $1) > 0",
+        )
+        .bind(key)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(RepoError::from)?;
+        use sqlx::Row;
+        Ok(row.try_get::<i64, _>("c").unwrap_or(0))
     }
 
     /// 마지막으로 전체를 받고 끝낸 시각을 돌린다. 없으면 `Ok(None)`이다.

@@ -199,17 +199,31 @@ fn capsule_kind_and_oval_oblong_are_not_told_apart() {
     );
     assert_eq!(m.score, 100);
     assert!(m.different.is_empty());
-    // 정제는 그대로 엄격하게
+    // 정제끼리 타원형·장방형은 '비슷한 모양'으로 모양 점수 절반 (각인 60 + 절반 7.5 + 제형 5 = 72).
     let tablet = Pill {
         print_front: "MXD".to_string(),
-        drug_shape: "타원형".to_string(),
+        drug_shape: "장방형".to_string(),
         form_name: "필름코팅정".to_string(),
         ..Default::default()
     };
+    let near = score_pill(
+        &Look {
+            imprint: "MXD".to_string(),
+            shape: "타원형".to_string(),
+            form: "정제".to_string(),
+            ..Default::default()
+        },
+        None,
+        &tablet,
+    );
+    assert_eq!(near.score, 72);
+    assert!(!near.matched.contains(&"모양".to_string()));
+    assert!(!near.different.contains(&"모양".to_string()));
+    // 원형은 여전히 다른 모양이다.
     let strict = score_pill(
         &Look {
             imprint: "MXD".to_string(),
-            shape: "장방형".to_string(),
+            shape: "원형".to_string(),
             form: "정제".to_string(),
             ..Default::default()
         },
@@ -218,6 +232,12 @@ fn capsule_kind_and_oval_oblong_are_not_told_apart() {
     );
     assert!(strict.different.contains(&"모양".to_string()));
     // 캡슐 사진이 정제와 견줘지면 타원형·장방형을 같게 보지 않는다
+    let oval_tablet = Pill {
+        print_front: "MXD".to_string(),
+        drug_shape: "타원형".to_string(),
+        form_name: "필름코팅정".to_string(),
+        ..Default::default()
+    };
     let mixed = score_pill(
         &Look {
             imprint: "MXD".to_string(),
@@ -226,7 +246,7 @@ fn capsule_kind_and_oval_oblong_are_not_told_apart() {
             ..Default::default()
         },
         None,
-        &tablet,
+        &oval_tablet,
     );
     assert!(mixed.different.contains(&"모양".to_string()));
 }
@@ -348,7 +368,7 @@ fn find_candidates_without_imprint_capsule_includes_both_shapes() {
 fn candidates_are_top_five_by_score_then_name() {
     // 후보는 점수 내림차순·이름 오름차순으로 5개까지.
     assert_eq!(TOP_N, 5);
-    assert_eq!(LOOK_LIMIT, 3000);
+    assert_eq!(LOOK_LIMIT, 6000);
     assert_eq!(PAGE_ROWS, 500);
     let repo = InMemoryPillIdentitiesRepository::with_seed(
         (0..8)

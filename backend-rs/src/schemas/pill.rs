@@ -1,4 +1,4 @@
-//! 알약 사진으로 약 찾기 (식약처 의약품 낱알식별 정보 + Qwen2.5-VL) 요청·응답 모델.
+//! 알약 사진으로 약 찾기 (식약처 의약품 낱알식별 정보 + Qwen3.5-4B 겉모습·각인) 요청·응답 모델.
 //! Python `schemas/pill.py`의 Rust 대응이다.
 
 use serde::{Deserialize, Serialize};
@@ -128,7 +128,95 @@ impl PillCandidate {
     }
 }
 
-/// 알약 사진 판별 응답.
+/// ① 겉모습 응답. 각인 칸은 비어 있다.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillLookResponse {
+    #[serde(default = "default_disclaimer")]
+    pub disclaimer: String,
+    /// 앞면 사진에서 읽은 것.
+    pub front: PillLook,
+    /// 뒷면 사진에서 읽은 것 (뒷면을 올렸을 때만).
+    #[serde(default)]
+    pub back: Option<PillLook>,
+    /// 사진이 어두워 밝기를 올려 읽었는지 (앞면·뒷면 중 하나라도).
+    #[serde(default)]
+    pub brightened: bool,
+}
+
+impl PillLookResponse {
+    /// 손 검사 자리. 고정 형식이라 항상 통과한다.
+    pub fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// ② 각인 응답. 못 읽었으면 빈 글 — 화면이 사용자에게 확인·입력을 받는다.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillImprintResponse {
+    #[serde(default = "default_disclaimer")]
+    pub disclaimer: String,
+    /// 앞면 각인.
+    #[serde(default)]
+    pub front: String,
+    /// 뒷면 각인 (뒷면을 올렸을 때만).
+    #[serde(default)]
+    pub back: Option<String>,
+}
+
+impl PillImprintResponse {
+    /// 손 검사 자리. 고정 형식이라 항상 통과한다.
+    pub fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// ③ 약 찾기 요청 (AI를 부르지 않음). 사용자가 고친 각인을 넣어 다시 부를 수 있다.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillCandidatesRequest {
+    /// 앞면 생김새.
+    pub front: PillLook,
+    /// 뒷면 생김새 (뒷면을 올렸을 때만).
+    #[serde(default)]
+    pub back: Option<PillLook>,
+}
+
+impl PillCandidatesRequest {
+    /// 손 검사 자리. 고정 형식이라 항상 통과한다.
+    pub fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// ③ 약 찾기 응답.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillCandidatesResponse {
+    #[serde(default = "default_disclaimer")]
+    pub disclaimer: String,
+    /// 일치도 순서로 보여 줄 약 후보 (5개까지).
+    #[serde(default)]
+    pub candidates: Vec<PillCandidate>,
+    /// 각인 없이 모양·색으로만 찾았는지 (후보가 많고 정확도가 낮다).
+    #[serde(default)]
+    pub no_imprint: bool,
+    /// 가장 잘 맞는 약도 60점 미만인지 (맞는 약을 못 찾았을 수 있음).
+    #[serde(default)]
+    pub low_score: bool,
+    /// 낱알식별 데이터를 뒤에서 다시 받고 있는지 (마지막으로 받은 지 7일이 지남).
+    #[serde(default)]
+    pub refreshing: bool,
+    /// 낱알식별 데이터가 아직 하나도 없는지 (처음 받는 중).
+    #[serde(default)]
+    pub empty_data: bool,
+}
+
+impl PillCandidatesResponse {
+    /// 손 검사 자리. 고정 형식이라 항상 통과한다.
+    pub fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// 알약 사진 판별 응답 (예전 1단계 한 번에 찾기. `/identify`는 없앴지만 묶음 시험이 참조해 둔다).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PillIdentifyResponse {
     #[serde(default = "default_disclaimer")]
