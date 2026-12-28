@@ -43,6 +43,13 @@ class LLMProvider(ABC):
         """
         return None
 
+    def chat_json_think(
+        self, system: str, turns: list[ChatTurn], schema: dict, think_budget: int, max_tokens: int | None = None
+    ) -> dict | None:
+        """chat_json과 같지만 JSON을 쓰기 전에 think_budget 토큰까지 생각하게 한다 (생각하는 모델만, 짧은 판단에 쓰는 것).
+        생각하지 않는 모델이면 chat_json(no_think=True)와 같다."""
+        return self.chat_json(system, turns, schema, max_tokens, no_think=True)
+
     def chat_json_stream(
         self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
     ) -> Iterator[str]:

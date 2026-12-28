@@ -332,3 +332,22 @@ def test_llm_json_of_thinking_model_writes_json_without_thinking():
     plain = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler))
     plain.chat_json("시스템", [ChatTurn("user", "질문")], {"type": "object"})
     assert "chat_template_kwargs" not in seen
+
+
+def test_llm_json_think_gives_budget_only_to_thinking_model():
+    # (2026-12-23) 증상 질문 정리는 JSON 전에 짧게 생각한다 — 생각을 끄면 '명치 쓰림'처럼 사용자 말을 그대로 옮겼음
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"kind": "symptom"}'}}]})
+
+    llm = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=256)
+    assert llm.chat_json_think("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128) == {"kind": "symptom"}
+    assert seen["thinking_budget_tokens"] == 128 and seen["max_tokens"] == 192 + 128
+
+    # 생각하지 않는 모델은 바로 JSON (예산 0)
+    seen.clear()
+    plain = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler))
+    plain.chat_json_think("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128)
+    assert seen["thinking_budget_tokens"] == 0

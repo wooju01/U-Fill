@@ -1,12 +1,22 @@
 """우리 약 데이터(DB) 검색: 질문 낱말·제형으로 약 고르기, 항목을 설명서 형식으로."""
 
+import logging
 import re
 
 from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
 from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
-from app.services.chat_tools.labels import OTHER_PRODUCTS, _section_lines, _topics, asked_topics, narcotic_label, whole_drug_question
+from app.services.chat_tools.labels import (
+    OTHER_PRODUCTS,
+    _section_lines,
+    _topics,
+    asked_topics,
+    card_section,
+    caution_fields,
+    narcotic_label,
+    whole_drug_question,
+)
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
     """약이 질문에 나왔는지: 질문 낱말이 제품명에 그대로 들어 있거나, 제품명 첫 낱말·성분 이름이 질문에 있다.
@@ -21,6 +31,8 @@ def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
         or (len(head) >= 2 and head in text)
         or any(len(i) >= 2 and i in text for i in drug.ingredients)
     )
+
+logger = logging.getLogger(__name__)
 
 
 # 이름 뒤에 제형·함량만 붙은 기본 제품 ('타이레놀' → 타이레놀정500밀리그람 O, 우먼스타이레놀정·타이레놀콜드-에스정 X)
@@ -218,3 +230,65 @@ def _candidates_result(drugs: list[DrugDetail], query: str) -> ToolResult:
         kind = "동물용 약" if drug.kind == "animal" else "사람 약"
         lines.append(f"- {drug.product_name} ({kind}{', 효능: ' + efficacy[:40] if efficacy else ''})")
     return ToolResult("\n".join(lines))
+
+
+# (2026-12-23) 앞 답에서 보여 준 약끼리 견주는 질문('그중에 위에 부담 덜한 건?')의 자료.
+# 우리 약 검색은 설명서를 첫 약 하나만 넘겨서(이름 비슷한 다른 제품이 섞이지 않게), 계획 AI가 한 번 찾고 답하면
+# 나머지 약은 자료가 없어 비교를 못 했음(실측 chat-1115·1150: 위스타산 하나만 찾고 '비교는 어렵다').
+# 코드는 앞 답의 약마다 요점을 대 주고, 무엇이 맞는지 견주는 건 AI가 한다
+# (2026-12-24) 사용법을 넣음 — 아이 나이 기준('만 8세 이상~15세 미만 1회 1정')은 사용법에만 있어 '그중에 아이도 먹을 수 있는 건?'에
+# '셋 다 7세 이하 금지'만 말했고, 0928에서는 6~8세 용법이 있는 로페시콘츄정을 아이가 못 먹는 약이라 함. 사용법은 증상 카드처럼
+# 300자까지 통째로(card_section), 주의사항은 앞 260자에서 자르지 않고 '먹으면 안 되는 사람'·'먹기 전에 상의할 사람'으로 나눔
+_PREVIOUS_SECTIONS = (("효능", 160), ("사용법", 0), ("부작용", 260), ("주의사항", 0), ("상호작용", 160))
+PREVIOUS_MAX_DRUGS = 6
+
+
+def _cut(text: str, limit: int) -> str:
+    """글을 limit자 안에서 문장 끝으로 자른다 (못 자르면 limit자 + …)."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    end = max(head.rfind(". "), head.rfind("다."), head.rfind("요."))
+    return head[: end + 2].strip() if end > limit // 2 else head.rstrip() + "…"
+
+
+def previous_drugs_result(ctx: ToolContext, names: list[str]) -> ToolResult:
+    """앞 답의 약 이름마다 우리 약 데이터에서 그 약(제품명이 같은 약)을 찾아 항목 요점을 한꺼번에 넘긴다."""
+    blocks: list[str] = []
+    sources: list[ChatSource] = []
+    for name in names[:PREVIOUS_MAX_DRUGS]:
+        plain = re.sub(r"\s", "", name)
+        drug = None
+        for hit in ctx.retriever.search_by_name(name, None, _NAME_POOL):
+            if re.sub(r"\s", "", hit.product_name) == plain:
+                drug = ctx.drug_repo.get_drug(hit.drug_id)
+                break
+        if drug is None:
+            blocks.append(f"[{name}] 우리 약 데이터에서 찾지 못함")
+            continue
+        lines = [f"[{drug.product_name}]"]
+        if drug.ingredients:
+            lines.append(f"- 성분: {', '.join(drug.ingredients)}")
+        for section, limit in _PREVIOUS_SECTIONS:
+            if body := _drug_section(drug, section):
+                if section == "주의사항":
+                    lines += [f"- {label}: {text}" for label, text in caution_fields(body)]
+                else:
+                    lines.append(f"- {section}: {_cut(body, limit) if limit else card_section(body)}")
+                source = next(s.source for s in drug.sections if s.section_type == section)
+                sources.append(ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name,
+                                          section_type=section, source=source))
+        blocks.append("\n".join(lines))
+    # (2026-12-24) 평가 때 세 약 중 하나만 근거로 붙은 일이 있어(chat-1329·1357, 직접 부르면 셋 다 찾음) 찾은 약·못 찾은 약을 남긴다
+    missed = [b.split("]")[0][1:] for b in blocks if b.endswith("우리 약 데이터에서 찾지 못함")]
+    logger.info("앞 답 약 비교: 받은 이름 %s · 못 찾음 %s", names[:PREVIOUS_MAX_DRUGS], missed)
+    if not sources:
+        return ToolResult("")
+    # (2026-12-24) 읽는 법을 자료 머리에 — 사용법을 넣었는데도 '7세 이하 금지'만 보고 '7세 이상이면 복용 가능',
+    # '7세 이하는 상의 후'로 거꾸로 말함(chat-1119, 사용법은 셋 다 '만 15세 이상'). 무엇이 맞는지는 그대로 AI가 정한다
+    head = ("[앞 답의 약 설명서 요점] 앞 답에서 보여 준 약마다 우리 약 데이터(식약처 설명서)의 항목을 줄였어요.\n"
+            "[읽는 법] 먹어도 되는 나이는 '사용법'에 적힌 나이뿐이에요. '먹으면 안 되는 사람'에 적힌 나이보다 많다고 먹어도 된다는 "
+            "뜻은 아니에요. 사용법에 없는 나이는 설명서에 먹는 법이 없는 거예요. '먹으면 안 되는 사람'에 있으면 먹으면 안 되고, "
+            "'먹기 전에 상의할 사람'에 있으면 먼저 의사나 약사와 상의해야 해요.")
+    return ToolResult("\n\n".join([head, *blocks]), sources=sources)

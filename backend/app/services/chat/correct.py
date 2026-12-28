@@ -16,6 +16,7 @@ from dataclasses import replace
 from difflib import SequenceMatcher
 
 from app.providers.web_search.text import keywords, similar_names
+from app.rules.symptoms import SYMPTOMS, _VAGUE
 from app.services.chat.plan import RECORDS_BY_DATE, SYMPTOM_ACTION
 from app.services.chat_tools import SEARCH_CHAIN, TOOLS, ToolContext, ToolResult, _NAME_POOL, run_tool
 
@@ -76,12 +77,17 @@ def correction_note(name: str) -> str:
     return f"'{name}'{_particle_wo(name)} 보고 답해요."
 
 
+def _is_symptom_word(word: str) -> bool:
+    """증상 낱말은 오타가 아니다 ('아프고' → 아프소겐정 같은 엉뚱한 인용 막기, 팀원 dev-agent에서 가져옴)."""
+    return bool(_VAGUE.search(word)) or any(p.search(word) for p, _ in SYMPTOMS)
+
+
 def correction_candidates(ctx: ToolContext, search_text: str, per_word: int = 1, total: int = _CORRECT_CANDIDATES) -> list[tuple[str, str]]:
     """(질문 낱말, 교정된 약 이름) 후보. 우리 약 데이터에서 오타처럼 보이는 실제 이름만 고른다.
 
     per_word·total: 낱말마다·모두 합쳐 몇 개까지 (실험 모드는 AI가 고르도록 여럿을 준다).
     """
-    words = [w for w in keywords(search_text, limit=5) if len(w) >= 3]
+    words = [w for w in keywords(search_text, limit=5) if len(w) >= 3 and not _is_symptom_word(w)]
     tried = {re.sub(r"\s+", "", w) for w in words} | {re.sub(r"\s+", "", search_text)}
     out: list[tuple[str, str]] = []
     for word in words:

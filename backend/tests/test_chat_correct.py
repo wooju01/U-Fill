@@ -205,3 +205,11 @@ def test_agent_corrects_typo_and_retries_with_fixed_name(client):
     assert body["sources"] and TOOLS["search_our_drugs"].label in body["tools_used"]
     # 교정한 이름으로 답한다는 안내가 답 맨 앞에 붙는다
     assert body["reply"].startswith("'해열진통정 500mg (예시)'으로 보고 답해요.")
+
+
+def test_symptom_words_are_not_typo_candidates():
+    # (2026-12-22, 팀원 dev-agent에서 가져옴) '아프고'를 오타로 보고 아프소겐정 같은 약을 인용하지 않는다
+    from app.services.chat.correct import _is_symptom_word
+
+    assert _is_symptom_word("아프고") and _is_symptom_word("두통")
+    assert not _is_symptom_word("타이네놀")

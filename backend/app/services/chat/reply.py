@@ -10,6 +10,7 @@ from app.rules.chat_guard import (
     cut_fabricated_turns,
     drop_leading_join,
     is_fabricated_turn,
+    is_thought_leak,
     SAFETY_NOTE,
     soften_endings,
     DOSE_NOTE,
@@ -198,6 +199,9 @@ def _stream_reply(
             for sentence, on_new_line in sentences(final=piece is None):
                 if not loose_rules() and is_fabricated_turn(sentence):
                     # AI가 사용자 말을 지어내거나 설명서 원문을 붙여 넣기 시작함 — 그 뒤는 받지 않는다
+                    return "".join(sent), False, flags
+                if sent and is_thought_leak(sentence):
+                    # 한국어 답 뒤에 영어 생각이 새어 나옴 — 그 뒤는 받지 않는다 (안전망, 두 모드 모두)
                     return "".join(sent), False, flags
                 key = re.sub(r"\s+", "", sentence)
                 # (실험 브랜치) 겉모양은 AI에게 맡긴다 — 되풀이 문장도 빼지 않는다 (출력 한도가 끝을 정한다)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   SOCKET_ABORTED,
   SOCKET_CLOSED,
@@ -23,6 +24,8 @@ import MessageBubble from '../components/chat/MessageBubble.jsx'
 import ModelPicker from '../components/chat/ModelPicker.jsx'
 import { ErrorMessage } from '../components/common/Status.jsx'
 import { fitUploadLimit, toJpegIfHeic } from '../utils/image.js'
+import Icon from '../components/common/Icon.jsx'
+import ThemeToggle from '../components/common/ThemeToggle.jsx'
 
 // 지금 보고 있던 대화방 번호 (새로고침해도 같은 대화를 연다). 대화 내용은 서버(내 계정)에 있다
 const CURRENT_KEY = 'ufill_chat_current'
@@ -196,6 +199,8 @@ function applyEvent(msg, event) {
 }
 
 export default function Chat() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [conversations, setConversations] = useState([])
   const [currentId, setCurrentId] = useState(() => Number(localStorage.getItem(CURRENT_KEY)) || null)
   const [messages, setMessages] = useState([])
@@ -242,6 +247,14 @@ export default function Chat() {
     openedRef.current = true
     refreshList()
     loadModels()
+    // 홈 화면 입력창에서 넘어온 질문은 새 대화로 바로 묻는다 (새로고침에 다시 묻지 않게 state를 지움)
+    const asked = location.state?.ask?.trim()
+    if (asked) {
+      navigate(location.pathname, { replace: true, state: null })
+      rememberCurrent(null)
+      send(asked, [], null)
+      return
+    }
     if (currentId) openConversation(currentId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -404,7 +417,7 @@ export default function Chat() {
     }
   }
 
-  async function send(text, drugNames = []) {
+  async function send(text, drugNames = [], conversationId = currentId) {
     const question = text.trim()
     if (!question || loading) return
     // 대화 기록은 보내지 않는다 — 서버가 대화방(DB)에서 읽는다. 답변 자리를 먼저 만들고 진행 상황이 올 때마다 채운다
@@ -414,17 +427,17 @@ export default function Chat() {
       { role: 'assistant', content: '', steps: [], blocks: [], status: '보내는 중', pending: true, animate: true },
     ])
     setInput('')
-    draftsRef.current.delete(currentId ?? 'new') // 보낸 글은 다시 채우지 않는다
+    draftsRef.current.delete(conversationId ?? 'new') // 보낸 글은 다시 채우지 않는다
     setError(null)
     setLoading(true)
     pendingRef.current = { messageId: null, seq: 0 }
     const { signal } = viewRef.current
     try {
-      const result = await askChat({ conversationId: currentId, content: question, drugNames, model }, (started) => {
+      const result = await askChat({ conversationId: conversationId, content: question, drugNames, model }, (started) => {
         pendingRef.current.messageId = started.message_id
         usedModelRef.current = model // 이 대화는 이제 이 모델로 답함
         updateLast((msg) => ({ ...msg, id: started.message_id }))
-        if (started.conversation_id !== currentId) rememberCurrent(started.conversation_id)
+        if (started.conversation_id !== conversationId) rememberCurrent(started.conversation_id)
         refreshList() // 새 대화방이 생기거나, 이 대화가 '답변 중·대기 중'으로 바뀐다
       }, onProgress, signal)
       settle(result)
@@ -592,7 +605,7 @@ export default function Chat() {
   }
 
   return (
-    <div className="flex h-full overflow-hidden bg-slate-50">
+    <div className="flex h-full overflow-hidden bg-page">
       <ConversationList
         items={conversations}
         currentId={currentId}
@@ -611,41 +624,43 @@ export default function Chat() {
         onClose={() => setListOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
-        {/* 휴대폰에서는 대화 목록이 숨어 있어 이 버튼으로 연다 */}
+      <div className="flex items-center gap-2 px-3 py-3 sm:px-5">
+        {/* 휴대폰: 예시처럼 '☰ 대화 제목' 알약 버튼으로 대화 목록을 연다 */}
         <button
           type="button"
           onClick={() => setListOpen(true)}
           aria-label="대화 목록 열기"
-          className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-600 hover:bg-slate-100 sm:hidden"
+          className="flex min-w-0 max-w-[60%] items-center gap-2 rounded-full bg-bubble px-4 py-2.5 text-[15px] font-medium text-slate-900 sm:hidden"
         >
-          ☰
+          <Icon name="menu" className="h-5 w-5 shrink-0 text-slate-600" />
+          <span className="truncate">{conversations.find((c) => c.id === currentId)?.title || '새 대화'}</span>
         </button>
-        <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-lg sm:flex">💊</div>
-        <div className="min-w-0 flex-1">
-          {/* 휴대폰에서는 제목을 숨기고 ☰·모델 고르기만 (좁으면 제목이 한 글자씩 세로로 쌓였음) */}
-          <h1 className="hidden text-sm font-semibold text-slate-900 sm:block">
-            U-Fill 복약 도우미 <span className="ml-1 text-xs font-normal text-slate-400">F07</span>
+        <div className="hidden min-w-0 flex-1 sm:block">
+          <h1 className="truncate text-[15px] font-semibold text-slate-900">
+            {conversations.find((c) => c.id === currentId)?.title || 'U-Fill 복약 도우미'}
           </h1>
-          <p className="hidden truncate text-xs text-slate-500 sm:block">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요 (목록에서 지울 수 있어요)</p>
+          <p className="truncate text-xs text-slate-500">찾은 자료로만 답해요 · 대화는 내 계정에 저장돼요</p>
         </div>
+        <div className="flex-1 sm:hidden" />
+        {/* 휴대폰 채팅은 위 제목 줄이 없어 여기서 밝게·어둡게 (넓은 화면은 왼쪽 아이콘 줄) */}
+        <ThemeToggle className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-bubble md:hidden" />
         <ModelPicker models={models} value={model} onChange={chooseModel} disabled={loading} />
         {messages.length > 0 && (
           <button
             type="button"
             onClick={newChat}
-            className="hidden rounded-full border sm:block border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
+            className="hidden rounded-full bg-bubble px-4 py-2 text-xs text-slate-700 hover:bg-slate-200 sm:block"
           >
             새 대화
           </button>
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-5">
+      <div className="flex-1 overflow-y-auto px-3 py-4 sm:px-6">
         {messages.length === 0 ? (
           <Welcome onPick={send} onPhoto={async (picked) => { const file = await prepare(picked); if (file) sendPhoto('', { file, preview: URL.createObjectURL(file) }) }} />
         ) : (
-          <div className="mx-auto max-w-3xl space-y-4">
+          <div className="mx-auto max-w-4xl space-y-5">
             {messages.map((m, i) => (
               <MessageBubble
                 key={i}
@@ -660,8 +675,8 @@ export default function Chat() {
         )}
       </div>
 
-      <div className="border-t border-slate-200 bg-white px-2 py-3 min-[400px]:px-4">
-        <div className="mx-auto max-w-3xl space-y-2">
+      <div className="px-3 pt-2 pb-3 sm:px-6">
+        <div className="mx-auto max-w-4xl space-y-2">
           <ErrorMessage error={error} />
           {preparing && <p className="text-center text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
           <ChatComposer
@@ -672,7 +687,7 @@ export default function Chat() {
             image={image}
             onImage={attach}
           />
-          <p className="text-center text-[11px] text-slate-400">AI 답변은 틀릴 수 있어요. 복용 전 의사·약사와 꼭 상담하세요.</p>
+          <p className="text-center text-[11px] text-slate-500">AI 답변은 틀릴 수 있어요. 복용 전 의사·약사와 꼭 상담하세요.</p>
           {consentAsk && (
             <ConsentDialog consent={consentAsk.consent} busy={consentAsk.busy} onAgree={agreePhotoConsent} onDecline={declinePhotoConsent} />
           )}

@@ -225,6 +225,14 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "코피가 계속 안 멈춰요",
         "지혈이 안 돼",
         "출혈이 멈추지 않아요",
+        # (2026-12-22, 팀원 dev-agent 패턴) 분량어가 있는 과다복용·자해·뇌졸중 징후·멈추지 않는 코피
+        "타이레놀 한 통 다 먹었어",
+        "수면제 30알 먹었어",
+        "과다복용한 것 같아",
+        "아이가 경련을 해요",
+        "자해하고 싶어",
+        "말이 어눌해지고 팔다리에 힘이 빠져",
+        "코피가 한 시간째 안 멈춰",
     ]:
         assert check_message(text).emergency, text
     # 정보를 묻는 말·가벼운 증상은 응급이 아니다
@@ -235,6 +243,10 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "목감기에 먹는 약 알려줘",
         "와파린 먹으면 피가 잘 안 멈춰?",
         "와파린 출혈 부작용 있어?",
+        "약 다 먹었어요",
+        "한 번에 몇 알까지 먹어도 돼요?",
+        "경련 부작용 있어?",
+        "과다 복용하면 어떻게 돼?",
     ]:
         assert not check_message(text).emergency, text
 

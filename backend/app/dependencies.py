@@ -227,6 +227,25 @@ def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
         log.exception("채팅 식약처 설명서 저장·임베딩 실패")
 
 
+def make_ingredient_saver(settings: Settings):
+    """채팅 증상 카드가 식약처에서 받은 성분을 저장하는 함수 (품목기준코드, 성분). 부를 때마다 DB 세션을 따로 연다.
+
+    답 작업의 세션과 따로 두어, 답이 끝난 뒤 늦게 도착한 조회도 저장할 수 있다. mock DB면 None."""
+    if settings.is_mock("drug_db"):
+        return None
+    log = logging.getLogger(__name__)
+
+    def save(item_code: str, names: list[str]) -> None:
+        try:
+            with get_sessionmaker()() as session:
+                if not SqlDrugsRepository(session).set_ingredients_by_code(item_code, names):
+                    log.info("증상 카드 성분: 아직 저장되지 않은 약이라 성분을 넣지 못함")
+        except Exception:
+            log.exception("증상 카드 성분 저장 실패")
+
+    return save
+
+
 # 늦은 공공 API 응답을 뒤에서 기다리는 최대 시간(초)
 LATE_API_WAIT = 120
 # 스트리밍 검색에서 API를 한 번 부를 때의 최대 시간(초). 다시 시도까지 두 번이 LATE_API_WAIT 안에 끝나야 한다 (실측: 응답 1~50초)
@@ -903,7 +922,7 @@ def combo_taboo_dep(settings: Settings = Depends(get_settings), session: Session
     return fetch
 
 
-# ─── 알약 사진으로 약 찾기 (식약처 낱알식별 정보 + Qwen2.5-VL) ───
+# ─── 알약 사진으로 약 찾기 (식약처 낱알식별 정보 + MedGemma 2 E4B 겉모습·각인) ───
 from app.providers.public_data.mock import MOCK_PILLS  # noqa: E402
 from app.providers.vision.base import VisionProvider  # noqa: E402
 from app.repositories.pill_identities import (  # noqa: E402
@@ -945,7 +964,7 @@ def _refresh_pills(settings: Settings) -> None:
 
 
 def pill_refresher_dep(settings: Settings = Depends(get_settings)) -> Callable[[], None] | None:
-    """일치도가 낮을 때 뒤에서 전체를 다시 받는 함수. 약 데이터가 mock이거나 키가 없으면 None."""
+    """마지막으로 받은 지 7일이 지났을 때 뒤에서 전체를 다시 받는 함수. 약 데이터가 mock이거나 키가 없으면 None."""
     if settings.is_mock("drug_db") or not settings.pill_id_api_key:
         return None
     return lambda: _refresh_pills(settings)

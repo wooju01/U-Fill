@@ -1,6 +1,6 @@
-"""알약 사진으로 약 찾기 (식약처 의약품 낱알식별 정보 + Qwen2.5-VL) 요청·응답 모델."""
+"""알약 사진으로 약 찾기 (식약처 의약품 낱알식별 정보 + MedGemma 2 E4B 겉모습·각인) 요청·응답 모델."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.common import ApiResponse
 
@@ -27,13 +27,13 @@ class PillIdentity(BaseModel):
 
 
 class PillLook(BaseModel):
-    """사진 한 장에서 읽은 생김새 (Qwen2.5-VL). 못 읽은 값은 빈 글."""
+    """사진 한 장의 생김새. 각인은 MedGemma 2 E4B가 따로 읽거나 사용자가 고친 것. 못 읽은 값은 빈 글."""
 
-    imprint: str = ""  # 각인 글자
-    shape: str = ""  # 모양 (식약처 DRUG_SHAPE와 같은 이름)
-    color: str = ""  # 색 (식약처 COLOR_CLASS1과 같은 이름)
-    line: str = ""  # 분할선: '없음'·'-'(한 줄)·'+'(십자)
-    form: str = ""  # 제형: '정제'·'경질캡슐'·'연질캡슐'
+    imprint: str = Field("", max_length=40)  # 각인 글자
+    shape: str = Field("", max_length=20)  # 모양 (식약처 DRUG_SHAPE와 같은 이름)
+    color: str = Field("", max_length=20)  # 색 (식약처 COLOR_CLASS1과 같은 이름, 두 색이면 '하양, 노랑')
+    line: str = Field("", max_length=20)  # 분할선: '없음'·'-'(한 줄)·'+'(십자)
+    form: str = Field("", max_length=20)  # 제형: '정제'·'경질캡슐'·'연질캡슐'
 
 
 class PillCandidate(BaseModel):
@@ -55,13 +55,36 @@ class PillCandidate(BaseModel):
     different: list[str] = []  # 다른 칸 이름
 
 
-class PillIdentifyResponse(ApiResponse):
-    front: PillLook  # 앞면 사진에서 읽은 것
-    back: PillLook | None = None  # 뒷면 사진에서 읽은 것 (뒷면을 올렸을 때만)
+class PillLookResponse(ApiResponse):
+    """① 겉모습 (MedGemma 2 E4B). 각인 칸은 비어 있다."""
+
+    front: PillLook
+    back: PillLook | None = None  # 뒷면 사진을 올렸을 때만
+    # 사진이 어두워 밝기를 올려 읽었는지 (앞면·뒷면 중 하나라도)
+    brightened: bool = False
+
+
+class PillImprintResponse(ApiResponse):
+    """② 각인 (MedGemma 2 E4B). 못 읽었으면 빈 글 — 화면이 사용자에게 확인·입력을 받는다."""
+
+    front: str = ""
+    back: str | None = None  # 뒷면 사진을 올렸을 때만
+
+
+class PillCandidatesRequest(BaseModel):
+    """③ 약 찾기 (AI를 부르지 않음). 사용자가 고친 각인을 넣어 다시 부를 수 있다."""
+
+    front: PillLook
+    back: PillLook | None = None
+
+
+class PillCandidatesResponse(ApiResponse):
     candidates: list[PillCandidate] = []
-    # 각인을 못 읽어 모양·색으로만 찾았는지 (후보가 많고 정확도가 낮다)
+    # 각인 없이 모양·색으로만 찾았는지 (후보가 많고 정확도가 낮다)
     no_imprint: bool = False
-    # 낱알식별 데이터를 뒤에서 다시 받고 있는지 (일치도가 낮고 마지막으로 받은 지 7일이 지남)
+    # 가장 잘 맞는 약도 60점 미만인지 (맞는 약을 못 찾았을 수 있음)
+    low_score: bool = False
+    # 낱알식별 데이터를 뒤에서 다시 받고 있는지 (마지막으로 받은 지 7일이 지남)
     refreshing: bool = False
     # 낱알식별 데이터가 아직 하나도 없는지 (처음 받는 중)
     empty_data: bool = False

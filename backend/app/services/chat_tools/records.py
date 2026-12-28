@@ -216,6 +216,16 @@ def _med_name(med) -> str:
     return re.sub(r"\s*_\([^()]*\)$", "", name).replace("_", " ").strip()
 
 
+def _remember_my_drugs(ctx: ToolContext, meds: list, ids: dict[str, int]) -> None:
+    """보여 준 약을 ctx에 남긴다 (이름, 우리 약 번호). 같은 약은 한 번만."""
+    seen: dict[str, int | None] = {}
+    for m in meds:
+        name = _plain_name(_med_name(m))
+        if name and name not in seen:
+            seen[name] = getattr(m, "drug_id", None) or ids.get(_core_name(_med_name(m)))
+    ctx.my_drugs["items"] = list(seen.items())
+
+
 def get_my_meds(ctx: ToolContext) -> ToolResult:
     """내가 등록한 복약 목록 (F01). 오늘 먹는 약과 지난 약(최근 조제일 순, 날짜별로 묶음)을 나눈다."""
     from app.services.summary import is_current  # 오늘 먹는 약 판단은 복용 요약(F12)과 같은 기준
@@ -275,6 +285,8 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
             lines.append(f"- 그 전 {len(days) - _PAST_DATES_LIMIT}일치 기록은 '내 정보'에서 볼 수 있어요")
             listing.append(f"그 전 {len(days) - _PAST_DATES_LIMIT}일치 기록은 '내 정보'에서 볼 수 있어요.")
     shown = current + shown_past
+    # 증상 도구가 '내 약 중 ○○' 질문에서 이 약들만 보게 (지금 먹는 약이 있으면 그것만, 없으면 보여 준 지난 약)
+    _remember_my_drugs(ctx, current or shown_past, ids)
     return ToolResult(
         "\n".join(lines),
         appendix="\n\n".join(listing),
@@ -549,6 +561,7 @@ def get_my_records_by_dates(ctx: ToolContext, period: tuple[str, str] | None = N
             listing.append(_day_heading(day) + "\n" + "\n".join(_list_line(m, efficacies, ids, narcotics) for m in day_meds))
     if summary := _narcotic_summary("이 기록의 약", shown, narcotics):
         blocks.append(summary)
+    _remember_my_drugs(ctx, shown, ids)
     return ToolResult(
         note + "\n".join(blocks),
         appendix="\n\n".join(listing),
