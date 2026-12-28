@@ -1,27 +1,39 @@
 //! F06 검색 스트림 상태 기계. Python `services/search.unified_search_stream`의 대응이다.
 //!
-//! 저장된 정보(db) → 공공 API(api) → 의미 검색(semantic) → 설명(answer) → 끝(done) 순서로
+//! 저장된 정보(db) → 공공 API(api) → 효능 낱말(word) → 의미 검색(semantic) → 끝(done) 순서로
 //! 사건을 돌려준다. 사건 dict의 순서·키 이름은 Python과 같다.
-//! `unified_search` 실경로는 다른 작업자가 `search.rs`에 넣으므로 여기서는 스트림만 둔다.
-//! DB 모드가 붙기 전까지는 아래 mock 조회(`mock_stream_deps`)로 돌린다 (sqlx 없음).
+//! AI 설명(answer)은 내보내지 않는다: 약 50개의 글을 채팅 모델에 넘기면 2분쯤 걸리고,
+//! 그동안 다음 검색의 임베딩이 AI 서버에서 기다린다 (Python 결정 그대로).
+//! `unified_search` 실경로는 `search.rs`에 있다. DB 모드가 붙기 전까지 스트림은
+//! 아래 mock 조회(`mock_stream_deps`)로 돌린다 (sqlx 없음).
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::{
     errors::AppError,
+    rules::symptoms::SYMPTOMS,
     schemas::search::SearchHit,
-    services::{mock_clients::LlmClient, mock_data},
+    services::{mock_clients::LlmClient, mock_data, search::log_semantic_scores},
 };
 
-/// Python `services/search._SYSTEM`과 같다.
+/// Python `services/search._SYSTEM`과 같다 (mock 설명용으로 둔다).
 const SYSTEM: &str = "검색된 약 정보만 근거로, 의학적 판단 없이 2문장 이내로 설명하라.";
-/// Python `services/search._answer`의 빈 결과 문구와 같다.
+/// Python `services/search._answer`의 빈 결과 문구와 같다 (mock 설명용으로 둔다).
 const NOT_FOUND: &str = "관련 정보를 찾지 못했습니다.";
 /// Python `providers/public_data/dur.SOURCE`와 같다.
 pub const DUR_SOURCE: &str = "식약처 DUR";
 
-/// API 하나의 결과: (출처 이름, 검색 결과). 결과가 `None`이면 그 API는 실패·지연으로 건너뛴다.
+/// 아직 답이 오지 않은 API (화면은 넘어가고, 뒤에서 기다리며 실패하면 한 번 더 시도한다).
+/// Python `services/search.LATE`와 같다.
+pub const LATE: &str = "late";
+
+/// API 하나의 결과: (출처 이름, 검색 결과). 결과가 `None`이면 그 API는 다시 시도까지 실패해 건너뛴다.
 /// Python `services/search.ApiResult`와 같다.
+/// 늦음(`LATE`) 표시는 비동기 실시간 조회(5단계 연결)에서 붙인다 — 동기 자리라 지금은 `None`(실패)만 온다.
 pub type ApiResult = (String, Option<Vec<SearchHit>>);
 
 /// 저장된 제품명 조회 자리 (Python `retriever.search_by_name` 자리).
@@ -29,6 +41,7 @@ pub type SearchByName = fn(&str, Option<&str>, usize) -> Result<Vec<SearchHit>, 
 /// 임베딩 의미 검색 자리 (Python `retriever.search` 자리).
 pub type SearchSemantic = fn(&str, Option<&str>, usize) -> Result<Vec<SearchHit>, AppError>;
 /// 설명 문장 생성 자리 (Python `_answer` 자리).
+/// 스트림은 AI 설명을 내보내지 않아 부르지 않는다. mock·호환용으로 둔다.
 pub type GenerateAnswer = fn(&str, &[SearchHit]) -> Result<String, AppError>;
 /// 공공 API 조회 자리 (Python `api_search` 자리).
 /// 셋째 인자는 DUR만 있는 약을 허가정보로 채울 때의 다시 찾기다 (Python `permit_only`와 같다).
@@ -40,7 +53,7 @@ pub struct StreamDeps {
     pub search_by_name: SearchByName,
     /// 임베딩 의미 검색을 한다.
     pub search_semantic: SearchSemantic,
-    /// 찾은 약으로 설명 문장을 만든다.
+    /// 찾은 약으로 설명 문장을 만든다. 스트림은 부르지 않는다 (mock·호환용).
     pub generate_answer: GenerateAnswer,
     /// 공공 API를 부른다. 없으면 건너뛴다.
     pub api_search: Option<ApiSearch>,
@@ -60,11 +73,93 @@ fn has_dur_only(hits: &[SearchHit]) -> bool {
         .any(|h| h.kind == "human" && h.source == DUR_SOURCE)
 }
 
-/// 늦은 API를 건너뛸 때의 안내 문구. Python warning `message`와 같다.
-pub fn late_warning(source: &str) -> String {
-    format!(
-        "{source} 응답이 늦어 화면에는 빼고, 뒤에서 계속 받아 저장합니다. 잠시 뒤 다시 검색하면 나옵니다."
-    )
+/// 증상 표현 뒤에 붙는 말 ('속쓰'+'림', '가려'+'워요', '두통'+'약', '불면'+'증').
+/// Python `_SYMPTOM_TAIL`과 같다.
+static SYMPTOM_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:약|증상|증|림|려|릴때|워|움|힘|음|함|해|했어|어|요)*$").expect("정규식 오류")
+});
+
+/// 띄어쓰기 없는 검색어가 증상 표현뿐인지 ('속쓰림', '머리아파', '두통약').
+/// Python `is_symptom_word`와 같다.
+///
+/// 다른 글자가 남으면('두통싹정') 약 이름일 수 있어 아니다 — 약 이름 검색은 그대로 제품명으로 찾는다.
+pub fn is_symptom_word(query: &str) -> bool {
+    let q = query.trim();
+    let mut rest = q.to_string();
+    for (pattern, _) in SYMPTOMS.iter() {
+        rest = pattern.replace_all(&rest, " ").to_string();
+    }
+    rest != q
+        && rest
+            .split_whitespace()
+            .all(|part| SYMPTOM_TAIL.is_match(part))
+}
+
+/// 증상 낱말 검색어를 설명서의 말로 ('머리아파' → ['두통']). Python `_symptom_words`와 같다.
+pub fn symptom_words(query: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for (pattern, term) in SYMPTOMS.iter() {
+        if pattern.is_match(query) && !words.iter().any(|w: &String| w == term) {
+            words.push(term.to_string());
+        }
+    }
+    words
+}
+
+/// 띄어쓰기 없는 검색어가 저장된 사람 약의 효능 글에 나오는 말이면 그 말 ('심근경색', '고혈압약' → '고혈압').
+/// Python `_efficacy_word`와 같다.
+///
+/// adapt: Python은 검색기(`retriever.is_efficacy_word`)를 직접 부르지만 동기 `StreamDeps` 자리에는
+/// 효능 낱말 조회가 없어 확인할 일을 closure로 받는다. 실DB 연결 때 검색기 자리를 붙인다.
+pub fn efficacy_word(query: &str, is_efficacy_word: impl Fn(&str) -> bool) -> Option<String> {
+    let q = query.trim();
+    if !looks_like_product_name(q) {
+        return None;
+    }
+    // 병 이름 뒤에 붙는 말 ('고혈압'+'약', '골다공증'+'치료제'). Python `_DISEASE_TAIL`과 같다.
+    let word = q
+        .strip_suffix("치료제")
+        .or_else(|| q.strip_suffix("치료약"))
+        .or_else(|| q.strip_suffix("약"))
+        .unwrap_or(q);
+    if word.chars().count() >= 2 && is_efficacy_word(word) {
+        Some(word.to_string())
+    } else {
+        None
+    }
+}
+
+/// `quick_search`가 실패하면(시간 초과 등) 한 번만 더 부른다 (스트리밍 검색용).
+/// 두 번째도 실패하면 그 오류를 낸다. Python `drug_loader.quick_search_with_retry`와 같다.
+///
+/// adapt: Python은 `NameApi`를 받지만 Rust에는 제품명 실시간 조회(`drug_loader`)가 아직 없어
+/// 부를 일을 closure로 받는다. 실DB 연결 때 API 자리에 붙이고, 늦은 결과의 뒤끝 저장도 그때 잇는다.
+pub fn quick_search_with_retry<T, E: std::fmt::Debug>(
+    source: &str,
+    mut call: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    match call() {
+        ok @ Ok(_) => ok,
+        Err(error) => {
+            // AppError 문구에는 키가 든 요청 주소가 없다. 다른 오류는 내용을 모르니 종류만 남긴다.
+            tracing::warn!("공공 API 한 번 더 시도: {} ({:?})", source, error);
+            call()
+        }
+    }
+}
+
+/// 늦거나 실패한 API의 화면 안내. Python `_api_warning`과 같다.
+/// 뒤에서도 못 받을 수 있으니 '다시 검색하면 나온다'고 약속하지 않는다.
+pub fn api_warning(source: &str, late: bool) -> Value {
+    let message = if late {
+        format!(
+            "{source} 서버의 답이 늦어지고 있어요. 조금 더 기다려 보고, 실패하면 한 번 더 시도할게요. \
+             약을 찾으면 다음 검색부터 보여요."
+        )
+    } else {
+        format!("{source}에서 한 번 더 시도했지만 답을 받지 못했어요.")
+    };
+    json!({"type": "warning", "source": source, "message": message})
 }
 
 /// 사건 한 줄을 만든다. Python `{"type": "hits", "stage": "db", "hits": [...]}`와 같다.
@@ -75,16 +170,6 @@ fn hits_event(stage: &str, hits: &[SearchHit]) -> Value {
 /// API 결과 사건. Python `{"type": "hits", "stage": "api", "source": ..., "hits": [...]}`와 같다.
 fn api_hits_event(source: &str, hits: &[SearchHit]) -> Value {
     json!({"type": "hits", "stage": "api", "source": source, "hits": hits})
-}
-
-/// 설명 사건. Python `{"type": "answer", "answer": ...}`와 같다.
-fn answer_event(answer: &str) -> Value {
-    json!({"type": "answer", "answer": answer})
-}
-
-/// 건너뛴 API 알림. Python `{"type": "warning", "source": ..., "message": ...}`와 같다.
-fn warning_event(source: &str) -> Value {
-    json!({"type": "warning", "source": source, "message": late_warning(source)})
 }
 
 /// 실패 사건. Python `{"type": "error", "code": ..., "message": ...}`와 같다 (앞서 보낸 결과는 그대로 둔다).
@@ -98,10 +183,16 @@ fn done_event() -> Value {
 }
 
 /// 통합 검색 스트림. 사건 순서는 Python `unified_search_stream`과 같다.
-/// - 저장된 정보에 제품명이 그대로 맞는 약이 있으면: db → (DUR만 있으면 db 한 번 더) → answer → done
-/// - 없으면: api 결과마다 hits(api) → 못 찾았으면 semantic → answer → done
-/// - 늦은 API마다 warning, 실패한 단계에서는 error (앞 결과는 둔다)
-/// - 문장 검색(띄어쓰기 있음)은 제품명 API로 찾을 수 없어 바로 의미 검색으로 간다
+/// - 저장된 정보에 제품명이 그대로 맞는 약이 있으면: db → (DUR만 있으면 db 한 번 더) → done
+/// - 없으면: api 결과마다 hits(api) → 못 찾았으면 word(효능 글 일치) → semantic → done
+/// - 실패한 API마다 warning, 실패한 단계에서는 error (앞 결과는 둔다)
+/// - 문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은
+///   제품명 API로 찾을 수 없어 저장된 정보에서 바로 찾는다
+/// - 의미 검색의 임베딩은 AI 서버를 쓰므로 AI 채팅이 답을 쓰는 동안 몇 분씩 기다릴 수 있다.
+///   그래서 글에 적힌 약(word)을 먼저 보낸다
+/// - AI 설명은 만들지 않는다 (done만)
+/// - adapt: `StreamDeps`에 효능 낱말 조회(`is_efficacy_word`·`search_by_efficacy_words`) 자리가 없어
+///   질병 낱말의 API 건너뜀은 실DB 연결 때 붙인다. word 분리는 의미 검색이 돌려준 `word` 일치에서 한다.
 pub fn unified_search_stream(
     query: &str,
     kind: Option<&str>,
@@ -125,11 +216,19 @@ pub fn unified_search_stream(
         if let Some(api_search) = deps.api_search
             && has_dur_only(&saved)
         {
-            let refreshed = api_search(query, kind, true);
-            let any_found = refreshed
-                .iter()
-                .any(|(_, found)| found.as_ref().is_some_and(|hits| !hits.is_empty()));
-            if any_found {
+            let mut filled = false;
+            for (source, found) in api_search(query, kind, true) {
+                match found {
+                    // 그 API가 실패했거나 응답이 늦어 건너뜀 (먼저 보여 준 결과는 그대로 둔다)
+                    None => out.push(api_warning(&source, false)),
+                    Some(found) => {
+                        if !found.is_empty() {
+                            filled = true;
+                        }
+                    }
+                }
+            }
+            if filled {
                 match (deps.search_by_name)(query, kind, top_k) {
                     Ok(again) => {
                         let again: Vec<SearchHit> =
@@ -147,19 +246,19 @@ pub fn unified_search_stream(
                 }
             }
         }
-        match (deps.generate_answer)(query, &saved) {
-            Ok(answer) => out.push(answer_event(&answer)),
-            Err(error) => out.push(error_event(&error)),
-        }
         out.push(done_event());
         return out;
     }
-    // 2) 저장된 정보에 없으면 공공 API를 부른다.
+    // 2) 저장된 정보에 없으면 공공 API를 부른다. 증상 낱말은 약 이름이 아니라서 부르지 않는다.
     let mut hits: Vec<SearchHit> = Vec::new();
-    if let Some(api_search) = deps.api_search {
+    let symptom = is_symptom_word(query);
+    if let Some(api_search) = deps.api_search
+        && !symptom
+    {
         for (source, found) in api_search(query, kind, false) {
             match found {
-                None => out.push(warning_event(&source)),
+                // 그 API가 실패했거나 응답이 늦어 건너뜀 (나머지 결과는 그대로)
+                None => out.push(api_warning(&source, false)),
                 Some(found) => {
                     out.push(api_hits_event(&source, &found));
                     hits.extend(found);
@@ -170,28 +269,72 @@ pub fn unified_search_stream(
     if hits.is_empty() {
         // API에서 못 찾았거나 늦으면 저장된 정보에서 찾는다.
         // 제품명 검색(띄어쓰기 없는 짧은 단어)은 이름이 비슷한 약(오타 허용)만 — 의미 검색은 제품명에 엉뚱한 약을 낸다.
-        // 문장 검색만 의미 검색.
-        let found = if looks_like_product_name(query) {
-            (deps.search_by_name)(query, kind, top_k)
-        } else {
-            (deps.search_semantic)(query, kind, top_k)
-        };
-        match found {
-            Ok(found) => {
-                hits = found;
+        // 문장과 증상 낱말만 의미 검색.
+        if looks_like_product_name(query) && !symptom {
+            match (deps.search_by_name)(query, kind, top_k) {
+                Ok(found) => {
+                    hits = found;
+                }
+                Err(error) => {
+                    out.push(error_event(&error));
+                    out.push(done_event());
+                    return out;
+                }
             }
-            Err(error) => {
-                out.push(error_event(&error));
-                out.push(done_event());
-                return out;
+            out.push(hits_event("semantic", &hits));
+        } else {
+            // 증상 낱말이면 설명서의 말로 바꾼다 ('머리아파' → ['두통']). 질병 낱말 분리는 실DB 연결 때 붙인다.
+            let words = if symptom {
+                symptom_words(query)
+            } else {
+                Vec::new()
+            };
+            let found = match (deps.search_semantic)(query, kind, top_k) {
+                Ok(found) => found,
+                Err(error) => {
+                    out.push(error_event(&error));
+                    out.push(done_event());
+                    return out;
+                }
+            };
+            // 글에 적힌 약(word)을 먼저 보낸다 (AI 서버를 기다리지 않고 바로).
+            // 동기 자리에는 효능 낱말 조회가 따로 없어 의미 검색이 돌려준 `word` 일치를 분리한다.
+            let mut written = Vec::new();
+            let mut rest = Vec::new();
+            for h in found {
+                if !words.is_empty() && h.match_ == "word" {
+                    written.push(h);
+                } else {
+                    rest.push(h);
+                }
+            }
+            if !written.is_empty() {
+                let written: Vec<SearchHit> = written.into_iter().take(top_k).collect();
+                out.push(hits_event("word", &written));
+                if written.len() >= top_k {
+                    // 자리가 다 찼으면 의미 검색(AI 서버)이 필요 없다
+                    out.push(done_event());
+                    return out;
+                }
+                let mut seen: HashSet<i64> = written.iter().map(|h| h.drug_id).collect();
+                let mut merged = written;
+                for h in rest {
+                    // 남은 자리는 뜻이 가까운 약으로. 이름만 비슷한 약('아토피' → '아토미겔')은 뺀다.
+                    if h.match_ == "semantic" && seen.insert(h.drug_id) {
+                        merged.push(h);
+                        if merged.len() >= top_k {
+                            break;
+                        }
+                    }
+                }
+                merged.truncate(top_k);
+                log_semantic_scores(&merged, kind);
+                out.push(hits_event("semantic", &merged));
+            } else {
+                log_semantic_scores(&rest, kind);
+                out.push(hits_event("semantic", &rest));
             }
         }
-        out.push(hits_event("semantic", &hits));
-    }
-    let shown: Vec<SearchHit> = hits.into_iter().take(top_k).collect();
-    match (deps.generate_answer)(query, &shown) {
-        Ok(answer) => out.push(answer_event(&answer)),
-        Err(error) => out.push(error_event(&error)),
     }
     out.push(done_event());
     out
@@ -272,6 +415,7 @@ fn mock_search_semantic(
 }
 
 /// mock 설명. Python `_answer`와 같은 빈 결과 문구를 쓴다.
+/// 스트림은 부르지 않는다 (mock·호환용으로 둔다).
 fn mock_answer(query: &str, hits: &[SearchHit]) -> Result<String, AppError> {
     if hits.is_empty() {
         return Ok(NOT_FOUND.to_string());

@@ -1885,10 +1885,6 @@
           "hits": []
         },
         {
-          "type": "answer",
-          "answer": "관련 정보를 찾지 못했습니다."
-        },
-        {
           "type": "done"
         }
       ]
@@ -2115,56 +2111,6 @@
           }
         }
       ]
-    }
-  },
-  {
-    "name": "pills_identify",
-    "method": "POST",
-    "path": "/api/v1/pills/identify",
-    "request": null,
-    "status": 200,
-    "response": {
-      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
-      "front": {
-        "imprint": "EX",
-        "shape": "장방형",
-        "color": "하양",
-        "line": "-",
-        "form": "정제"
-      },
-      "back": {
-        "imprint": "EX",
-        "shape": "장방형",
-        "color": "하양",
-        "line": "-",
-        "form": "정제"
-      },
-      "candidates": [
-        {
-          "item_seq": "900000001",
-          "item_name": "해열진통정 500mg (예시)",
-          "entp_name": "예시제약",
-          "image_url": "",
-          "chart": "흰색의 장방형 필름코팅정",
-          "print_front": "EX",
-          "print_back": "500",
-          "drug_shape": "장방형",
-          "color_front": "하양",
-          "color_back": "",
-          "form_name": "필름코팅정",
-          "score": 70,
-          "matched": [
-            "모양",
-            "색",
-            "분할선",
-            "제형"
-          ],
-          "different": []
-        }
-      ],
-      "no_imprint": false,
-      "refreshing": false,
-      "empty_data": false
     }
   },
   {

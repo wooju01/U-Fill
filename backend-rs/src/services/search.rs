@@ -22,6 +22,29 @@ use crate::{
 const SYSTEM: &str = "검색된 약 정보만 근거로, 의학적 판단 없이 2문장 이내로 설명하라.";
 const NOT_FOUND: &str = "관련 정보를 찾지 못했습니다.";
 
+/// 의미 검색 코사인 점수를 로그에 남긴다 (실제 사용에서 점수가 어떻게 나오는지 보려고).
+/// Python `_log_semantic_scores`와 같다.
+///
+/// 검색어는 개인 건강 정보일 수 있어 남기지 않고 점수·개수·대상만. 스트림도 쓴다.
+pub fn log_semantic_scores(hits: &[SearchHit], kind: Option<&str>) {
+    let scores: Vec<f64> = hits
+        .iter()
+        .filter(|h| h.match_ == "semantic")
+        .map(|h| h.score)
+        .collect();
+    if !scores.is_empty() {
+        let sum: f64 = scores.iter().sum();
+        tracing::info!(
+            "의미 검색 점수: 대상 {} · 결과 {}개 · 1등 {:.3} · 평균 {:.3} · 꼴찌 {:.3}",
+            kind.unwrap_or("전체"),
+            scores.len(),
+            scores[0],
+            sum / scores.len() as f64,
+            scores[scores.len() - 1],
+        );
+    }
+}
+
 /// 통합 검색. `kind`가 있으면 사람·동물로 좁혀 검색 (`None`이면 전체).
 pub async fn unified_search(
     state: &AppState,
@@ -54,7 +77,9 @@ async fn real_search(
     } else {
         vectors.remove(0)
     };
-    let hits = only_exact_if_any(retriever.search(q, &vector, kind, top_k).await?);
+    let found = retriever.search(q, &vector, kind, top_k).await?;
+    log_semantic_scores(&found, kind);
+    let hits = only_exact_if_any(found);
     let answer_text = answer(&llm, q, &hits).await?;
     Ok(SearchResponse {
         disclaimer: default_disclaimer(),
@@ -67,7 +92,9 @@ async fn real_search(
 /// mock 경로 응답. 기존 픽스처(`search_human`)와 같은 모양을 유지한다.
 fn mock_search_response(query: &str, kind: Option<&str>, top_k: usize) -> SearchResponse {
     let q = query.trim();
-    let hits = only_exact_if_any(mock_search(q, kind, top_k));
+    let found = mock_search(q, kind, top_k);
+    log_semantic_scores(&found, kind);
+    let hits = only_exact_if_any(found);
     let answer = if hits.is_empty() {
         NOT_FOUND.to_string()
     } else {

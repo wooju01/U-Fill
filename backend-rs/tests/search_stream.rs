@@ -38,7 +38,7 @@ fn types(events: &[serde_json::Value]) -> Vec<&str> {
         .collect()
 }
 
-/// 저장된 정보에 제품명이 그대로 맞는 약이 있을 때: hits(db) → answer → done.
+/// 저장된 정보에 제품명이 그대로 맞는 약이 있을 때: hits(db) → done (AI 설명 없음).
 #[test]
 fn 저장된_제품명이_있으면_db_뒤에_답과_끝() {
     let deps = StreamDeps {
@@ -48,7 +48,7 @@ fn 저장된_제품명이_있으면_db_뒤에_답과_끝() {
         api_search: None,
     };
     let events = unified_search_stream("해열진통정", Some("human"), 5, &deps);
-    assert_eq!(types(&events), vec!["hits", "answer", "done"]);
+    assert_eq!(types(&events), vec!["hits", "done"]);
     assert_eq!(
         serde_json::to_string(&events[0]).expect("직렬화"),
         "{\"type\":\"hits\",\"stage\":\"db\",\"hits\":[{\"drug_id\":1,\"kind\":\"human\",\
@@ -58,10 +58,6 @@ fn 저장된_제품명이_있으면_db_뒤에_답과_끝() {
     );
     assert_eq!(
         serde_json::to_string(&events[1]).expect("직렬화"),
-        "{\"type\":\"answer\",\"answer\":\"설명: 1건\"}",
-    );
-    assert_eq!(
-        serde_json::to_string(&events[2]).expect("직렬화"),
         "{\"type\":\"done\"}",
     );
 }
@@ -85,13 +81,13 @@ fn dur만_있는_약은_허가정보로_채운_뒤_db를_다시_보낸다() {
         }),
     };
     let events = unified_search_stream("해열진통정", Some("human"), 5, &deps);
-    assert_eq!(types(&events), vec!["hits", "hits", "answer", "done"]);
+    assert_eq!(types(&events), vec!["hits", "hits", "done"]);
     assert_eq!(events[0]["stage"], "db");
     assert_eq!(events[1]["stage"], "db");
     let _ = dur_hit;
 }
 
-/// 늦은 API는 빼고 warning을 남긴 뒤 의미 검색으로 간다: warning → hits(semantic) → answer → done.
+/// 늦은 API는 빼고 warning을 남긴 뒤 의미 검색으로 간다: warning → hits(semantic) → done.
 #[test]
 fn 늦은_api는_warning_뒤에_의미검색으로_간다() {
     let deps = StreamDeps {
@@ -107,19 +103,15 @@ fn 늦은_api는_warning_뒤에_의미검색으로_간다() {
     };
     // 띄어쓰기가 있어야 의미 검색으로 간다 (붙은 검색어는 이름 재조회로 간다).
     let events = unified_search_stream("머리 아플 때 먹는 약", Some("human"), 5, &deps);
-    assert_eq!(types(&events), vec!["warning", "hits", "answer", "done"]);
+    assert_eq!(types(&events), vec!["warning", "hits", "done"]);
     assert_eq!(
         serde_json::to_string(&events[0]).expect("직렬화"),
         "{\"type\":\"warning\",\"source\":\"식약처 e약은요\",\
-         \"message\":\"식약처 e약은요 응답이 늦어 화면에는 빼고, 뒤에서 계속 받아 저장합니다. 잠시 뒤 다시 검색하면 나옵니다.\"}",
+         \"message\":\"식약처 e약은요에서 한 번 더 시도했지만 답을 받지 못했어요.\"}",
     );
     assert_eq!(events[1]["stage"], "semantic");
     assert_eq!(
         serde_json::to_string(&events[2]).expect("직렬화"),
-        "{\"type\":\"answer\",\"answer\":\"설명: 1건\"}",
-    );
-    assert_eq!(
-        serde_json::to_string(&events[3]).expect("직렬화"),
         "{\"type\":\"done\"}",
     );
 }
@@ -166,7 +158,7 @@ fn authed_router() -> axum::Router {
         .with_state(common::mock_state())
 }
 
-/// `GET /api/v1/search/stream`: 첫 줄 start, hits(db) → answer → done, 같은 헤더·미디어타입.
+/// `GET /api/v1/search/stream`: 첫 줄 start, hits(db) → done, 같은 헤더·미디어타입.
 #[tokio::test]
 async fn 스트림_첫줄은_start_뒤에_db_답_끝() {
     let app = authed_router();
@@ -207,8 +199,8 @@ async fn 스트림_첫줄은_start_뒤에_db_답_끝() {
     let text = String::from_utf8(bytes.to_vec()).expect("한글 본문");
     let lines: Vec<&str> = text.lines().collect();
     assert!(
-        lines.len() >= 4,
-        "start·hits·answer·done이 있어야 한다: {text}"
+        lines.len() >= 3,
+        "start·hits·done이 있어야 한다: {text}"
     );
     for line in &lines {
         serde_json::from_str::<serde_json::Value>(line).expect("한 줄에 사건 하나");
@@ -227,6 +219,6 @@ async fn 스트림_첫줄은_start_뒤에_db_답_끝() {
         .iter()
         .map(|line| serde_json::from_str(line).expect("사건"))
         .collect();
-    assert_eq!(types(&rest), vec!["hits", "answer", "done"]);
+    assert_eq!(types(&rest), vec!["hits", "done"]);
     assert_eq!(rest[0]["stage"], "db");
 }

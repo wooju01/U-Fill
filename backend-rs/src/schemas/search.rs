@@ -6,8 +6,8 @@ use super::common::default_disclaimer;
 use super::drugs::{DRUG_KINDS, SECTION_TYPES};
 
 /// 검색이 맞은 방식: `name`은 제품명이 검색어와 일치(오타 허용),
-/// `semantic`은 임베딩 의미 검색이다.
-pub const SEARCH_MATCHES: [&str; 2] = ["name", "semantic"];
+/// `semantic`은 임베딩 의미 검색, `word`는 효능 글에 그 말이 그대로 적혀 있음이다.
+pub const SEARCH_MATCHES: [&str; 3] = ["name", "semantic", "word"];
 
 /// 검색 결과 1건.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,7 +41,7 @@ impl SearchHit {
             return Err("section_type이 올바르지 않습니다.".to_string());
         }
         if !SEARCH_MATCHES.contains(&self.match_.as_str()) {
-            return Err("match는 name·semantic 중 하나여야 합니다.".to_string());
+            return Err("match는 name·semantic·word 중 하나여야 합니다.".to_string());
         }
         Ok(())
     }
