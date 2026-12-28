@@ -2,6 +2,7 @@
 
 새 결정은 맨 위에 추가한다. 형식: 날짜 — 결정 / 이유
 
+- **2026-12-28** — **Rust 실행을 nohup에서 launchd(`com.ufill.backend-rs`)로 전환** — nohup 자식이 러너 잡 종료 때 2회 죽은 게 확인돼 CD가 초록이어도 8000이 비었음. 재시작은 `launchctl kickstart -k`(없으면 bootstrap), 로그는 기존 rust 로그 그대로 / 잡 종료 뒤 생존 보장.
 - **2026-12-28** — **Rust 바인딩을 127.0.0.1:8000에서 0.0.0.0:8000으로** — 프론트 프록시가 다른 기계라 localhost로는 못 붙음. 특정 IP를 박지 않고 전체 인터페이스로 열어 localhost 헬스와 LAN을 둘 다 받음. 원장 `main.py` 행을 차이 있음으로 / 프론트 프록시 접속.
 - **2026-12-28** — **DB는 PG18(5433)+pgvector 신규 클러스터로, 실행은 Rust(`backend-rs`)로 전환** — PG16·pdfbrief는 손대지 않음. CD는 `alembic upgrade head`(스키마는 Python이 계속 관리) → `SQLX_OFFLINE=true cargo build --release --locked` → `target/release/ufill`을 저장소 루트에서 띄움(127.0.0.1:8000 고정, pid·로그는 서버 고정 경로). pytest·uvicorn 재시작은 뺌. 약 데이터 적재는 범위 밖이라 DB는 빔 / 실행 대상 전환과 포트 분리.
 - **2026-12-28** — **백엔드 CD는 이 서버(192.168.0.3, macOS)의 self-hosted 러너(라벨 `ufill-backend`) + launchd로** — `dev-rs`에 `backend/**` 변경이 푸시되면 `.github/workflows/deploy-backend.yml`이 서버의 고정 체크아웃(`/Users/home/Server/U-Fill-Backend/repo`)에서 `git fetch + reset --hard $GITHUB_SHA` → `uv sync --frozen` → `pytest -q`(DB 없이 mock) → `alembic upgrade head` → `launchctl kickstart` → `/health` 200 확인(최대 5분, llama 자동 실행이 느릴 수 있음). systemd가 없는 macOS라 러너·백엔드 둘 다 launchd 유저 에이전트(`com.ufill.runner`·`com.ufill.backend`, 재부팅 땐 자동 로그인으로 기동)로 띄움. `backend/.env`는 untracked라 건드리지 않음 — 워크플로는 actions/checkout·git clean을 쓰지 않음. uvicorn은 워커 1개(채팅 이어받기가 단일 프로세스를 가정함) + `0.0.0.0:8000`(프론트 서버 Caddy가 LAN으로 프록시) 고정 / 프론트 CD와 러너를 구분하고 서버 시크릿을 CD가 덮어쓰지 않게.

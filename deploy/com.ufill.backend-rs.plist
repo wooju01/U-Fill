@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ufill.backend-rs</string>
+  <key>LimitLoadToSessionType</key>
+  <array>
+    <string>Aqua</string>
+    <string>Background</string>
+    <string>LoginWindow</string>
+    <string>StandardIO</string>
+    <string>System</string>
+  </array>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/home/Server/U-Fill-Backend/repo/backend-rs/target/release/ufill</string>
+  </array>
+  <!-- 작업 디렉터리는 저장소 루트 (backend/.env 탐색 기준). 바인딩 0.0.0.0:8000은 코드 고정. -->
+  <key>WorkingDirectory</key>
+  <string>/Users/home/Server/U-Fill-Backend/repo</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>/Users/home</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/home/Server/U-Fill-Backend/logs/rust.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/home/Server/U-Fill-Backend/logs/rust.err.log</string>
+</dict>
+</plist>

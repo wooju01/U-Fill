@@ -56,31 +56,17 @@ jobs:
 
       - name: Rust 재시작
         run: |
-          PIDFILE="$WORKSPACE/ufill.pid"
-          BIN="$DEPLOY_DIR/backend-rs/target/release/ufill"
-          if [ -f "$PIDFILE" ]; then
-            PID=$(cat "$PIDFILE")
-            if ps -p "$PID" -o command= 2>/dev/null | grep -q "target/release/ufill"; then
-              echo "기존 프로세스 $PID 종료"
-              kill "$PID"
-              for _ in $(seq 1 30); do
-                ps -p "$PID" >/dev/null 2>&1 || break
-                sleep 1
-              done
-              if ps -p "$PID" >/dev/null 2>&1; then
-                echo "30초 안에 안 죽어서 강제 종료"
-                kill -9 "$PID"
-              fi
-            else
-              echo "pid 파일의 프로세스는 ufill이 아님 (건드리지 않음)"
-            fi
-            rm -f "$PIDFILE"
+          LABEL=com.ufill.backend-rs
+          PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+          if launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null; then
+            echo "gui 도메인으로 재시작"
+          elif launchctl kickstart -k "user/$(id -u)/$LABEL" 2>/dev/null; then
+            echo "user 도메인으로 재시작"
+          else
+            echo "서비스가 없어서 bootstrap"
+            launchctl bootstrap "user/$(id -u)" "$PLIST" 2>/dev/null \
+              || launchctl bootstrap "gui/$(id -u)" "$PLIST"
           fi
-          mkdir -p "$WORKSPACE/logs"
-          cd "$DEPLOY_DIR"
-          nohup "$BIN" >>"$WORKSPACE/logs/rust.out.log" 2>>"$WORKSPACE/logs/rust.err.log" </dev/null &
-          echo $! > "$PIDFILE"
-          echo "시작: pid $(cat "$PIDFILE")"
 
       - name: /health 확인
         run: |
