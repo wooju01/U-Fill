@@ -79,6 +79,10 @@ class ToolContext:
     save_ingredients: Callable[[str, list[str]], None] | None = None
     # C 방식 질문 정리 결과를 한 질문 안에서 다시 쓰려고 담아 둔다 (계획 앞에서 한 번 정리하면 도구가 다시 묻지 않음)
     question_plan: dict = field(default_factory=dict)
+    # (2026-12-24) 이번 질문에 '내 약·내 기록'이 보여 준 약: {"items": [(이름, 우리 약 번호 또는 None), …]}. 비어 있으면 내 약 도구를 부르지 않음.
+    # 있으면 증상 도구는 우리 약 데이터 전체가 아니라 이 약들의 설명서에서만 찾는다 ('내가 먹는 약 중 졸린 거 있어?').
+    # 단계마다 ctx를 복사(replace)해도 이어지도록 question_plan처럼 같은 dict를 함께 쓴다
+    my_drugs: dict = field(default_factory=dict)
 
     @property
     def drug_repo(self) -> DrugsRepository:

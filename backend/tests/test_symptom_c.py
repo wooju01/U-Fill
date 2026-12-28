@@ -732,3 +732,41 @@ def test_symptom_answer_for_a_drug_type_caution_gets_its_own_note():
     _run(symptom_card_reply(llm, build_prompts("test", "테스트", 400), "임신 중인데 진통제", [], [("가약(예시)", "x")],
                             "caution:진통"))
     assert all("their own situation" in system for system in llm.systems)
+
+
+def test_my_drugs_question_searches_only_my_drug_labels():
+    # (2026-12-24) 이번 질문에 '내 약·내 기록'을 봤으면 증상 도구는 DB 전체가 아니라 내 약 설명서에서만 찾는다
+    # (실측 chat-1611: '내가 지금 먹는 약 중에 졸리게 하는 거 있어?'에 내 약이 아닌 알레르기약이 근거로 붙음)
+    from types import SimpleNamespace
+
+    from app.services.chat_tools.symptom import find_drugs_by_symptom
+
+    sec = lambda kind, body: SimpleNamespace(section_type=kind, body=body)  # noqa: E731
+    labels = {
+        1: SimpleNamespace(sections=[sec("부작용", "졸음, 어지러움이 나타날 수 있다."), sec("효능", "불면증")]),
+        2: SimpleNamespace(sections=[sec("부작용", "구역, 설사"), sec("주의사항", "과민증 환자는 복용하지 말 것")]),
+    }
+
+    class Drugs:
+        def get_drug(self, drug_id):
+            return labels.get(drug_id)
+
+    retriever = _Retriever([_hit("다른약정(예시)", "졸음")])
+    ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}, [])
+    ctx.retriever, ctx.drugs = retriever, Drugs()
+    ctx.my_drugs["items"] = [("수면정(예시)", 1), ("위장정(예시)", 2), ("가져온약(예시)", None)]
+    result = find_drugs_by_symptom(ctx)
+    assert "수면정(예시): 적혀 있음" in result.observation and "졸음" in result.observation
+    assert "위장정(예시): 부작용·주의사항에 '졸음' 낱말은 없음" in result.observation
+    assert "확인하지 못한 약: 가져온약(예시)" in result.observation
+    assert "다른약정(예시)" not in result.observation
+    assert not hasattr(retriever, "section")  # 우리 약 데이터 전체 검색은 하지 않음
+
+
+def test_my_drugs_list_is_shared_across_step_copies():
+    # 단계마다 ctx를 replace로 복사해도 내 약 도구가 남긴 목록이 증상 도구까지 이어진다
+    from dataclasses import replace
+
+    ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": ""}, [])
+    replace(ctx, search_text="내 약").my_drugs["items"] = [("수면정(예시)", 1)]
+    assert replace(ctx, search_text="졸음").my_drugs["items"] == [("수면정(예시)", 1)]

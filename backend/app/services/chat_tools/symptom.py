@@ -457,6 +457,56 @@ def _type_filter(ctx: ToolContext, drug_type: str, hits: list) -> tuple[list, di
     return [h for h, _ in kept], {h.drug_id: score for h, score in kept}
 
 
+# 내 약에서 찾을 때 볼 항목: 졸음 같은 부작용은 주의사항('운전 금지')에도 적혀 있다
+_MY_SECTIONS = {
+    "side_effect": ("부작용", "주의사항"),
+    "caution": ("주의사항",),
+    "interaction": ("상호작용", "주의사항"),
+}
+_MY_DRUGS_LIMIT = 20
+
+
+def _my_drugs_check(ctx: ToolContext) -> ToolResult:
+    """내 약·내 기록에 나온 약마다 설명서에 찾을 말이 적혀 있는지 원문 그대로 (어느 약이 해당되는지 말하는 건 AI)."""
+    plan = None
+    if ctx.llm and ctx.embedder and ctx.reranker:
+        try:
+            plan = _c_plan(ctx)
+        except AppError as exc:
+            logger.warning("질문 정리 실패: %s", exc.code)
+    keywords = (plan.keywords if plan else "") or symptom_phrase(ctx.search_text) or ctx.search_text
+    sections = _MY_SECTIONS.get(plan.kind if plan else "", ("부작용", "주의사항"))
+    drugs = ctx.my_drugs["items"][:_MY_DRUGS_LIMIT]
+    if not drugs:
+        return ToolResult("[내 약에서 찾음] 내 약·내 기록에 확인할 약이 없음.")
+    where = "·".join(sections)
+    lines = [f"[내 약에서 찾음] 위 '내 약·내 기록'에 나온 약의 설명서({where})에서만 '{keywords}'을(를) 찾았음 — 다른 약은 찾지 않았음."]
+    found, missing = [], []
+    repo = ctx.drug_repo
+    for name, drug_id in drugs:
+        detail = None
+        if drug_id is not None:
+            try:
+                with ctx.db_lock:
+                    detail = repo.get_drug(drug_id)
+            except Exception:  # 한 약을 못 읽어도 나머지는 본다
+                logger.warning("내 약 설명서 읽기 실패: 약 번호 %s", drug_id)
+        texts = {sec.section_type: sec.body for sec in (detail.sections if detail else []) if sec.section_type in sections}
+        if not texts:
+            missing.append(name)
+            continue
+        hits = keyword_excerpts("\n".join(texts.values()), keywords) if keywords else []
+        if hits:
+            found.append(name)
+            lines.append(f"- {name}: 적혀 있음 — " + " / ".join(f'"{x}"' for x in hits))
+        else:
+            lines.append(f"- {name}: {where}에 '{keywords}' 낱말은 없음 (같은 뜻을 다른 말로 적었을 수는 있음)")
+    if missing:
+        lines.append(f"- 우리 약 데이터에 설명서가 없어 확인하지 못한 약: {', '.join(missing)}")
+    logger.info("내 약에서 찾기: %d개 중 적힘 %d · 설명서 없음 %d", len(drugs), len(found), len(missing))
+    return ToolResult("\n".join(lines))
+
+
 def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
     """증상 → 식약처 e약은요 효능 검색. AI는 검색어에 증상 낱말을 적고, 약은 규칙이 고른다(효능 첫 문장에 그 증상이 있는 약).
 
@@ -464,6 +514,10 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
     어지러움처럼 원인이 여러 가지인 증상은 찾지 않고 상담 안내만 넘긴다.
     """
     question = ctx.last_question or ctx.asked
+    if "items" in ctx.my_drugs:
+        # 이번 질문에서 내 약을 봤으면('내가 먹는 약 중에 졸리게 하는 거 있어?') 우리 약 데이터 전체가 아니라 내 약 설명서에서만 찾는다
+        # (2026-12-24 실측 chat-1611: 내 약 목록을 보고도 DB 전체를 찾아 내 약이 아닌 알레그라·지르텍이 근거로 붙음)
+        return _my_drugs_check(ctx)
     if (c_result := _c_find(ctx, question)) is not None:
         return c_result
     plan = ctx.question_plan.get("plan")
