@@ -4,16 +4,13 @@
 //! 실DB 경로(`MOCK_DRUG_DB=false`)는 임베딩 + `rag::retriever::SqlRetriever`로 찾는다.
 //! 공공 API 적재(`load_by_name`)·실시간 스트리밍(`/search/stream`)은 통합 때 연결한다.
 
-use std::collections::HashSet;
-
 use crate::{
     errors::AppError,
     providers::{
         embedding::make_embedding,
         llm::{Llm, make_llm},
     },
-    rag::retriever::{Retriever, SqlRetriever, mock_animal_words},
-    rules::animal_query::{AnimalQuery, parse_animal_query},
+    rag::retriever::{Retriever, SqlRetriever},
     schemas::{
         common::default_disclaimer,
         search::{SearchHit, SearchResponse},
@@ -66,91 +63,12 @@ pub async fn unified_search(
     kind: Option<&str>,
     top_k: usize,
 ) -> Result<SearchResponse, AppError> {
-    // 동물용 약은 효능 글이 없어 의미 검색을 쓰지 않고 제품명·성분에 적힌 글자로만 찾는다.
-    if kind == Some("animal") {
-        return animal_search(state, query, top_k).await;
-    }
+    // 비스트림은 동물도 일반 경로다 (dev `unified_search`에 animal 분기 없음).
+    // 동물 전용 흐름은 스트림(`search_stream`)에만 있다.
     if state.settings.is_mock("drug_db") {
         return Ok(mock_search_response(query, kind, top_k));
     }
     real_search(state, query, kind, top_k).await
-}
-
-/// 동물용 약 검색. Python `_animal_stream`의 저장된-정보 부분과 같다.
-///
-/// 제품명이 맞는 약 → 성분에 적힌 약·약 종류의 성분이 든 약. 의미 검색은 상관없는 약을 내므로 쓰지 않고,
-/// 공공 API·오타 분기는 스트림(`search_stream`)이 맡는다.
-async fn animal_search(
-    state: &AppState,
-    query: &str,
-    top_k: usize,
-) -> Result<SearchResponse, AppError> {
-    let q = query.trim();
-    let parsed = parse_animal_query(q);
-    let mut hits = if state.settings.is_mock("drug_db") {
-        mock_animal_search(q, &parsed, top_k)
-    } else {
-        real_animal_search(state, q, &parsed, top_k).await?
-    };
-    hits.truncate(top_k);
-    let llm = make_llm(&state.settings, None);
-    let answer = answer(&llm, q, &hits).await?;
-    Ok(SearchResponse {
-        disclaimer: default_disclaimer(),
-        query: query.to_string(),
-        answer,
-        hits,
-    })
-}
-
-/// 실DB 동물용 약 검색. Python `_animal_stream`의 저장된-정보 부분과 같다.
-async fn real_animal_search(
-    state: &AppState,
-    query: &str,
-    parsed: &AnimalQuery,
-    top_k: usize,
-) -> Result<Vec<SearchHit>, AppError> {
-    let pool = state.pool.clone().ok_or_else(AppError::internal)?;
-    let retriever = SqlRetriever::new(pool);
-    let named: Vec<SearchHit> = retriever
-        .search_by_name(query, Some("animal"), top_k)
-        .await?
-        .into_iter()
-        .filter(|h| h.score >= 1.0)
-        .collect();
-    let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
-    let mut written = retriever.search_animal_words(parsed, top_k).await?;
-    written.retain(|h| !seen.contains(&h.drug_id));
-    Ok(named.into_iter().chain(written).collect())
-}
-
-/// mock 동물용 약 검색: 제품명이 맞는 약 + 낱말·종류가 맞는 약.
-fn mock_animal_search(query: &str, parsed: &AnimalQuery, top_k: usize) -> Vec<SearchHit> {
-    let drugs = mock_data::mock_drugs();
-    let mut named = Vec::new();
-    if !query.is_empty() {
-        for drug in drugs.iter().filter(|d| d.kind == "animal") {
-            if drug.product_name.contains(query)
-                && let Some(section) = drug.sections.first()
-            {
-                named.push(SearchHit {
-                    drug_id: drug.id,
-                    kind: drug.kind.clone(),
-                    product_name: drug.product_name.clone(),
-                    section_type: section.section_type.clone(),
-                    snippet: section.body.clone(),
-                    score: 1.0,
-                    source: section.source.clone(),
-                    match_: "name".to_string(),
-                    permit_status: drug.permit_status.clone(),
-                });
-            }
-        }
-    }
-    let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
-    let mut written = mock_animal_words(&drugs, parsed, top_k);
-    written.retain(|h| !seen.contains(&h.drug_id));
-    named.into_iter().chain(written).collect()
 }
 
 /// 실DB 경로. Python `unified_search`와 같다.

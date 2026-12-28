@@ -364,18 +364,20 @@ fn 자리가_차면_앞부분_안내를_덧붙인다() {
 }
 
 // ---------- 검색 분기 (unified_search kind=animal) ----------
+//
+// dev `unified_search`에 animal 분기가 없어 비스트림은 일반 경로다.
+// 동물 전용 흐름은 스트림에만 있다. 여기는 일반 경로 그대로임을 고정한다.
 
-/// mock 동물 검색: 제품명이 맞으면 이름 결과만 나온다.
+/// mock 동물 검색: 일반 경로로 예시 약이 그대로 나온다 (픽스처 `search_animal`과 같은 모양).
 #[tokio::test]
 async fn mock_동물_이름검색() {
     let state = common::mock_state();
     let res = unified_search(&state, "구충정", Some("animal"), 5)
         .await
         .expect("mock 동물 검색");
-    assert_eq!(res.hits.len(), 1);
-    assert_eq!(res.hits[0].drug_id, 11);
-    assert_eq!(res.hits[0].kind, "animal");
-    assert_eq!(res.hits[0].match_, "name");
+    assert_eq!(res.hits.len(), 5);
+    assert!(res.hits.iter().all(|h| h.kind == "animal"));
+    assert!(res.hits.iter().all(|h| h.drug_id == 11));
     assert!(!res.answer.is_empty());
 }
 
