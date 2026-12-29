@@ -333,17 +333,18 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
 
   const working = message.pending && !message.content
   const finished = !message.pending && !typing
-  const wide = message.placeMap ? 'w-full ' : '' // 지도는 글 길이와 상관없이 말풍선을 넓게 쓴다
+  // 지도가 있는 답은 글 길이와 상관없이 사용자 말풍선 오른쪽 끝까지 넓게 쓴다 (사용자 결정)
+  const width = message.placeMap ? 'w-full' : 'max-w-[92%] sm:max-w-[85%]'
   return (
     <div className="flex items-start">
       {/* AI 답은 바탕색 없이 옅은 테두리 상자 (사용자 말은 회색 말풍선). 응급·실패는 색 상자 */}
       <div
-        className={`text-[15px] leading-7 ${wide}${
+        className={`text-[15px] leading-7 ${width} ${
           message.emergency
-            ? 'max-w-[92%] rounded-3xl border border-red-300 bg-red-50 px-5 py-4 text-red-900 sm:max-w-[85%]'
+            ? 'rounded-3xl border border-red-300 bg-red-50 px-5 py-4 text-red-900'
             : message.failed
-              ? 'max-w-[92%] rounded-3xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-900 sm:max-w-[85%]'
-              : 'max-w-[92%] rounded-3xl border border-slate-200 px-5 py-4 text-slate-900 sm:max-w-[85%]'
+              ? 'rounded-3xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-900'
+              : 'rounded-3xl border border-slate-200 px-5 py-4 text-slate-900'
         }`}
       >
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
