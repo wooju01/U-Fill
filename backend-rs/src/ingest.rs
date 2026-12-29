@@ -4,7 +4,8 @@
 //! 이어하기(중단 후 재실행)는 저장소 조회(`is_up_to_date`·`has_drug`·
 //! `start_page`·`--force`)로 유지한다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use sqlx::Row;
@@ -14,12 +15,15 @@ use crate::{
     db::RepoError,
     errors::AppError,
     providers::{
-        drug_label::{self, DrugLabelProvider},
+        drug_label::{self, DrugLabel, DrugLabelProvider, E_DRUG_SOURCE},
         embedding::Embedding,
         public_data::{FetchedDrug as ProviderDrug, animal, dur, e_drug, pill_id::PillIdApiClient},
     },
     rag,
-    repositories::drugs::{FetchedDrug as RepoDrug, FetchedSection, SqlDrugsRepository},
+    repositories::drugs::{
+        ChunkVector, FetchedDrug as RepoDrug, FetchedSection, InMemoryDrugsRepository,
+        SqlDrugsRepository,
+    },
     repositories::pill_identities::SqlPillIdentitiesRepository,
 };
 
@@ -565,5 +569,296 @@ async fn run_backfill(settings: &Settings, args: &[String], what: &str) -> Resul
     println!(
         "끝: 채움 {found} · 그중 마약류 {narcotic} · 못 찾음 {missed} (못 찾은 약은 다음 실행 때 다시 봄)"
     );
+    Ok(())
+}
+
+// ---- 채팅 뒤 백그라운드 채우기 (`services/drug_loader.py` 자리) ----
+
+/// 제품명으로 찾을 API 하나. Python `drug_loader.NameApi`와 같다.
+/// `quick`이면 화면에 먼저 보여 준 빠른 조회 결과고, 백그라운드에서는
+/// `search_by_name`으로 전체를 다시 받아 채운다.
+#[derive(Clone)]
+pub struct NameApiSearch {
+    pub kind: String,
+    pub source: String,
+    pub quick: bool,
+    pub search_by_name: Arc<dyn Fn(&str, i64) -> Vec<RepoDrug> + Send + Sync>,
+}
+
+/// `save_labels`·`embed_labels`·`complete_and_embed`이 쓰는 저장소 자리.
+/// Python `DrugWriter`와 같다. `SqlDrugsRepository`(실DB)와
+/// `InMemoryDrugsRepository`(mock) 둘 다 붙는다.
+/// SQL 쪽은 쿼리마다 바로 들어가므로 `commit`이 따로 없다 (파이썬 세션 `commit`과 같음).
+pub trait DrugLabelStore {
+    async fn has_source(&self, item_code: &str, source: &str) -> Result<bool, AppError>;
+    async fn sections_to_store(
+        &self,
+        fetched: RepoDrug,
+        source: &str,
+    ) -> Result<RepoDrug, AppError>;
+    async fn save_drug(
+        &self,
+        kind: &str,
+        fetched: RepoDrug,
+        source: &str,
+        chunks: Vec<ChunkVector>,
+    ) -> Result<i64, AppError>;
+}
+
+impl DrugLabelStore for SqlDrugsRepository {
+    async fn has_source(&self, item_code: &str, source: &str) -> Result<bool, AppError> {
+        SqlDrugsRepository::has_source(self, item_code, source)
+            .await
+            .map_err(db_err)
+    }
+
+    async fn sections_to_store(
+        &self,
+        fetched: RepoDrug,
+        source: &str,
+    ) -> Result<RepoDrug, AppError> {
+        SqlDrugsRepository::sections_to_store(self, fetched, source)
+            .await
+            .map_err(db_err)
+    }
+
+    async fn save_drug(
+        &self,
+        kind: &str,
+        fetched: RepoDrug,
+        source: &str,
+        chunks: Vec<ChunkVector>,
+    ) -> Result<i64, AppError> {
+        SqlDrugsRepository::save_drug(self, kind, fetched, source, chunks)
+            .await
+            .map_err(db_err)
+    }
+}
+
+impl DrugLabelStore for InMemoryDrugsRepository {
+    async fn has_source(&self, item_code: &str, source: &str) -> Result<bool, AppError> {
+        use crate::repositories::drugs::DrugsRepository as _;
+        Ok(DrugsRepository::has_source(self, item_code, source))
+    }
+
+    async fn sections_to_store(
+        &self,
+        fetched: RepoDrug,
+        source: &str,
+    ) -> Result<RepoDrug, AppError> {
+        use crate::repositories::drugs::DrugsRepository as _;
+        Ok(DrugsRepository::sections_to_store(self, fetched, source))
+    }
+
+    async fn save_drug(
+        &self,
+        kind: &str,
+        fetched: RepoDrug,
+        source: &str,
+        chunks: Vec<ChunkVector>,
+    ) -> Result<i64, AppError> {
+        use crate::repositories::drugs::DrugsRepository as _;
+        Ok(DrugsRepository::save_drug(self, kind, fetched, source, chunks))
+    }
+}
+
+/// 설명서를 적재와 같은 모양으로 바꾼다. 같은 항목은 줄을 바꿔 하나로 합친다.
+/// Python `drug_loader.label_to_fetched`와 같다.
+pub fn label_to_fetched(label: &DrugLabel) -> RepoDrug {
+    let mut merged: Vec<(String, Vec<String>)> = Vec::new();
+    for s in &label.sections {
+        match merged.iter_mut().find(|(t, _)| t == &s.section_type) {
+            Some((_, parts)) => parts.push(s.body.clone()),
+            None => merged.push((s.section_type.clone(), vec![s.body.clone()])),
+        }
+    }
+    RepoDrug {
+        item_code: label.item_code.clone(),
+        product_name: label.product_name.clone(),
+        company_name: if label.company_name.is_empty() {
+            None
+        } else {
+            Some(label.company_name.clone())
+        },
+        image_url: label.image_url.clone(),
+        updated_at: label.updated_at,
+        sections: merged
+            .into_iter()
+            .map(|(section_type, bodies)| FetchedSection {
+                section_type,
+                body: bodies.join("\n"),
+                source: label.source.clone(),
+            })
+            .collect(),
+        ingredients: label.ingredients.clone(),
+        efficacy_group: None,
+        etc_otc: if label.etc_otc.is_empty() {
+            None
+        } else {
+            Some(label.etc_otc.clone())
+        },
+        narcotic_kind: label.narcotic.clone(),
+        permit_status: None,
+    }
+}
+
+/// 채팅에서 찾은 설명서를 임베딩 없이 바로 저장한다. 돌려주는 값은 새로 저장한
+/// (약, 출처) — 임베딩용. Python `drug_loader.save_labels`와 같다.
+///
+/// 좋은 자료를 못한 자료로 덮지 않는다:
+/// - 같은 출처가 이미 있는 약은 다시 넣지 않는다
+/// - e약은요가 있는 약에는 허가정보를 넣지 않는다 (e약은요가 기본 정보)
+/// - DUR만 있던 약은 허가정보가 효능(약효 분류 한 줄)을 대신한다 — 저장소가 처리
+pub async fn save_labels<S: DrugLabelStore>(
+    labels: &[DrugLabel],
+    repo: &S,
+) -> Result<Vec<(RepoDrug, String)>, AppError> {
+    let mut saved = Vec::new();
+    for label in labels {
+        let code = label.item_code.trim();
+        if code.is_empty()
+            || (label.source != E_DRUG_SOURCE
+                && label.source != drug_label::PERMIT_SOURCE)
+            || label.sections.is_empty()
+        {
+            continue;
+        }
+        // 허가가 끝난 약을 넣으면 약 봉투 분석이 '약 데이터에 있어요'로 보여 준다
+        // (허가 취하 안내가 사라짐).
+        if !label.cancelled.is_empty() {
+            continue;
+        }
+        if repo.has_source(code, &label.source).await? {
+            continue;
+        }
+        if label.source == drug_label::PERMIT_SOURCE
+            && repo.has_source(code, E_DRUG_SOURCE).await?
+        {
+            continue;
+        }
+        let fetched = label_to_fetched(label);
+        repo.save_drug("human", fetched.clone(), &label.source, vec![])
+            .await?;
+        saved.push((fetched, label.source.clone()));
+    }
+    Ok(saved)
+}
+
+/// `save_labels`로 넣은 약의 청크를 임베딩해 저장한다 (채팅 응답 뒤 백그라운드).
+/// Python `drug_loader.embed_labels`와 같다.
+pub async fn embed_labels<S: DrugLabelStore>(
+    saved: &[(RepoDrug, String)],
+    embedder: &Embedding,
+    repo: &S,
+    before_each: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<(), AppError> {
+    for (fetched, source) in saved {
+        if let Some(wait) = &before_each {
+            wait();
+        }
+        let chunks = rag::indexer::build_chunk_vectors(
+            &fetched.product_name,
+            &fetched
+                .sections
+                .iter()
+                .map(|s| crate::schemas::drugs::DrugSection {
+                    section_type: s.section_type.clone(),
+                    body: s.body.clone(),
+                    source: s.source.clone(),
+                })
+                .collect::<Vec<_>>(),
+            embedder,
+            &skip_embed_types(source),
+        )
+        .await?;
+        repo.save_drug("human", fetched.clone(), source, chunks)
+            .await?;
+    }
+    Ok(())
+}
+
+/// 스트리밍 검색 뒤 백그라운드 작업: 빠른 조회로 넣은 약은 전체 정보를 다시 받아
+/// 바꾼 뒤 임베딩한다. Python `drug_loader.complete_and_embed`와 같다.
+pub async fn complete_and_embed<S: DrugLabelStore>(
+    items: &[(RepoDrug, NameApiSearch)],
+    name: &str,
+    embedder: &Embedding,
+    repo: &S,
+    limit: i64,
+    before_each: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<(), AppError> {
+    // 같은 API는 한 번만 (`dict.fromkeys` 자리).
+    let mut seen: Vec<&NameApiSearch> = Vec::new();
+    for (_, na) in items {
+        if !seen.iter().any(|s| {
+            s.kind == na.kind && s.source == na.source && s.quick == na.quick
+        }) {
+            seen.push(na);
+        }
+    }
+    let mut done: Vec<(RepoDrug, NameApiSearch)> = Vec::new();
+    for na in seen {
+        let mine: Vec<&RepoDrug> = items
+            .iter()
+            .filter(|(_, n)| {
+                n.kind == na.kind && n.source == na.source && n.quick == na.quick
+            })
+            .map(|(d, _)| d)
+            .collect();
+        let mine = if na.quick {
+            let found = (na.search_by_name)(name, limit);
+            let full: HashMap<&str, &RepoDrug> = found
+                .iter()
+                .map(|d| (d.item_code.as_str(), d))
+                .collect();
+            // 전체를 다시 받되 허가 상태는 화면에 보여 준 빠른 쪽을 둔다.
+            let mut swapped = Vec::new();
+            for d in mine {
+                if let Some(f) = full.get(d.item_code.as_str()) {
+                    let mut f = (*f).clone();
+                    f.permit_status.clone_from(&d.permit_status);
+                    swapped.push(repo.sections_to_store(f, &na.source).await?);
+                } else {
+                    swapped.push((*d).clone());
+                }
+            }
+            swapped
+        } else {
+            mine.into_iter().cloned().collect()
+        };
+        done.extend(mine.into_iter().map(|d| (d, (*na).clone())));
+    }
+    embed_and_save(&done, embedder, repo, before_each).await
+}
+
+/// 새로 받은 약들의 청크를 임베딩해 저장한다 (백그라운드 작업용).
+/// Python `drug_loader.embed_and_save`와 같다.
+pub async fn embed_and_save<S: DrugLabelStore>(
+    items: &[(RepoDrug, NameApiSearch)],
+    embedder: &Embedding,
+    repo: &S,
+    before_each: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<(), AppError> {
+    for (d, na) in items {
+        if let Some(wait) = &before_each {
+            wait();
+        }
+        let chunks = rag::indexer::build_chunk_vectors(
+            &d.product_name,
+            &d.sections
+                .iter()
+                .map(|s| crate::schemas::drugs::DrugSection {
+                    section_type: s.section_type.clone(),
+                    body: s.body.clone(),
+                    source: s.source.clone(),
+                })
+                .collect::<Vec<_>>(),
+            embedder,
+            &skip_embed_types(&na.source),
+        )
+        .await?;
+        repo.save_drug(&na.kind, d.clone(), &na.source, chunks)
+            .await?;
+    }
     Ok(())
 }

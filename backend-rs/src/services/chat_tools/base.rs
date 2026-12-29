@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
+use tracing::{info, warn};
 
 use crate::providers::drug_label::{DrugLabel, LabelList};
 use crate::providers::web_search::{NameSuggestion, WebResult, keywords, raw_word};
@@ -175,6 +176,33 @@ pub trait SectionReranker: Send + Sync {
 /// 식약처에서 받은 성분을 품목기준코드로 DB에 저장 (따로 연 DB 세션).
 /// 파이썬 `tool_context_factory`의 `save_ingredients`와 같다. mock DB면 `None`.
 pub type SaveIngredients = Arc<dyn Fn(String, Vec<String>) + Send + Sync>;
+
+/// 채팅 증상 카드가 식약처에서 받은 성분을 저장하는 함수 (품목기준코드, 성분).
+/// 답 작업의 세션과 따로 두어, 답이 끝난 뒤 늦게 도착한 조회도 저장할 수 있다.
+/// mock DB면 `None`. Python `dependencies.make_ingredient_saver`와 같다.
+pub fn make_ingredient_saver(
+    pool: Option<sqlx::PgPool>,
+    handle: &tokio::runtime::Handle,
+) -> Option<SaveIngredients> {
+    let pool = pool?;
+    let repo = crate::repositories::drugs::SqlDrugsRepository::new(pool);
+    let handle = handle.clone();
+    Some(Arc::new(move |code: String, names: Vec<String>| {
+        // `Blocker` 자리: 동기 도구에서 새 OS 스레드로 `block_on`한다.
+        let saved = std::thread::scope(|s| {
+            s.spawn(|| handle.block_on(repo.set_ingredients_by_code(&code, &names)))
+                .join()
+        });
+        match saved {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                info!("증상 카드 성분: 아직 저장되지 않은 약이라 성분을 넣지 못함")
+            }
+            Ok(Err(err)) => warn!("증상 카드 성분 저장 실패: {err}"),
+            Err(_) => warn!("증상 카드 성분 저장 실패: 저장 스레드 실패"),
+        }
+    }))
+}
 
 /// 우리 약 데이터 + mock 예시 DUR 규칙 제공자. 파이썬 `DrugsRepository`와
 /// `PublicDataClient`가 겹치는 자리(`get_drug`·`search_drugs` + `get_dur_rules`)다.
