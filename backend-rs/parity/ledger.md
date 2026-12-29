@@ -238,7 +238,7 @@
 | `services/chat/overview.py` | `services/chat/overview.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
 | `services/chat/plan.py` | `services/chat/plan.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
 | `services/chat/reply.py` | `services/chat/reply.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
-| `services/chat_jobs.py` | `services/chat_jobs.rs` | 일치 | `tests/chat_jobs.rs` 12개 (답변 전체: 시작·차단·진행→저장·성공/실패 저장·resume·만료·취소·재시작 정리). 사진 차단은 병행 질문 테스트. 실모델 WS 동시 ask 2건 재현: 먼저 시작한 답이 끝나고(19초) 대기하던 쪽이 이어서 답(38초, waiting 진행 표시) — Python turn 대기 동작과 같음 (전환 전 검증). 임베딩은 `NO_ANSWER` 경로에서 미실행, `embed_labels`는 `drug_loader`/9단계 영역 | 8-2 |
+| `services/chat_jobs.py` | `services/chat_jobs.rs` | 일치 | `tests/chat_jobs.rs` 12개 (답변 전체: 시작·차단·진행→저장·성공/실패 저장·resume·만료·취소·재시작 정리). `save_photo_card`(합성)는 Python에서도 테스트 세팅용 호출만 있어 포팅 불필요 — Rust 시작→fresh_card→완료와 동등 (used/added=false 마감). 사진 차단은 병행 질문 테스트. 실모델 WS 동시 ask 2건 재현: 먼저 시작한 답이 끝나고(19초) 대기하던 쪽이 이어서 답(38초, waiting 진행 표시) — Python turn 대기 동작과 같음 (전환 전 검증). 임베딩은 `NO_ANSWER` 경로에서 미실행, `embed_labels`는 `drug_loader`/9단계 영역 | 8-2 |
 | `services/chat_photo.py` | `services/chat_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
 | `services/chat_tools/base.py` | `services/chat_tools/base.rs` | 일치 | tests/chat_tools.rs 38개 |
 | `services/chat_tools/interactions.py` | `services/chat_tools/interactions.rs` | 일치 | tests/chat_tools.rs 38개 |
@@ -255,7 +255,7 @@
 | `services/foods.py` | `services/foods.rs` | 일치 | tests/drugs.rs foods_empty |
 | `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종. judge DUR 병렬 실경로·explain LLM 설명 배선, 키 없으면 unchecked로. tests/summary_interactions.rs 11종 (실DUR·실LLM 미검증) |
 | `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종. SQL 카탈로그 배선 (저장 읽기·pending, 무키 501은 Python과 동일). 라우터 실DB 분기 연결. tests/medication_caution_safety.rs 8종 (실DB·실API 미검증) |
-| `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF |
+| `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF. 동시저장 ADD_LOCK·주의 prefetch 배선 (mock은 무시, 실DB는 미리 계산·실패해도 등록 유지). tests/meds_add_lock_prefetch.rs 3종 (실DB 워밍 미검증) |
 | `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결) |
 | `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙. 실조회 배선 (find_live·get_live_detail), 무키는 예시 안내로 폴백. tests/pharmacy_live.rs 13종 (실키 없어 mock으로만) | 5단계 |
 | `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
