@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM drug_sections WHERE drug_id = $1\n                    AND (source = $2 OR section_type <> '주의사항' OR source = $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0dfa1838ef6def04b3251fd2a8a4478465b84e7924cf3bca0955db721abc93a7"
+}

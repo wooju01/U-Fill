@@ -34,6 +34,11 @@ AI 채팅 흐름(F07, 화면은 `WS /api/v1/chat/ws`): ① 연결 후 첫 메시
 
 새 API 추가 순서: `schemas/` → `rules/`(판정이 있으면) → `services/` → `routers/` → `main.py`의 `ROUTERS` → `tests/test_<이름>.py`
 
+## Backend Rust 포팅본 (`backend-rs/`, Python과 같은 API)
+
+요청 흐름: **routers → services → (repositories · providers · rules)** (Python과 같음).
+`src/bin/`에 적재 스크립트 6종(`ingest_*`·`backfill_*`)과 `ensure_models`가 있고, 적재 로직은 `src/ingest.rs`에 있다. `setup_db.py`·`start_llm.sh`/`.ps1`·`chat_eval.py`는 언어 무관이라 Python·셸 그대로 쓴다. 이미지 처리는 macOS `sips` 자식 프로세스라 Windows에서 안 됨 (전환 전 필수). 부품 상태는 `backend-rs/parity/ledger.md`(원장 최종: 205개 중 일치 201·진행 1·제외 3), 포팅 단계·게이트는 `RUST_PORT_PLAN.md`. Python `backend/` 삭제·실제 전환은 승인 후에만.
+
 ## Frontend (`frontend/src/`)
 
 | 폴더 | 역할 |

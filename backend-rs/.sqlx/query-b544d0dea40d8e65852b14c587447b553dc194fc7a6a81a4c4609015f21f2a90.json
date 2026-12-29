@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_consents (user_id, consent_key, version, agreed_at, created_at)\n               VALUES ($1, $2, $3, NOW(), NOW())\n               RETURNING id, user_id, consent_key, version, agreed_at, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "consent_key",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "consent_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "agreed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "agreed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Varchar"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b544d0dea40d8e65852b14c587447b553dc194fc7a6a81a4c4609015f21f2a90"
+}

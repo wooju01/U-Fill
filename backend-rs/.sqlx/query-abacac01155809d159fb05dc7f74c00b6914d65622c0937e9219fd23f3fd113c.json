@@ -1,0 +1,149 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id: i32\", kind AS \"kind: String\", product_name AS \"product_name: String\",\n                company_name AS \"company_name: String\", item_code AS \"item_code: String\",\n                image_url AS \"image_url: String\", ingredients AS \"ingredients: Vec<String>\",\n                efficacy_group AS \"efficacy_group: String\", etc_otc AS \"etc_otc: String\",\n                permit_status AS \"permit_status: String\", narcotic_kind AS \"narcotic_kind: String\"\n                FROM drugs\n                WHERE kind = $1 AND ($2 = '' OR product_name ILIKE '%' || $2 || '%')\n                ORDER BY product_name LIMIT 300",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "product_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "company_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "company_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "item_code: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "item_code"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "image_url: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "image_url"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "ingredients: Vec<String>",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "ingredients"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "efficacy_group: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "efficacy_group"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "etc_otc: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "etc_otc"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "permit_status: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "permit_status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "narcotic_kind: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "narcotic_kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "abacac01155809d159fb05dc7f74c00b6914d65622c0937e9219fd23f3fd113c"
+}

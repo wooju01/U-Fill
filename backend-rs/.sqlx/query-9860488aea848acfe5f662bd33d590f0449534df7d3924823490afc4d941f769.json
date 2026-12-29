@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT value AS \"value: serde_json::Value\",\n                fetched_at AS \"fetched_at: chrono::DateTime<chrono::Utc>\"\n                FROM drug_safety_lookups WHERE kind = $1 AND lookup_key = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value: serde_json::Value",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "drug_safety_lookups",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fetched_at: chrono::DateTime<chrono::Utc>",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "drug_safety_lookups",
+            "name": "fetched_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "9860488aea848acfe5f662bd33d590f0449534df7d3924823490afc4d941f769"
+}

@@ -1,0 +1,6934 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "U-Fill API",
+    "description": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Health",
+        "description": "API 상태와 DB 연결 상태. DB가 꺼져 있으면 db=\"down\".",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/signup": {
+      "post": {
+        "tags": [
+          "인증"
+        ],
+        "summary": "Signup",
+        "operationId": "signup_api_v1_auth_signup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "인증"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "인증"
+        ],
+        "summary": "Me",
+        "operationId": "me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "인증"
+        ],
+        "summary": "Withdraw Account",
+        "description": "회원탈퇴: 계정과 저장된 모든 사용자 정보(복약·진찰·메모·동의·대화)를 함께 지운다. 복구할 수 없다.",
+        "operationId": "withdraw_account_api_v1_auth_me_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithdrawAccountResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "인증"
+        ],
+        "summary": "Logout",
+        "description": "로그아웃. 이 토큰의 세션(sid)을 폐기해 같은 세션 토큰을 모두 무효화한다.",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications": {
+      "get": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "List Medications",
+        "operationId": "list_medications_api_v1_medications_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Add Medication",
+        "operationId": "add_medication_api_v1_medications_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MedicationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications/current": {
+      "get": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "List Current Medications",
+        "description": "오늘 먹는 약만 (약 검색 화면의 조합확인 목록). 복용 요약(F12)과 같은 기준.",
+        "operationId": "list_current_medications_api_v1_medications_current_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications/cautions": {
+      "get": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Medication Cautions",
+        "description": "최근 한 달 동안 먹은 약의 복용 주의: 하루 용량·복용 기간·마약류·같은 성분.\n\n아직 받는 중인 약은 pending. retry는 전에 실패한 조회를 다시 시도한다(화면을 처음 펼칠 때·다시 확인하기).",
+        "operationId": "medication_cautions_api_v1_medications_cautions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "retry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Retry"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationCautionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/medications/cautions/combinations": {
+      "get": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Medication Caution Combinations",
+        "description": "최근 한 달 동안 같은 날 먹은 약끼리의 병용금기·효능군 중복. 아직 받는 중인 약은 pending.",
+        "operationId": "medication_caution_combinations_api_v1_medications_cautions_combinations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationCautionsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications/{med_id}": {
+      "put": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Update Medication",
+        "description": "약 한 건을 고친다. 남의 약은 404.",
+        "operationId": "update_medication_api_v1_medications__med_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "med_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Med Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MedicationCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Delete Medication",
+        "description": "약 한 건을 지운다. 남의 약은 404.",
+        "operationId": "delete_medication_api_v1_medications__med_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "med_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Med Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationDeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/medications/by-date/{day}": {
+      "delete": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Delete By Date",
+        "description": "그날 약·진찰·메모를 지운다. 사용자별로만 지운다.",
+        "operationId": "delete_by_date_api_v1_medications_by_date__day__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationDateDeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/medications/date-memos": {
+      "get": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "List Date Memos",
+        "description": "일자별 메모 목록. 사용자별로 분리된다.",
+        "operationId": "list_date_memos_api_v1_medications_date_memos_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DateMemoListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications/date-memos/{memo_date}": {
+      "put": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Upsert Date Memo",
+        "description": "일자별 메모를 쓴다. 빈 글이면 지운다.",
+        "operationId": "upsert_date_memo_api_v1_medications_date_memos__memo_date__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "memo_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Memo Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DateMemoUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DateMemoResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/medications/visits": {
+      "get": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "List Care Visits",
+        "description": "저장된 진찰 기록 목록. 사용자별로 분리된다.",
+        "operationId": "list_care_visits_api_v1_medications_visits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareVisitListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Add Care Visit",
+        "description": "진찰 기록 1건을 직접 등록한다. 사용자별로 저장된다.",
+        "operationId": "add_care_visit_api_v1_medications_visits_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CareVisitCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareVisitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications/visits/{visit_id}": {
+      "put": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Update Care Visit",
+        "description": "진찰 기록 1건을 고친다. 남의 기록은 404.",
+        "operationId": "update_care_visit_api_v1_medications_visits__visit_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "visit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Visit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CareVisitCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareVisitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Delete Care Visit",
+        "description": "진찰 기록 1건을 지운다. 남의 기록은 404.",
+        "operationId": "delete_care_visit_api_v1_medications_visits__visit_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "visit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Visit Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareVisitDeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/medications/import": {
+      "post": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Import Medications",
+        "description": "편집된 행을 저장한다. 11컬럼 해시로 사용자별 중복을 막는다.",
+        "operationId": "import_medications_api_v1_medications_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MedicationImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/medications/import-pdf": {
+      "post": {
+        "tags": [
+          "F01 내 약 목록"
+        ],
+        "summary": "Import Medications Pdf",
+        "description": "내 진료정보 열람 PDF에서 뽑은 투약·진료 행을 따로 저장한다. 투약은 11컬럼 해시, 진료는 5컬럼 해시로 중복을 막는다.",
+        "operationId": "import_medications_pdf_api_v1_medications_import_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MedicationImportPdfRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MedicationImportPdfResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/consents/{key}": {
+      "get": {
+        "tags": [
+          "민감정보 동의"
+        ],
+        "summary": "Consent Status",
+        "description": "동의서 전문과 지금 버전에 동의했는지. 동의했으면 화면은 동의서 창을 건너뛴다.",
+        "operationId": "consent_status_api_v1_consents__key__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "민감정보 동의"
+        ],
+        "summary": "Agree",
+        "description": "동의 기록을 남긴다 (이미 있으면 그대로). 보여 준 버전이 지금 버전과 다르면 422.",
+        "operationId": "agree_api_v1_consents__key__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentAgreeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "민감정보 동의"
+        ],
+        "summary": "Withdraw",
+        "description": "동의 철회: 동의 기록과 저장된 진료·투약 정보, 채팅에 올린 사진을 함께 지운다. 복구할 수 없다.",
+        "operationId": "withdraw_api_v1_consents__key__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentWithdrawResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drugs/human": {
+      "get": {
+        "tags": [
+          "F02 사람 약"
+        ],
+        "summary": "Search",
+        "operationId": "search_api_v1_drugs_human_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "제품명 검색어 (비우면 전체)",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "제품명 검색어 (비우면 전체)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drugs/human/ids": {
+      "post": {
+        "tags": [
+          "F02 사람 약"
+        ],
+        "summary": "Ids",
+        "description": "약 이름 → 약 번호. 약 봉투 화면에서 약 이름을 누르면 상세 화면을 새 탭으로 연다.",
+        "operationId": "ids_api_v1_drugs_human_ids_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DrugIdsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugIdsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drugs/human/resolve": {
+      "post": {
+        "tags": [
+          "F02 사람 약"
+        ],
+        "summary": "Resolve",
+        "description": "약 이름 하나 → 약 번호. 내 정보 화면에서 이름을 누르면 상세 화면으로 간다.\n우리 약 데이터에 없으면 공공 API에서 찾아 저장한 뒤 번호를 준다 (최대 60초, 못 찾으면 id 없음).",
+        "operationId": "resolve_api_v1_drugs_human_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DrugResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugResolveResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drugs/human/{drug_id}": {
+      "get": {
+        "tags": [
+          "F02 사람 약"
+        ],
+        "summary": "Detail",
+        "operationId": "detail_api_v1_drugs_human__drug_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drug_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Drug Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drugs/human/{drug_id}/combo-taboos": {
+      "get": {
+        "tags": [
+          "F02 사람 약"
+        ],
+        "summary": "Combo Taboos",
+        "description": "병용금기: 이 약과 함께 먹으면 안 되는 성분 (식약처 DUR 실시간 조회, 하루 기억).",
+        "operationId": "combo_taboos_api_v1_drugs_human__drug_id__combo_taboos_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drug_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Drug Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComboTabooResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drugs/animal": {
+      "get": {
+        "tags": [
+          "F03 동물용 약"
+        ],
+        "summary": "Search",
+        "operationId": "search_api_v1_drugs_animal_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "제품명 검색어 (비우면 전체)",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "제품명 검색어 (비우면 전체)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drugs/animal/{drug_id}": {
+      "get": {
+        "tags": [
+          "F03 동물용 약"
+        ],
+        "summary": "Detail",
+        "operationId": "detail_api_v1_drugs_animal__drug_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drug_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Drug Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supplements": {
+      "get": {
+        "tags": [
+          "F04 건강기능식품"
+        ],
+        "summary": "Search",
+        "operationId": "search_api_v1_supplements_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "제품명 검색어 (비우면 전체)",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "제품명 검색어 (비우면 전체)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supplements/{drug_id}": {
+      "get": {
+        "tags": [
+          "F04 건강기능식품"
+        ],
+        "summary": "Detail",
+        "operationId": "detail_api_v1_supplements__drug_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drug_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Drug Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrugDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr/envelope": {
+      "post": {
+        "tags": [
+          "F05 약 봉투 분석"
+        ],
+        "summary": "Analyze Envelope",
+        "operationId": "analyze_envelope_api_v1_ocr_envelope_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_analyze_envelope_api_v1_ocr_envelope_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OcrEnvelopeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ocr/envelope/stream": {
+      "post": {
+        "tags": [
+          "F05 약 봉투 분석"
+        ],
+        "summary": "Analyze Envelope Stream",
+        "description": "위와 같은 분석을 하면서 단계와 읽은 줄 수를 한 줄씩 보낸다 (사용자 결정: 진행 상황 표시). 마지막 줄은 done 또는 error.\n\n사진 검사 오류는 보내기 전이라 일반 오류 응답으로 돌려준다. 읽은 글자 내용은 결과(done)에만 들어 있다.",
+        "operationId": "analyze_envelope_stream_api_v1_ocr_envelope_stream_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_analyze_envelope_stream_api_v1_ocr_envelope_stream_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OcrEnvelopeEvent를 한 줄에 하나씩 (NDJSON)",
+            "content": {
+              "application/x-ndjson": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ocr/envelope/check-name": {
+      "post": {
+        "tags": [
+          "F05 약 봉투 분석"
+        ],
+        "summary": "Check Edited Name",
+        "description": "분석 결과에서 직접 고친 약 이름을 사진 분석과 같은 기준으로 다시 찾는다 (사용자 결정).",
+        "operationId": "check_edited_name_api_v1_ocr_envelope_check_name_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvelopeNameCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeNameCheckResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pills/identify": {
+      "post": {
+        "tags": [
+          "알약 사진으로 약 찾기"
+        ],
+        "summary": "Identify Pill",
+        "operationId": "identify_pill_api_v1_pills_identify_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_identify_pill_api_v1_pills_identify_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PillIdentifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "tags": [
+          "F06 통합 검색"
+        ],
+        "summary": "Search",
+        "operationId": "search_api_v1_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "human",
+                    "animal",
+                    "supplement",
+                    "plant"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "human(사람 약) / animal(동물용 약). 비우면 전체",
+              "title": "Kind"
+            },
+            "description": "human(사람 약) / animal(동물용 약). 비우면 전체"
+          },
+          {
+            "name": "top_k",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 5,
+              "title": "Top K"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/stream": {
+      "get": {
+        "tags": [
+          "F06 통합 검색"
+        ],
+        "summary": "Search Stream",
+        "description": "공공 API 검색 결과를 API 응답이 올 때마다 한 줄(NDJSON)씩 보낸다.\n\n첫 줄은 {\"type\": \"start\", \"query\", \"disclaimer\"}. 그다음은 services/search.unified_search_stream 참고.",
+        "operationId": "search_stream_api_v1_search_stream_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "human",
+                    "animal",
+                    "supplement",
+                    "plant"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "human(사람 약) / animal(동물용 약). 비우면 전체",
+              "title": "Kind"
+            },
+            "description": "human(사람 약) / animal(동물용 약). 비우면 전체"
+          },
+          {
+            "name": "top_k",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 5,
+              "title": "Top K"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/models": {
+      "get": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Chat Models",
+        "description": "채팅에서 고를 수 있는 모델: 프롬프트가 등록된(팀이 시험한) 모델. 기본값(models.jsonc)이 맨 앞.\n\nllama 서버 설정에 없는 모델은 available=false (AI가 mock이면 모두 고를 수 있음).\nllama 서버에 묻지 못하면(5초 안에 답이 없음) '모름'으로 보고 모두 고를 수 있게 둔다 — 답을 만드는 중에는 라우터가\n모델을 갈아 끼우느라 늦게 답해, 전부 '설치 안 됨'이 되면 화면이 고른 모델(E4B)을 기본 모델(4B)로 바꿔 버렸다 (실측).",
+        "operationId": "chat_models_api_v1_chat_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatModels"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat": {
+      "post": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Chat",
+        "operationId": "chat_api_v1_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/stream": {
+      "post": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Chat Stream",
+        "operationId": "chat_stream_api_v1_chat_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "ChatEvent를 한 줄에 하나씩 (NDJSON)",
+            "content": {
+              "application/x-ndjson": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/photo": {
+      "post": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Chat Photo Drugs",
+        "operationId": "chat_photo_drugs_api_v1_chat_photo_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_chat_photo_drugs_api_v1_chat_photo_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatPhotoResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/photo-cards/{message_id}": {
+      "patch": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Mark Photo",
+        "description": "사진 카드에서 질문했는지·내 정보에 추가했는지 남긴다 (다시 열어도 같은 버튼 상태). 남의 카드는 404.",
+        "operationId": "mark_photo_api_v1_chat_photo_cards__message_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoCardMark"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoCardMarked"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/photos/{message_id}": {
+      "get": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Get Photo",
+        "description": "채팅에 올린 사진 (보기용으로 줄인 것). 내 대화의 사진만, 없거나 남의 사진이면 404.",
+        "operationId": "get_photo_api_v1_chat_photos__message_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/conversations": {
+      "get": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "List Conversations",
+        "description": "내 대화 목록 (최근 대화가 위). 답을 만드는 중이면 answering, 다른 답이 끝나기를 기다리는 중이면 waiting.",
+        "operationId": "list_conversations_api_v1_chat_conversations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/conversations/{conversation_id}": {
+      "get": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Get Conversation",
+        "description": "대화 내용. 답이 pending이면 아직 만드는 중 — 화면은 WebSocket resume으로 이어받는다.",
+        "operationId": "get_conversation_api_v1_chat_conversations__conversation_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Delete Conversation",
+        "description": "대화를 지운다 (말도 함께). 답을 만드는 중이었으면 끝난 답은 버려진다.",
+        "operationId": "delete_conversation_api_v1_chat_conversations__conversation_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDeleted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "F07 AI 채팅"
+        ],
+        "summary": "Rename Conversation",
+        "description": "대화 제목을 바꾼다 (처음에는 첫 질문이 제목). 목록 순서는 그대로.",
+        "operationId": "rename_conversation_api_v1_chat_conversations__conversation_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationRename"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationRenamed"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interactions": {
+      "post": {
+        "tags": [
+          "F08·F09 조합 경고"
+        ],
+        "summary": "Check",
+        "operationId": "check_api_v1_interactions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InteractionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/foods": {
+      "get": {
+        "tags": [
+          "F10 약·음식 주의"
+        ],
+        "summary": "Foods",
+        "operationId": "foods_api_v1_foods_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drug_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Drug Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoodsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schedule": {
+      "post": {
+        "tags": [
+          "F11 하루 일정"
+        ],
+        "summary": "Schedule",
+        "operationId": "schedule_api_v1_schedule_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/summary": {
+      "get": {
+        "tags": [
+          "F12 복용 요약"
+        ],
+        "summary": "Summary",
+        "operationId": "summary_api_v1_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pharmacies/nearby": {
+      "post": {
+        "tags": [
+          "F13 약국/병원 찾기"
+        ],
+        "summary": "Nearby",
+        "operationId": "nearby_api_v1_pharmacies_nearby_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NearbyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PharmaciesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pharmacies/{pharmacy_id}": {
+      "get": {
+        "tags": [
+          "F13 약국/병원 찾기"
+        ],
+        "summary": "Detail",
+        "operationId": "detail_api_v1_pharmacies__pharmacy_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "pharmacy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{4,12}$",
+              "title": "Pharmacy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PharmacyDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hospitals/nearby": {
+      "post": {
+        "tags": [
+          "F13 약국/병원 찾기"
+        ],
+        "summary": "Nearby",
+        "operationId": "nearby_api_v1_hospitals_nearby_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NearbyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PharmaciesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hospitals/{hospital_id}": {
+      "get": {
+        "tags": [
+          "F13 약국/병원 찾기"
+        ],
+        "summary": "Detail",
+        "operationId": "detail_api_v1_hospitals__hospital_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hospital_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{4,12}$",
+              "title": "Hospital Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PharmacyDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drugs/plant": {
+      "get": {
+        "tags": [
+          "(확장) 식물용 약"
+        ],
+        "summary": "Search",
+        "operationId": "search_api_v1_drugs_plant_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AgentStep": {
+        "properties": {
+          "thought": {
+            "type": "string",
+            "title": "Thought"
+          },
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "found": {
+            "type": "boolean",
+            "title": "Found"
+          },
+          "by_rule": {
+            "type": "boolean",
+            "title": "By Rule",
+            "default": false
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed",
+            "default": false
+          },
+          "anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "thought",
+          "tool",
+          "query",
+          "found"
+        ],
+        "title": "AgentStep",
+        "description": "에이전트가 한 단계에서 생각하고 부른 도구 (화면 표시용)."
+      },
+      "Body_analyze_envelope_api_v1_ocr_envelope_post": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image",
+            "description": "약 봉투 사진 (저장하지 않음)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "Body_analyze_envelope_api_v1_ocr_envelope_post"
+      },
+      "Body_analyze_envelope_stream_api_v1_ocr_envelope_stream_post": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image",
+            "description": "약 봉투 사진 (저장하지 않음)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "Body_analyze_envelope_stream_api_v1_ocr_envelope_stream_post"
+      },
+      "Body_chat_photo_drugs_api_v1_chat_photo_post": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image",
+            "description": "약 봉투·처방전·약 상자 사진 (원본은 저장하지 않고 보기용으로 줄인 사진만 대화에 남김)"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Question",
+            "description": "사진과 함께 적은 글자",
+            "default": ""
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id",
+            "description": "카드를 남길 대화방 (없으면 새로 만듦)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "Body_chat_photo_drugs_api_v1_chat_photo_post"
+      },
+      "Body_identify_pill_api_v1_pills_identify_post": {
+        "properties": {
+          "front": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Front",
+            "description": "알약 앞면 사진 (저장하지 않음)"
+          },
+          "back": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Back",
+            "description": "알약 뒷면 사진 (선택, 저장하지 않음)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "front"
+        ],
+        "title": "Body_identify_pill_api_v1_pills_identify_post"
+      },
+      "CareVisit": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "visit_date": {
+            "type": "string",
+            "title": "Visit Date",
+            "default": ""
+          },
+          "institution": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Institution",
+            "default": ""
+          },
+          "department": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Department",
+            "default": ""
+          },
+          "visit_type": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Type",
+            "default": ""
+          },
+          "disease_code": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Disease Code",
+            "default": ""
+          },
+          "disease_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Disease Name",
+            "default": ""
+          },
+          "visit_days": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Days",
+            "default": ""
+          },
+          "total_cost": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Total Cost",
+            "default": ""
+          },
+          "benefit_amount": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Benefit Amount",
+            "default": ""
+          },
+          "self_cost": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Self Cost",
+            "default": ""
+          },
+          "row_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Hash"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "created_at"
+        ],
+        "title": "CareVisit"
+      },
+      "CareVisitCreate": {
+        "properties": {
+          "visit_date": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Date",
+            "default": ""
+          },
+          "institution": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Institution",
+            "default": ""
+          },
+          "department": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Department",
+            "default": ""
+          },
+          "visit_type": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Type",
+            "default": ""
+          },
+          "disease_code": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Disease Code",
+            "default": ""
+          },
+          "disease_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Disease Name",
+            "default": ""
+          },
+          "visit_days": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Days",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CareVisitCreate",
+        "description": "진찰 1건 직접 등록. 날짜·기관·상병은 다 있어야 한다."
+      },
+      "CareVisitDeleteResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "deleted_id": {
+            "type": "integer",
+            "title": "Deleted Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_id"
+        ],
+        "title": "CareVisitDeleteResponse"
+      },
+      "CareVisitImportRow": {
+        "properties": {
+          "visit_date": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Date",
+            "default": ""
+          },
+          "institution": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Institution",
+            "default": ""
+          },
+          "department": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Department",
+            "default": ""
+          },
+          "visit_type": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Type",
+            "default": ""
+          },
+          "disease_code": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Disease Code",
+            "default": ""
+          },
+          "disease_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Disease Name",
+            "default": ""
+          },
+          "visit_days": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Visit Days",
+            "default": ""
+          },
+          "total_cost": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Total Cost",
+            "default": ""
+          },
+          "benefit_amount": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Benefit Amount",
+            "default": ""
+          },
+          "self_cost": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Self Cost",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CareVisitImportRow",
+        "description": "진료 1행. 날짜·기관·상병명만 있으면 받고 나머지는 빈 문자열 허용."
+      },
+      "CareVisitListResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CareVisit"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "items"
+        ],
+        "title": "CareVisitListResponse"
+      },
+      "CareVisitResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "item": {
+            "$ref": "#/components/schemas/CareVisit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "title": "CareVisitResponse"
+      },
+      "Caution": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "over_dose",
+              "long_use",
+              "narcotic",
+              "same_ingredient",
+              "taboo",
+              "same_efficacy"
+            ],
+            "title": "Type"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/CautionCase"
+            },
+            "type": "array",
+            "title": "Cases"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "title",
+          "cases",
+          "message",
+          "source"
+        ],
+        "title": "Caution"
+      },
+      "CautionCase": {
+        "properties": {
+          "drugs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Drugs"
+          },
+          "first_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Date"
+          },
+          "last_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drugs"
+        ],
+        "title": "CautionCase",
+        "description": "해당하는 약과 날. 중복은 날마다 겹친 약이 달라 여러 개일 수 있다."
+      },
+      "ChatBlock": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "answer",
+              "reasoning"
+            ],
+            "title": "Kind"
+          },
+          "chat_id": {
+            "type": "string",
+            "title": "Chat Id",
+            "default": ""
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq",
+            "default": 0
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "ChatBlock",
+        "description": "답을 이루는 블록 하나 (순서대로 붙여서 보여 준다, 매칭 없음).\n\ntool: 그 자리에서 부른 도구 호출, answer: 그 자리에서 쓴 답 토막,\nreasoning: 답을 쓰기 전 AI의 생각 (모델 원문 그대로, 영어일 수 있음 — 안전 검사 전이라 화면은 접어서 보여 준다).\n같은 답의 블록은 같은 chat_id를 갖고 seq 1, 2, 3... 순서대로 붙인다."
+      },
+      "ChatLink": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "medications",
+              "medications_import"
+            ],
+            "title": "Page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "page"
+        ],
+        "title": "ChatLink",
+        "description": "답 아래에 붙는 화면 이동 버튼. page는 화면 이름(경로는 프론트 constants/routes.js가 정함)."
+      },
+      "ChatMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatMessage"
+      },
+      "ChatModelOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "available"
+        ],
+        "title": "ChatModelOption",
+        "description": "채팅에서 고를 수 있는 모델 (프롬프트가 등록된 = 팀이 시험한 모델)."
+      },
+      "ChatModels": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelOption"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "default": {
+            "type": "string",
+            "title": "Default"
+          }
+        },
+        "type": "object",
+        "required": [
+          "models",
+          "default"
+        ],
+        "title": "ChatModels"
+      },
+      "ChatPhotoResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "drugs": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoDrug"
+            },
+            "type": "array",
+            "title": "Drugs"
+          },
+          "dispense_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispense Date"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drugs"
+        ],
+        "title": "ChatPhotoResponse",
+        "description": "채팅 사진 첨부: 사진에서 찾은 약 이름들. 사진과 OCR 원문은 저장하지 않는다."
+      },
+      "ChatRequest": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Messages"
+          },
+          "drug_names": {
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Drug Names"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "ChatRequest"
+      },
+      "ChatResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "reply": {
+            "type": "string",
+            "title": "Reply"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ChatBlock"
+            },
+            "type": "array",
+            "title": "Blocks",
+            "default": []
+          },
+          "chat_id": {
+            "type": "string",
+            "title": "Chat Id",
+            "default": ""
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ChatSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "label_sources": {
+            "items": {
+              "$ref": "#/components/schemas/LabelSource"
+            },
+            "type": "array",
+            "title": "Label Sources",
+            "default": []
+          },
+          "web_sources": {
+            "items": {
+              "$ref": "#/components/schemas/WebSource"
+            },
+            "type": "array",
+            "title": "Web Sources",
+            "default": []
+          },
+          "record_sources": {
+            "items": {
+              "$ref": "#/components/schemas/RecordSource"
+            },
+            "type": "array",
+            "title": "Record Sources",
+            "default": []
+          },
+          "tools_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools Used",
+            "default": []
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/AgentStep"
+            },
+            "type": "array",
+            "title": "Steps",
+            "default": []
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/NameSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "default": []
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/ChatLink"
+            },
+            "type": "array",
+            "title": "Links",
+            "default": []
+          },
+          "emergency": {
+            "type": "boolean",
+            "title": "Emergency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reply",
+          "sources",
+          "emergency"
+        ],
+        "title": "ChatResponse"
+      },
+      "ChatSource": {
+        "properties": {
+          "drug_id": {
+            "type": "integer",
+            "title": "Drug Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "animal",
+              "supplement",
+              "plant"
+            ],
+            "title": "Kind"
+          },
+          "product_name": {
+            "type": "string",
+            "title": "Product Name"
+          },
+          "section_type": {
+            "type": "string",
+            "enum": [
+              "효능",
+              "사용법",
+              "주의사항",
+              "상호작용",
+              "부작용",
+              "보관법",
+              "허가정보"
+            ],
+            "title": "Section Type"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_id",
+          "kind",
+          "product_name",
+          "section_type",
+          "source"
+        ],
+        "title": "ChatSource",
+        "description": "답변 근거로 쓴 약 정보."
+      },
+      "ComboTaboo": {
+        "properties": {
+          "ingredient": {
+            "type": "string",
+            "title": "Ingredient"
+          },
+          "ingredient_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingredient En"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "products": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Products"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ingredient",
+          "reason",
+          "products"
+        ],
+        "title": "ComboTaboo",
+        "description": "함께 먹으면 안 되는 상대 성분 하나 (DUR 병용금기)."
+      },
+      "ComboTabooResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "drug_id": {
+            "type": "integer",
+            "title": "Drug Id"
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Code"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComboTaboo"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_id",
+          "item_code",
+          "source",
+          "total_rows",
+          "truncated",
+          "items"
+        ],
+        "title": "ComboTabooResponse"
+      },
+      "ConsentAgreeRequest": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "ConsentAgreeRequest"
+      },
+      "ConsentStatus": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "intro": {
+            "type": "string",
+            "title": "Intro",
+            "default": ""
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "caution_key": {
+            "type": "string",
+            "title": "Caution Key",
+            "default": ""
+          },
+          "caution_text": {
+            "type": "string",
+            "title": "Caution Text",
+            "default": ""
+          },
+          "agreed": {
+            "type": "boolean",
+            "title": "Agreed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "version",
+          "title",
+          "agreed"
+        ],
+        "title": "ConsentStatus",
+        "description": "동의서 하나: 지금 버전·제목·요약·전문·주의점과 이 사용자가 지금 버전에 동의했는지."
+      },
+      "ConsentWithdrawResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "agreed": {
+            "type": "boolean",
+            "title": "Agreed",
+            "default": false
+          },
+          "deleted_medications": {
+            "type": "integer",
+            "title": "Deleted Medications",
+            "default": 0
+          },
+          "deleted_visits": {
+            "type": "integer",
+            "title": "Deleted Visits",
+            "default": 0
+          },
+          "deleted_chat_photos": {
+            "type": "integer",
+            "title": "Deleted Chat Photos",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "ConsentWithdrawResponse",
+        "description": "동의 철회 결과. 동의 기록과 저장된 진료·투약 정보, 채팅에 올린 사진을 함께 지운다."
+      },
+      "ContraindicationWarning": {
+        "properties": {
+          "drug_a": {
+            "type": "string",
+            "title": "Drug A"
+          },
+          "drug_b": {
+            "type": "string",
+            "title": "Drug B"
+          },
+          "ingredient_a": {
+            "type": "string",
+            "title": "Ingredient A"
+          },
+          "ingredient_b": {
+            "type": "string",
+            "title": "Ingredient B"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_a",
+          "drug_b",
+          "ingredient_a",
+          "ingredient_b",
+          "description",
+          "source"
+        ],
+        "title": "ContraindicationWarning"
+      },
+      "Conversation": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "answering": {
+            "type": "boolean",
+            "title": "Answering",
+            "default": false
+          },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Conversation"
+      },
+      "ConversationDeleted": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ConversationDeleted"
+      },
+      "ConversationDetail": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/StoredMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation",
+          "messages"
+        ],
+        "title": "ConversationDetail"
+      },
+      "ConversationList": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ConversationList"
+      },
+      "ConversationRename": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ConversationRename",
+        "description": "대화 제목 바꾸기 (사용자가 직접 짓는 제목). 앞뒤 공백·줄바꿈은 정리하고, 비면 안 된다."
+      },
+      "ConversationRenamed": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation"
+        ],
+        "title": "ConversationRenamed"
+      },
+      "DateMemo": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "default": 0
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id",
+            "default": ""
+          },
+          "memo_date": {
+            "type": "string",
+            "maxLength": 8,
+            "title": "Memo Date",
+            "default": ""
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Text",
+            "default": ""
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "title": "DateMemo"
+      },
+      "DateMemoListResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DateMemo"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "items"
+        ],
+        "title": "DateMemoListResponse"
+      },
+      "DateMemoResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateMemo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "DateMemoResponse"
+      },
+      "DateMemoUpsertRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "DateMemoUpsertRequest"
+      },
+      "DrugDetail": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "animal",
+              "supplement",
+              "plant"
+            ],
+            "title": "Kind"
+          },
+          "product_name": {
+            "type": "string",
+            "title": "Product Name"
+          },
+          "company_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Name"
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Code"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "etc_otc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etc Otc"
+          },
+          "permit_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit Status"
+          },
+          "narcotic_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narcotic Kind"
+          },
+          "ingredients": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ingredients",
+            "default": []
+          },
+          "efficacy_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Efficacy Group"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/DrugSection"
+            },
+            "type": "array",
+            "title": "Sections",
+            "default": []
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "product_name",
+          "source",
+          "updated_at"
+        ],
+        "title": "DrugDetail"
+      },
+      "DrugDetailResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "item": {
+            "$ref": "#/components/schemas/DrugDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "title": "DrugDetailResponse"
+      },
+      "DrugIdsRequest": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Names"
+          }
+        },
+        "type": "object",
+        "required": [
+          "names"
+        ],
+        "title": "DrugIdsRequest",
+        "description": "약 이름 → 약 번호 찾기 (약 봉투 화면에서 이름을 누르면 상세 화면을 열려고)."
+      },
+      "DrugIdsResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "ids": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "DrugIdsResponse"
+      },
+      "DrugListResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "animal",
+              "supplement",
+              "plant"
+            ],
+            "title": "Kind"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DrugSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "query",
+          "total",
+          "items"
+        ],
+        "title": "DrugListResponse"
+      },
+      "DrugResolveRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DrugResolveRequest",
+        "description": "약 이름 하나 → 약 번호 (내 정보 화면에서 이름을 누르면 상세 화면으로 가려고). 없으면 공공 API에서 찾아 저장."
+      },
+      "DrugResolveResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "fetched": {
+            "type": "boolean",
+            "title": "Fetched",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "DrugResolveResponse"
+      },
+      "DrugSection": {
+        "properties": {
+          "section_type": {
+            "type": "string",
+            "enum": [
+              "효능",
+              "사용법",
+              "주의사항",
+              "상호작용",
+              "부작용",
+              "보관법",
+              "허가정보"
+            ],
+            "title": "Section Type"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section_type",
+          "body",
+          "source"
+        ],
+        "title": "DrugSection"
+      },
+      "DrugSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "animal",
+              "supplement",
+              "plant"
+            ],
+            "title": "Kind"
+          },
+          "product_name": {
+            "type": "string",
+            "title": "Product Name"
+          },
+          "company_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Name"
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Code"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "etc_otc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etc Otc"
+          },
+          "permit_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit Status"
+          },
+          "narcotic_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narcotic Kind"
+          },
+          "ingredients": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ingredients",
+            "default": []
+          },
+          "efficacy_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Efficacy Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "product_name"
+        ],
+        "title": "DrugSummary"
+      },
+      "DuplicateWarning": {
+        "properties": {
+          "efficacy_group": {
+            "type": "string",
+            "title": "Efficacy Group"
+          },
+          "drugs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Drugs"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "efficacy_group",
+          "drugs",
+          "description",
+          "source"
+        ],
+        "title": "DuplicateWarning"
+      },
+      "EnvelopeDrug": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "times_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Times Per Day"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified",
+            "default": false
+          },
+          "unclear": {
+            "type": "boolean",
+            "title": "Unclear",
+            "default": false
+          },
+          "read_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Text"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "not_found": {
+            "type": "boolean",
+            "title": "Not Found",
+            "default": false
+          },
+          "cancelled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
+          "cancelled_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Date"
+          },
+          "lookup_failed": {
+            "type": "boolean",
+            "title": "Lookup Failed",
+            "default": false
+          },
+          "unclear_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unclear Fields",
+            "default": []
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "default": []
+          },
+          "suggestion_units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggestion Units",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "title": "EnvelopeDrug",
+        "description": "봉투에서 읽은 약 하나. 읽지 못한 값은 비어 있다 (지어내지 않음)."
+      },
+      "EnvelopeNameCheckRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "EnvelopeNameCheckRequest",
+        "description": "분석 결과에서 사용자가 직접 고친 약 이름 (사용자 결정: 고친 이름으로 약 데이터를 다시 찾음)."
+      },
+      "EnvelopeNameCheckResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified",
+            "default": false
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "default": []
+          },
+          "suggestion_units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggestion Units",
+            "default": {}
+          },
+          "not_found": {
+            "type": "boolean",
+            "title": "Not Found",
+            "default": false
+          },
+          "cancelled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
+          "cancelled_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Date"
+          },
+          "lookup_failed": {
+            "type": "boolean",
+            "title": "Lookup Failed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "EnvelopeNameCheckResponse",
+        "description": "고친 이름을 사진 분석과 같은 기준으로 찾은 결과.\n\n똑같은 약이 있으면 verified, 비슷한 약만 있으면 suggestions(최대 3개), 아무것도 없으면 not_found."
+      },
+      "FoodCaution": {
+        "properties": {
+          "food": {
+            "type": "string",
+            "title": "Food"
+          },
+          "caution": {
+            "type": "string",
+            "title": "Caution"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "food",
+          "caution",
+          "source"
+        ],
+        "title": "FoodCaution"
+      },
+      "FoodsResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "drug_id": {
+            "type": "integer",
+            "title": "Drug Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FoodCaution"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_id",
+          "items"
+        ],
+        "title": "FoodsResponse"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "api": {
+            "type": "string",
+            "const": "up",
+            "title": "Api",
+            "default": "up"
+          },
+          "db": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Db"
+          },
+          "mock_parts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Mock Parts",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "db"
+        ],
+        "title": "HealthResponse"
+      },
+      "InteractionRequest": {
+        "properties": {
+          "drug_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 2,
+            "title": "Drug Ids"
+          },
+          "explain": {
+            "type": "boolean",
+            "title": "Explain",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_ids"
+        ],
+        "title": "InteractionRequest"
+      },
+      "InteractionResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "contraindications": {
+            "items": {
+              "$ref": "#/components/schemas/ContraindicationWarning"
+            },
+            "type": "array",
+            "title": "Contraindications"
+          },
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateWarning"
+            },
+            "type": "array",
+            "title": "Duplicates"
+          },
+          "same_ingredients": {
+            "items": {
+              "$ref": "#/components/schemas/SameIngredientWarning"
+            },
+            "type": "array",
+            "title": "Same Ingredients",
+            "default": []
+          },
+          "unchecked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unchecked",
+            "default": []
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contraindications",
+          "duplicates",
+          "explanation"
+        ],
+        "title": "InteractionResponse"
+      },
+      "LabelSource": {
+        "properties": {
+          "product_name": {
+            "type": "string",
+            "title": "Product Name"
+          },
+          "section_type": {
+            "type": "string",
+            "title": "Section Type"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          }
+        },
+        "type": "object",
+        "required": [
+          "product_name",
+          "section_type",
+          "source",
+          "url"
+        ],
+        "title": "LabelSource",
+        "description": "답변 근거로 쓴 식약처 약 설명서 (e약은요·허가정보)."
+      },
+      "LoginRequest": {
+        "properties": {
+          "login_id": {
+            "type": "string",
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Login Id"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "login_id",
+          "password"
+        ],
+        "title": "LoginRequest"
+      },
+      "LoginResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token"
+        ],
+        "title": "LoginResponse"
+      },
+      "LogoutResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": "로그아웃했습니다."
+          }
+        },
+        "type": "object",
+        "title": "LogoutResponse"
+      },
+      "MeResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserPublic"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "MeResponse"
+      },
+      "Medication": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "drug_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drug Id"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin",
+            "default": ""
+          },
+          "drug_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Drug Name"
+          },
+          "time_slots": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "아침",
+                "점심",
+                "저녁",
+                "자기전"
+              ]
+            },
+            "type": "array",
+            "title": "Time Slots"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "dispense_date": {
+            "type": "string",
+            "title": "Dispense Date",
+            "default": ""
+          },
+          "prescriber": {
+            "type": "string",
+            "title": "Prescriber",
+            "default": ""
+          },
+          "dispenser": {
+            "type": "string",
+            "title": "Dispenser",
+            "default": ""
+          },
+          "product_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Product Name",
+            "default": ""
+          },
+          "efficacy_class": {
+            "type": "string",
+            "title": "Efficacy Class",
+            "default": ""
+          },
+          "ingredient_text": {
+            "type": "string",
+            "title": "Ingredient Text",
+            "default": ""
+          },
+          "item_code": {
+            "type": "string",
+            "title": "Item Code",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "dose_once": {
+            "type": "string",
+            "title": "Dose Once",
+            "default": ""
+          },
+          "doses_daily": {
+            "type": "string",
+            "title": "Doses Daily",
+            "default": ""
+          },
+          "days_total": {
+            "type": "string",
+            "title": "Days Total",
+            "default": ""
+          },
+          "row_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Hash"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "drug_name",
+          "created_at"
+        ],
+        "title": "Medication"
+      },
+      "MedicationCautionsResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "first_date": {
+            "type": "string",
+            "format": "date",
+            "title": "First Date"
+          },
+          "last_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Date"
+          },
+          "med_count": {
+            "type": "integer",
+            "title": "Med Count"
+          },
+          "cautions": {
+            "items": {
+              "$ref": "#/components/schemas/Caution"
+            },
+            "type": "array",
+            "title": "Cautions"
+          },
+          "unchecked": {
+            "items": {
+              "$ref": "#/components/schemas/UncheckedDrug"
+            },
+            "type": "array",
+            "title": "Unchecked",
+            "default": []
+          },
+          "pending": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pending",
+            "default": []
+          },
+          "no_limit": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "No Limit",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "first_date",
+          "last_date",
+          "med_count",
+          "cautions"
+        ],
+        "title": "MedicationCautionsResponse"
+      },
+      "MedicationCreate": {
+        "properties": {
+          "drug_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drug Id"
+          },
+          "product_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Product Name",
+            "default": ""
+          },
+          "time_slots": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "아침",
+                "점심",
+                "저녁",
+                "자기전"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Time Slots"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "dispense_date": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Dispense Date",
+            "default": ""
+          },
+          "days_total": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Days Total",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "time_slots"
+        ],
+        "title": "MedicationCreate"
+      },
+      "MedicationDateDeleteResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "deleted_meds": {
+            "type": "integer",
+            "title": "Deleted Meds"
+          },
+          "deleted_visits": {
+            "type": "integer",
+            "title": "Deleted Visits"
+          },
+          "deleted_memo": {
+            "type": "boolean",
+            "title": "Deleted Memo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_meds",
+          "deleted_visits",
+          "deleted_memo"
+        ],
+        "title": "MedicationDateDeleteResponse",
+        "description": "일자 단위 삭제 결과. 메모는 있으면 지우고 없으면 False."
+      },
+      "MedicationDeleteResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "deleted_id": {
+            "type": "integer",
+            "title": "Deleted Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_id"
+        ],
+        "title": "MedicationDeleteResponse"
+      },
+      "MedicationImportPdfRequest": {
+        "properties": {
+          "doses": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationImportPdfRow"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Doses"
+          },
+          "visits": {
+            "items": {
+              "$ref": "#/components/schemas/CareVisitImportRow"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Visits"
+          },
+          "consent_version": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Consent Version",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "MedicationImportPdfRequest",
+        "description": "PDF 가져오기. 투약 행과 진료 행을 함께 받는다."
+      },
+      "MedicationImportPdfResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "dose_items": {
+            "items": {
+              "$ref": "#/components/schemas/Medication"
+            },
+            "type": "array",
+            "title": "Dose Items",
+            "default": []
+          },
+          "dose_skipped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Dose Skipped",
+            "default": []
+          },
+          "dose_duplicates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dose Duplicates",
+            "default": []
+          },
+          "visit_items": {
+            "items": {
+              "$ref": "#/components/schemas/CareVisit"
+            },
+            "type": "array",
+            "title": "Visit Items",
+            "default": []
+          },
+          "visit_skipped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Visit Skipped",
+            "default": []
+          },
+          "visit_duplicates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Visit Duplicates",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "MedicationImportPdfResponse",
+        "description": "PDF 가져오기 결과. 투약·진료를 따로 보고한다."
+      },
+      "MedicationImportPdfRow": {
+        "properties": {
+          "dispense_date": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Dispense Date",
+            "default": ""
+          },
+          "institution": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Institution",
+            "default": ""
+          },
+          "origin": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Origin",
+            "default": ""
+          },
+          "product_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Product Name",
+            "default": ""
+          },
+          "ingredient_text": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Ingredient Text",
+            "default": ""
+          },
+          "dose_once": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Dose Once",
+            "default": ""
+          },
+          "doses_daily": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Doses Daily",
+            "default": ""
+          },
+          "days_total": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Days Total",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "MedicationImportPdfRow",
+        "description": "심평원 내 진료정보 열람(PDF 처방조제정보) 1행. 엑셀 11컬럼과 달리 약효분류·약품코드·단위가 없다."
+      },
+      "MedicationImportRequest": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationImportRow"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "MedicationImportRequest"
+      },
+      "MedicationImportResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Medication"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "skipped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Skipped",
+            "default": []
+          },
+          "duplicates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Duplicates",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "MedicationImportResponse",
+        "description": "가져오기 결과. skipped는 빈 제품명 행 번호, duplicates는 이미 있던 제품명."
+      },
+      "MedicationImportRow": {
+        "properties": {
+          "dispense_date": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Dispense Date",
+            "default": ""
+          },
+          "prescriber": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Prescriber",
+            "default": ""
+          },
+          "dispenser": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Dispenser",
+            "default": ""
+          },
+          "product_name": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Product Name",
+            "default": ""
+          },
+          "efficacy_class": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Efficacy Class",
+            "default": ""
+          },
+          "ingredient_text": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Ingredient Text",
+            "default": ""
+          },
+          "item_code": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Item Code",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Unit",
+            "default": ""
+          },
+          "dose_once": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Dose Once",
+            "default": ""
+          },
+          "doses_daily": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Doses Daily",
+            "default": ""
+          },
+          "days_total": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Days Total",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "MedicationImportRow",
+        "description": "가져오기 한 행. 제품명만 필수, 나머지는 빈 문자열 허용. 길이 상한은 DB 컬럼과 같다."
+      },
+      "MedicationListResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Medication"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "items"
+        ],
+        "title": "MedicationListResponse"
+      },
+      "MedicationResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "item": {
+            "$ref": "#/components/schemas/Medication"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "title": "MedicationResponse"
+      },
+      "NameSuggestion": {
+        "properties": {
+          "original": {
+            "type": "string",
+            "title": "Original"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "original",
+          "name"
+        ],
+        "title": "NameSuggestion",
+        "description": "약 이름 제안: 질문 속 original을 name으로 바꿔 다시 물어볼 수 있다 (오타 대응)."
+      },
+      "NearbyArea": {
+        "properties": {
+          "sido": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 2,
+            "title": "Sido"
+          },
+          "sigungu": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Sigungu",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "sido"
+        ],
+        "title": "NearbyArea"
+      },
+      "NearbyRequest": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "maximum": 39.5,
+            "minimum": 32.0,
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "maximum": 132.5,
+            "minimum": 124.0,
+            "title": "Lng"
+          },
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/NearbyArea"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Areas",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "NearbyRequest"
+      },
+      "OcrEnvelopeResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "extracted_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extracted Names"
+          },
+          "drugs": {
+            "items": {
+              "$ref": "#/components/schemas/EnvelopeDrug"
+            },
+            "type": "array",
+            "title": "Drugs",
+            "default": []
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines",
+            "default": []
+          },
+          "line_marks": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Line Marks",
+            "default": []
+          },
+          "dispense_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispense Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "extracted_names"
+        ],
+        "title": "OcrEnvelopeResponse"
+      },
+      "PharmaciesResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PharmacyItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "is_sample": {
+            "type": "boolean",
+            "title": "Is Sample"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "open_only": {
+            "type": "boolean",
+            "title": "Open Only",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "is_sample",
+          "truncated"
+        ],
+        "title": "PharmaciesResponse"
+      },
+      "PharmacyDayHours": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "open_time": {
+            "type": "string",
+            "title": "Open Time"
+          },
+          "close_time": {
+            "type": "string",
+            "title": "Close Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "open_time",
+          "close_time"
+        ],
+        "title": "PharmacyDayHours"
+      },
+      "PharmacyDetailResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "tel": {
+            "type": "string",
+            "title": "Tel"
+          },
+          "hours": {
+            "items": {
+              "$ref": "#/components/schemas/PharmacyDayHours"
+            },
+            "type": "array",
+            "title": "Hours"
+          },
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Departments",
+            "default": []
+          },
+          "is_sample": {
+            "type": "boolean",
+            "title": "Is Sample"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "address",
+          "tel",
+          "hours",
+          "is_sample"
+        ],
+        "title": "PharmacyDetailResponse"
+      },
+      "PharmacyItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "tel": {
+            "type": "string",
+            "title": "Tel"
+          },
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng"
+          },
+          "distance_m": {
+            "type": "integer",
+            "title": "Distance M"
+          },
+          "open_time": {
+            "type": "string",
+            "title": "Open Time"
+          },
+          "close_time": {
+            "type": "string",
+            "title": "Close Time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "before",
+              "closed",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "kind_name": {
+            "type": "string",
+            "title": "Kind Name",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "address",
+          "tel",
+          "lat",
+          "lng",
+          "distance_m",
+          "open_time",
+          "close_time",
+          "status"
+        ],
+        "title": "PharmacyItem"
+      },
+      "PhotoCardMark": {
+        "properties": {
+          "used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
+          },
+          "added": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          }
+        },
+        "type": "object",
+        "title": "PhotoCardMark",
+        "description": "사진 카드에서 한 일: 고른 약으로 질문함(used)·내 정보에 추가함(added). 보낸 것만 바꾼다."
+      },
+      "PhotoCardMarked": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "card": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card"
+        ],
+        "title": "PhotoCardMarked"
+      },
+      "PhotoDrug": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ask_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "default": []
+          },
+          "unclear": {
+            "type": "boolean",
+            "title": "Unclear",
+            "default": false
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "not_found": {
+            "type": "boolean",
+            "title": "Not Found",
+            "default": false
+          },
+          "cancelled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
+          "cancelled_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Date"
+          },
+          "lookup_failed": {
+            "type": "boolean",
+            "title": "Lookup Failed",
+            "default": false
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "times_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Times Per Day"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing"
+          },
+          "unclear_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unclear Fields",
+            "default": []
+          },
+          "suggestion_units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suggestion Units",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "confirmed"
+        ],
+        "title": "PhotoDrug",
+        "description": "사진에서 찾은 약 이름 하나. confirmed면 실제 약 이름과 맞춰 본 것, 아니면 사용자가 확인해야 한다."
+      },
+      "PillCandidate": {
+        "properties": {
+          "item_seq": {
+            "type": "string",
+            "title": "Item Seq"
+          },
+          "item_name": {
+            "type": "string",
+            "title": "Item Name"
+          },
+          "entp_name": {
+            "type": "string",
+            "title": "Entp Name",
+            "default": ""
+          },
+          "image_url": {
+            "type": "string",
+            "title": "Image Url",
+            "default": ""
+          },
+          "chart": {
+            "type": "string",
+            "title": "Chart",
+            "default": ""
+          },
+          "print_front": {
+            "type": "string",
+            "title": "Print Front",
+            "default": ""
+          },
+          "print_back": {
+            "type": "string",
+            "title": "Print Back",
+            "default": ""
+          },
+          "drug_shape": {
+            "type": "string",
+            "title": "Drug Shape",
+            "default": ""
+          },
+          "color_front": {
+            "type": "string",
+            "title": "Color Front",
+            "default": ""
+          },
+          "color_back": {
+            "type": "string",
+            "title": "Color Back",
+            "default": ""
+          },
+          "form_name": {
+            "type": "string",
+            "title": "Form Name",
+            "default": ""
+          },
+          "score": {
+            "type": "integer",
+            "title": "Score"
+          },
+          "matched": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Matched",
+            "default": []
+          },
+          "different": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Different",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_seq",
+          "item_name",
+          "score"
+        ],
+        "title": "PillCandidate",
+        "description": "일치도 순서로 보여 줄 약 후보."
+      },
+      "PillIdentifyResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "front": {
+            "$ref": "#/components/schemas/PillLook"
+          },
+          "back": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PillLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/PillCandidate"
+            },
+            "type": "array",
+            "title": "Candidates",
+            "default": []
+          },
+          "no_imprint": {
+            "type": "boolean",
+            "title": "No Imprint",
+            "default": false
+          },
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing",
+            "default": false
+          },
+          "empty_data": {
+            "type": "boolean",
+            "title": "Empty Data",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "front"
+        ],
+        "title": "PillIdentifyResponse"
+      },
+      "PillLook": {
+        "properties": {
+          "imprint": {
+            "type": "string",
+            "title": "Imprint",
+            "default": ""
+          },
+          "shape": {
+            "type": "string",
+            "title": "Shape",
+            "default": ""
+          },
+          "color": {
+            "type": "string",
+            "title": "Color",
+            "default": ""
+          },
+          "line": {
+            "type": "string",
+            "title": "Line",
+            "default": ""
+          },
+          "form": {
+            "type": "string",
+            "title": "Form",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "PillLook",
+        "description": "사진 한 장에서 읽은 생김새 (Qwen2.5-VL). 못 읽은 값은 빈 글."
+      },
+      "RecordSource": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "detail"
+        ],
+        "title": "RecordSource",
+        "description": "답변 근거로 쓴 내 정보 기록 (내 약·진찰). 목록이 어디서 왔는지 보여 주는 카드 한 장 (2026-12-17)."
+      },
+      "SameIngredientWarning": {
+        "properties": {
+          "ingredient": {
+            "type": "string",
+            "title": "Ingredient"
+          },
+          "drugs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Drugs"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ingredient",
+          "drugs",
+          "description",
+          "source"
+        ],
+        "title": "SameIngredientWarning"
+      },
+      "ScheduleEntry": {
+        "properties": {
+          "drug_name": {
+            "type": "string",
+            "title": "Drug Name"
+          },
+          "dose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dose"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_name"
+        ],
+        "title": "ScheduleEntry"
+      },
+      "ScheduleItemInput": {
+        "properties": {
+          "drug_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Drug Name"
+          },
+          "time_slots": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "아침",
+                "점심",
+                "저녁",
+                "자기전"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Time Slots"
+          },
+          "dose": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dose"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_name",
+          "time_slots"
+        ],
+        "title": "ScheduleItemInput"
+      },
+      "ScheduleRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleItemInput"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ScheduleRequest"
+      },
+      "ScheduleResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleSlot"
+            },
+            "type": "array",
+            "title": "Slots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slots"
+        ],
+        "title": "ScheduleResponse"
+      },
+      "ScheduleSlot": {
+        "properties": {
+          "time_slot": {
+            "type": "string",
+            "enum": [
+              "아침",
+              "점심",
+              "저녁",
+              "자기전"
+            ],
+            "title": "Time Slot"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "time_slot",
+          "entries"
+        ],
+        "title": "ScheduleSlot"
+      },
+      "SearchHit": {
+        "properties": {
+          "drug_id": {
+            "type": "integer",
+            "title": "Drug Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "animal",
+              "supplement",
+              "plant"
+            ],
+            "title": "Kind"
+          },
+          "product_name": {
+            "type": "string",
+            "title": "Product Name"
+          },
+          "section_type": {
+            "type": "string",
+            "enum": [
+              "효능",
+              "사용법",
+              "주의사항",
+              "상호작용",
+              "부작용",
+              "보관법",
+              "허가정보"
+            ],
+            "title": "Section Type"
+          },
+          "snippet": {
+            "type": "string",
+            "title": "Snippet"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "name",
+              "semantic"
+            ],
+            "title": "Match",
+            "default": "semantic"
+          },
+          "permit_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drug_id",
+          "kind",
+          "product_name",
+          "section_type",
+          "snippet",
+          "score",
+          "source"
+        ],
+        "title": "SearchHit"
+      },
+      "SearchResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "type": "array",
+            "title": "Hits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "query",
+          "answer",
+          "hits"
+        ],
+        "title": "SearchResponse"
+      },
+      "SignupRequest": {
+        "properties": {
+          "login_id": {
+            "type": "string",
+            "maxLength": 50,
+            "minLength": 3,
+            "title": "Login Id"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "login_id",
+          "password"
+        ],
+        "title": "SignupRequest"
+      },
+      "SignupResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserPublic"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "SignupResponse"
+      },
+      "StoredMessage": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "conversation_id": {
+            "type": "integer",
+            "title": "Conversation Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "done",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "extra": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "conversation_id",
+          "role",
+          "content",
+          "status",
+          "created_at"
+        ],
+        "title": "StoredMessage"
+      },
+      "SummaryResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "med_count": {
+            "type": "integer",
+            "title": "Med Count"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "med_count",
+          "lines"
+        ],
+        "title": "SummaryResponse"
+      },
+      "UncheckedDrug": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "title": "UncheckedDrug"
+      },
+      "UserPublic": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "login_id": {
+            "type": "string",
+            "title": "Login Id"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "login_id",
+          "created_at"
+        ],
+        "title": "UserPublic",
+        "description": "공개용 사용자 정보 (비밀번호 해시 없음)."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WebSource": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "WebSource",
+        "description": "답변 근거로 쓴 웹 검색 결과 (확인되지 않은 정보)."
+      },
+      "WithdrawAccountResponse": {
+        "properties": {
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "default": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+          },
+          "deleted_medications": {
+            "type": "integer",
+            "title": "Deleted Medications",
+            "default": 0
+          },
+          "deleted_visits": {
+            "type": "integer",
+            "title": "Deleted Visits",
+            "default": 0
+          },
+          "deleted_memos": {
+            "type": "integer",
+            "title": "Deleted Memos",
+            "default": 0
+          },
+          "deleted_consents": {
+            "type": "integer",
+            "title": "Deleted Consents",
+            "default": 0
+          },
+          "deleted_conversations": {
+            "type": "integer",
+            "title": "Deleted Conversations",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "WithdrawAccountResponse",
+        "description": "회원탈퇴 결과. 계정과 저장된 모든 사용자 정보를 함께 지운다."
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

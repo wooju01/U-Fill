@@ -52,6 +52,7 @@ def load_packs(path: Path = MODELS_FILE, local_path: Path | None = None) -> dict
     """models.jsonc의 models를 읽는다 {모델 이름: 묶음 내용}.
 
     같은 폴더의 models.local.jsonc가 있으면 기계별 조절값(server.options)을 덮어쓴다.
+    조절값이 null이면 그 키를 지운다 (hf-repo를 file-path로 바꿀 때 씀).
     조절값에 n-gpu-layers가 있으면 base의 gpu 약식은 뺀다 (둘 다 있으면 오류가 나기 때문).
     base에 없는 이름은 무시한다.
     """
@@ -69,7 +70,11 @@ def load_packs(path: Path = MODELS_FILE, local_path: Path | None = None) -> dict
         if base is None or not options:
             continue
         merged = base.setdefault("server", {}).setdefault("options", {})
-        merged.update(options)
+        for key, value in options.items():
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
         if "n-gpu-layers" in options and "gpu" in merged:
             del merged["gpu"]
     return models

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO pill_identities (item_seq, item_name, entp_name,\n                    print_front, print_back, print_front_key, print_back_key,\n                    drug_shape, color_front, color_back, line_front, line_back,\n                    form_name, chart, image_url, etc_otc, class_name, change_date)\n                SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[],\n                    $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[],\n                    $12::text[], $13::text[], $14::text[], $15::text[], $16::text[],\n                    $17::text[], $18::text[])\n                ON CONFLICT (item_seq) DO UPDATE SET\n                    item_name = EXCLUDED.item_name, entp_name = EXCLUDED.entp_name,\n                    print_front = EXCLUDED.print_front, print_back = EXCLUDED.print_back,\n                    print_front_key = EXCLUDED.print_front_key,\n                    print_back_key = EXCLUDED.print_back_key,\n                    drug_shape = EXCLUDED.drug_shape, color_front = EXCLUDED.color_front,\n                    color_back = EXCLUDED.color_back, line_front = EXCLUDED.line_front,\n                    line_back = EXCLUDED.line_back, form_name = EXCLUDED.form_name,\n                    chart = EXCLUDED.chart, image_url = EXCLUDED.image_url,\n                    etc_otc = EXCLUDED.etc_otc, class_name = EXCLUDED.class_name,\n                    change_date = EXCLUDED.change_date, fetched_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4fc96d2d79aaf4ec2e3266abf66fbe9df7caeb022bcb51014f05b4f781911798"
+}

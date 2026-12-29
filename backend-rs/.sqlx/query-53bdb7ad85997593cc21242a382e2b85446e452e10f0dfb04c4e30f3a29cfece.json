@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sid FROM revoked_sessions WHERE sid = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sid",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "revoked_sessions",
+            "name": "sid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "53bdb7ad85997593cc21242a382e2b85446e452e10f0dfb04c4e30f3a29cfece"
+}

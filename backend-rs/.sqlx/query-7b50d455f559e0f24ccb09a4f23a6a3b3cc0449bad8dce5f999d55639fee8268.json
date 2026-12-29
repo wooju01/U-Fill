@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT product_name AS \"product_name: String\" FROM drugs\n                WHERE kind = $1 AND strpos(product_name, $2) > 0\n                GROUP BY product_name\n                ORDER BY length(product_name), product_name LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "product_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7b50d455f559e0f24ccb09a4f23a6a3b3cc0449bad8dce5f999d55639fee8268"
+}

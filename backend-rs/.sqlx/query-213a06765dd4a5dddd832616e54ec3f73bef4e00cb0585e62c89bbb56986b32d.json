@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO pill_identity_refreshes (total) VALUES ($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "213a06765dd4a5dddd832616e54ec3f73bef4e00cb0585e62c89bbb56986b32d"
+}

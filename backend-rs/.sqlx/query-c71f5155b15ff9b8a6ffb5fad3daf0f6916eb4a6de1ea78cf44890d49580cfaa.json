@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drugs SET product_name = $2, company_name = $3, source = $4,\n                    updated_at = COALESCE($5, updated_at) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c71f5155b15ff9b8a6ffb5fad3daf0f6916eb4a6de1ea78cf44890d49580cfaa"
+}

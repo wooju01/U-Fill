@@ -1,0 +1,93 @@
+# U-Fill 백엔드 CD (Rust 배포) — 이 서버(192.168.0.3, macOS)에서만 돈다.
+# dev-rs 푸시 때 backend-rs/**·backend/** 변경이면: 저장소 갱신 →
+# alembic upgrade head → cargo build --release → Rust 재시작 → /health 확인.
+# 서버의 backend/.env는 untracked라 건드리지 않는다 (아래 갱신 단계는
+# fetch + reset --hard만 쓰고 actions/checkout·git clean을 쓰지 않는다).
+name: backend
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "backend-rs/**"
+      - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ufill-backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, ufill-backend]
+    timeout-minutes: 45
+    env:
+      DEPLOY_DIR: /Users/home/Server/U-Fill-Backend/repo
+      WORKSPACE: /Users/home/Server/U-Fill-Backend
+      BRANCH: dev
+      PATH: /Users/home/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: 저장소 갱신 (.env 유지)
+        run: |
+          cd "$DEPLOY_DIR"
+          git fetch origin "$BRANCH"
+          git reset --hard "$GITHUB_SHA"
+          git log --oneline -1
+          echo "--- 서버 로컬 변경 (있으면 안 됨) ---"
+          git status --porcelain=v1 | head -20
+
+      - name: backend/.env 확인
+        run: |
+          test -f "$DEPLOY_DIR/backend/.env" \
+            || { echo "backend/.env가 서버에 없다. .env.example을 보고 만들어라."; exit 1; }
+
+      - name: 프리셋 재생성 (models.local.jsonc 반영)
+        # reset --hard는 untracked인 models.local.jsonc를 지우지 않으므로
+        # 여기서 ini를 다시 만들면 기계별 오버라이드(file-path 등)가 라우터에 반영된다.
+        # Rust 재시작 전에 해야 llama 서버가 새 프리셋으로 뜬다.
+        working-directory: ${{ env.DEPLOY_DIR }}/backend-rs
+        run: |
+          SQLX_OFFLINE=true cargo build --release --locked --bin ensure_models
+          ./target/release/ensure_models --presets-only
+
+      - name: 의존성 설치 (alembic용)
+        working-directory: ${{ env.DEPLOY_DIR }}/backend
+        run: uv sync --frozen
+
+      - name: DB 마이그레이션
+        working-directory: ${{ env.DEPLOY_DIR }}/backend
+        run: uv run --frozen --no-sync alembic upgrade head
+
+      - name: Rust 빌드
+        working-directory: ${{ env.DEPLOY_DIR }}/backend-rs
+        run: SQLX_OFFLINE=true cargo build --release --locked
+
+      - name: Rust 재시작
+        run: |
+          LABEL=com.ufill.backend-rs
+          PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+          if launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null; then
+            echo "gui 도메인으로 재시작"
+          elif launchctl kickstart -k "user/$(id -u)/$LABEL" 2>/dev/null; then
+            echo "user 도메인으로 재시작"
+          else
+            echo "서비스가 없어서 bootstrap"
+            launchctl bootstrap "user/$(id -u)" "$PLIST" 2>/dev/null \
+              || launchctl bootstrap "gui/$(id -u)" "$PLIST"
+          fi
+
+      - name: /health 확인
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/health || true)
+            if [ "$code" = "200" ]; then
+              echo "살아 있음 (시도 $i)"
+              curl -s http://127.0.0.1:8000/health
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "/health가 1분 안에 200을 안 돌려줌"
+          exit 1

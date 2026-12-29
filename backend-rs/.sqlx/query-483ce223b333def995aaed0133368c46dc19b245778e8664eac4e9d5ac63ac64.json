@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE chat_messages SET content = $1, status = 'error' WHERE status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "483ce223b333def995aaed0133368c46dc19b245778e8664eac4e9d5ac63ac64"
+}

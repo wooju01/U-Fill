@@ -94,6 +94,25 @@ def test_local_file_overrides_server_options(tmp_path):
     assert load_packs(base)["m"]["server"]["options"]["gpu"] is True
 
 
+def test_local_null_deletes_key_for_file_path_swap(tmp_path):
+    from app.prompts.loader import load_packs, render_ini
+
+    base = tmp_path / "models.jsonc"
+    base.write_text('{"default_chat": "m", "default_embedding": "m", "models": '
+                    '{"m": {\"server\": {\"options\": {\"hf-repo\": \"o/m:Q\", \"c\": 1}}}}}')
+    # null은 키 삭제: hf-repo를 지우고 file-path만 남기면 생성기가 통과한다
+    (tmp_path / "models.local.jsonc").write_text(
+        '{"models": {"m": {"server": {"options": {"hf-repo": null, "file-path": "/srv/m.gguf"}}}}}')
+    packs = load_packs(base)
+    assert packs["m"]["server"]["options"] == {"c": 1, "file-path": "/srv/m.gguf"}
+    ini = render_ini(packs)
+    assert "model = /srv/m.gguf" in ini and "hf-repo" not in ini
+    # 없는 키를 지워도 오류가 나지 않는다
+    (tmp_path / "models.local.jsonc").write_text(
+        '{"models": {"m": {"server": {"options": {"nope": null}}}}}')
+    assert load_packs(base)["m"]["server"]["options"] == {"hf-repo": "o/m:Q", "c": 1}
+
+
 def test_bad_pack_is_an_error(tmp_path):
     bad = tmp_path / "models.jsonc"
     bad.write_text('{"models": {"x": {"plan_observation_limit": 400, "overrides": {"answer_haed": "…"}}}}', encoding="utf-8")

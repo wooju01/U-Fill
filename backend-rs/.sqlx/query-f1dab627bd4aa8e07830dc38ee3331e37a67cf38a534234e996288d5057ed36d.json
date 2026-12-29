@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id: i32\", section_type AS \"section_type: String\",\n                body AS \"body: String\", source AS \"source: String\"\n                FROM drug_sections WHERE drug_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "drug_sections",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "section_type: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drug_sections",
+            "name": "section_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "body: String",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drug_sections",
+            "name": "body"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drug_sections",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f1dab627bd4aa8e07830dc38ee3331e37a67cf38a534234e996288d5057ed36d"
+}

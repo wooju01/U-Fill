@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO drug_safety_lookups (kind, lookup_key, value, fetched_at)\n                VALUES ($1, $2, $3, now())\n                ON CONFLICT (kind, lookup_key) DO UPDATE\n                SET value = EXCLUDED.value, fetched_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3e038246d7fd3b4f2e7e721ee1505c855d5f087ea431083306c0c932dab65c08"
+}
