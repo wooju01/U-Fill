@@ -100,7 +100,7 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
 
       {center && (
         <>
-          <div className="relative h-72 border-y border-slate-200">
+          <div className="relative aspect-square w-full border-y border-slate-200">
             {useKakao ? (
               <KakaoMap center={center} items={items} selectedId={selectedId} onSelect={setSelectedId} onFail={() => setMapFailed(true)} wheelZoom={false} />
             ) : (
