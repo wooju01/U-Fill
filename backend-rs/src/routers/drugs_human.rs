@@ -1,8 +1,10 @@
 //! F02 사람 약 정보 조회. Python `routers/drugs_human.py`의 대응이다.
 //!
 //! 전부 로그인 필수라 보호 라우터에 둔다 (`Extension<AuthContext>`로 받는다).
-//! `resolve`는 이름 정확 일치만 풀고 (공공 API 조회는 5단계),
-//! 병용금기는 mock이거나 DUR 키가 없으면 501이다 (실제 DUR 조회는 5단계).
+//! `resolve`는 이름 정확 일치로 먼저 찾고, 없으면 공공 API(허가 → DUR → e약)에서
+//! 찾아 저장한 뒤 다시 찾는다. 조회할 수 없으면 `id` 없음으로 돌린다.
+//! 병용금기는 저장된 것이 있으면 쓰고, 없으면 DUR을 실시간으로 조회해 저장한다.
+//! mock이거나 DUR 키가 없으면 501 안내다.
 //!
 //! 본문이 JSON이 아니면 axum이 422를 먼저 낸다. 그 오류 모양은 Pydantic과
 //! 다를 수 있는데, 픽스처에 없는 알려진 한계로 둔다.
@@ -180,7 +182,8 @@ async fn ids(
     Ok(Json(service::find_drug_ids(&state, "human", names).await?))
 }
 
-/// 약 이름 하나 → 약 번호. 못 찾으면 `id` 없음으로 돌린다.
+/// 약 이름 하나 → 약 번호. DB에 없으면 공공 API에서 찾아 저장한 뒤 번호를 준다
+/// (못 찾으면 `id` 없음, 조회할 수 없으면 바로 `id` 없음).
 async fn resolve(
     State(state): State<AppState>,
     crate::rate_limit::Ip(_ip): crate::rate_limit::Ip,
@@ -205,7 +208,8 @@ async fn detail(
     ))
 }
 
-/// 병용금기: mock이거나 DUR 키가 없으면 501이다 (실제 DUR 조회는 5단계).
+/// 병용금기: 저장된 것이 있으면 쓰고, 없으면 식약처 DUR을 실시간으로 조회해 저장한다.
+/// mock이거나 DUR 키가 없으면 501 안내다.
 async fn combo_taboos(
     State(state): State<AppState>,
     crate::rate_limit::Ip(_ip): crate::rate_limit::Ip,

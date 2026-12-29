@@ -39,6 +39,10 @@ const HASH_FIELDS: [&str; 11] = [
 /// 처방·조제 합치기 묶음 (합친 값, 출처들, 묶인 행 수).
 type PdfGroup = (HashMap<String, String>, Vec<String>, i64);
 
+/// id 발급→저장을 한 번에 묶는다 (메모리 저장소용. 실DB는 시퀀스·제약이 담당).
+/// Python `_add_lock`과 같은 범위다.
+static ADD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// 기관·출처를 뺀 약 식별값 (날짜·약품·성분·용량·일수).
 const DOSE_IDENTITY_FIELDS: [&str; 6] = [
     "dispense_date",
@@ -337,6 +341,8 @@ pub async fn add_medication(
             Some(drug) => (Some(drug.id), drug.product_name, String::new()),
         },
     };
+    // 카탈로그 조회는 잠금 밖, id 발급→저장은 한 번에 묶는다 (Python과 같다).
+    let _guard = ADD_LOCK.lock().await;
     let med = Medication {
         id: repo.next_id().await?,
         user_id: user_id.to_string(),
@@ -373,6 +379,7 @@ pub async fn update_medication(
     med_id: i64,
     data: &MedicationCreate,
 ) -> Result<MedicationResponse, AppError> {
+    let _guard = ADD_LOCK.lock().await;
     let old = own_or_404(repo, user_id, med_id).await?;
     let name = normalize_nfkc_basic(&data.product_name);
     let (drug_id, drug_name, product_name) = match data.drug_id {
@@ -415,6 +422,7 @@ pub async fn delete_medication(
     user_id: &str,
     med_id: i64,
 ) -> Result<MedicationDeleteResponse, AppError> {
+    let _guard = ADD_LOCK.lock().await;
     own_or_404(repo, user_id, med_id).await?;
     repo.delete(user_id, med_id).await?;
     Ok(MedicationDeleteResponse {
@@ -451,6 +459,7 @@ pub async fn delete_by_date(
     day: &str,
 ) -> Result<MedicationDateDeleteResponse, AppError> {
     let date_key = clean_day(day)?;
+    let _guard = ADD_LOCK.lock().await;
     let deleted_meds = meds_repo.delete_by_date(user_id, &date_key).await?;
     // 진료 합치기는 일자 삭제를 직접 노출하지 않으므로 목록에서 골라 지운다 (같은 결과).
     let mut deleted_visits = 0;
@@ -533,6 +542,7 @@ async fn import_value_rows(
     values_list: Vec<HashMap<String, String>>,
     origins: Vec<String>,
 ) -> Result<(Vec<Medication>, Vec<i64>, Vec<String>), AppError> {
+    let _guard = ADD_LOCK.lock().await;
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut duplicates = Vec::new();

@@ -4,11 +4,14 @@
 //! 사건을 돌려준다. 사건 dict의 순서·키 이름은 Python과 같다.
 //! AI 설명(answer)은 내보내지 않는다: 약 50개의 글을 채팅 모델에 넘기면 2분쯤 걸리고,
 //! 그동안 다음 검색의 임베딩이 AI 서버에서 기다린다 (Python 결정 그대로).
-//! `unified_search` 실경로는 `search.rs`에 있다. DB 모드가 붙기 전까지 스트림은
-//! 아래 mock 조회(`mock_stream_deps`)로 돌린다 (sqlx 없음).
+//! `unified_search` 실경로는 `search.rs`에 있다. mock 모드에서는
+//! 아래 mock 조회(`mock_stream_deps`)로 돌리고, DB 모드에서는 실DB 조회
+//! (`unified_search_stream_live` + `real_api_search`)로 돌린다.
 
-use std::collections::HashSet;
-use std::sync::LazyLock;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -41,8 +44,23 @@ pub const LATE: &str = "late";
 
 /// API 하나의 결과: (출처 이름, 검색 결과). 결과가 `None`이면 그 API는 다시 시도까지 실패해 건너뛴다.
 /// Python `services/search.ApiResult`와 같다.
-/// 늦음(`LATE`) 표시는 비동기 실시간 조회(5단계 연결)에서 붙인다 — 동기 자리라 지금은 `None`(실패)만 온다.
+/// 동기 자리(mock·기존 테스트)는 `None`(실패)만 오고, 실DB 자리(`real_api_search`)는
+/// `ApiOutcome`(`Hits`·`Late`·`Failed`)으로 늦음까지 낸다.
 pub type ApiResult = (String, Option<Vec<SearchHit>>);
+
+/// 실시간 API 하나의 결과 상태. Python `ApiResult`의 `list | "late" | None`과 같다.
+#[derive(Debug)]
+pub enum ApiOutcome {
+    /// API가 제때 답함 (빈 목록일 수도 있음 — 앞 결과 뒤에 붙임).
+    Hits(Vec<SearchHit>),
+    /// 답이 늦음 (화면은 넘어가고, 뒤에서 계속 받음). Python `LATE`와 같다.
+    Late,
+    /// 다시 시도까지 실패함 (건너뜀). 동기 자리의 `None`과 같다.
+    Failed,
+}
+
+/// 실시간 API 하나의 결과: (출처 이름, 상태). Python `ApiResult`와 같다.
+pub type RealApiResult = (String, ApiOutcome);
 
 /// 저장된 제품명 조회 자리 (Python `retriever.search_by_name` 자리).
 pub type SearchByName = fn(&str, Option<&str>, usize) -> Result<Vec<SearchHit>, AppError>;
@@ -531,4 +549,817 @@ pub fn mock_stream_deps() -> StreamDeps {
         generate_answer: mock_answer,
         api_search: None,
     }
+}
+
+/// 스트리밍에서 API 하나당 받아 오는 최대 건수. Python `STREAM_FETCH_LIMIT`과 같다.
+pub const STREAM_FETCH_LIMIT: i64 = 50;
+/// 스트리밍에서 API 응답을 기다리는 최대 시간. 넘으면 건너뛰고 늦음 안내를 낸다.
+/// Python `STREAM_API_TIMEOUT`과 같다.
+pub const STREAM_API_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 최근 스트리밍에서 제때 응답한 API 결과 (출처, 검색어) → (시각, 결과).
+/// 실패·지연한 API는 다음 검색에서 다시 부른다. Python `_stream_cache`와 같다.
+static STREAM_CACHE: LazyLock<Mutex<HashMap<(String, String), (Instant, Vec<SearchHit>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 스트리밍 결과 기억 간격. Python `LOOKUP_TTL_SECONDS`와 같다.
+const STREAM_CACHE_TTL: Duration = Duration::from_secs(600);
+
+/// 저장된 결과에서 이미 보여 준 약을 뺀 것만 돌려준다 (같은 검색의 API끼리 겹치지 않게).
+/// Python `call_apis`의 `seen`과 같다.
+fn fresh_hits(source: &str, name: &str, seen: &mut HashSet<i64>) -> Option<Vec<SearchHit>> {
+    let key = (source.to_string(), name.to_lowercase());
+    let cache = STREAM_CACHE.lock().expect("잠금 오류");
+    let (at, hits) = cache.get(&key)?;
+    if at.elapsed() > STREAM_CACHE_TTL {
+        return None;
+    }
+    let fresh: Vec<SearchHit> = hits
+        .iter()
+        .filter(|h| !seen.contains(&h.drug_id))
+        .cloned()
+        .collect();
+    Some(fresh)
+}
+
+/// API 하나의 결과를 잠깐 기억한다. 허가정보의 빈 결과는 '없음'과 '조회 실패'를
+/// 구분할 수 없어 기억하지 않는다. Python `_remember_stream`과 같다.
+fn remember_stream(source: &str, name: &str, hits: &[SearchHit]) {
+    if hits.is_empty() && source == crate::providers::drug_label::PERMIT_SOURCE {
+        return;
+    }
+    let mut cache = STREAM_CACHE.lock().expect("잠금 오류");
+    cache.insert(
+        (source.to_string(), name.to_lowercase()),
+        (Instant::now(), hits.to_vec()),
+    );
+}
+
+/// API에서 받은 약 → 화면에 보여 줄 검색 결과 (효능 항목이 있으면 그것을 미리보기로).
+/// Python `dependencies._to_hit`과 같다.
+fn to_live_hit(
+    drug: &crate::providers::public_data::FetchedDrug,
+    drug_id: i64,
+    kind: &str,
+    source: &str,
+) -> SearchHit {
+    let section = drug
+        .sections
+        .iter()
+        .find(|s| s.section_type == "효능")
+        .or_else(|| drug.sections.first());
+    let (section_type, snippet) = match section {
+        Some(s) => (
+            s.section_type.clone(),
+            s.body.chars().take(300).collect::<String>(),
+        ),
+        None => ("효능".to_string(), String::new()),
+    };
+    SearchHit {
+        drug_id,
+        kind: kind.to_string(),
+        product_name: drug.product_name.clone(),
+        section_type,
+        snippet,
+        score: 1.0,
+        source: source.to_string(),
+        match_: "name".to_string(),
+        permit_status: drug.permit_status.clone(),
+    }
+}
+
+/// 허가정보 설명서를 적재와 같은 모양으로 바꾼다. 같은 항목은 줄을 바꿔 하나로 합친다.
+/// Python `drug_loader.label_to_fetched`와 같다.
+fn label_to_provider(
+    label: &crate::providers::drug_label::DrugLabel,
+) -> crate::providers::public_data::FetchedDrug {
+    let mut merged: HashMap<String, Vec<String>> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for s in &label.sections {
+        if !merged.contains_key(&s.section_type) {
+            order.push(s.section_type.clone());
+        }
+        merged
+            .entry(s.section_type.clone())
+            .or_default()
+            .push(s.body.clone());
+    }
+    let sections: Vec<crate::schemas::drugs::DrugSection> = order
+        .into_iter()
+        .map(|t| {
+            let body = merged.remove(&t).unwrap_or_default().join("\n");
+            crate::schemas::drugs::DrugSection {
+                section_type: t,
+                body,
+                source: label.source.clone(),
+            }
+        })
+        .collect();
+    crate::providers::public_data::FetchedDrug {
+        item_code: label.item_code.clone(),
+        product_name: label.product_name.clone(),
+        company_name: if label.company_name.is_empty() {
+            None
+        } else {
+            Some(label.company_name.clone())
+        },
+        image_url: label.image_url.clone(),
+        updated_at: label.updated_at,
+        sections,
+        ingredients: label.ingredients.clone(),
+        efficacy_group: None,
+        etc_otc: if label.etc_otc.is_empty() {
+            None
+        } else {
+            Some(label.etc_otc.clone())
+        },
+        narcotic_kind: label.narcotic.clone(),
+        permit_status: None,
+    }
+}
+
+/// 받은 약 중 DB에 없던 것은 저장하고, 모두에 DB id를 붙여 돌려준다.
+/// Python `drug_loader.save_fetched` 상당 (스트리밍용, 임베딩 없이 저장).
+async fn store_live_fetched(
+    repo: &crate::repositories::drugs::SqlDrugsRepository,
+    fetched: Vec<crate::providers::public_data::FetchedDrug>,
+    kind: &str,
+    source: &str,
+) -> Vec<(crate::providers::public_data::FetchedDrug, i64)> {
+    let mut shown = Vec::new();
+    for d in fetched {
+        if d.item_code.is_empty() {
+            continue;
+        }
+        // e약은요가 있는 약에는 허가정보를 넣지 않는다 (채팅 저장과 같은 규칙).
+        let skip = source == crate::providers::drug_label::PERMIT_SOURCE
+            && repo
+                .has_source(&d.item_code, crate::repositories::drugs::PRIMARY_SOURCE)
+                .await
+                .unwrap_or(false);
+        if !skip
+            && !repo
+                .has_source(&d.item_code, source)
+                .await
+                .unwrap_or(true)
+        {
+            let repo_drug = crate::ingest::to_repo_drug(d.clone());
+            let stored = match repo.sections_to_store(repo_drug, source).await {
+                Ok(stored) => stored,
+                Err(_) => {
+                    // 저장에 실패하면 그 약만 건너뛴다 (DB 오류를 API 실패로 알리지 않음).
+                    continue;
+                }
+            };
+            if repo
+                .save_drug(kind, stored, source, vec![])
+                .await
+                .is_err()
+            {
+                continue;
+            }
+        }
+        if let Ok(Some(id)) = repo.drug_id(&d.item_code).await {
+            shown.push((d, id));
+        }
+    }
+    shown
+}
+
+/// 공공 API 실시간 조회. Python `dependencies.api_search_dep.search` 상당.
+///
+/// - 제품명으로 보이지 않으면 빈 목록 (문장 검색은 의미 검색만).
+/// - 키가 없으면 빈 목록 (오류가 아니라 DB 결과로 떨어지게).
+/// - API마다 10초 안에 오지 않으면 `Late`, 실패하면 `Failed`로 낸다.
+/// - `permit_only`가 참이면 DUR만 있는 약을 허가정보로 채울 때의 다시 찾기다.
+pub async fn real_api_search(
+    pool: &crate::db::PgPool,
+    settings: &crate::config::Settings,
+    query: &str,
+    kind: Option<&str>,
+    permit_only: bool,
+) -> Vec<RealApiResult> {
+    let name = query.trim();
+    if !looks_like_product_name(name) {
+        return Vec::new();
+    }
+    let targets = crate::services::search::load_targets(kind);
+    let repo = crate::repositories::drugs::SqlDrugsRepository::new(pool.clone());
+    let mut out: Vec<RealApiResult> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+
+    // 같은 검색을 최근에 제때 응답한 API는 그때 결과를 바로 보여 준다.
+    // Python `call_apis` 앞부분의 캐시와 같다.
+    let mut pending_sources: Vec<&str> = Vec::new();
+    if permit_only {
+        if targets.contains(&"human")
+            && let Some(cached) = fresh_hits(
+                crate::providers::drug_label::PERMIT_SOURCE,
+                name,
+                &mut seen,
+            )
+        {
+            seen.extend(cached.iter().map(|h| h.drug_id));
+            out.push((
+                crate::providers::drug_label::PERMIT_SOURCE.to_string(),
+                ApiOutcome::Hits(cached),
+            ));
+            return out;
+        }
+        if targets.contains(&"human") {
+            pending_sources.push(crate::providers::drug_label::PERMIT_SOURCE);
+        }
+    } else {
+        // 사람 약은 허가정보를 먼저 부르고, 결과가 없을 때만 e약은요·DUR을 찾는다.
+        // 동물용 약은 검역본부만 본다. Python `search`의 순서와 같다.
+        let mut first: Vec<&str> = Vec::new();
+        if targets.contains(&"human") {
+            first.push(crate::providers::drug_label::PERMIT_SOURCE);
+        }
+        if targets.contains(&"animal") {
+            first.push(crate::providers::public_data::animal::SOURCE);
+        }
+        for source in &first {
+            if let Some(cached) = fresh_hits(source, name, &mut seen) {
+                seen.extend(cached.iter().map(|h| h.drug_id));
+                out.push((source.to_string(), ApiOutcome::Hits(cached)));
+            } else {
+                pending_sources.push(source);
+            }
+        }
+        // 캐시만으로 결과가 없으면 사람 약은 e약은요·DUR까지 본다.
+        if out.iter().all(|(_, o)| match o {
+            ApiOutcome::Hits(h) => h.is_empty(),
+            _ => true,
+        }) && targets.contains(&"human")
+        {
+            for source in [
+                crate::providers::public_data::e_drug::SOURCE,
+                crate::providers::public_data::dur::SOURCE,
+            ] {
+                if let Some(cached) = fresh_hits(source, name, &mut seen) {
+                    seen.extend(cached.iter().map(|h| h.drug_id));
+                    out.push((source.to_string(), ApiOutcome::Hits(cached)));
+                } else if !pending_sources.contains(&source) {
+                    pending_sources.push(source);
+                }
+            }
+            // 캐시에서 이미 결과가 있으면 새로 부를 것은 허가정보·동물만 남긴다.
+            // (Python은 `seen`이 비었을 때만 `apis["human"]`을 부른다.)
+            let has_cached = out.iter().any(|(_, o)| match o {
+                ApiOutcome::Hits(h) => !h.is_empty(),
+                _ => false,
+            });
+            if has_cached {
+                pending_sources.retain(|s| {
+                    *s == crate::providers::drug_label::PERMIT_SOURCE
+                        || *s == crate::providers::public_data::animal::SOURCE
+                });
+                // e약은요·DUR 캐시는 이미 out에 들어 있다.
+                if pending_sources.is_empty() {
+                    return out;
+                }
+                // 아래에서 대기 중인 것만 부른다.
+                let mut only_pending = Vec::new();
+                std::mem::swap(&mut out, &mut only_pending);
+                // 캐시 결과는 그대로 두고, 대기 중인 API만 이어서 부른다.
+                out = only_pending;
+            } else {
+                // 캐시에 결과가 없으면 대기 중인 것을 모두 부른다 — 단, e약은요·DUR은
+                // 허가정보·동물이 끝난 뒤 결과가 없을 때만 부른다 (아래 순서대로).
+                // 지금은 허가정보·동물만 먼저 부르고, 없으면 e약은요·DUR을 잇는다.
+                let human_extra = [
+                    crate::providers::public_data::e_drug::SOURCE,
+                    crate::providers::public_data::dur::SOURCE,
+                ];
+                let mut first_pending: Vec<&str> = pending_sources
+                    .iter()
+                    .copied()
+                    .filter(|s| !human_extra.contains(s))
+                    .collect();
+                let mut second_pending: Vec<&str> = pending_sources
+                    .iter()
+                    .copied()
+                    .filter(|s| human_extra.contains(s))
+                    .collect();
+                // 먼저 허가정보·동물을 부른다.
+                for source in first_pending.drain(..) {
+                    call_one_source(&repo, settings, &mut seen, &mut out, source, name).await;
+                }
+                let has_first = out.iter().any(|(_, o)| match o {
+                    ApiOutcome::Hits(h) => !h.is_empty(),
+                    _ => false,
+                });
+                if !has_first {
+                    for source in second_pending.drain(..) {
+                        call_one_source(&repo, settings, &mut seen, &mut out, source, name).await;
+                    }
+                }
+                return out;
+            }
+        } else if pending_sources.is_empty() {
+            return out;
+        }
+    }
+
+    for source in pending_sources {
+        call_one_source(&repo, settings, &mut seen, &mut out, source, name).await;
+    }
+    out
+}
+
+/// 출처 하나를 부르고 결과를 `out`에 붙인다. 10초 안에 오지 않으면 늦음(`Late`),
+/// 실패하면 실패(`Failed`)로 낸다. Python `call_apis`의 한 바퀴와 같다.
+async fn call_one_source(
+    repo: &crate::repositories::drugs::SqlDrugsRepository,
+    settings: &crate::config::Settings,
+    seen: &mut HashSet<i64>,
+    out: &mut Vec<RealApiResult>,
+    source: &str,
+    name: &str,
+) {
+    if source == crate::providers::drug_label::PERMIT_SOURCE {
+        // 키가 없으면 부르지 않는다 (오류가 아니라 건너뜀 — Python `permit_apis` 빈 목록과 같다).
+        if settings.drug_permit_api_url.is_empty() || settings.data_go_kr_api_key.is_empty() {
+            return;
+        }
+        let client = crate::providers::drug_label::make_permit_search(settings);
+        let fut = client.search_permit(name, STREAM_FETCH_LIMIT);
+        match tokio::time::timeout(STREAM_API_TIMEOUT, fut).await {
+            Err(_) => {
+                tracing::warn!("공공 API 응답이 늦어 뒤에서 받음: {}", source);
+                out.push((source.to_string(), ApiOutcome::Late));
+            }
+            Ok(None) => {
+                tracing::warn!("공공 API 실시간 조회 실패: {}", source);
+                out.push((source.to_string(), ApiOutcome::Failed));
+            }
+            Ok(Some(found)) => {
+                let fetched: Vec<crate::providers::public_data::FetchedDrug> =
+                    found.labels.iter().map(label_to_provider).collect();
+                let shown = store_live_fetched(repo, fetched, "human", source).await;
+                let all: Vec<SearchHit> = shown
+                    .iter()
+                    .map(|(d, id)| to_live_hit(d, *id, "human", source))
+                    .collect();
+                remember_stream(source, name, &all);
+                let fresh: Vec<SearchHit> =
+                    all.into_iter().filter(|h| seen.insert(h.drug_id)).collect();
+                out.push((source.to_string(), ApiOutcome::Hits(fresh)));
+            }
+        }
+        return;
+    }
+    if source == crate::providers::public_data::e_drug::SOURCE {
+        if settings.e_drug_api_url.is_empty() || settings.data_go_kr_api_key.is_empty() {
+            return;
+        }
+        let client = match crate::providers::public_data::e_drug::make_e_drug_client(settings) {
+            Ok(client) => client,
+            Err(_) => return,
+        };
+        let fut = client.search_by_name(name, STREAM_FETCH_LIMIT);
+        match tokio::time::timeout(STREAM_API_TIMEOUT, fut).await {
+            Err(_) => {
+                tracing::warn!("공공 API 응답이 늦어 뒤에서 받음: {}", source);
+                out.push((source.to_string(), ApiOutcome::Late));
+            }
+            Ok(Err(_)) => {
+                tracing::warn!("공공 API 실시간 조회 실패: {}", source);
+                out.push((source.to_string(), ApiOutcome::Failed));
+            }
+            Ok(Ok(found)) => {
+                let shown = store_live_fetched(repo, found, "human", source).await;
+                let all: Vec<SearchHit> = shown
+                    .iter()
+                    .map(|(d, id)| to_live_hit(d, *id, "human", source))
+                    .collect();
+                remember_stream(source, name, &all);
+                let fresh: Vec<SearchHit> =
+                    all.into_iter().filter(|h| seen.insert(h.drug_id)).collect();
+                out.push((source.to_string(), ApiOutcome::Hits(fresh)));
+            }
+        }
+        return;
+    }
+    if source == crate::providers::public_data::dur::SOURCE {
+        if settings.dur_api_url.is_empty() || settings.dur_api_key.is_empty() {
+            return;
+        }
+        let client = match crate::providers::public_data::dur::make_dur_client(settings) {
+            Ok(client) => client,
+            Err(_) => return,
+        };
+        // 스트리밍은 목록만 먼저 보여 주고(빠름), 유형별 상세는 뒤에서 채운다 — Python `quick`과 같다.
+        let fut = client.search_list(name, STREAM_FETCH_LIMIT);
+        match tokio::time::timeout(STREAM_API_TIMEOUT, fut).await {
+            Err(_) => {
+                tracing::warn!("공공 API 응답이 늦어 뒤에서 받음: {}", source);
+                out.push((source.to_string(), ApiOutcome::Late));
+            }
+            Ok(Err(_)) => {
+                tracing::warn!("공공 API 실시간 조회 실패: {}", source);
+                out.push((source.to_string(), ApiOutcome::Failed));
+            }
+            Ok(Ok(found)) => {
+                let shown = store_live_fetched(repo, found, "human", source).await;
+                let all: Vec<SearchHit> = shown
+                    .iter()
+                    .map(|(d, id)| to_live_hit(d, *id, "human", source))
+                    .collect();
+                remember_stream(source, name, &all);
+                let fresh: Vec<SearchHit> =
+                    all.into_iter().filter(|h| seen.insert(h.drug_id)).collect();
+                out.push((source.to_string(), ApiOutcome::Hits(fresh)));
+            }
+        }
+        return;
+    }
+    if source == crate::providers::public_data::animal::SOURCE {
+        if settings.animal_api_url.is_empty() || settings.animal_api_key.is_empty() {
+            return;
+        }
+        let client = crate::providers::public_data::animal::make_animal_client(settings);
+        let status = if client.is_latest() {
+            crate::providers::public_data::animal::LISTED
+        } else {
+            crate::providers::public_data::animal::UNLISTED
+        };
+        let fut = client.search_by_name(name, STREAM_FETCH_LIMIT);
+        match tokio::time::timeout(STREAM_API_TIMEOUT, fut).await {
+            Err(_) => {
+                tracing::warn!("공공 API 응답이 늦어 뒤에서 받음: {}", source);
+                out.push((source.to_string(), ApiOutcome::Late));
+            }
+            Ok(Err(_)) => {
+                tracing::warn!("공공 API 실시간 조회 실패: {}", source);
+                out.push((source.to_string(), ApiOutcome::Failed));
+            }
+            Ok(Ok(found)) => {
+                let mut to_store = Vec::new();
+                for mut d in found {
+                    if d.item_code.is_empty() {
+                        continue;
+                    }
+                    let has = repo.has_drug(&d.item_code).await.unwrap_or(true);
+                    if !has && d.permit_status.is_none() {
+                        d.permit_status = Some(status.to_string());
+                    }
+                    to_store.push(d);
+                }
+                let shown = store_live_fetched(repo, to_store, "animal", source).await;
+                let all: Vec<SearchHit> = shown
+                    .iter()
+                    .map(|(d, id)| to_live_hit(d, *id, "animal", source))
+                    .collect();
+                remember_stream(source, name, &all);
+                let fresh: Vec<SearchHit> =
+                    all.into_iter().filter(|h| seen.insert(h.drug_id)).collect();
+                out.push((source.to_string(), ApiOutcome::Hits(fresh)));
+            }
+        }
+    }
+}
+
+/// 저장된 병 이름에서 질병 꼬리를 뗀 낱말이 효능 글에 나오는지 실DB에서 확인한다.
+/// Python `_efficacy_word`와 같다. DB 실패는 오류로 돌려준다 (안내가 아니라 error 사건).
+async fn efficacy_word_live<R>(
+    retriever: &R,
+    query: &str,
+) -> Result<Option<String>, AppError>
+where
+    R: crate::rag::retriever::Retriever + Sync,
+{
+    let q = query.trim();
+    if !looks_like_product_name(q) {
+        return Ok(None);
+    }
+    let word = q
+        .strip_suffix("치료제")
+        .or_else(|| q.strip_suffix("치료약"))
+        .or_else(|| q.strip_suffix("약"))
+        .unwrap_or(q);
+    if word.chars().count() < 2 {
+        return Ok(None);
+    }
+    if retriever.is_efficacy_word(word).await? {
+        Ok(Some(word.to_string()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// 동물용 약 실DB 검색. Python `_animal_stream`과 같다.
+///
+/// 효능 글이 없어 의미 검색을 하면 상관없는 약이 나오므로 제품명·성분에 적힌 글자로만 찾는다.
+/// 제품명이 맞는 약 → 성분에 적힌 약·약 종류의 성분이 든 약 → (한 낱말이면) 공공 API → 비슷한 제품명(오타).
+async fn animal_stream_live<R, F, Fut>(
+    retriever: &R,
+    query: &str,
+    top_k: usize,
+    api_search: Option<F>,
+) -> Vec<Value>
+where
+    R: crate::rag::retriever::Retriever + Sync,
+    F: Fn(String, Option<String>, bool) -> Fut + Send + Sync,
+    Fut: Future<Output = Vec<RealApiResult>> + Send,
+{
+    let mut out: Vec<Value> = Vec::new();
+    let parsed = parse_animal_query(query);
+    let one_word = looks_like_product_name(query);
+    let named: Vec<SearchHit> = match retriever.search_by_name(query, Some("animal"), top_k).await {
+        Ok(found) => found.into_iter().filter(|h| h.score >= 1.0).collect(),
+        Err(error) => {
+            out.push(error_event(&error));
+            out.push(done_event());
+            return out;
+        }
+    };
+    let named_empty = named.is_empty();
+    let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
+    let written: Vec<SearchHit> = match retriever.search_animal_words(&parsed, top_k).await {
+        Ok(found) => found.into_iter().filter(|h| !seen.contains(&h.drug_id)).collect(),
+        Err(error) => {
+            out.push(error_event(&error));
+            out.push(done_event());
+            return out;
+        }
+    };
+    let mut hits = named;
+    hits.extend(written);
+    hits.truncate(top_k);
+    if !hits.is_empty() {
+        out.push(hits_event("db", &hits));
+        if !parsed.classes.is_empty() {
+            let mut message = ANIMAL_BY_CLASS.to_string();
+            if hits.len() >= top_k {
+                message = format!(
+                    "맞는 약이 많아 {top_k}개까지만 보여 드려요. 성분 이름으로 검색하면 더 좁혀 볼 수 있어요. {message}"
+                );
+            }
+            out.push(json!({"type": "warning", "source": ANIMAL_SOURCE, "message": message}));
+        } else if named_empty && !one_word {
+            out.push(
+                json!({"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}),
+            );
+        }
+        out.push(done_event());
+        return out;
+    }
+    if let Some(api_search) = api_search.as_ref()
+        && parsed.classes.is_empty()
+    {
+        for (source, outcome) in
+            api_search(query.to_string(), Some("animal".to_string()), false).await
+        {
+            match outcome {
+                ApiOutcome::Late => out.push(api_warning(&source, true)),
+                ApiOutcome::Failed => out.push(api_warning(&source, false)),
+                ApiOutcome::Hits(found) => {
+                    out.push(api_hits_event(&source, &found));
+                    hits.extend(found);
+                }
+            }
+        }
+    }
+    if hits.is_empty() {
+        let least = if one_word {
+            0.0
+        } else {
+            ANIMAL_NAME_SIMILARITY
+        };
+        match retriever.search_by_name(query, Some("animal"), top_k).await {
+            Ok(found) => {
+                hits = found.into_iter().filter(|h| h.score >= least).collect();
+            }
+            Err(error) => {
+                out.push(error_event(&error));
+                out.push(done_event());
+                return out;
+            }
+        }
+        out.push(hits_event("semantic", &hits));
+        if hits.is_empty() || !one_word {
+            out.push(
+                json!({"type": "warning", "source": ANIMAL_SOURCE, "message": ANIMAL_NO_EFFICACY}),
+            );
+        }
+    }
+    out.push(done_event());
+    out
+}
+
+/// 통합 검색 실DB 스트림. 사건 순서·이름·줄 형식은 Python `unified_search_stream`과 같다.
+///
+/// - 저장된 정보에 제품명이 그대로 맞는 약이 있으면: db → (DUR만 있으면 db 한 번 더) → done
+/// - 없으면: api 결과마다 hits(api) → 못 찾았으면 word(효능 글 일치) → semantic → done
+/// - 실패한 API마다 warning, 실패한 단계에서는 error (앞 결과는 둔다)
+/// - `api_search`가 `None`이면 공공 API를 건너뛴다 (키가 없을 때 — 오류가 아니라 DB 결과로 떨어진다).
+pub async fn unified_search_stream_live<R, F, Fut>(
+    query: &str,
+    kind: Option<&str>,
+    top_k: usize,
+    retriever: &R,
+    embedder: &crate::providers::embedding::Embedding,
+    api_search: Option<F>,
+) -> Vec<Value>
+where
+    R: crate::rag::retriever::Retriever + Sync,
+    F: Fn(String, Option<String>, bool) -> Fut + Send + Sync,
+    Fut: Future<Output = Vec<RealApiResult>> + Send,
+{
+    if kind == Some("animal") {
+        return animal_stream_live(retriever, query, top_k, api_search).await;
+    }
+    let mut out: Vec<Value> = Vec::new();
+    let saved: Vec<SearchHit> = match retriever.search_by_name(query, kind, top_k).await {
+        Ok(found) => found.into_iter().filter(|h| h.score >= 1.0).collect(),
+        Err(error) => {
+            out.push(error_event(&error));
+            out.push(done_event());
+            return out;
+        }
+    };
+    if !saved.is_empty() {
+        out.push(hits_event("db", &saved));
+        let mut saved = saved;
+        if let Some(api_search) = api_search.as_ref()
+            && has_dur_only(&saved)
+        {
+            let mut filled = false;
+            for (source, outcome) in
+                api_search(query.to_string(), kind.map(str::to_string), true).await
+            {
+                match outcome {
+                    ApiOutcome::Late => out.push(api_warning(&source, true)),
+                    ApiOutcome::Failed => out.push(api_warning(&source, false)),
+                    ApiOutcome::Hits(found) => {
+                        if !found.is_empty() {
+                            filled = true;
+                        }
+                    }
+                }
+            }
+            if filled {
+                match retriever.search_by_name(query, kind, top_k).await {
+                    Ok(again) => {
+                        let again: Vec<SearchHit> =
+                            again.into_iter().filter(|h| h.score >= 1.0).collect();
+                        if !again.is_empty() {
+                            saved = again;
+                        }
+                        out.push(hits_event("db", &saved));
+                    }
+                    Err(error) => {
+                        out.push(error_event(&error));
+                        out.push(done_event());
+                        return out;
+                    }
+                }
+            }
+        }
+        out.push(done_event());
+        return out;
+    }
+    let mut hits: Vec<SearchHit> = Vec::new();
+    let symptom = is_symptom_word(query);
+    let disease: Option<String> = match efficacy_word_live(retriever, query).await {
+        Ok(word) => {
+            if symptom {
+                None
+            } else {
+                word
+            }
+        }
+        Err(error) => {
+            out.push(error_event(&error));
+            out.push(done_event());
+            return out;
+        }
+    };
+    if let Some(api_search) = api_search.as_ref()
+        && !symptom
+        && disease.is_none()
+    {
+        for (source, outcome) in
+            api_search(query.to_string(), kind.map(str::to_string), false).await
+        {
+            match outcome {
+                ApiOutcome::Late => out.push(api_warning(&source, true)),
+                ApiOutcome::Failed => out.push(api_warning(&source, false)),
+                ApiOutcome::Hits(found) => {
+                    out.push(api_hits_event(&source, &found));
+                    hits.extend(found);
+                }
+            }
+        }
+    }
+    if hits.is_empty() {
+        if looks_like_product_name(query) && !symptom && disease.is_none() {
+            match retriever.search_by_name(query, kind, top_k).await {
+                Ok(found) => {
+                    hits = found;
+                }
+                Err(error) => {
+                    out.push(error_event(&error));
+                    out.push(done_event());
+                    return out;
+                }
+            }
+            out.push(hits_event("semantic", &hits));
+        } else {
+            let words: Vec<String> = match (&disease, symptom) {
+                (Some(d), _) => vec![d.clone()],
+                (None, true) => symptom_words(query),
+                (None, false) => Vec::new(),
+            };
+            let written: Vec<SearchHit> = if words.is_empty() {
+                Vec::new()
+            } else {
+                match retriever.search_by_efficacy_words(&words, top_k).await {
+                    Ok(found) => found,
+                    Err(error) => {
+                        out.push(error_event(&error));
+                        out.push(done_event());
+                        return out;
+                    }
+                }
+            };
+            if !written.is_empty() {
+                let shown: Vec<SearchHit> = written.iter().take(top_k).cloned().collect();
+                out.push(hits_event("word", &shown));
+                if shown.len() >= top_k {
+                    out.push(done_event());
+                    return out;
+                }
+                let vector: Vec<f32> = match embedder.embed(&[query.to_string()]).await {
+                    Ok(mut vectors) => {
+                        if vectors.is_empty() {
+                            Vec::new()
+                        } else {
+                            vectors.remove(0)
+                        }
+                    }
+                    Err(error) => {
+                        out.push(error_event(&error));
+                        out.push(done_event());
+                        return out;
+                    }
+                };
+                let seen: HashSet<i64> = written.iter().map(|h| h.drug_id).collect();
+                let found: Vec<SearchHit> = match retriever
+                    .search(query, &vector, kind, top_k + seen.len())
+                    .await
+                {
+                    Ok(found) => found,
+                    Err(error) => {
+                        out.push(error_event(&error));
+                        out.push(done_event());
+                        return out;
+                    }
+                };
+                let mut merged = written;
+                for h in found {
+                    if h.match_ == "semantic" && !seen.contains(&h.drug_id) {
+                        merged.push(h);
+                        if merged.len() >= top_k {
+                            break;
+                        }
+                    }
+                }
+                merged.truncate(top_k);
+                log_semantic_scores(&merged, kind);
+                out.push(hits_event("semantic", &merged));
+            } else {
+                let vector: Vec<f32> = match embedder.embed(&[query.to_string()]).await {
+                    Ok(mut vectors) => {
+                        if vectors.is_empty() {
+                            Vec::new()
+                        } else {
+                            vectors.remove(0)
+                        }
+                    }
+                    Err(error) => {
+                        out.push(error_event(&error));
+                        out.push(done_event());
+                        return out;
+                    }
+                };
+                let found: Vec<SearchHit> = match retriever
+                    .search(query, &vector, kind, top_k)
+                    .await
+                {
+                    Ok(found) => found,
+                    Err(error) => {
+                        out.push(error_event(&error));
+                        out.push(done_event());
+                        return out;
+                    }
+                };
+                log_semantic_scores(&found, kind);
+                out.push(hits_event("semantic", &found));
+            }
+        }
+    }
+    out.push(done_event());
+    out
 }

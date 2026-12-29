@@ -146,17 +146,31 @@ static TAG_OPEN: LazyLock<Regex> =
 /// 응답 XML → `item` 목록. 정상(00)이 아니면 오류.
 /// XML 상자가 없어 납작한 `<item><tag>값</tag>…</item>`만 읽는다 (이 API 응답 모양 그대로).
 pub fn parse_items(xml_text: &str, name: &str) -> Result<Vec<HashMap<String, String>>, AppError> {
-    let code = ["returnReasonCode", "resultCode"]
-        .into_iter()
-        .filter_map(|tag| {
-            let pattern = format!("<{tag}>([^<]*)</{tag}>");
-            Regex::new(&pattern)
-                .ok()
-                .and_then(|re| re.captures(xml_text))
-                .map(|c| c[1].trim().to_string())
-        })
-        .next()
-        .unwrap_or_default();
+    // Python `parse_items` 자리: 응답이 XML이 아니면 `ET.fromstring`이 깨진다.
+    // 정상 응답에는 두 코드 중 적어도 하나가 늘 있으므로, 둘 다 없으면 알 수 없는 응답이다.
+    let mut seen_any = false;
+    let mut code = String::new();
+    for tag in ["returnReasonCode", "resultCode"] {
+        let pattern = format!("<{tag}>([^<]*)</{tag}>");
+        let found = Regex::new(&pattern)
+            .ok()
+            .and_then(|re| re.captures(xml_text))
+            .map(|c| c[1].trim().to_string());
+        if let Some(value) = found {
+            seen_any = true;
+            // Python `(returnReasonCode or resultCode or "")`와 같이 처음 있는 값을 쓴다.
+            if code.is_empty() && !value.is_empty() {
+                code = value;
+            }
+        }
+    }
+    if !seen_any {
+        return Err(api_error(
+            format!("{name} 정보 서버가 알 수 없는 응답을 보냈어요."),
+            "PHARMACY_API_ERROR",
+            502,
+        ));
+    }
     if KEY_CODES.contains(&code.as_str()) {
         return Err(api_error(code.clone(), "PHARMACY_KEY_NOT_READY", 502));
     }

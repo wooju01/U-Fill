@@ -122,6 +122,9 @@ fn line(event: &Value) -> Result<String, AppError> {
 
 /// 공공 API 검색 결과를 API 응답이 올 때마다 한 줄(NDJSON)씩 보낸다.
 /// 첫 줄은 start, 그다음은 `search_stream.unified_search_stream` 사건이다.
+/// mock 모드에서는 예시 약에서 찾고, DB 모드에서는 실DB·공공 API에서 찾는다
+/// (Python `routers/search.search_stream` + `unified_search_stream`과 같다).
+/// 키가 없으면 공공 API를 건너뛰고 DB 결과만 낸다 (오류가 아니라 안내로 떨어진다).
 async fn search_stream(
     State(state): State<AppState>,
     _auth: Extension<AuthContext>,
@@ -130,20 +133,41 @@ async fn search_stream(
     let q = parse_q(&query)?;
     let kind = parse_kind(&query)?;
     let top_k = parse_top_k(&query)?;
-    // DB 모드에서는 pgvector 연결이 없어 501을 낸다 (`search.rs`의 mock 자리와 같다).
-    if !state.settings.is_mock("drug_db") {
-        return Err(AppError::not_implemented(
-            "통합 검색 스트림 실시간 조회는 5단계에서 연결합니다.",
-        ));
-    }
     let mut lines: Vec<String> = Vec::new();
     lines.push(line(
         &json!({"type": "start", "query": q, "disclaimer": DISCLAIMER}),
     )?);
-    for event in
-        service::unified_search_stream(&q, kind.as_deref(), top_k, &service::mock_stream_deps())
-    {
-        lines.push(line(&event)?);
+    if state.settings.is_mock("drug_db") {
+        for event in
+            service::unified_search_stream(&q, kind.as_deref(), top_k, &service::mock_stream_deps())
+        {
+            lines.push(line(&event)?);
+        }
+    } else {
+        let pool = state.pool.clone().ok_or_else(AppError::internal)?;
+        let retriever = crate::rag::retriever::SqlRetriever::new(pool.clone());
+        let embedder = crate::providers::embedding::make_embedding(&state.settings);
+        let settings = state.settings.clone();
+        let api = move |name: String, kind: Option<String>, permit_only: bool| {
+            let pool = pool.clone();
+            let settings = settings.clone();
+            async move {
+                service::real_api_search(&pool, &settings, &name, kind.as_deref(), permit_only)
+                    .await
+            }
+        };
+        for event in service::unified_search_stream_live(
+            &q,
+            kind.as_deref(),
+            top_k,
+            &retriever,
+            &embedder,
+            Some(api),
+        )
+        .await
+        {
+            lines.push(line(&event)?);
+        }
     }
     // 한 줄씩 흘려보낸다 (프록시가 모아서 한꺼번에 보내지 않게 no-cache로 둔다).
     let stream = futures_util::stream::iter(lines.into_iter().map(Ok::<String, std::io::Error>));

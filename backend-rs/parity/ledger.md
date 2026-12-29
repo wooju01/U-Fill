@@ -4,7 +4,7 @@
 제외는 이유를 여기에 적은 것만 제외로 친다. 상태: 미착수/진행/일치/차이 있음/제외.
 라우터 파일 19개(`routers/*.py`)는 라우트 행으로만 세고 파일 행을 따로 두지 않는다 (중복 계산 방지).
 기준 커밋 `9f30521`, 6단계 종료 시점 (2026-12-22).
-승인제 반영 후: 라우터 59개 중 일치 58·차이 있음 1(`POST /api/v1/auth/signup`, 의도적. 아래 승인제 절 신규 7부품은 59개 집계 밖).
+승인제 반영 후: 라우터 59개 중 일치 57·차이 있음 1(`POST /api/v1/auth/signup`, 의도적)·제외 1(`POST /api/v1/pills/identify`, dev 삭제로 대체. 아래 승인제 절 신규 7부품은 59개 집계 밖).
 
 ## 라우터 59개 (`parity/routes.txt`·`openapi.json` 기준)
 
@@ -56,7 +56,7 @@
 | 44 | `PUT /api/v1/medications/visits/{visit_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 45 | `DELETE /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 46 | `PUT /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
-| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출 |
+| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출. envelope_lookup 연결 (허가→DUR→e약·60초·report, mock·무키면 None). tests/envelope_lookup.rs 8종 (실API·실DB 미검증) |
 | 48 | `POST /api/v1/ocr/envelope/check-name` | 일치 | tests/photo_api.rs 픽스처 대조 (정상+422) | mock 경로 |
 | 49 | `POST /api/v1/ocr/envelope/stream` | 일치 | tests/photo_api.rs NDJSON 줄 순서·형식 대조 | mock 경로. 버퍼 모아 보내기 (진행 중 취소 미연결) |
 | 50 | `POST /api/v1/pharmacies/nearby` | 일치 | tests/providers_search.rs 픽스처 대조 | 5-1·평일 낮 값 |
@@ -238,7 +238,7 @@
 | `services/chat/overview.py` | `services/chat/overview.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
 | `services/chat/plan.py` | `services/chat/plan.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
 | `services/chat/reply.py` | `services/chat/reply.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
-| `services/chat_jobs.py` | `services/chat_jobs.rs` | 일치 | `tests/chat_jobs.rs` 12개 (답변 전체: 시작·차단·진행→저장·성공/실패 저장·resume·만료·취소·재시작 정리). 사진 차단은 병행 질문 테스트. 실모델 WS 동시 ask 2건 재현: 먼저 시작한 답이 끝나고(19초) 대기하던 쪽이 이어서 답(38초, waiting 진행 표시) — Python turn 대기 동작과 같음 (전환 전 검증). 임베딩은 `NO_ANSWER` 경로에서 미실행, `embed_labels`는 `drug_loader`/9단계 영역 | 8-2 |
+| `services/chat_jobs.py` | `services/chat_jobs.rs` | 일치 | `tests/chat_jobs.rs` 12개 (답변 전체: 시작·차단·진행→저장·성공/실패 저장·resume·만료·취소·재시작 정리). `save_photo_card`(합성)는 Python에서도 테스트 세팅용 호출만 있어 포팅 불필요 — Rust 시작→fresh_card→완료와 동등 (used/added=false 마감). 사진 차단은 병행 질문 테스트. 실모델 WS 동시 ask 2건 재현: 먼저 시작한 답이 끝나고(19초) 대기하던 쪽이 이어서 답(38초, waiting 진행 표시) — Python turn 대기 동작과 같음 (전환 전 검증). 임베딩은 `NO_ANSWER` 경로에서 미실행, `embed_labels`는 `drug_loader`/9단계 영역 | 8-2 |
 | `services/chat_photo.py` | `services/chat_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
 | `services/chat_tools/base.py` | `services/chat_tools/base.rs` | 일치 | tests/chat_tools.rs 38개 |
 | `services/chat_tools/interactions.py` | `services/chat_tools/interactions.rs` | 일치 | tests/chat_tools.rs 38개 |
@@ -251,17 +251,17 @@
 | `services/date_memos.py` | `services/date_memos.rs` | 일치 | tests/medications.rs memos 2종 |
 | `services/drug_loader.py` | `ingest.rs` 일부(상수·저장 흐름) | 진행 | 적재에 필요한 `SKIP_EMBED`·저장 흐름만 옮김. 전환 전 검증: bge-m3 실임베딩 1024차원 저장·의미검색 1위 확인, 동물 CSV Python 동등 확인. 백그라운드 실API 저장(DUR 상세·임베딩)은 실키 없어 미검증 |
 | `services/drug_safety_store.py` | `services/drug_safety_store.rs` | 일치 | `tests/drug_safety_store.rs` 라이브 2개 (저장 적중·주문·실패·망각). 동시 주문 단일성은 `order` 동기 가드, 타이밍 테스트 제외. 실API 저장은 미검증 | 10단계 |
-| `services/drugs.py` | `services/drugs.rs` | 일치 | tests/drugs.rs 10종+404 메시지 |
+| `services/drugs.py` | `services/drugs.rs` | 일치 | tests/drugs.rs 10종+404 메시지. resolve 적재 후 재조회·combo 실시간 배선, 무키는 안내로. tests/drugs_human_fetch.rs 15종 (실API·실DB 미검증) |
 | `services/foods.py` | `services/foods.rs` | 일치 | tests/drugs.rs foods_empty |
-| `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종 |
-| `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종 |
-| `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF |
+| `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종. judge DUR 병렬 실경로·explain LLM 설명 배선, 키 없으면 unchecked로. tests/summary_interactions.rs 11종 (실DUR·실LLM 미검증) |
+| `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종. SQL 카탈로그 배선 (저장 읽기·pending, 무키 501은 Python과 동일). 라우터 실DB 분기 연결. tests/medication_caution_safety.rs 8종 (실DB·실API 미검증) |
+| `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF. 동시저장 ADD_LOCK·주의 prefetch 배선 (mock은 무시, 실DB는 미리 계산·실패해도 등록 유지). tests/meds_add_lock_prefetch.rs 3종 (실DB 워밍 미검증) |
 | `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결) |
-| `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙 | 5단계 |
+| `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙. 실조회 배선 (find_live·get_live_detail), 무키는 예시 안내로 폴백. tests/pharmacy_live.rs 13종 (실키 없어 mock으로만) | 5단계 |
 | `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
 | `services/schedule.py` | `services/schedule.rs` | 일치 | tests/misc_apis.rs schedule |
-| `services/search.py` | `services/search.rs` | 일치 | 실경로+스트림 mock 완료 (6단계 게이트). 백그라운드 실API 저장은 실키 없어 미검증 | 6단계 |
-| `services/summary.py` | `services/summary.rs` | 일치 | tests/misc_apis.rs summary |
+| `services/search.py` | `services/search.rs` | 일치 | 실경로+스트림 mock 완료 (6단계 게이트). 실경로 배선 (load_by_name 재검색·api_search·LATE·animal 실DB). tests/search_real.rs 12종 (실DB·실API·LATE는 키 없어 미검증) | 6단계 |
+| `services/summary.py` | `services/summary.rs` | 일치 | tests/misc_apis.rs summary. 마지막 줄 LLM 실경로, 실패 시 안내 폴백 (Python은 raise, 무키 조건 따라 의도적 차이). tests/summary_interactions.rs 11종 (실LLM·실DUR 미검증) |
 
 ## 제외 (이유를 적은 것만)
 
@@ -273,9 +273,9 @@
 
 ## 집계
 
-전체 205개 중 일치 199개, 차이 2개, 제외 3개 (진행 1개, 미착수 0개).
+전체 205개 중 일치 197개, 차이 3개, 제외 4개 (진행 1개, 미착수 0개).
 
-내역: HTTP 라우터 59개(일치 59) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 133·차이 2·진행 1·미착수 0) + 제외 3개.
+내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 133·차이 2·진행 1·미착수 0) + 제외 3개. 차이 3개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적)·naver live fetch 미연동, 제외 4개는 라우터 identify 1개 + 별도 3개다.
 
 ## 전환 전 검증 메모 (실환경)
 

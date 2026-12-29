@@ -1,14 +1,17 @@
-//! F13 약국/병원 찾기 mock 경로. Python `services/pharmacies.py` + `providers/pharmacy/mock.py`의 대응이다.
+//! F13 약국/병원 찾기. Python `services/pharmacies.py` + `providers/pharmacy/mock.py`의 대응이다.
 //!
 //! 찾는 위치 둘레에 '(예시)' 약국·병원을 놓는다 (실제가 아님).
 //! 지역 목록(`areas`)이 있으면 Python은 지역 전체에서 찾지만, 예시는 지역을 모르므로
 //! 위치 둘레 예시로 대신한다 (Python `McpPharmacyFinder._from_areas`의 "예시 데이터면 None" 자리).
-//! 실조회(`MOCK_PHARMACY=false`)는 5단계라 501을 낸다.
+//! 실조회(`MOCK_PHARMACY=false`)는 국립중앙의료원 API를 직접 부른다
+//! (Python `NmcPharmacySource` + `McpPharmacyFinder` + `services/pharmacies.py` 자리).
+//! 키가 없거나 활용신청이 안 됐으면 죽지 않고 예시로 대신한다 (`is_sample=true`, Python과 같음).
 
 use chrono::{Datelike, FixedOffset, NaiveDateTime, TimeZone, Utc};
 
 use crate::{
     errors::AppError,
+    providers::pharmacy::{PlaceKind, Pharmacy, make_pharmacy_finder},
     rules::pharmacy_hours::{self, KST},
     schemas::{
         common::default_disclaimer,
@@ -193,6 +196,81 @@ fn round6(v: f64) -> f64 {
     (v * 1_000_000.0).round() / 1_000_000.0
 }
 
+/// Python `services/pharmacies._today_hours` 자리.
+/// 요일별 시간이 있으면 오늘 요일로 고른다 (공휴일 시간은 공휴일 목록이 없어 쓰지 않음).
+fn live_today_hours(place: &Pharmacy, weekday: u32) -> (String, String) {
+    if place.hours.is_empty() {
+        return (place.open_time.clone(), place.close_time.clone());
+    }
+    match place.hours.iter().find(|h| h.day == weekday as i64) {
+        Some(h) => (h.open_time.clone(), h.close_time.clone()),
+        None => (String::new(), String::new()),
+    }
+}
+
+/// Python `services/pharmacies._item` 자리. 거리는 실제 위치에서 다시 잰다.
+fn live_item(place: &Pharmacy, lat: f64, lng: f64, now: &NaiveDateTime, weekday: u32) -> PharmacyItem {
+    let (open_time, close_time) = live_today_hours(place, weekday);
+    PharmacyItem {
+        id: place.id.clone(),
+        name: place.name.clone(),
+        address: place.address.clone(),
+        tel: place.tel.clone(),
+        lat: place.lat,
+        lng: place.lng,
+        distance_m: pharmacy_hours::distance_m(lat, lng, place.lat, place.lng),
+        status: pharmacy_hours::open_status(&open_time, &close_time, now).to_string(),
+        open_time,
+        close_time,
+        kind_name: place.kind_name.clone(),
+    }
+}
+
+/// 실조회. Python `services/pharmacies.find_nearby` + `McpPharmacyFinder.nearby` 자리.
+/// 키 없음·활용신청 없음이면 finder가 예시로 대신한다 (`is_sample=true`, 죽지 않음).
+/// 빈 결과는 그대로 빈 목록이다. 시간 초과·연결 실패는 `AppError`로 알린다 (예시로 대신하지 않음).
+/// 지역 목록(`areas`)은 라우터가 넘기지 않아 위치 조회만 쓴다 (Python `areas=None`과 같음).
+async fn find_live(
+    state: &AppState,
+    kind: &str,
+    lat: f64,
+    lng: f64,
+) -> Result<PharmaciesResponse, AppError> {
+    let limit = if kind == "hospital" {
+        HOSPITAL_LIMIT
+    } else {
+        NEARBY_LIMIT
+    };
+    let kst: FixedOffset = *KST;
+    let now = match mock_now(state) {
+        Some(fixed) => fixed?,
+        None => Utc::now().with_timezone(&kst),
+    };
+    let weekday = now.weekday().number_from_monday();
+    let naive = now.naive_local();
+    let place_kind = if kind == "hospital" {
+        PlaceKind::Hospital
+    } else {
+        PlaceKind::Pharmacy
+    };
+    let finder = make_pharmacy_finder(&state.settings, place_kind);
+    let found = finder.nearby(lat, lng, limit as i64, &[]).await?;
+    let mut items: Vec<PharmacyItem> = found
+        .items
+        .iter()
+        .map(|p| live_item(p, lat, lng, &naive, weekday))
+        .collect();
+    items.sort_by_key(|item| item.distance_m);
+    let truncated = items.len() >= limit;
+    Ok(PharmaciesResponse {
+        disclaimer: default_disclaimer(),
+        items,
+        is_sample: found.is_sample,
+        truncated,
+        open_only: found.open_only,
+    })
+}
+
 /// 가까운 곳을 거리 순서로. 거리는 실제 위치에서 다시 잰다(조회는 약 100m 단위로 줄인 좌표로 하므로).
 pub async fn find_nearby(
     state: &AppState,
@@ -201,9 +279,7 @@ pub async fn find_nearby(
     lng: f64,
 ) -> Result<PharmaciesResponse, AppError> {
     if !state.settings.is_mock("pharmacy") {
-        return Err(AppError::not_implemented(
-            "약국·병원 실시간 조회는 5단계에서 연결합니다.",
-        ));
+        return find_live(state, kind, lat, lng).await;
     }
     let limit = if kind == "hospital" {
         HOSPITAL_LIMIT
@@ -253,6 +329,45 @@ pub async fn find_nearby(
     })
 }
 
+/// 실조회 상세. Python `services/pharmacies.get_detail` 자리.
+/// 없는 곳이면 404다. 키 없음·활용신청 없음이면 예시에서 찾는다.
+async fn get_live_detail(
+    state: &AppState,
+    kind: &str,
+    place_id: &str,
+) -> Result<PharmacyDetailResponse, AppError> {
+    let place_kind = if kind == "hospital" {
+        PlaceKind::Hospital
+    } else {
+        PlaceKind::Pharmacy
+    };
+    let finder = make_pharmacy_finder(&state.settings, place_kind);
+    let found = finder.detail(place_id).await?;
+    let Some(item) = found.item else {
+        return Err(AppError::not_found_msg(
+            "약국·병원 정보를 찾을 수 없습니다.",
+        ));
+    };
+    Ok(PharmacyDetailResponse {
+        disclaimer: default_disclaimer(),
+        id: item.id.clone(),
+        name: item.name.clone(),
+        address: item.address.clone(),
+        tel: item.tel.clone(),
+        hours: item
+            .hours
+            .iter()
+            .map(|h| PharmacyDayHours {
+                day: h.day,
+                open_time: h.open_time.clone(),
+                close_time: h.close_time.clone(),
+            })
+            .collect(),
+        departments: item.departments.clone(),
+        is_sample: found.is_sample,
+    })
+}
+
 /// 약국·병원 상세. 없는 곳이면 404다.
 pub async fn get_detail(
     state: &AppState,
@@ -260,9 +375,7 @@ pub async fn get_detail(
     place_id: &str,
 ) -> Result<PharmacyDetailResponse, AppError> {
     if !state.settings.is_mock("pharmacy") {
-        return Err(AppError::not_implemented(
-            "약국·병원 실시간 조회는 5단계에서 연결합니다.",
-        ));
+        return get_live_detail(state, kind, place_id).await;
     }
     let prefix = id_prefix(kind);
     let number: usize = place_id
