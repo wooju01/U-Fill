@@ -56,7 +56,7 @@
 | 44 | `PUT /api/v1/medications/visits/{visit_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 45 | `DELETE /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 46 | `PUT /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
-| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출. envelope_lookup 연결 (허가→DUR→e약·60초·report, mock·무키면 None). tests/envelope_lookup.rs 8종 (실API·실DB 미검증) |
+| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출. envelope_lookup 연결 (허가→DUR→e약·60초·report, mock·무키면 None). tests/envelope_lookup.rs 8종 (실API·실DB 미검증, Windows `image` 경로 통과·PNG 고정물 CRC 수정) |
 | 48 | `POST /api/v1/ocr/envelope/check-name` | 일치 | tests/photo_api.rs 픽스처 대조 (정상+422) | mock 경로 |
 | 49 | `POST /api/v1/ocr/envelope/stream` | 일치 | tests/photo_api.rs NDJSON 줄 순서·형식 대조 | mock 경로. 버퍼 모아 보내기 (진행 중 취소 미연결) |
 | 50 | `POST /api/v1/pharmacies/nearby` | 일치 | tests/providers_search.rs 픽스처 대조 | 5-1·평일 낮 값 |
@@ -256,9 +256,9 @@
 | `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종. judge DUR 병렬 실경로·explain LLM 설명 배선, 키 없으면 unchecked로. tests/summary_interactions.rs 11종 (실DUR·실LLM 미검증) |
 | `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종. SQL 카탈로그 배선 (저장 읽기·pending, 무키 501은 Python과 동일). 라우터 실DB 분기 연결. tests/medication_caution_safety.rs 8종 (실DB·실API 미검증) |
 | `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF. 동시저장 ADD_LOCK·주의 prefetch 배선 (mock은 무시, 실DB는 미리 계산·실패해도 등록 유지). tests/meds_add_lock_prefetch.rs 3종 (실DB 워밍 미검증) |
-| `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결) |
+| `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결). Windows `image` 경로에서도 56개 통과 |
 | `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙. 실조회 배선 (find_live·get_live_detail), 무키는 예시 안내로 폴백. tests/pharmacy_live.rs 13종 (실키 없어 mock으로만) | 5단계 |
-| `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
+| `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결). HEIC은 macOS(sips)만 — Windows는 libheif가 없어 미지원 (JPEG·PNG·TIFF 지원) |
 | `services/schedule.py` | `services/schedule.rs` | 일치 | tests/misc_apis.rs schedule |
 | `services/search.py` | `services/search.rs` | 일치 | 실경로+스트림 mock 완료 (6단계 게이트). 실경로 배선 (load_by_name 재검색·api_search·LATE·animal 실DB). tests/search_real.rs 12종 (실DB·실API·LATE는 키 없어 미검증) | 6단계 |
 | `services/summary.py` | `services/summary.rs` | 일치 | tests/misc_apis.rs summary. 마지막 줄 LLM 실경로, 실패 시 안내 폴백 (Python은 raise, 무키 조건 따라 의도적 차이). tests/summary_interactions.rs 11종 (실LLM·실DUR 미검증) |
@@ -292,3 +292,4 @@
   - 네이버 백과: Python 3건 성공. Rust는 실검색 API가 막혀 있어 `default_fetch` 스텁 유지 — 제외로 기록 (위 `naver.py` 행).
   - 성분·마약류 백필: 양쪽 채움 동작 확인. 마약류는 API 간헐 타임아웃으로 대상 약이 엇갈렸으나 같은 약 재조회 시 양쪽 동일 (구현 차이 아님).
   - 약국 API: 키 미제공이라 미검증 유지. `search_human`·`pharmacies_nearby` 실호출 대조도 미검증.
+- 사진 Windows 경로(`image` 크레이트, macOS는 sips 유지): ocr_rules 56·photo_api 12·envelope_lookup 8·images 9(신규 EXIF 6/8 회전 포함) 전부 통과. 합성 이미지 대조에서 크기·회전·형식이 sips 기대값과 같음. HEIC은 `libheif-sys`가 시스템 libheif(pkg-config/vcpkg, MSVC 전용)를 요구해 Windows GNU에서 빌드 불가 — 미지원 유지.
