@@ -97,3 +97,33 @@
 
 E 재기: 어댑터를 붙인 단독 서버를 띄우고 `eval_plan.py --split test --think 0 --server http://127.0.0.1:8090/v1`
 (`llama-server -m <Q4_K_M> --lora <question-plan-lora-final.gguf> -c 8192 --jinja --reasoning off -ngl 999 --port 8090`).
+
+## 팀원이 어댑터 쓰는 법 (시험, 기본은 꺼짐)
+
+어댑터 파일(`question-plan-lora-final.gguf`, 약 77MB)은 저장소에 넣지 않는다(`runs/`는 git 제외). 팀 공유 드라이브에서 받는다 —
+MedGemma 약관(Health AI Developer Foundations)을 따르므로 팀 안에서만 나눈다. 파일 이름에 학습 날짜(`20261228-1922`)가 있는 것을 받는다.
+
+1. **받기**: 받은 파일을 아무 폴더에 둔다. 저장소 안이면 `finetune/question_plan/runs/` 아래(git에 안 올라감).
+2. **llama 서버에 붙이기**: 저장소 맨 위 `models.local.jsonc`(각자 PC 전용, git 제외)의 `medgemma2`에 경로를 넣는다.
+   ```jsonc
+   {
+     "models": {
+       "medgemma2": { "server": { "options": {
+         "lora": "<받은 파일의 절대 경로>",        // Windows도 / 로 적어도 됨: C:/Users/.../question-plan-lora-final.gguf
+         "lora-init-without-apply": true
+       } } }
+     }
+   }
+   ```
+   이미 `models.local.jsonc`가 있으면(`n-gpu-layers` 자동 맞춤 값 등) 그 파일의 `medgemma2` 묶음 안에 두 줄만 더한다.
+3. **앱 스위치 켜기**: `backend/.env`에 `QUESTION_PLAN_LORA=true`.
+4. **다시 켜기**: `cd backend && uv run python -m app.core.llm_server stop` 뒤 백엔드를 다시 켠다(켜질 때 `scripts/llm-models.ini`를 새로 만들고 llama 서버를 띄움).
+5. **확인**: `curl -s http://127.0.0.1:8080/models`에서 `medgemma2`의 args에 `--lora`가 보이면 붙은 것.
+
+주의:
+- **어댑터는 `ggml-org/medgemma-2-E4B-it-GGUF:Q4_K_M`(앱 기본 medgemma2)에만 붙인다.** 다른 양자화·모델에 붙이면 안 된다. CPU로 돌려도 이 짝만 같으면 된다.
+- **2·3은 같이 켜고 같이 끈다.** 라우터 프리셋의 `lora-init-without-apply`는 먹지 않아서(2026-12-29 실측), 서버에 어댑터가 올라가 있으면
+  앱이 scale을 적지 않은 요청에도 어댑터가 켜진다. 스위치(3)가 켜져 있어야 앱이 질문 정리 밖의 요청에 scale 0을 보낸다.
+  어댑터를 끄려면 `.env`를 `false`로 바꾸고 `models.local.jsonc`의 두 줄도 지운 뒤 4번처럼 다시 켠다.
+- `scripts/llm-models.ini`에 내 PC 경로가 들어가므로 이 파일은 커밋하지 않는다.
+- 아직 약점이 있다(사람 + 음식 질문을 약 질문으로 봄, '먹는 약 말고 붙이는 걸로' 같은 이어지는 질문에서 앞 증상을 놓침). 다시 학습한 뒤 팀 기본값으로 바꿀지 정한다.
