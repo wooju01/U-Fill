@@ -260,7 +260,7 @@
 | `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙. 실조회 배선 (find_live·get_live_detail), 무키는 예시 안내로 폴백. tests/pharmacy_live.rs 13종 (실키 없어 mock으로만) | 5단계 |
 | `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
 | `services/schedule.py` | `services/schedule.rs` | 일치 | tests/misc_apis.rs schedule |
-| `services/search.py` | `services/search.rs` | 일치 | 실경로+스트림 mock 완료 (6단계 게이트). 백그라운드 실API 저장은 실키 없어 미검증 | 6단계 |
+| `services/search.py` | `services/search.rs` | 일치 | 실경로+스트림 mock 완료 (6단계 게이트). 실경로 배선 (load_by_name 재검색·api_search·LATE·animal 실DB). tests/search_real.rs 12종 (실DB·실API·LATE는 키 없어 미검증) | 6단계 |
 | `services/summary.py` | `services/summary.rs` | 일치 | tests/misc_apis.rs summary |
 
 ## 제외 (이유를 적은 것만)

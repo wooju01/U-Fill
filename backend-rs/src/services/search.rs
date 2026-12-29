@@ -1,16 +1,25 @@
 //! F06 통합 검색. Python `services/search.unified_search`의 대응이다.
 //!
 //! mock 경로(`MOCK_DRUG_DB=true`)는 글자 포함 여부로 예시 약 8개에서 찾는다.
-//! 실DB 경로(`MOCK_DRUG_DB=false`)는 임베딩 + `rag::retriever::SqlRetriever`로 찾는다.
-//! 공공 API 적재(`load_by_name`)·실시간 스트리밍(`/search/stream`)은 통합 때 연결한다.
+//! 실DB 경로(`MOCK_DRUG_DB=false`)는 임베딩 + `rag::retriever::SqlRetriever`로 찾고,
+//! 제품명 검색이면 공공 API에서 같은 이름을 찾아 저장한 뒤 다시 검색한다
+//! (Python `load_by_name` 상당). 실시간 스트리밍(`/search/stream`)은
+//! `services/search_stream`에 있다.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::{
+    db::PgPool,
     errors::AppError,
     providers::{
         embedding::make_embedding,
         llm::{Llm, make_llm},
+        public_data::{animal, dur, e_drug},
     },
     rag::retriever::{Retriever, SqlRetriever},
+    repositories::drugs::SqlDrugsRepository,
     schemas::{
         common::default_disclaimer,
         search::{SearchHit, SearchResponse},
@@ -71,6 +80,196 @@ pub async fn unified_search(
     real_search(state, query, kind, top_k).await
 }
 
+/// 한 번에 받아 오는 최대 건수. Python `drug_loader.FETCH_LIMIT`과 같다.
+pub const FETCH_LIMIT: i64 = 30;
+/// 공공 API에서 최근에 찾아본 (종류, 제품명) → 찾은 시각. 같은 검색을 짧은 시간에
+/// 되풀이해 API를 두드리지 않게 한다. Python `dependencies._looked_up`과 같다.
+static LOOKED_UP: LazyLock<Mutex<HashMap<(String, String), Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 되풀이 조회로 보지 않는 간격(초). Python `LOOKUP_TTL_SECONDS`와 같다.
+const LOOKUP_TTL: Duration = Duration::from_secs(600);
+
+/// 제품명 실시간 조회를 시도할 종류. Python `load_by_name`의 `targets`와 같다.
+///
+/// `human`이면 사람 약만, `animal`이면 동물용 약만, 그 밖(`None`·보조제·식물)은 둘 다 본다.
+pub fn load_targets(kind: Option<&str>) -> Vec<&'static str> {
+    match kind {
+        Some("human") => vec!["human"],
+        Some("animal") => vec!["animal"],
+        _ => vec!["human", "animal"],
+    }
+}
+
+/// 공공 API 설정이 하나라도 있는지 (사람: e약은요·DUR, 동물: 검역본부).
+/// 없으면 키가 없어 `load_by_name`이 바로 0을 돌려준다 — 오류가 아니라 안내로 떨어진다.
+pub fn has_public_api(settings: &crate::config::Settings, kind: Option<&str>) -> bool {
+    load_targets(kind).iter().any(|t| match *t {
+        "human" => {
+            (!settings.e_drug_api_url.is_empty() && !settings.data_go_kr_api_key.is_empty())
+                || (!settings.dur_api_url.is_empty() && !settings.dur_api_key.is_empty())
+        }
+        _ => !settings.animal_api_url.is_empty() && !settings.animal_api_key.is_empty(),
+    })
+}
+
+/// 공공 API에서 같은 이름의 약을 찾아 DB에 없는 것은 저장한다 (임베딩 없이).
+/// 새로 저장한 건수를 돌려준다. Python `load_by_name` 상당.
+///
+/// - 제품명으로 보이지 않으면 0 (문장 검색은 의미 검색만).
+/// - 키가 없거나 짧은 시간에 같은 검색을 되풀이하면 0 (API를 부르지 않음).
+/// - API가 잠깐 안 되면 DB에 있는 결과만 보여 주려고 0을 돌려준다 (오류를 내지 않음).
+pub async fn load_by_name_real(
+    pool: &PgPool,
+    settings: &crate::config::Settings,
+    query: &str,
+    kind: Option<&str>,
+) -> usize {
+    let name = query.trim();
+    if !looks_like_product_name(name) {
+        return 0;
+    }
+    if !has_public_api(settings, kind) {
+        return 0;
+    }
+    // 같은 검색을 짧은 시간에 되풀이하면 API를 부르지 않는다.
+    let key = (
+        kind.unwrap_or("all").to_string(),
+        name.to_lowercase(),
+    );
+    {
+        let mut seen = LOOKED_UP.lock().expect("잠금 오류");
+        if let Some(at) = seen.get(&key)
+            && at.elapsed() < LOOKUP_TTL
+        {
+            return 0;
+        }
+        seen.insert(key.clone(), Instant::now());
+    }
+    let repo = SqlDrugsRepository::new(pool.clone());
+    let mut saved = 0usize;
+    for target in load_targets(kind) {
+        if target == "human" {
+            saved += load_human_by_name(&repo, settings, name).await;
+        } else {
+            saved += load_animal_by_name(&repo, settings, name).await;
+        }
+    }
+    saved
+}
+
+/// 사람 약을 e약은요·DUR에서 찾아 저장한다. 실패하면 건너뛰고 0을 더한다.
+async fn load_human_by_name(
+    repo: &SqlDrugsRepository,
+    settings: &crate::config::Settings,
+    name: &str,
+) -> usize {
+    let mut saved = 0usize;
+    // e약은요를 먼저 둔다 (DUR은 e약은요가 있는 약에 '주의사항'만 보탠다 — Python과 같다).
+    if !settings.e_drug_api_url.is_empty() && !settings.data_go_kr_api_key.is_empty() {
+        match e_drug::make_e_drug_client(settings) {
+            Ok(client) => match client.search_by_name(name, FETCH_LIMIT).await {
+                Ok(found) => {
+                    saved += store_fetched(repo, found, "human", e_drug::SOURCE).await;
+                }
+                Err(error) => {
+                    tracing::warn!("공공 API 실시간 조회 실패: {} ({})", e_drug::SOURCE, error.message);
+                }
+            },
+            Err(_) => {}
+        }
+    }
+    if !settings.dur_api_url.is_empty() && !settings.dur_api_key.is_empty() {
+        match dur::make_dur_client(settings) {
+            Ok(client) => match client.search_by_name(name, FETCH_LIMIT).await {
+                Ok(found) => {
+                    saved += store_fetched(repo, found, "human", dur::SOURCE).await;
+                }
+                Err(error) => {
+                    tracing::warn!("공공 API 실시간 조회 실패: {} ({})", dur::SOURCE, error.message);
+                }
+            },
+            Err(_) => {}
+        }
+    }
+    saved
+}
+
+/// 동물용 약을 검역본부에서 찾아 저장한다. 실패하면 건너뛰고 0을 더한다.
+async fn load_animal_by_name(
+    repo: &SqlDrugsRepository,
+    settings: &crate::config::Settings,
+    name: &str,
+) -> usize {
+    if settings.animal_api_url.is_empty() || settings.animal_api_key.is_empty() {
+        return 0;
+    }
+    let client = animal::make_animal_client(settings);
+    // 최신 자료가 아니면 DB에 없던 약은 '2023 허가 목록에 없음'으로 적는다 (Python과 같다).
+    let status = if client.is_latest() {
+        animal::LISTED
+    } else {
+        animal::UNLISTED
+    };
+    match client.search_by_name(name, FETCH_LIMIT).await {
+        Ok(found) => {
+            let mut saved = 0usize;
+            for mut d in found {
+                if d.item_code.is_empty() {
+                    continue;
+                }
+                let has = repo.has_drug(&d.item_code).await.unwrap_or(true);
+                if has && repo.has_source(&d.item_code, animal::SOURCE).await.unwrap_or(true) {
+                    continue;
+                }
+                if !has && d.permit_status.is_none() {
+                    d.permit_status = Some(status.to_string());
+                }
+                let repo_drug = crate::ingest::to_repo_drug(d);
+                let stored = match repo.sections_to_store(repo_drug, animal::SOURCE).await {
+                    Ok(stored) => stored,
+                    Err(_) => continue,
+                };
+                if repo.save_drug("animal", stored, animal::SOURCE, vec![]).await.is_ok() {
+                    saved += 1;
+                }
+            }
+            saved
+        }
+        Err(error) => {
+            tracing::warn!("공공 API 실시간 조회 실패: {} ({})", animal::SOURCE, error.message);
+            0
+        }
+    }
+}
+
+/// 받은 약 중 DB에 없던 것은 저장한다 (임베딩 없이, 제품명 검색에 곧장 나옴).
+async fn store_fetched(
+    repo: &SqlDrugsRepository,
+    found: Vec<crate::providers::public_data::FetchedDrug>,
+    kind: &str,
+    source: &str,
+) -> usize {
+    let mut saved = 0usize;
+    for d in found {
+        if d.item_code.is_empty() {
+            continue;
+        }
+        let has_source = repo.has_source(&d.item_code, source).await.unwrap_or(true);
+        if has_source {
+            continue;
+        }
+        let repo_drug = crate::ingest::to_repo_drug(d);
+        let stored = match repo.sections_to_store(repo_drug, source).await {
+            Ok(stored) => stored,
+            Err(_) => continue,
+        };
+        if repo.save_drug(kind, stored, source, vec![]).await.is_ok() {
+            saved += 1;
+        }
+    }
+    saved
+}
+
 /// 실DB 경로. Python `unified_search`와 같다.
 async fn real_search(
     state: &AppState,
@@ -82,7 +281,7 @@ async fn real_search(
     let q = query.trim();
     let embedder = make_embedding(&state.settings);
     let llm = make_llm(&state.settings, None);
-    let retriever = SqlRetriever::new(pool);
+    let retriever = SqlRetriever::new(pool.clone());
     let owned = q.to_string();
     let mut vectors = embedder.embed(std::slice::from_ref(&owned)).await?;
     let vector = if vectors.is_empty() {
@@ -92,7 +291,14 @@ async fn real_search(
     };
     let found = retriever.search(q, &vector, kind, top_k).await?;
     log_semantic_scores(&found, kind);
-    let hits = only_exact_if_any(found);
+    // 공공 API에서 같은 이름의 약을 더 받아 온다 (DB에 일부만 있어도 나머지를 채움).
+    // 언제 실제로 API를 부를지(제품명처럼 보이는지, 이미 찾아본 이름인지)는
+    // `load_by_name_real`이 정한다. 키가 없거나 실패하면 DB 결과만 쓴다.
+    let mut hits = found;
+    if load_by_name_real(&pool, &state.settings, q, kind).await > 0 {
+        hits = retriever.search(q, &vector, kind, top_k).await?;
+    }
+    let hits = only_exact_if_any(hits);
     let answer_text = answer(&llm, q, &hits).await?;
     Ok(SearchResponse {
         disclaimer: default_disclaimer(),
