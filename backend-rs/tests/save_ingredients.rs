@@ -22,7 +22,9 @@ async fn mock이면_none() {
 
 /// 실DB 분기 4종: 없는 약→false, 빈 성분→채움, 이미 있음→그대로, 200자 자름.
 /// `saver` 호출(동기 Fn) 뒤 DB에서 읽어 저장됐는지 본다.
-#[tokio::test]
+/// 멀티스레드로 돈다: saver가 호출 스레드를 막고 다른 스레드에서 `block_on`하는데,
+/// 싱글스레드 런타임이면 I/O를 돌릴 스레드가 없어 굳는다 (운영은 멀티스레드 서버라 괜찮음).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore]
 async fn live_쓰기읽기삭제() {
     let Some(url) = live_url() else {
