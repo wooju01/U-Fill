@@ -230,6 +230,39 @@ fn local_file_overrides_server_options() {
 }
 
 #[test]
+fn local_null_deletes_key_for_file_path_swap() {
+    let dir = fresh_tmp_dir("local-null");
+    let base = dir.join("models.jsonc");
+    std::fs::write(
+        &base,
+        r#"{"default_chat": "m", "default_embedding": "m", "models": {"m": {"server": {"options": {"hf-repo": "o/m:Q", "c": 1}}}}}"#,
+    )
+    .unwrap();
+    // null은 키 삭제: hf-repo를 지우고 file-path만 남긴다.
+    std::fs::write(
+        dir.join("models.local.jsonc"),
+        r#"{"models": {"m": {"server": {"options": {"hf-repo": null, "file-path": "/srv/m.gguf"}}}}}"#,
+    )
+    .unwrap();
+    let packs = load_packs(&base).unwrap();
+    assert_eq!(
+        packs["m"]["server"]["options"],
+        json!({"c": 1, "file-path": "/srv/m.gguf"})
+    );
+    // 없는 키를 지워도 오류가 나지 않는다.
+    std::fs::write(
+        dir.join("models.local.jsonc"),
+        r#"{"models": {"m": {"server": {"options": {"nope": null}}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        load_packs(&base).unwrap()["m"]["server"]["options"],
+        json!({"hf-repo": "o/m:Q", "c": 1})
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn bad_pack_is_an_error() {
     let dir = fresh_tmp_dir("bad");
     let bad = dir.join("models.jsonc");

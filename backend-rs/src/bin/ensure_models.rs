@@ -22,6 +22,13 @@ fn find_root() -> PathBuf {
 async fn main() {
     let root = find_root();
     let paths = llm_server::paths(&root);
+    // `--presets-only`: ini만 다시 만든다 (CD용, models.local.jsonc 반영).
+    // 설정이 필요 없어 `.env` 없이도 돈다.
+    if std::env::args().any(|arg| arg == "--presets-only") {
+        llm_server::sync_presets(&paths);
+        println!("프리셋 동기화 끝: {}", paths.presets.display());
+        return;
+    }
     let settings = Settings::from_env().unwrap_or_else(|err| {
         eprintln!("종료: {err}");
         std::process::exit(1);

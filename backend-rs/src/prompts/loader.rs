@@ -123,6 +123,7 @@ pub fn loads_jsonc(text: &str) -> Result<Value, AppError> {
 /// `models.jsonc`의 models를 읽는다 {모델 이름: 묶음 내용}.
 ///
 /// 같은 폴더의 `models.local.jsonc`가 있으면 기계별 조절값(`server.options`)을 덮어쓴다.
+/// 조절값이 null이면 그 키를 지운다 (hf-repo를 file-path로 바꿀 때 씀).
 /// 조절값에 `n-gpu-layers`가 있으면 base의 `gpu` 약식은 뺀다 (둘 다 있으면 오류가 나기 때문).
 /// base에 없는 이름·빈 값은 무시한다.
 /// (`serde_json::Map`은 파일 순서를 그대로 둔다: `render_ini`가 적은 순서대로 뽑는다.)
@@ -182,7 +183,12 @@ pub fn load_packs(path: &Path) -> Result<Map<String, Value>, AppError> {
             continue;
         };
         for (key, value) in options {
-            merged.insert(key.clone(), value.clone());
+            // local null은 키 삭제 (hf-repo를 file-path로 바꿀 때 씀).
+            if value.is_null() {
+                merged.remove(key);
+            } else {
+                merged.insert(key.clone(), value.clone());
+            }
         }
         if options.contains_key("n-gpu-layers") {
             merged.remove("gpu");

@@ -25,7 +25,7 @@ jobs:
     env:
       DEPLOY_DIR: /Users/home/Server/U-Fill-Backend/repo
       WORKSPACE: /Users/home/Server/U-Fill-Backend
-      BRANCH: dev-rs
+      BRANCH: dev
       PATH: /Users/home/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
     steps:
       - name: 저장소 갱신 (.env 유지)
@@ -41,6 +41,15 @@ jobs:
         run: |
           test -f "$DEPLOY_DIR/backend/.env" \
             || { echo "backend/.env가 서버에 없다. .env.example을 보고 만들어라."; exit 1; }
+
+      - name: 프리셋 재생성 (models.local.jsonc 반영)
+        # reset --hard는 untracked인 models.local.jsonc를 지우지 않으므로
+        # 여기서 ini를 다시 만들면 기계별 오버라이드(file-path 등)가 라우터에 반영된다.
+        # Rust 재시작 전에 해야 llama 서버가 새 프리셋으로 뜬다.
+        working-directory: ${{ env.DEPLOY_DIR }}/backend-rs
+        run: |
+          SQLX_OFFLINE=true cargo build --release --locked --bin ensure_models
+          ./target/release/ensure_models --presets-only
 
       - name: 의존성 설치 (alembic용)
         working-directory: ${{ env.DEPLOY_DIR }}/backend
