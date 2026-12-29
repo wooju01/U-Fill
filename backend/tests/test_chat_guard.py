@@ -1028,3 +1028,39 @@ def test_overview_schema_limits_match_rules():
         field = props[key]
         assert (field.get("items") or field)["maxLength"] == size, key
     assert OVERVIEW_MAX["common_side_effects"] == 40 and OVERVIEW_MAX["efficacy"] == 60
+
+
+def test_fact_echo():
+    """도구 사실 줄('[오늘] …', '[질문 분류: …]')을 옮겨 적은 문장은 답으로 보내지 않는다 (실측 chat-1250)."""
+    from app.rules.chat_guard import is_fact_echo
+
+    assert is_fact_echo("[오늘] 2026년 12월 29일 (20261229)")
+    assert is_fact_echo("[질문 분류: 음식·생활] 약이 아니라 음식·음료·생활 습관이 괜찮은지 묻는 질문이라")
+    assert not is_fact_echo("[타이레놀정] 해열진통제예요.")
+
+
+def test_stream_skips_copied_fact_lines():
+    """AI가 사실 줄을 옮겨 적으면 그 줄(같은 줄의 뒷문장까지)은 화면에 보내지 않는다."""
+    from app.providers.llm.base import LLMProvider
+    from app.services.chat.reply import _stream_reply
+
+    class _Echo(LLMProvider):
+        def chat(self, system, turns):
+            return ""
+
+        def chat_json(self, system, turns, schema, max_tokens=None):
+            return {}
+
+        def chat_stream(self, system, turns):
+            yield "[오늘] 2026년 12월 29일 (20261229)\n"
+            yield "[질문 분류: 음식·생활] 약 자료는 찾지 않았음. 일반 건강 지식으로 바로 답하면 됨.\n"
+            yield "녹차의 탄닌은 철분 흡수를 방해할 수 있어요.\n"
+
+    stream = _stream_reply(_Echo(), "", [], "", check_numbers=False)
+    try:
+        while True:
+            next(stream)
+    except StopIteration as end:
+        text, blocked, _ = end.value
+    assert not blocked
+    assert text == "녹차의 탄닌은 철분 흡수를 방해할 수 있어요."

@@ -6,7 +6,7 @@ import re
 from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
-from app.services.chat_tools.base import ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
+from app.services.chat_tools.base import NAME_WORDS, ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
 from app.services.chat_tools.labels import (
     OTHER_PRODUCTS,
     _section_lines,
@@ -71,7 +71,7 @@ def _find_drugs(ctx: ToolContext, sure_only: bool = True) -> list[DrugDetail]:
     """
     # sure_only: 질문한 이름에 다른 글자가 더 붙은 약('알비스' → 알비스톨정)은 뺀다
     text = ctx.search_text
-    words = [w for w in dict.fromkeys([text.strip(), *keywords(text, limit=5)]) if len(w) >= 2]
+    words = [w for w in dict.fromkeys([text.strip(), *keywords(text, limit=NAME_WORDS)]) if len(w) >= 2]
     animal = bool(_ANIMAL_WORDS.search(ctx.asked))
     found: dict[int, DrugDetail] = {}
     for q in words:
@@ -99,7 +99,7 @@ def has_our_drug(ctx: ToolContext) -> bool:
     (실측: '내일 서울 날씨 어때?'의 '서울'에 서울콕스·서울비타액이 걸림).
     """
     text = ctx.search_text.replace(" ", "")
-    words = [w.replace(" ", "") for w in keywords(ctx.search_text, limit=5) if len(w) >= 2]
+    words = [w.replace(" ", "") for w in keywords(ctx.search_text, limit=NAME_WORDS) if len(w) >= 2]
     with ctx.db_lock:
         drugs = _find_drugs(ctx, sure_only=False)
     for drug in drugs:
@@ -206,7 +206,7 @@ def _clearly_named(drug: DrugDetail, query: str) -> bool:
     # 성분 칸이 비어 있고 이름 괄호 속에만 성분이 있는 약이 많다 (실측: '제일와파린정(와파린나트륨)' — 채팅·검색으로 들어온 약).
     # 성분은 세 글자 이상 낱말이 성분 이름 앞부분과 같을 때만 본다 ('와파린' → 와파린나트륨 O, 두 글자 '아세' → 아세트아미노펜 X)
     ingredients = [i.replace(" ", "") for i in [*drug.ingredients, *re.findall(r"\(([^()]+)\)", drug.product_name)]]
-    words = [w.replace(" ", "") for w in dict.fromkeys([query.strip(), *keywords(query, limit=5)]) if len(w) >= 2]
+    words = [w.replace(" ", "") for w in dict.fromkeys([query.strip(), *keywords(query, limit=NAME_WORDS)]) if len(w) >= 2]
     return any(
         name == w
         or (name.startswith(w) and _BASIC_REST.fullmatch(name[len(w) :]))

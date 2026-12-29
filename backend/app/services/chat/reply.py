@@ -10,6 +10,7 @@ from app.rules.chat_guard import (
     cut_fabricated_turns,
     drop_leading_join,
     is_fabricated_turn,
+    is_fact_echo,
     is_thought_leak,
     SAFETY_NOTE,
     soften_endings,
@@ -170,6 +171,7 @@ def _stream_reply(
     repeats = 0
     pending_item = prev_item = False  # 번호만 따로 온 목록 항목 / 바로 앞에 보낸 것이 목록 항목인지
     skipped = False  # 바로 앞 문장을 보내지 않았는지 (그러면 이번 문장 앞의 '다만·하지만'을 뗀다)
+    in_fact = False  # 도구 사실 줄('[질문 분류: …] …')을 옮겨 적는 중인지 — 그 줄이 끝날 때까지 보내지 않는다
     # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
     breaker = ParagraphBreaker(names)
 
@@ -203,6 +205,12 @@ def _stream_reply(
                 if sent and is_thought_leak(sentence):
                     # 한국어 답 뒤에 영어 생각이 새어 나옴 — 그 뒤는 받지 않는다 (안전망, 두 모드 모두)
                     return "".join(sent), False, flags
+                # 도구 사실 줄을 옮겨 적은 것은 보내지 않는다 (두 모드 모두, 2026-12-29)
+                # (실측 chat-1250: 음식 질문 답이 '[오늘] …'·'[질문 분류: 음식·생활] …' 두 줄뿐)
+                if is_fact_echo(sentence) or (in_fact and not on_new_line):
+                    in_fact = skipped = True
+                    continue
+                in_fact = False
                 key = re.sub(r"\s+", "", sentence)
                 # (실험 브랜치) 겉모양은 AI에게 맡긴다 — 되풀이 문장도 빼지 않는다 (출력 한도가 끝을 정한다)
                 if key in seen and not loose_rules():

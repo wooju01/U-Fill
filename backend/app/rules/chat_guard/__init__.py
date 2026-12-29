@@ -56,6 +56,7 @@ from app.rules.chat_guard.safety import (  # noqa: F401
     _PASTED_SOURCE,
     is_fabricated_turn,
     is_thought_leak,
+    is_fact_echo,
     cut_fabricated_turns,
     is_instruction_echo,
     GENERAL_HEALTH_NOTE,

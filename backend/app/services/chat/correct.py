@@ -19,6 +19,7 @@ from app.providers.web_search.text import keywords, similar_names
 from app.rules.symptoms import SYMPTOMS, _VAGUE
 from app.services.chat.plan import RECORDS_BY_DATE, SYMPTOM_ACTION
 from app.services.chat_tools import SEARCH_CHAIN, TOOLS, ToolContext, ToolResult, _NAME_POOL, run_tool
+from app.services.chat_tools.base import NAME_WORDS
 
 # 교정한 단계의 생각 앞에 붙는 표시 (화면의 '규칙' 표시와 함께 어디서 고쳤는지 보인다)
 _CORRECTED_MARK = "(규칙) 오타 교정"
@@ -87,7 +88,7 @@ def correction_candidates(ctx: ToolContext, search_text: str, per_word: int = 1,
 
     per_word·total: 낱말마다·모두 합쳐 몇 개까지 (실험 모드는 AI가 고르도록 여럿을 준다).
     """
-    words = [w for w in keywords(search_text, limit=5) if len(w) >= 3 and not _is_symptom_word(w)]
+    words = [w for w in keywords(search_text, limit=NAME_WORDS) if len(w) >= 3 and not _is_symptom_word(w)]
     tried = {re.sub(r"\s+", "", w) for w in words} | {re.sub(r"\s+", "", search_text)}
     out: list[tuple[str, str]] = []
     for word in words:

@@ -363,3 +363,17 @@ def no_info_note(reply: str) -> str:
     topic = {"이상반응": "부작용", "주의사항": "주의할 내용", "음식": "주의할 음식"}.get(topic, topic)
     particle = "이" if _has_batchim(topic[-1]) else "가"
     return NO_SIDE_EFFECT_NOTE.format(topic=topic, particle=particle)
+
+
+# 도구가 AI에게 넘긴 사실 줄의 머리표 ('[오늘] 2026년 12월 29일', '[질문 분류: 음식·생활] 약 자료는 찾지 않았음…').
+# 사용자에게 하는 말이 아니라서 AI가 옮겨 적으면 그 줄은 보내지 않는다 (2026-12-29, 실측 chat-1250 a30-17: 답 전체가 이 두 줄)
+_FACT_TAG = re.compile(
+    r"^\s*\[(?:오늘|질문 분류[^\]\n]*|찾은 결과|찾은 자료 없음|식약처 조회 실패|이름 고침|비슷한 이름|내 약에서 찾음"
+    r"|우리 약 후보|읽는 법|확인한 약|앞 답(?:변|의 약 설명서 요점|에서 보여 준[^\]\n]*)|검색어 중[^\]\n]*)\]"
+)
+
+
+def is_fact_echo(sentence: str) -> bool:
+    """도구 사실 줄('[오늘] …', '[질문 분류: …] …')을 옮겨 적은 문장인지 (그 줄은 끝까지 보내지 않는다)."""
+    return bool(_FACT_TAG.match(sentence))
+

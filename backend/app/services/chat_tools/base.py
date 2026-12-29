@@ -145,6 +145,13 @@ def _squeeze(name: str) -> str:
     return re.sub(r"[\s\-·]+", "", name).lower()
 
 
+# 질문에서 약 이름 후보로 볼 낱말 수 (keywords는 뒤쪽 낱말부터 센다). 5개로 자르면 긴 질문 맨 앞의 약 이름이 빠졌음
+# (2026-12-29 실측: '지르텍 먹고 나서 자꾸 하품이 나와, 원래 그래?'의 '지르텍', a30-27의 '와파린' — 약 이름이 없는 질문으로 봄).
+# 채팅 질문은 낱말이 대부분 10개 안팎이라 사실상 다 본다. 30은 긴 글을 붙여 넣었을 때 DB 검색이 끝없이 늘지 않게 하는 상한.
+# 엉뚱한 약이 잡히는 것은 자르기가 아니라 뒤의 이름 판정(_mentions·is_other_drug·has_our_drug)이 막는다
+NAME_WORDS = 30
+
+
 def unsure_word(ctx: ToolContext, product: str, ingredients: Sequence[str] = ()) -> str | None:
     """질문에 적은 이름과 비슷하지만 그 약이라고 단정할 수 없는 제품이면 그 질문 낱말. 질문한 약이 맞으면 None.
 
@@ -152,7 +159,7 @@ def unsure_word(ctx: ToolContext, product: str, ingredients: Sequence[str] = ())
     질문 낱말 뒤에 제형·함량·염만 붙었거나, 성분 이름으로 물었으면 질문한 약으로 본다. AI가 적은 검색어는 믿지 않고 질문만 본다.
     """
     texts = (getattr(ctx, "last_question", ""), ctx.asked)
-    words = list(dict.fromkeys(w for t in texts for w in keywords(t, limit=5) if len(w) >= 2))
+    words = list(dict.fromkeys(w for t in texts for w in keywords(t, limit=NAME_WORDS) if len(w) >= 2))
     # 조사처럼 보여 떼인 끝 글자도 본다 ('판콜에이가' → '판콜에')
     raws = list(dict.fromkeys(_squeeze(x) for t in texts for w in words for x in (w, raw_word(t, w))))
     name = _squeeze(compact_name(product))
