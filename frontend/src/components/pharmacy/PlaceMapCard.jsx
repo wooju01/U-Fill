@@ -77,7 +77,7 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
   const cutOff = loaded.filter((k) => results[k].truncated && radius > (results[k].items.at(-1)?.distance_m ?? 0))
 
   return (
-    <section aria-label={title} className="my-2 w-full max-w-[420px] overflow-hidden rounded-lg border border-slate-200 bg-white text-sm leading-normal">
+    <section aria-label={title} className="my-2 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm leading-normal">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
         <p className="font-semibold text-slate-900">📍 {title}</p>
         <Link to={ROUTES.pharmacies} className="text-xs text-emerald-700 hover:underline">
@@ -100,7 +100,8 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
 
       {center && (
         <>
-          <div className="relative aspect-square w-full border-y border-slate-200">
+          {/* PC는 가로를 말풍선에 맞추고 세로 550px(사용자 결정), 좁은 화면은 지도가 화면을 다 덮지 않게 정사각형 */}
+          <div className="relative aspect-square w-full border-y border-slate-200 lg:aspect-auto lg:h-[550px]">
             {useKakao ? (
               <KakaoMap center={center} items={items} selectedId={selectedId} onSelect={setSelectedId} onFail={() => setMapFailed(true)} wheelZoom={false} />
             ) : (
