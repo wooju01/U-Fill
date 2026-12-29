@@ -28,10 +28,12 @@ jobs:
 
       - name: 프론트 빌드
         working-directory: frontend
+        env:
+          # 카카오맵 JS 공개 키 (REST/Admin 키 아님, 번들에 들어가도 됨)
+          VITE_KAKAO_MAP_KEY: 61789be94d383e546910e2e6ced0a92b
         run: |
           npm ci
           npm run build
-        # VITE_* 없음 (카카오키 미설정 유지)
 
       - name: 스테이징 + rename 교체
         id: swap
