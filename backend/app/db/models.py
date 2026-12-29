@@ -331,6 +331,30 @@ class ChatPhoto(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+ANALYSIS_PHOTO_KINDS = ("envelope", "pill_front", "pill_back")
+
+
+class AnalysisPhoto(Base):
+    """알약·약봉투 검색 화면에서 분석한 사진 (보기용으로 줄인 JPEG, 원본은 저장하지 않음). 분석 한 번에 약 봉투 1장 / 알약 앞·뒷면.
+
+    사진에 이름·병원·약국이 찍혀 있을 수 있어 건강정보 동의(2026-12-29 버전)가 있을 때만 저장한다.
+    동의를 철회하거나 회원 탈퇴하면 지운다 (사용자 테이블과 외래 키는 걸지 않음 — 다른 사용자 테이블과 같음).
+    """
+
+    __tablename__ = "analysis_photos"
+    __table_args__ = (
+        CheckConstraint(_in("kind", ANALYSIS_PHOTO_KINDS), name="ck_analysis_photos_kind"),
+        CheckConstraint("user_id > 0", name="ck_analysis_photos_user_id_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # users.id
+    kind: Mapped[str] = mapped_column(String(20))  # envelope / pill_front / pill_back
+    mime: Mapped[str] = mapped_column(String(30), default="image/jpeg")
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PillIdentityRow(Base):
     """식약처 의약품 낱알식별 정보 한 건 (알약 사진으로 약 찾기). 품목일련번호(ITEM_SEQ)로 겹치지 않게 저장한다.
 

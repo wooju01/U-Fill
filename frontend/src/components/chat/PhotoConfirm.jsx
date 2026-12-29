@@ -6,7 +6,7 @@ import { MAX_DRUG_NAMES } from '../../constants/drugs'
 import DrugName, { Unread } from '../envelope/DrugName.jsx'
 import { useDialog } from '../envelope/dialog.jsx'
 import DrugEditor from '../envelope/DrugEditor.jsx'
-import { LOOKUP_FAILED_NOTE, MISSING_NOTE, applyEdit, canEditName, dosageText, fromInput, isConfirmed, isFound, linkName, sameKey, toInput, toMedication } from '../envelope/drugFields.js'
+import { LOOKUP_FAILED_NOTE, applyEdit, canEditName, dosageText, fromInput, isConfirmed, isFound, linkName, sameKey, toInput, toMedication } from '../envelope/drugFields.js'
 
 function todayKey() {
   const now = new Date()
@@ -227,7 +227,6 @@ function Row({ item, canEdit, onChange, onRecheck, drugId }) {
             drugId={drugId}
             check={check}
             onRecheck={() => onRecheck(item.key, drug.name)}
-            fullLink={false}
             verifiedText={!drug.edited && item.photo.source && item.photo.source !== '우리 약 정보' ? `${item.photo.source}에 있어요` : undefined}
           />
           {/* 약 상자·처방전 사진이나 예전에 저장된 카드는 허가 목록 확인 결과가 없다 */}
@@ -311,7 +310,6 @@ export default function PhotoConfirm({ photo, onAsk, onAdded }) {
         {found.length ? `찾은 약 ${found.length}개예요. 맞는 약만 골라 주세요.` : '약 데이터에서 찾은 약이 없어요.'}
       </p>
       {found.length > 0 && rowsOf(found)}
-      <p className="text-xs text-amber-700">{MISSING_NOTE}</p>
       {lookupFailed && <p className="text-xs text-amber-700">{LOOKUP_FAILED_NOTE}</p>}
       {views.some((v) => v.drug.name || v.drug.read_text) && (
         <p className="text-xs text-slate-500">글자를 잘못 읽었을 수 있어요. 봉투와 꼭 비교해 보세요.</p>

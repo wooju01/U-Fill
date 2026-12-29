@@ -157,9 +157,15 @@ def history_messages(history: ChatHistoryRepository, conversation_id: int) -> li
     messages = history.list_messages(conversation_id)
     turns: list[ChatMessage] = []
     for i, m in enumerate(messages):
+        answer = messages[i + 1] if i + 1 < len(messages) and messages[i + 1].role == "assistant" else None
+        modal = envelope_modal_summary(answer) if m.role == "user" and answer is not None else None
+        if modal:
+            # 채팅의 약 봉투 모달에서 남긴 카드: 찾은 약 목록을 AI도 보게 한 짝으로 넣는다 (사용자 결정 (다), 2026-12-28)
+            sent = PILL_PHOTO_SENT if (answer.extra or {}).get("photo_card", {}).get("source") == "pill_modal" else ENVELOPE_PHOTO_SENT
+            turns += [ChatMessage(role="user", content=(m.content.strip() or sent)[:2000]), ChatMessage(role="assistant", content=modal[:2000])]
+            continue
         if m.role != "user" or not m.content.strip():
             continue
-        answer = messages[i + 1] if i + 1 < len(messages) and messages[i + 1].role == "assistant" else None
         if answer is not None and answer.status == "done" and answer.content.strip():
             turns += [ChatMessage(role="user", content=m.content[:2000]), ChatMessage(role="assistant", content=answer.content[:2000])]
         elif i == len(messages) - 2 and answer is not None and answer.status == "pending" and not (answer.extra or {}).get("photo_card"):
@@ -168,6 +174,38 @@ def history_messages(history: ChatHistoryRepository, conversation_id: int) -> li
     turns = turns[-HISTORY_LIMIT:]
     # 자르고 나서 AI 답으로 시작하면 뺀다 (사용자 말로 시작해야 번갈아 온다)
     return turns[1:] if turns and turns[0].role == "assistant" else turns
+
+
+ENVELOPE_PHOTO_SENT = "(약 봉투 사진을 올렸어요)"
+PILL_PHOTO_SENT = "(알약 사진을 올렸어요)"
+
+
+def envelope_modal_summary(message: StoredMessage) -> str | None:
+    """약 봉투 모달(source 'envelope_modal')·알약 모달('pill_modal')에서 남긴 카드면 AI에게 넘길 한 줄: '사진에서 찾은 약: A (1회 1정 · 하루 3번 · 3일), B'.
+
+    예전 채팅 사진 카드는 확인 안 된 글자(잘못 읽은 이름)도 담고 있어 넘기지 않는다 (이름이 약 데이터에서 확인된 모달 카드만).
+    """
+    card = (message.extra or {}).get("photo_card") if message.status == "done" else None
+    if not card or card.get("source") not in ("envelope_modal", "pill_modal") or not card.get("drugs"):
+        return None
+    if card["source"] == "pill_modal":
+        # 알약 모달(2026-12-29): 사진으로 찾은 후보 중 사용자가 고른 약 — 확정이 아니라는 것도 AI에게 알린다
+        d = card["drugs"][0]
+        mark = f" (식약처 각인 {d['imprint']})" if d.get("imprint") else ""
+        return f"알약 사진으로 찾은 후보 중 사용자가 고른 약{mark}: {d['name']} — 사진으로 찾은 것이라 같은 약인지는 약사 확인이 필요해요."
+    items = []
+    for d in card["drugs"]:
+        how = [
+            f"1회 {d['amount']}{d.get('unit') or ''}" if d.get("amount") else "",
+            f"하루 {d['times_per_day']}번" if d.get("times_per_day") else "",
+            f"{d['days']}일" if d.get("days") else "",
+            d.get("timing") or "",
+        ]
+        how = " · ".join(h for h in how if h)
+        items.append(f"{d['name']} ({how})" if how else d["name"])
+    date = card.get("dispense_date")
+    when = f" (조제일자 {date[:4]}-{date[4:6]}-{date[6:]})" if date else ""
+    return f"사진에서 찾은 약{when}: " + ", ".join(items)
 
 
 @dataclass(frozen=True)

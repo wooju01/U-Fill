@@ -35,9 +35,10 @@ export function redirectToLogin() {
   window.location.href = `/login?next=${encodeURIComponent(next)}`
 }
 
-export async function request(path, { method = 'GET', params, json, formData } = {}) {
+// signal: AbortController.signal — 화면에서 요청을 끊을 때 (알약 사진 '분석 취소'). 끊으면 ABORTED 오류
+export async function request(path, { method = 'GET', params, json, formData, signal } = {}) {
   const query = params ? `?${new URLSearchParams(params)}` : ''
-  const options = { method, headers: {} }
+  const options = { method, headers: {}, signal }
   // 저장된 토큰이 있으면 매 요청에 자동으로 붙인다
   const token = localStorage.getItem(TOKEN_KEY)
   if (token) options.headers['Authorization'] = `Bearer ${token}`
@@ -52,6 +53,7 @@ export async function request(path, { method = 'GET', params, json, formData } =
   try {
     res = await fetch(`${path}${query}`, options)
   } catch {
+    if (signal?.aborted) throw new ApiError({ code: 'ABORTED', message: '요청을 취소했어요.', status: 0 })
     throw new ApiError({ code: 'NETWORK_ERROR', message: '서버에 연결할 수 없습니다.', status: 0 })
   }
   // 접속할 때마다 서버가 보내주는 갱신 토큰이 있으면 저장한다 (슬라이딩 세션)

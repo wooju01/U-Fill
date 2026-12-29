@@ -28,6 +28,13 @@ from app.services.ocr import (
 from tests.conftest import assert_error, assert_ok
 
 
+@pytest.fixture(autouse=True)
+def _agree_before_photo_api(request):
+    """API를 부르는 테스트는 건강정보 동의를 먼저 한다 (사진 분석은 동의가 있어야 한다, 2026-12-29)."""
+    if "auth_headers" in request.fixturenames:
+        request.getfixturevalue("health_consent")
+
+
 def _png(width: int, height: int) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (width, height), "white").save(buf, format="PNG")
@@ -553,7 +560,7 @@ def test_lookup_then_part_match_suggestion_and_not_found():
 
     res = analyze_envelope(_ReadingOCR(LOOKUP_READING), _Jobs(), catalog, b"", lookup)
     # 못 찾은 '알비스정'은 앞·뒤 한 글자를 뺀 검색어로 한 번 더 찾는다. 흐린 글자 앞의 '에디'로도 찾는다
-    assert asked == [["알비스정", "디에스장용", "에디"], ["비스정", "알비스"]]
+    assert asked == [["알비스정", "디에스장용", "에디"], ["비스정", "알비스"], ["알비"]]
     albis, medilac = res.drugs
     # 또렷하게 읽었지만 어디에도 없음 → 이름 + '약 데이터에서 찾지 못했어요'
     assert (albis.name, albis.not_found, albis.unclear) == ("알비스정", True, False)
@@ -1000,7 +1007,7 @@ def test_missing_drug_is_read_again_larger_then_db_and_api():
     """DB에 없으면 사진을 크게 다시 읽은 이름으로 공공 API까지 찾는다. 실제로 있는 약만 제안하고 이름은 바꾸지 않는다."""
     catalog, asked, steps = _Catalog({}), [], []
 
-    def lookup(terms):
+    def lookup(terms, near=None):
         asked.append(terms)
         if "액사딘캡슐" in terms:
             catalog.products.append(AXADIN)
@@ -1017,7 +1024,7 @@ def test_missing_drug_is_read_again_larger_then_db_and_api():
     assert (drug.name, drug.suggestions, drug.not_found) == ("역사던캡슐150mg", [AXADIN], False)
     assert asked[-1] == ["액사딘캡슐", "액사딘"] and steps == ["prepare", "match", "reread", "finish"]
     # 다시 읽어도 없으면 처음 결과 그대로
-    drug = analyze_envelope(Ocr(first, _reading("전혀다른시럽")), _Jobs(), _Catalog({}), b"", lambda terms: None).drugs[0]
+    drug = analyze_envelope(Ocr(first, _reading("전혀다른시럽")), _Jobs(), _Catalog({}), b"", lambda terms, near=None: None).drugs[0]
     assert drug.not_found and not drug.suggestions
 
 
@@ -1057,7 +1064,7 @@ def _permit_lookup(answered=(), cancelled=()):
     """조회 함수 흉내: 부른 검색어 중 answered에 있는 것만 허가정보가 답한다."""
     from app.providers.drug_label.base import PermitReport
 
-    def lookup(terms):
+    def lookup(terms, near=None):
         lookup.asked.append(terms)
         lookup.report.answered |= set(terms) & set(answered)
         if set(terms) & set(answered):
@@ -1233,6 +1240,53 @@ def test_clear_front_letters_are_used_too():
     assert front_part(clear, "라니스정") is None
 
 
+def test_clear_but_missing_name_is_searched_by_first_two_letters():
+    # 또렷하게 읽었는데 어디에도 없는 이름은 틀리게 읽은 것 — 앞 두 글자로 한 번 더 찾는다 (사용자 결정)
+    # 실측: '라베졸정10mg'을 '라베종정 10mg'(네 글자 모두 0.99)으로 읽어 '라베종정'·'베종정'·'라베종' 모두 0건
+    from app.providers.ocr.base import OcrReading
+    from app.services.ocr import analyze_envelope
+
+    reading = OcrReading(
+        lines=["약품명 및 용량 | 투약량 | 횟수 | 일수", "라베종정 10mg | 1 | 2 | 7"],
+        tokens=(("약품명 및 용량 | 투약량 | 횟수 | 일수\n라베종정 10mg | 1 | 2 | 7", 0.99),),
+    )
+    asked, names = [], []
+
+    class Ocr:
+        def read(self, image, progress=None):
+            return reading
+
+        def read_larger(self, image, on_start=None):
+            raise AssertionError("제안이 있으면 크게 다시 읽지 않는다")
+
+    class Jobs:
+        def save(self, job):
+            pass
+
+    class Catalog:
+        def similar_names(self, kind, name, limit):
+            return []
+
+        def names_containing(self, kind, part, limit):
+            return [n for n in names if part in n][:limit]
+
+        def names_starting(self, kind, prefix, limit):
+            return [n for n in names if n.startswith(prefix)][:limit]
+
+        def names_by_letters(self, kind, name, limit):
+            return []
+
+    def lookup(terms, near=None):
+        asked.append((terms, near))
+        if near and "라베" in near:
+            names[:] = ["라베졸정10mg(라베프라졸나트륨)", "라베프라졸정20mg"]
+
+    [d] = analyze_envelope(Ocr(), Jobs(), Catalog(), b"", lookup).drugs
+    assert asked[-1] == (["라베"], {"라베": ["라베종정 10mg"]})
+    # 이름 전체가 많이 닮은 약만 제안하고, 읽은 이름은 바꾸지 않는다
+    assert d.name == "라베종정 10mg" and not d.verified and d.suggestions == ["라베졸정10mg(라베프라졸나트륨)"]
+
+
 def test_lookup_asks_permit_then_dur_then_e_drug(monkeypatch):
     # 검색어마다 허가정보 → DUR → e약은요. 앞에서 찾았으면 다음은 부르지 않고, 실패하면 다음으로 간다 (사용자 결정)
     from types import SimpleNamespace
@@ -1301,3 +1355,49 @@ def test_timed_out_lookup_is_not_called_unlisted():
     lookup.report.timed_out = True
     d = _albis(lookup, _Catalog({}, []))
     assert d.lookup_failed and not d.not_found
+
+
+# ─── 분석한 사진 저장 (2026-12-29) ───
+
+
+def test_envelope_needs_health_consent(client):
+    # 동의 없이는 사진을 읽지 않는다 (OCR 전에 403). auth_headers를 쓰지 않아 자동 동의가 붙지 않게 직접 가입한다
+    from app.dependencies import consents_repo_dep, users_repo_dep
+    from app.main import app
+    from app.repositories.consents import InMemoryConsentsRepository
+    from app.repositories.users import InMemoryUsersRepository
+
+    # 덮어쓴 의존성은 client 픽스처가 끝날 때 모두 되돌린다
+    users = InMemoryUsersRepository()
+    app.dependency_overrides[users_repo_dep] = lambda: users
+    app.dependency_overrides[consents_repo_dep] = lambda: InMemoryConsentsRepository()
+    client.post("/api/v1/auth/signup", json={"login_id": "noconsent", "password": "hongpass-2026"})
+    token = client.post("/api/v1/auth/login", json={"login_id": "noconsent", "password": "hongpass-2026"}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    files = {"image": ("envelope.png", _png(800, 600), "image/png")}
+    assert_error(client.post("/api/v1/ocr/envelope", files=files, headers=headers), 403, "CONSENT_REQUIRED")
+    assert_error(client.post("/api/v1/ocr/envelope/stream", files=files, headers=headers), 403, "CONSENT_REQUIRED")
+
+
+def test_envelope_saves_shrunk_photo(client, auth_headers, health_consent):
+    files = {"image": ("envelope.png", _png(3000, 2000), "image/png")}
+    assert_ok(client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers))
+    assert len(health_consent._items) == 1
+    _, kind, data, mime = health_consent._items[0]
+    assert kind == "envelope" and mime == "image/jpeg"
+    with Image.open(io.BytesIO(data)) as img:
+        assert max(img.size) == 1600  # 원본(3000px)이 아니라 줄인 사진
+
+
+def test_envelope_stream_saves_photo_when_done(client, auth_headers, health_consent):
+    files = {"image": ("envelope.png", _png(800, 600), "image/png")}
+    res = client.post("/api/v1/ocr/envelope/stream", files=files, headers=auth_headers)
+    assert '"type":"done"' in res.text
+    assert [p[1] for p in health_consent._items] == ["envelope"]
+
+
+def test_withdraw_consent_deletes_analysis_photos(client, auth_headers, health_consent):
+    files = {"image": ("envelope.png", _png(800, 600), "image/png")}
+    assert_ok(client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers))
+    body = assert_ok(client.delete("/api/v1/consents/health_info", headers=auth_headers))
+    assert body["deleted_analysis_photos"] == 1 and health_consent._items == []

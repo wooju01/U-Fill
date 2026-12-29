@@ -5,7 +5,7 @@ import { ROUTES } from '../../constants/routes.js'
 import { useTypewriter } from '../../hooks/useTypewriter.js'
 import DrugNameLink from '../drug/DrugNameLink.jsx'
 import { TraceFooter, ToolGroup, groupSteps } from './AgentTrace.jsx'
-import PhotoConfirm from './PhotoConfirm.jsx'
+import PhotoSummary from './PhotoSummary.jsx'
 import SourceList from './SourceList.jsx'
 import PlaceMapCard from '../pharmacy/PlaceMapCard.jsx'
 import PhotoModal from '../common/PhotoModal.jsx'
@@ -31,7 +31,7 @@ function Links({ text, partial }) {
   for (const m of text.matchAll(DRUG_LINK)) {
     if (m.index > last) parts.push(text.slice(last, m.index))
     parts.push(
-      <DrugNameLink key={`l${m.index}`} id={Number(m[2])} fullLink={false}>
+      <DrugNameLink key={`l${m.index}`} id={Number(m[2])}>
         {m[1]}
       </DrugNameLink>,
     )
@@ -310,7 +310,7 @@ function StoredPhoto({ messageId, conversationId }) {
   return <ChatPhoto src={src} />
 }
 
-export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedPhoto }) {
+export default function MessageBubble({ message, onSuggest }) {
   const { shown, typing } = useTypewriter(message.content ?? '', Boolean(message.animate))
 
   if (message.role === 'user') {
@@ -352,7 +352,7 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
         <TraceSegments message={message} shown={shown} typing={typing} working={working} />
         {/* 방금 받은 답만 바로 찾고, 다시 연 대화는 '지도 보기'를 눌러야 찾는다 (위치 권한을 다시 묻지 않게) */}
         {finished && message.placeMap && <PlaceMapCard place={message.placeMap.place} kinds={message.placeMap.kinds} autoStart={!!message.mapAutoStart} />}
-        {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} onAdded={onAddedPhoto} />}
+        {finished && message.photo && <PhotoSummary photo={message.photo} />}
         {finished && message.links?.length > 0 && <PageLinks items={message.links} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}
         {finished && <SourceList sources={message.sources} labelSources={message.labelSources} webSources={message.webSources} recordSources={message.recordSources} />}

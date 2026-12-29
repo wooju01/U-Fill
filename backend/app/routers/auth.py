@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.dependencies import (
+    analysis_photos_repo_dep,
     AuthContext,
     auth_context_dep,
     care_visits_repo_dep,
@@ -17,6 +18,7 @@ from app.dependencies import (
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import auth_rate_limit
 from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.analysis_photos import AnalysisPhotosRepository
 from app.repositories.chat_history import ChatHistoryRepository
 from app.repositories.consents import ConsentsRepository
 from app.repositories.date_memos import DateMemosRepository
@@ -81,10 +83,11 @@ def withdraw_account(
     consents_repo: ConsentsRepository = Depends(consents_repo_dep),
     history_repo: ChatHistoryRepository = Depends(chat_history_repo_dep),
     sessions: SessionsRepository = Depends(sessions_repo_dep),
+    analysis_photos: AnalysisPhotosRepository = Depends(analysis_photos_repo_dep),
 ) -> WithdrawAccountResponse:
     """회원탈퇴: 계정과 저장된 모든 사용자 정보(복약·진찰·메모·동의·대화)를 함께 지운다. 복구할 수 없다."""
     counts = service.withdraw_account(
         users, meds_repo, visits_repo, memos_repo, consents_repo, history_repo,
-        sessions, user.id, ctx.sid,
+        sessions, user.id, ctx.sid, analysis_photos,
     )
     return WithdrawAccountResponse(**counts)

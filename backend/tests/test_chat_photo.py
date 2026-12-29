@@ -355,3 +355,89 @@ def test_chat_photo_analysis_error_leaves_failed_card(client, agreed, monkeypatc
     asked, card = assert_ok(client.get(f"/api/v1/chat/conversations/{newest['id']}", headers=agreed))["messages"]
     assert asked["extra"]["photo_stored"] is True
     assert card["status"] == "error" and card["extra"]["photo_card"]["failed"] == "OCR 서버에 연결할 수 없어요."
+
+
+# ---------- 채팅의 약 봉투 모달 (2026-12-28): 모달에서 끝난 분석 결과를 대화에 남긴다 ----------
+import json  # noqa: E402
+
+MODAL_CARD = {
+    "drugs": [
+        {"name": "타이레놀정500밀리그람", "amount": "1", "unit": "정", "times_per_day": 3, "days": 3, "timing": "식후 30분"},
+        {"name": "무코스타정", "times_per_day": 3},
+    ],
+    "dispense_date": "20261228",
+}
+
+
+def test_envelope_record_needs_consent(client, auth_headers, consents):
+    data = {"card": json.dumps(MODAL_CARD)}
+    assert_error(client.post("/api/v1/chat/envelope-record", data=data, files=IMAGE, headers=auth_headers), 403, "CONSENT_REQUIRED")
+
+
+def test_envelope_record_saves_photo_and_card(client, agreed):
+    data = {"card": json.dumps(MODAL_CARD), "question": "타이레놀정500밀리그람 어떤 약이야?"}
+    body = assert_ok(client.post("/api/v1/chat/envelope-record", data=data, files=_big_photo(), headers=agreed))
+    detail = assert_ok(client.get(f"/api/v1/chat/conversations/{body['conversation_id']}", headers=agreed))
+    asked, card = detail["messages"]
+    assert asked["extra"]["photo"] is True and asked["extra"]["photo_stored"] is True
+    saved = card["extra"]["photo_card"]
+    assert card["id"] == body["message_id"] and card["status"] == "done"
+    assert saved["source"] == "envelope_modal" and saved["dispense_date"] == "20261228"
+    assert [d["name"] for d in saved["drugs"]] == ["타이레놀정500밀리그람", "무코스타정"]
+    assert detail["conversation"]["title"] == "타이레놀정500밀리그람 어떤 약이야?"
+    # 줄인 사진은 내 것만 받는다
+    assert client.get(f"/api/v1/chat/photos/{asked['id']}", headers=agreed).status_code == 200
+
+
+def test_envelope_record_rejects_bad_card(client, agreed):
+    bad = {"card": json.dumps({"drugs": [], "dispense_date": None})}
+    assert_error(client.post("/api/v1/chat/envelope-record", data=bad, headers=agreed), 422, "VALIDATION_ERROR")
+    assert_error(client.post("/api/v1/chat/envelope-record", data={"card": "not json"}, headers=agreed), 422, "VALIDATION_ERROR")
+
+
+def test_envelope_modal_card_is_given_to_ai_as_found_drug_list():
+    from app.repositories.chat_history import InMemoryChatHistoryRepository
+    from app.services.chat_jobs import ChatJobs, history_messages, save_photo_card, start_answer
+
+    history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
+    card = {**MODAL_CARD, "question": "", "source": "envelope_modal"}
+    started = save_photo_card(history, jobs, 1, None, "", card)
+    asked = start_answer(history, jobs, 1, started.conversation.id, "나머지 약은 뭐야?")
+    turns = history_messages(history, started.conversation.id)
+    assert [t.role for t in turns] == ["user", "assistant", "user"]
+    assert turns[0].content == "(약 봉투 사진을 올렸어요)"
+    assert turns[1].content == (
+        "사진에서 찾은 약 (조제일자 2026-12-28): 타이레놀정500밀리그람 (1회 1정 · 하루 3번 · 3일 · 식후 30분), 무코스타정 (하루 3번)"
+    )
+    assert turns[2].content == asked.question.content
+
+
+# ---------- 채팅의 알약 모달 (2026-12-29): 후보 중 고른 약 하나와 사진을 대화에 남긴다 ----------
+PILL_CARD = {"kind": "pill", "drugs": [{"name": "타이레놀정500밀리그람(아세트아미노펜)", "imprint": "TY / 500"}]}
+
+
+def test_pill_record_saves_photo_and_one_drug(client, agreed):
+    data = {"card": json.dumps(PILL_CARD)}
+    body = assert_ok(client.post("/api/v1/chat/envelope-record", data=data, files=_big_photo(), headers=agreed))
+    asked, card = assert_ok(client.get(f"/api/v1/chat/conversations/{body['conversation_id']}", headers=agreed))["messages"]
+    assert asked["extra"]["photo_stored"] is True
+    saved = card["extra"]["photo_card"]
+    assert saved["source"] == "pill_modal" and saved["kind"] == "pill"
+    assert saved["drugs"][0]["name"] == "타이레놀정500밀리그람(아세트아미노펜)" and saved["drugs"][0]["imprint"] == "TY / 500"
+
+
+def test_pill_record_needs_exactly_one_drug(client, agreed):
+    two = {**PILL_CARD, "drugs": PILL_CARD["drugs"] * 2}
+    assert_error(client.post("/api/v1/chat/envelope-record", data={"card": json.dumps(two)}, headers=agreed), 422, "VALIDATION_ERROR")
+
+
+def test_pill_modal_card_is_given_to_ai_as_picked_candidate():
+    from app.repositories.chat_history import InMemoryChatHistoryRepository
+    from app.services.chat_jobs import ChatJobs, history_messages, save_photo_card, start_answer
+
+    history, jobs = InMemoryChatHistoryRepository(), ChatJobs()
+    started = save_photo_card(history, jobs, 1, None, "", {**PILL_CARD, "question": "", "source": "pill_modal"})
+    start_answer(history, jobs, 1, started.conversation.id, "이 약 부작용은?")
+    turns = history_messages(history, started.conversation.id)
+    assert turns[0].content == "(알약 사진을 올렸어요)"
+    assert "사용자가 고른 약 (식약처 각인 TY / 500): 타이레놀정500밀리그람(아세트아미노펜)" in turns[1].content

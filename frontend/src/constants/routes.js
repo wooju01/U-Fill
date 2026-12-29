@@ -7,8 +7,9 @@ export const ROUTES = {
   search: '/search',
   drugDetail: (kind, id) => `/drugs/${kind}/${id}`,
   medications: '/medications',
-  envelope: '/envelope',
-  pill: '/pill',
+  photo: '/photo', // 알약·약봉투 검색 (?kind=pill이면 알약)
+  envelope: '/envelope', // 예전 주소 → photo로 넘김
+  pill: '/pill', // 예전 주소 → photo?kind=pill로 넘김
   interactions: '/interactions',
   schedule: '/schedule',
   chat: '/chat',
@@ -20,24 +21,15 @@ export const NAV_ITEMS = [
   { to: ROUTES.search, icon: 'search', label: '약 검색', desc: '사람 약·동물용 약을 이름이나 증상으로' },
   { to: ROUTES.chat, icon: 'chat', label: 'AI 채팅', desc: '식약처 설명서를 근거로 물어보기' },
   { to: ROUTES.medications, icon: 'user', label: '내 정보', desc: '먹는 약과 진료 기록을 한곳에' },
-  { to: ROUTES.envelope, icon: 'doc', label: '약 봉투 사진', desc: '봉투를 찍으면 약 이름과 복용법을' },
-  { to: ROUTES.pill, icon: 'pill', label: '알약 사진', desc: '각인·모양·색으로 무슨 약인지' },
+  { to: ROUTES.photo, icon: 'camera', label: '알약·약봉투 검색', desc: '봉투는 약 이름·복용법을, 알약은 무슨 약인지' },
   { to: ROUTES.pharmacies, icon: 'pin', label: '약국/병원 찾기', desc: '지금 문 연 곳을 지도에서' },
 ]
 
-// 휴대폰 아래 탭 (components/common/BottomTabs). 사진 탭은 약 봉투·알약을 고르는 시트를 연다
+// 휴대폰 아래 탭 (components/common/BottomTabs). 사진 탭은 알약·약봉투 검색 화면으로 바로 간다
 export const MOBILE_TABS = [
   { to: ROUTES.search, label: '검색', icon: 'search', match: [ROUTES.search, '/drugs/'] },
   { to: ROUTES.chat, label: 'AI 채팅', icon: 'chat' },
-  {
-    label: '사진',
-    icon: 'camera',
-    match: [ROUTES.envelope, ROUTES.pill],
-    children: [
-      { to: ROUTES.envelope, label: '약 봉투', emoji: '📄', hint: '봉투·영수증 읽기' },
-      { to: ROUTES.pill, label: '알약', emoji: '💊', hint: '각인·모양으로 찾기' },
-    ],
-  },
+  { to: ROUTES.photo, label: '사진', icon: 'camera' },
   { to: ROUTES.pharmacies, label: '약국', icon: 'pin' },
   { to: ROUTES.medications, label: '내 정보', icon: 'user' },
 ]

@@ -47,10 +47,11 @@ class ConsentAgreeRequest(BaseModel):
 
 
 class ConsentWithdrawResponse(ApiResponse):
-    """동의 철회 결과. 동의 기록과 저장된 진료·투약 정보, 채팅에 올린 사진을 함께 지운다."""
+    """동의 철회 결과. 동의 기록과 저장된 진료·투약 정보, 채팅·알약·약봉투 검색에 올린 사진을 함께 지운다."""
 
     key: str
     agreed: bool = False
     deleted_medications: int = 0
     deleted_visits: int = 0
     deleted_chat_photos: int = 0
+    deleted_analysis_photos: int = 0

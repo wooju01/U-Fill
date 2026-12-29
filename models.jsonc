@@ -170,7 +170,7 @@
           "special": true,
           "parallel": 1,
           "alias": "datalab-to/surya-ocr-2.5",
-          "gpu": false
+          "gpu": true
         }
       }
     },

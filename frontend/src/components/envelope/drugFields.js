@@ -125,8 +125,6 @@ export function applyEdit(drug, edit, check) {
 // 글자 모양('정'으로 끝남 등)으로는 정하지 않는다 (사용자 결정). 확인된 약만 내 약 목록에 넣는다
 export const isConfirmed = (drug, chosen) => Boolean(chosen || drug.verified || drug.cancelled)
 
-// '찾은 약' 아래 안내: 잘못 읽어 못 찾은 약이 말없이 빠지지 않게 (글자 자체는 보여 주지 않음)
-export const MISSING_NOTE = '봉투에 있는 약이 빠졌으면 직접 추가해 주세요.'
 export const LOOKUP_FAILED_NOTE = '식약처가 답하지 않아 확인하지 못한 글자가 있어요. 잠시 뒤 다시 분석해 주세요.'
 
 // '찾은 약' 칸에 둘지: 확인된 약 + 비슷한 약이 있어 사용자가 고를 수 있는 약. 나머지 글자는 화면에 보여 주지 않는다 (사용자 결정)

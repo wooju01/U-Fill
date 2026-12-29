@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from app.core.exceptions import AppError, NotFoundError
 from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.analysis_photos import AnalysisPhotosRepository
 from app.repositories.chat_history import ChatHistoryRepository
 from app.repositories.consents import ConsentFormsRepository, ConsentsRepository
 from app.repositories.medications import MedicationsRepository
@@ -73,8 +74,9 @@ def withdraw_consent(
     user_id: str,
     consent_key: str,
     chat_history: ChatHistoryRepository | None = None,
+    analysis_photos: AnalysisPhotosRepository | None = None,
 ) -> dict:
-    """동의 철회: 약속대로 저장된 진료·투약 정보와 채팅에 올린 사진을 함께 지운다. 없으면 0건으로 성공한다.
+    """동의 철회: 약속대로 저장된 진료·투약 정보와 채팅·알약·약봉투 검색에 올린 사진을 함께 지운다. 없으면 0건으로 성공한다.
 
     채팅은 대화(글)는 남기고 사진만 지운다 (동의서 2026-12-16 버전: 철회 시 채팅에 올린 사진 삭제).
     """
@@ -83,5 +85,11 @@ def withdraw_consent(
         deleted_meds = meds_repo.delete_all(user_id)
         deleted_visits = visits_repo.delete_all(user_id)
         deleted_photos = chat_history.delete_user_photos(int(user_id)) if chat_history is not None else 0
+        deleted_analysis = analysis_photos.delete_user(int(user_id)) if analysis_photos is not None else 0
         repo.delete(user_id, consent_key)
-    return {"deleted_medications": deleted_meds, "deleted_visits": deleted_visits, "deleted_chat_photos": deleted_photos}
+    return {
+        "deleted_medications": deleted_meds,
+        "deleted_visits": deleted_visits,
+        "deleted_chat_photos": deleted_photos,
+        "deleted_analysis_photos": deleted_analysis,
+    }

@@ -122,6 +122,17 @@ export function findPhotoDrugs(image, { question = '', conversationId = null } =
   return request(ENDPOINTS.chatPhoto, { method: 'POST', formData })
 }
 
+// 약 봉투 모달(2026-12-28)에서 '이 약으로 질문하기'를 누르면: 사진과 찾은 약 목록을 대화에 남긴다 (질문은 이어서 askChat으로)
+// card: { drugs: [{ name, amount, unit, times_per_day, days, timing }], dispense_date }. image는 없어도 된다 (새로고침해서 사진이 사라짐)
+export function recordEnvelope(image, card, { question = '', conversationId = null } = {}) {
+  const formData = new FormData()
+  formData.append('card', JSON.stringify(card))
+  if (image) formData.append('image', image, 'photo.jpg')
+  formData.append('question', question)
+  if (conversationId) formData.append('conversation_id', String(conversationId))
+  return request(ENDPOINTS.chatEnvelopeRecord, { method: 'POST', formData })
+}
+
 // 사진 카드에서 한 일 (used: 고른 약으로 질문함, added: 내 정보에 추가함)
 export const markPhotoCard = (messageId, mark) => request(ENDPOINTS.chatPhotoCard(messageId), { method: 'PATCH', json: mark })
 

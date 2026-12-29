@@ -8,6 +8,7 @@ import { HEALTH_INFO_CONSENT, addCareVisit, clearChatPhotoCache, addMedication, 
 import { TOKEN_KEY } from '../api/client.js'
 import { clearComboList } from '../hooks/comboList.js'
 import { clearEnvelopeAnalysis } from '../hooks/envelopeAnalysis.js'
+import { clearPillAnalysis } from '../hooks/pillAnalysis.js'
 import { ROUTES } from '../constants/routes.js'
 import { SLOT_HOURS, TIME_SLOTS } from '../constants/drugs.js'
 import { inputClass } from '../styles/classes.js'
@@ -247,6 +248,7 @@ export default function Medications() {
       // 서버에서 세션까지 폐기했으니 토큰만 버리고 로그인 화면으로 (서버 로그아웃 호출은 401 자동 이동과 겹쳐서 안 함)
       localStorage.removeItem(TOKEN_KEY)
       clearEnvelopeAnalysis()
+      clearPillAnalysis()
       clearComboList()
       clearChatPhotoCache()
       navigate(ROUTES.login)
@@ -880,7 +882,7 @@ function MedNameLink({ med, name }) {
       </button>
       {busy && <p className="mt-0.5 text-[11px] font-bold text-emerald-600">약 정보를 찾는 중…</p>}
       {notice && <p className="mt-0.5 text-[11px] font-bold text-slate-500">{notice}</p>}
-      {openId != null && <DrugDetailModal id={openId} onClose={() => setOpenId(null)} fullLink={false} />}
+      {openId != null && <DrugDetailModal id={openId} onClose={() => setOpenId(null)} />}
     </>
   )
 }

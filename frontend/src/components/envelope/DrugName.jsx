@@ -17,8 +17,8 @@ function cancelledText(state, date) {
 // 고른 버튼을 다시 누르면 선택을 취소한다. 고르면 사진에서 읽은 글자를 아래에 작게 남긴다 (봉투와 비교하게)
 // 이름에 흐린 글자가 있었던 약(unclear)은 이름 대신 '글자가 흐려서 읽을 수 없어요'를 보여 주고, 그 아래에
 // 흐린 글자를 '?'로 바꾼 사진 글자(read_text)를 보여 준 뒤 제안 버튼을 둔다 — 봉투의 실제 글자와 비교해 고르게
-// fullLink: 상세 창의 '크게 보기' (채팅은 숨김). verifiedText: 확인됨 문구
-export default function DrugName({ drug, chosen, onChoose, drugId, check, onRecheck, fullLink, verifiedText = '약 데이터에 있어요' }) {
+// verifiedText: 확인됨 문구
+export default function DrugName({ drug, chosen, onChoose, drugId, check, onRecheck, verifiedText = '약 데이터에 있어요' }) {
   if (!drug.name && !drug.unclear) return <Unread />
   // 봉투에 '...'으로 잘려 인쇄된 이름은 잘린 표시(…)를 붙여 보여 준다
   const name = drug.name && drug.truncated ? `${drug.name}…` : drug.name
@@ -28,7 +28,7 @@ export default function DrugName({ drug, chosen, onChoose, drugId, check, onRech
     <div className="space-y-1">
       <p>
         {chosen || name ? (
-          <DrugNameLink id={drugId} fullLink={fullLink}>{chosen ?? name}</DrugNameLink>
+          <DrugNameLink id={drugId}>{chosen ?? name}</DrugNameLink>
         ) : (
           <span className="text-amber-700">⚠ 글자가 흐려서 읽을 수 없어요</span>
         )}

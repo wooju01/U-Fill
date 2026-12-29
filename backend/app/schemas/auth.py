@@ -108,3 +108,4 @@ class WithdrawAccountResponse(ApiResponse):
     deleted_memos: int = 0
     deleted_consents: int = 0
     deleted_conversations: int = 0
+    deleted_analysis_photos: int = 0

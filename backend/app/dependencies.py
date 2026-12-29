@@ -47,6 +47,11 @@ from app.repositories.care_visits import (
     InMemoryCareVisitsRepository,
     SqlCareVisitsRepository,
 )
+from app.repositories.analysis_photos import (
+    AnalysisPhotosRepository,
+    InMemoryAnalysisPhotosRepository,
+    SqlAnalysisPhotosRepository,
+)
 from app.repositories.chat_history import ChatHistoryRepository, InMemoryChatHistoryRepository, SqlChatHistoryRepository
 from app.repositories.consents import (
     ConsentFormsRepository,
@@ -80,6 +85,7 @@ _pharmacy_cache = PharmacyCache()
 # mock 저장소 (서버 재시작 시 초기화)
 _care_visits_memory = InMemoryCareVisitsRepository()
 _consents_memory = InMemoryConsentsRepository()
+_analysis_photos_memory = InMemoryAnalysisPhotosRepository()
 _consent_forms_memory = InMemoryConsentFormsRepository()
 _date_memos_memory = InMemoryDateMemosRepository()
 _medications_memory = InMemoryMedicationsRepository()
@@ -690,6 +696,14 @@ def date_memos_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[
         yield _date_memos_memory
     else:
         yield from (SqlDateMemosRepository(s) for s in db_session_dep())
+
+
+def analysis_photos_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[AnalysisPhotosRepository]:
+    """알약·약봉투 검색 화면에서 분석한 사진 (보기용으로 줄인 것)."""
+    if settings.use_mock_db:
+        yield _analysis_photos_memory
+    else:
+        yield from (SqlAnalysisPhotosRepository(s) for s in db_session_dep())
 
 
 def consents_repo_dep(settings: Settings = Depends(get_settings)) -> Iterator[ConsentsRepository]:
