@@ -6,15 +6,18 @@ use chrono::{Duration, NaiveDate};
 use crate::{
     config::DISCLAIMER,
     errors::AppError,
+    providers::llm::make_llm,
     repositories::medications::{MedicationsRepository, SqlMedicationsRepository},
     schemas::{medications::Medication, summary::SummaryResponse},
-    services::mock_clients::LlmClient,
     state::AppState,
 };
 
 use super::interactions::judge_interactions;
 
 const SYSTEM: &str = "복용 현황을 한 문장으로 부드럽게 정리하라. 의학적 판단은 하지 마라.";
+/// AI 한 줄을 만들지 못했을 때 대신 붙이는 안내 문장. 규칙 줄 2개는 그대로 둔다.
+const SUMMARY_FALLBACK: &str =
+    "매일 같은 시간에 챙겨 드시고, 궁금한 점은 의사나 약사와 상의하세요.";
 
 fn slots_of(med: &Medication) -> &[String] {
     &med.time_slots
@@ -53,7 +56,7 @@ pub fn is_current(med: &Medication, today: NaiveDate) -> bool {
     start <= today && today < start + Duration::days(days.max(1))
 }
 
-/// 복용 상태 요약. 조합 경고는 조합 경고 화면(F08·F09)과 같은 판정 (약 데이터 + 저장된 약 성분),
+/// 복용 상태 요약. 조합 경고는 조합 경고 화면(F08·F09)과 같은 판정 (약 데이터 + 식약처 DUR),
 /// 오늘 먹는 약끼리만 본다.
 pub async fn summarize(state: &AppState, user_id: &str) -> Result<SummaryResponse, AppError> {
     let meds: Vec<Medication> = if state.use_mock_db() {
@@ -127,10 +130,14 @@ pub async fn summarize(state: &AppState, user_id: &str) -> Result<SummaryRespons
         }
     }
 
-    if !state.settings.is_mock("llm") {
-        return Err(AppError::not_implemented("LLM 연동은 5단계에서 붙인다."));
-    }
-    lines.push(LlmClient::generate(SYSTEM, &lines[0]));
+    // 마지막 한 줄만 AI가 만든다 (Python `summarize`와 같다).
+    // AI가 없거나 실패해도 규칙 줄은 그대로 두고 안내 문장을 붙인다 (에러로 죽지 않음).
+    let llm = make_llm(&state.settings, None);
+    let last = llm.generate(SYSTEM, &lines[0]).await.unwrap_or_else(|e| {
+        tracing::warn!("복용 요약 문장 실패: {}", e.message);
+        SUMMARY_FALLBACK.to_string()
+    });
+    lines.push(last);
     Ok(SummaryResponse {
         disclaimer: DISCLAIMER.to_string(),
         user_id: user_id.to_string(),

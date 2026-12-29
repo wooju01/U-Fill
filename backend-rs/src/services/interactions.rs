@@ -1,26 +1,36 @@
 //! F08 병용금기 + F09 효능군 중복 + 같은 성분 중복. 판정은 규칙으로 하고, AI는 설명만 한다.
 //! Python `services/interactions.py`의 대응이다.
 //!
-//! 약 정보는 우리 약 카탈로그(`DrugCatalog`), 판정 근거는 식약처 DUR이다.
-//! 같은 성분 중복은 성분 이름으로 판정한다.
+//! 약 정보는 우리 약 카탈로그(`DrugCatalog`), 판정 근거는 식약처 DUR(병용금기·효능군중복)이다.
+//! 같은 성분 중복은 성분 이름으로 규칙이 판정한다. 성분은 약 데이터 → (비어 있으면)
+//! DUR 품목정보 → 제품명 괄호 순서로 얻는다.
 //! 약 카탈로그가 mock이면(mock 테스트) mock 예시 규칙으로 판정한다 (같은 성분 중복은 그대로).
-//! 실제 DUR API 조회는 5단계라, mock이 아닐 때는 조회 불가(키 없음)와 같이
-//! 판정 없이 확인 못한 약으로만 알린다. 같은 성분 중복은 저장된 약 성분으로 판정한다.
+//! 실경로에서는 성분·효능군(DUR API만 부름)을 병용금기와 동시에 찾는다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::{
     config::DISCLAIMER,
     errors::AppError,
+    providers::{
+        llm::make_llm,
+        public_data::dur::{self, DurApiClient, make_dur_client},
+    },
     repositories::drugs::SqlDrugsRepository,
     rules::interaction_rules::{
-        ContraindicationHit, DuplicateHit, MedItem, SameIngredientHit, find_contraindications,
-        find_efficacy_duplicates, find_same_ingredients, ingredients_from_name,
+        ContraindicationHit, DuplicateHit, MedItem, SameIngredientHit, Taboo,
+        find_contraindications, find_efficacy_duplicates, find_group_duplicates,
+        find_same_ingredients, find_taboo_hits, ingredients_from_name,
     },
-    schemas::interactions::{
-        ContraindicationWarning, DuplicateWarning, InteractionResponse, SameIngredientWarning,
+    schemas::{
+        drugs::{ComboTaboo, DrugDetail},
+        interactions::{
+            ContraindicationWarning, DuplicateWarning, InteractionResponse, SameIngredientWarning,
+        },
     },
-    services::mock_clients::{DrugCatalog, DurLookups, LlmClient, MockDrugCatalog},
+    services::mock_clients::{DrugCatalog, DurLookups, MockDrugCatalog},
     state::AppState,
 };
 
@@ -60,10 +70,173 @@ fn dur_of(state: &AppState) -> DurLookups {
     }
 }
 
+/// 품목기준코드별 DUR 조회 기억 (서버 메모리, 하루).
+/// Python `dependencies.py`의 `_efficacy_cache`·`_ingredient_cache`와 같다.
+static DUR_CACHE: LazyLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 효능군·성분 기억이 유효한 시간 (Python `EFFICACY_TTL_SECONDS`와 같다).
+const DUR_CACHE_TTL: Duration = Duration::from_secs(86400);
+
+fn dur_cached(kind: &str, code: &str) -> Option<Vec<String>> {
+    DUR_CACHE.lock().ok().and_then(|map| {
+        map.get(&format!("{kind}:{code}")).and_then(|(at, value)| {
+            if at.elapsed() < DUR_CACHE_TTL {
+                Some(value.clone())
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn dur_remember(kind: &str, code: &str, value: Vec<String>) {
+    if let Ok(mut map) = DUR_CACHE.lock() {
+        map.insert(format!("{kind}:{code}"), (Instant::now(), value));
+    }
+}
+
+/// 저장·조회 묶음(`ComboTaboo`) → 판정용(`Taboo`).
+fn taboo_list(items: &[ComboTaboo]) -> Vec<Taboo> {
+    items
+        .iter()
+        .map(|c| Taboo {
+            ingredient: c.ingredient.clone(),
+            products: c.products.clone(),
+            reason: c.reason.clone(),
+        })
+        .collect()
+}
+
+/// DUR API에서 병용금기를 받아 DB에 저장한다. 실패하면 `None` (확인 못한 약).
+/// Python `make_combo_taboo_fetcher`의 `fetch`와 같다.
+async fn fetch_and_store_taboos(
+    sql: &SqlDrugsRepository,
+    client: &DurApiClient,
+    drug_id: i64,
+    code: &str,
+) -> Option<Vec<Taboo>> {
+    let (rows, total) = match client.fetch_combo_taboos(code).await {
+        Ok(done) => done,
+        Err(e) => {
+            tracing::warn!("DUR 병용금기 조회 실패 (drug_id={drug_id}): {}", e.message);
+            return None;
+        }
+    };
+    let items = dur::group_combo_taboos(&rows);
+    let truncated = (rows.len() as i64) < total;
+    // 저장에 실패하면 조회도 없었던 것으로 본다 (실패한 쿼리가 세션을 망가뜨릴 수 있음).
+    if let Err(e) = sql
+        .save_combo_taboos(drug_id, items.clone(), total, truncated)
+        .await
+    {
+        tracing::warn!("DUR 병용금기 저장 실패 (drug_id={drug_id}): {e}");
+        return None;
+    }
+    Some(taboo_list(&items))
+}
+
+/// 약마다 병용금기(상대 성분별 묶음). 조회 못 했으면 `None`.
+/// Python `judge`의 병용금기 부분과 같다: DB 세션을 쓰므로 하나씩 순서대로 본다.
+/// 저장된 게 있으면 DB에서, 없으면 DUR API를 불러 저장한다 (30일 지나면 다시 조회).
+async fn fetch_taboos(
+    sql: Option<&SqlDrugsRepository>,
+    client: Option<&DurApiClient>,
+    details: &[DrugDetail],
+    codes: &[Option<String>],
+) -> Vec<Option<Vec<Taboo>>> {
+    let mut out = Vec::with_capacity(details.len());
+    for (detail, code) in details.iter().zip(codes.iter()) {
+        out.push(match (sql, client, code) {
+            (Some(sql), Some(client), Some(code)) => match sql.get_combo_taboos(detail.id).await {
+                Ok(Some((items, _, _))) => Some(taboo_list(&items)),
+                Ok(None) => fetch_and_store_taboos(sql, client, detail.id, code).await,
+                Err(e) => {
+                    tracing::warn!("DUR 병용금기 저장 조회 실패 (drug_id={}): {e}", detail.id);
+                    None
+                }
+            },
+            _ => None,
+        });
+    }
+    out
+}
+
+/// 약마다 성분: 약 데이터 → (비어 있으면) DUR 품목정보 → 제품명 괄호 속 성분.
+/// 끝내 모르면 빈 값(비교하지 않음). Python `_ingredients`와 같다.
+/// 공공 API만 부르므로 동시에 조회한다.
+async fn resolve_ingredients(
+    client: Option<&DurApiClient>,
+    details: &[DrugDetail],
+) -> Vec<Vec<String>> {
+    // 같은 작업 안에서 함께 폴링한다 (스레드를 새로 내지 않음).
+    futures_util::future::join_all(details.iter().map(|d| async move {
+        if !d.ingredients.is_empty() {
+            return d.ingredients.clone();
+        }
+        if d.kind != "human" {
+            return ingredients_from_name(&d.product_name);
+        }
+        let code = d.item_code.as_deref().filter(|c| !c.is_empty());
+        let (Some(code), Some(client)) = (code, client) else {
+            return ingredients_from_name(&d.product_name);
+        };
+        if let Some(hit) = dur_cached("ingredients", code) {
+            return if hit.is_empty() {
+                ingredients_from_name(&d.product_name)
+            } else {
+                hit
+            };
+        }
+        match client.fetch_ingredients(code).await {
+            Ok(names) => {
+                dur_remember("ingredients", code, names.clone());
+                if names.is_empty() {
+                    ingredients_from_name(&d.product_name)
+                } else {
+                    names
+                }
+            }
+            // 성분 조회 실패는 저장 안 함. 제품명 괄호로 견준다.
+            Err(e) => {
+                tracing::warn!("DUR 성분 조회 실패 (품목기준코드={code}): {}", e.message);
+                ingredients_from_name(&d.product_name)
+            }
+        }
+    }))
+    .await
+}
+
+/// 품목기준코드마다 DUR 효능군 이름들 (실패는 `None`). 공공 API만 부르므로 동시에 조회한다.
+/// Python `_lookup_all`과 같다 (실패는 저장 안 함).
+async fn lookup_efficacy(
+    client: Option<&DurApiClient>,
+    codes: &[Option<String>],
+) -> Vec<Option<Vec<String>>> {
+    futures_util::future::join_all(codes.iter().map(|code| async move {
+        let code = code.as_deref()?;
+        let client = client?;
+        if let Some(hit) = dur_cached("efficacy", code) {
+            return Some(hit);
+        }
+        match client.fetch_efficacy_groups(code).await {
+            Ok(groups) => {
+                dur_remember("efficacy", code, groups.clone());
+                Some(groups)
+            }
+            Err(e) => {
+                tracing::warn!("DUR 효능군 조회 실패 (품목기준코드={code}): {}", e.message);
+                None
+            }
+        }
+    }))
+    .await
+}
+
 /// 약 번호들의 조합 경고. `missing_ok`면 약 데이터에 없는 번호는 오류 대신 확인 못 한 약으로 센다.
 async fn judge(
     catalog: &DrugCatalog,
     dur: &DurLookups,
+    state: &AppState,
     drug_ids: &[i64],
     missing_ok: bool,
 ) -> Result<Judgement, AppError> {
@@ -103,29 +276,45 @@ async fn judge(
         });
     }
 
-    // 실제 DUR 조회를 붙이기 전이라 조회 함수가 모두 없는 것과 같다
-    // (Python `judge`에서 `taboos`·`efficacy`·`ingredients`가 모두 `None`일 때).
-    // 병용금기·효능군 중복은 판정하지 않고, 같은 성분 중복만 저장된 약 성분으로 판정한다.
+    // 실제 DUR 조회. Python `judge`의 실경로와 같다: 성분·효능군(DUR API만 부름)은
+    // 병용금기와 동시에 찾는다. DUR은 사람 약의 품목기준코드로만 찾는다.
+    // 키가 없으면 조회 함수 없이 둔 것과 같아 확인 못한 약으로만 알린다.
+    let sql = state.pool.clone().map(SqlDrugsRepository::new);
+    let client = make_dur_client(&state.settings).ok();
+    let codes: Vec<Option<String>> = details
+        .iter()
+        .map(|d| {
+            if d.kind == "human" {
+                d.item_code.clone().filter(|c| !c.is_empty())
+            } else {
+                None
+            }
+        })
+        .collect();
+    let (taboos, names, groups) = tokio::join!(
+        fetch_taboos(sql.as_ref(), client.as_ref(), &details, &codes),
+        resolve_ingredients(client.as_ref(), &details),
+        lookup_efficacy(client.as_ref(), &codes),
+    );
     let items: Vec<MedItem> = details
         .iter()
-        .map(|d| MedItem {
+        .zip(&names)
+        .map(|(d, n)| MedItem {
             name: d.product_name.clone(),
-            ingredients: if d.ingredients.is_empty() {
-                ingredients_from_name(&d.product_name)
-            } else {
-                d.ingredients.clone()
-            },
+            ingredients: n.clone(),
             efficacy_group: d.efficacy_group.clone(),
         })
         .collect();
-    let same_ingredients = find_same_ingredients(&items);
-    for d in &details {
-        unchecked.push(d.product_name.clone());
+    let mut unchecked = unchecked;
+    for ((d, taboo), group) in details.iter().zip(&taboos).zip(&groups) {
+        if taboo.is_none() || group.is_none() {
+            unchecked.push(d.product_name.clone());
+        }
     }
     Ok(Judgement {
-        contraindications: Vec::new(),
-        duplicates: Vec::new(),
-        same_ingredients,
+        contraindications: find_taboo_hits(&items, &taboos),
+        duplicates: find_group_duplicates(&items, &groups),
+        same_ingredients: find_same_ingredients(&items),
         unchecked,
     })
 }
@@ -138,7 +327,7 @@ pub async fn judge_interactions(
 ) -> Result<Judgement, AppError> {
     let catalog = catalog_of(state)?;
     let dur = dur_of(state);
-    judge(&catalog, &dur, drug_ids, missing_ok).await
+    judge(&catalog, &dur, state, drug_ids, missing_ok).await
 }
 
 fn hit_lines(j: &Judgement) -> String {
@@ -174,7 +363,7 @@ pub async fn check_interactions(
 ) -> Result<InteractionResponse, AppError> {
     let catalog = catalog_of(state)?;
     let dur = dur_of(state);
-    let j = judge(&catalog, &dur, &drug_ids, false).await?;
+    let j = judge(&catalog, &dur, state, &drug_ids, false).await?;
     let contraindications = j
         .contraindications
         .iter()
@@ -207,16 +396,22 @@ pub async fn check_interactions(
             source: h.source.clone(),
         })
         .collect();
+    // 설명이 있으면 AI가 판정 결과를 쉬운 말로 푼다 (Python `check_interactions`와 같다).
+    // AI가 실패해도 판정은 그대로 두고 확인 안내 문장을 붙인다.
+    let llm = make_llm(&state.settings, None);
     let mut explanation = if j.contraindications.is_empty()
         && j.duplicates.is_empty()
         && j.same_ingredients.is_empty()
     {
         NO_WARNING.to_string()
     } else if explain {
-        if !state.settings.is_mock("llm") {
-            return Err(AppError::not_implemented("LLM 연동은 5단계에서 붙인다."));
+        match llm.generate(SYSTEM, &hit_lines(&j)).await {
+            Ok(text) => text,
+            Err(e) => {
+                tracing::warn!("조합 경고 설명 실패: {}", e.message);
+                WARNING_FOUND.to_string()
+            }
         }
-        LlmClient::generate(SYSTEM, &hit_lines(&j))
     } else {
         WARNING_FOUND.to_string()
     };
