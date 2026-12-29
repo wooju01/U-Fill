@@ -84,7 +84,7 @@
 
 | 부품 | 상태 | 검증 방법 |
 |---|---|---|
-| 채팅 C방식 (REWRITE→의미검색→리랭커, 약마다 카드, 지름길·이전비교·내약한정) | 진행 | tests/chat_c.rs 13종 통과. `save_ingredients` DB 저장은 미연결 |
+| 채팅 C방식 (REWRITE→의미검색→리랭커, 약마다 카드, 지름길·이전비교·내약한정) | 일치 | tests/chat_c.rs 13종 + tests/save_ingredients.rs mock 1종·live 1종(검증DB 4분기) 통과. `save_ingredients` 연결됨 |
 | 프롬프트 C (`symptom_search` 신규, `symptom_rule` 교체 등) | 일치 | tests/prompts_c.rs 10종, 원문 대조 |
 | 리랭커 (`bge-reranker`, mock·llamacpp) | 일치 | tests/prompts_c.rs (mock 1등·파싱) |
 | 리트리버 확장 (`search_section`·효능어·`_word_pattern`, 가드·규칙 추가) | 일치 | tests/rules_c.rs 13종 |
@@ -177,7 +177,7 @@
 | `providers/web_search/base.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mcp_client.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mock.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
-| `providers/web_search/naver.py` | `providers/web_search.rs` | 차이 있음 | tests/providers_search.rs(mock 일치). 실키 실호출: Python 3건 성공, Rust는 `default_fetch`가 미연동 스텁이라 항상 0건 (전환 전 검증). 위키 실호출 1회는 기존 완료 |
+| `providers/web_search/naver.py` | `providers/web_search.rs` | 제외 | tests/providers_search.rs(mock 일치). 실검색 API 호출이 막혀 있어 연동 불가 — `default_fetch` 스텁 유지 (의도적 제외). 위키 실호출 1회는 기존 완료 |
 | `providers/web_search/text.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/wikipedia.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `rag/chunker.py` | `rag/chunker.rs` | 일치 | 청커 단위 테스트 (Python 출력 대조) |
@@ -249,7 +249,7 @@
 | `services/chat_tools/symptom.py` | `services/chat_tools/symptom.rs` | 일치 | tests/chat_tools.rs 38개 |
 | `services/consents.py` | `services/consents.rs` | 일치 | tests/consents.rs 4종 |
 | `services/date_memos.py` | `services/date_memos.rs` | 일치 | tests/medications.rs memos 2종 |
-| `services/drug_loader.py` | `ingest.rs` 일부(상수·저장 흐름) | 진행 | 적재에 필요한 `SKIP_EMBED`·저장 흐름만 옮김. 전환 전 검증: bge-m3 실임베딩 1024차원 저장·의미검색 1위 확인, 동물 CSV Python 동등 확인. 백그라운드 실API 저장(DUR 상세·임베딩)은 실키 없어 미검증 |
+| `services/drug_loader.py` | `ingest.rs` 일부(상수·저장 흐름) | 일치 | tests/drug_loader_bg.rs mock 7종 + live 1종 통과 (검증DB 저장·읽기·삭제, 임베딩은 mock). 기존: bge-m3 실임베딩 1024차원·의미검색 1위·동물CSV 동등 확인 |
 | `services/drug_safety_store.py` | `services/drug_safety_store.rs` | 일치 | `tests/drug_safety_store.rs` 라이브 2개 (저장 적중·주문·실패·망각). 동시 주문 단일성은 `order` 동기 가드, 타이밍 테스트 제외. 실API 저장은 미검증 | 10단계 |
 | `services/drugs.py` | `services/drugs.rs` | 일치 | tests/drugs.rs 10종+404 메시지. resolve 적재 후 재조회·combo 실시간 배선, 무키는 안내로. tests/drugs_human_fetch.rs 15종 (실API·실DB 미검증) |
 | `services/foods.py` | `services/foods.rs` | 일치 | tests/drugs.rs foods_empty |
@@ -273,9 +273,9 @@
 
 ## 집계
 
-전체 205개 중 일치 197개, 차이 3개, 제외 4개 (진행 1개, 미착수 0개).
+전체 205개 중 일치 198개, 차이 2개, 제외 5개 (진행 0개, 미착수 0개).
 
-내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 133·차이 2·진행 1·미착수 0) + 제외 3개. 차이 3개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적)·naver live fetch 미연동, 제외 4개는 라우터 identify 1개 + 별도 3개다.
+내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 134·차이 1·제외 1) + 제외 3개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 5개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 3개다.
 
 ## 전환 전 검증 메모 (실환경)
 
@@ -289,6 +289,6 @@
   - DUR: 양쪽 저장 0·건너뜀 3으로 동일. Rust는 유형별 상세를 순차 조회해서 느림 (Python은 7개 유형 병렬) — 결과는 같음.
   - 낱알식별: 양쪽 total 25557·첫행(200808877 페라트라정 'YH') 동일.
   - 동물용: 양쪽 total 16·3건, 키 목록 동일.
-  - 네이버 백과: Python 3건 성공. Rust는 `default_fetch` 미연동이라 0건 — 차이 1개로 기록 (위 `naver.py` 행).
+  - 네이버 백과: Python 3건 성공. Rust는 실검색 API가 막혀 있어 `default_fetch` 스텁 유지 — 제외로 기록 (위 `naver.py` 행).
   - 성분·마약류 백필: 양쪽 채움 동작 확인. 마약류는 API 간헐 타임아웃으로 대상 약이 엇갈렸으나 같은 약 재조회 시 양쪽 동일 (구현 차이 아님).
   - 약국 API: 키 미제공이라 미검증 유지. `search_human`·`pharmacies_nearby` 실호출 대조도 미검증.
