@@ -37,6 +37,11 @@ _ME = re.compile(
 )
 # 이름 붙은 병원 둘레 ('서울대병원 근처 약국')
 _LANDMARK = re.compile(rf"([가-힣A-Za-z0-9]+(?:병원|의원))\s*(?:{_NEAR_WORD}(?:에|의)?|앞|옆)(?:\s*(?:에\s*)?있는)?\s+(?=\S)")
+# 종류 낱말에 붙여 쓴 말 ('병원알려줘', '약국이랑병원', '약국좀 찾아줘') — 띄어 쓴 것과 똑같이 읽는다
+_KIND_WORD = rf"(?:{_DEPARTMENT}|약국|병원|의원)"
+_GLUED_ASK = re.compile(rf"({_KIND_WORD}(?:들)?(?:이랑|하고|이나|이|을|은|도)?)(?=좀|알려|보여|찾아|추천|어디|있어|있나|있니|있을까|위치|지도)")
+_GLUED_KINDS = re.compile(rf"({_KIND_WORD}(?:이랑|하고|이나|과|와|랑))(?={_KIND_WORD})")
+_GLUED_PLEASE = re.compile(r"(?<![가-힣])좀(?=알려|보여|찾아|추천)")
 # 문을 열었는지 묻는 말
 _OPEN = re.compile(r"(?:문\s*)?(?:을\s*)?(?<![가-힣])(?:연|여는|열린|열었\S{0,2}|열려\S{0,3}|영업\s*(?:중인|중|하는)|진료\s*(?:중인|중|하는)|하는|심야|야간|24시간?)(?![가-힣])|문\s*(?:연|여는)")
 _WHERE = re.compile(r"(?<![가-힣])어디\s*(?:에\s*)?(?:있\S{0,3}|야|예요|에요|인지|인가요|지)?(?![가-힣])|찾아\S{0,4}|찾고|찾을래\S?|지도\S{0,2}|(?<![가-힣])위치(?:가|를|는|좀)?(?![가-힣])")
@@ -103,6 +108,9 @@ def find_place_request(question: str) -> PlaceRequest | None:
         return None
     # 붙여 쓴 '강남역근처약국'도 읽게 띄운다
     text = re.sub(rf"({_NEAR_WORD}|가까운)(?=약국|병원|의원|{_DEPARTMENT})", r"\1 ", text)
+
+    text = _GLUED_KINDS.sub(r"\1 ", text)
+    text = _GLUED_PLEASE.sub("좀 ", _GLUED_ASK.sub(r"\1 ", text))
 
     landmark = ""
     # '근처병원 주변'처럼 이름이 아닌 말이 붙은 것은 아래에서 띄어져 걸리지 않는다
