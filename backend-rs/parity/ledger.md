@@ -251,7 +251,7 @@
 | `services/date_memos.py` | `services/date_memos.rs` | 일치 | tests/medications.rs memos 2종 |
 | `services/drug_loader.py` | `ingest.rs` 일부(상수·저장 흐름) | 진행 | 적재에 필요한 `SKIP_EMBED`·저장 흐름만 옮김. 전환 전 검증: bge-m3 실임베딩 1024차원 저장·의미검색 1위 확인, 동물 CSV Python 동등 확인. 백그라운드 실API 저장(DUR 상세·임베딩)은 실키 없어 미검증 |
 | `services/drug_safety_store.py` | `services/drug_safety_store.rs` | 일치 | `tests/drug_safety_store.rs` 라이브 2개 (저장 적중·주문·실패·망각). 동시 주문 단일성은 `order` 동기 가드, 타이밍 테스트 제외. 실API 저장은 미검증 | 10단계 |
-| `services/drugs.py` | `services/drugs.rs` | 일치 | tests/drugs.rs 10종+404 메시지 |
+| `services/drugs.py` | `services/drugs.rs` | 일치 | tests/drugs.rs 10종+404 메시지. resolve 적재 후 재조회·combo 실시간 배선, 무키는 안내로. tests/drugs_human_fetch.rs 15종 (실API·실DB 미검증) |
 | `services/foods.py` | `services/foods.rs` | 일치 | tests/drugs.rs foods_empty |
 | `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종 |
 | `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종 |
