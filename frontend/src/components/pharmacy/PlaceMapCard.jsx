@@ -100,7 +100,8 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
 
       {center && (
         <>
-          <div className="relative aspect-square w-full border-y border-slate-200">
+          {/* 넓은 화면은 세로를 10cm 더 길게(사용자 요청), 휴대폰은 지도가 화면을 다 덮어 스크롤이 막히지 않게 정사각형 */}
+          <div className="relative aspect-square w-full border-y border-slate-200 sm:aspect-auto sm:h-[calc(418px+10cm)]">
             {useKakao ? (
               <KakaoMap center={center} items={items} selectedId={selectedId} onSelect={setSelectedId} onFail={() => setMapFailed(true)} wheelZoom={false} />
             ) : (
