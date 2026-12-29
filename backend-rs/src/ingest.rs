@@ -637,7 +637,7 @@ impl DrugLabelStore for SqlDrugsRepository {
 
 impl DrugLabelStore for InMemoryDrugsRepository {
     async fn has_source(&self, item_code: &str, source: &str) -> Result<bool, AppError> {
-        use crate::repositories::drugs::DrugsRepository as _;
+        use crate::repositories::drugs::DrugsRepository;
         Ok(DrugsRepository::has_source(self, item_code, source))
     }
 
@@ -646,7 +646,7 @@ impl DrugLabelStore for InMemoryDrugsRepository {
         fetched: RepoDrug,
         source: &str,
     ) -> Result<RepoDrug, AppError> {
-        use crate::repositories::drugs::DrugsRepository as _;
+        use crate::repositories::drugs::DrugsRepository;
         Ok(DrugsRepository::sections_to_store(self, fetched, source))
     }
 
@@ -657,8 +657,10 @@ impl DrugLabelStore for InMemoryDrugsRepository {
         source: &str,
         chunks: Vec<ChunkVector>,
     ) -> Result<i64, AppError> {
-        use crate::repositories::drugs::DrugsRepository as _;
-        Ok(DrugsRepository::save_drug(self, kind, fetched, source, chunks))
+        use crate::repositories::drugs::DrugsRepository;
+        Ok(DrugsRepository::save_drug(
+            self, kind, fetched, source, chunks,
+        ))
     }
 }
 

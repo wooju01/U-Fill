@@ -272,7 +272,7 @@ async fn live_설명서저장임베딩삭제() {
         .await
         .unwrap();
     let chunks: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM drug_chunks JOIN drugs ON drugs.id = drug_chunks.drug_id WHERE drugs.item_code = $1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM drug_chunks JOIN drug_sections ON drug_sections.id = drug_chunks.section_id JOIN drugs ON drugs.id = drug_sections.drug_id WHERE drugs.item_code = $1")
             .bind(code)
             .fetch_one(&pool)
             .await
