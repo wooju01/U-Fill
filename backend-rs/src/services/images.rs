@@ -2,11 +2,12 @@
 //! `providers/vision/qwen.py`·`providers/ocr/surya.py`의 `prepare_image`,
 //! `services/chat_photo.py`의 `shrink_photo`에 대응한다.
 //!
-//! HEIC 스파이크 결론: `image` 크레이트는 PNG만 다룬다
-//! (JPEG 디코더가 오프라인 캐시에 없음). 그래서 JPEG·HEIC·TIFF 디코드와
-//! 모든 리사이즈·회전·JPEG 인코드는 macOS `sips` 자식 프로세스로 한다.
-//! EXIF 방향은 sips가 자동 반영을 안 해서 Rust에서 직접 읽어 `-r`·`-f`로 넘긴다.
-//! Windows는 미지원이다 (아래 `cfg` 분기가 컴파일은 되게 한다).
+//! macOS는 `sips` 자식 프로세스로 JPEG·HEIC·TIFF 디코드와
+//! 리사이즈·회전·인코드를 한다 (EXIF 방향은 sips가 자동 반영을 안 해서
+//! Rust에서 직접 읽어 `-r`·`-f`로 넘긴다).
+//! macOS 바깥(Windows 등)은 `image` 크레이트로 같은 일을 한다:
+//! JPEG·PNG·TIFF 읽기, EXIF 회전, 리사이즈, JPEG·PNG 쓰기.
+//! HEIC 디코더는 크레이트에 없어 바깥에서는 미지원이다.
 
 use serde_json::json;
 
@@ -343,6 +344,72 @@ fn prepare_macos(
     )
 }
 
+/// EXIF 방향 바로잡기 (`image` 회전은 시계 방향 기준).
+/// 5·7은 뒤집기+회전 합성이다 (Pillow `exif_transpose`와 같은 좌표로 직접 대조함).
+#[cfg(not(target_os = "macos"))]
+fn apply_orientation(img: image::RgbImage, orientation: u16) -> image::RgbImage {
+    use image::imageops::{flip_horizontal, flip_vertical, rotate90, rotate180, rotate270};
+    match orientation {
+        2 => flip_horizontal(&img),
+        3 => rotate180(&img),
+        4 => flip_vertical(&img),
+        5 => rotate270(&flip_horizontal(&img)),
+        6 => rotate90(&img),
+        7 => rotate90(&flip_horizontal(&img)),
+        8 => rotate270(&img),
+        _ => img,
+    }
+}
+
+/// 공통 뼈대 (macOS 바깥): 메모리에서 읽기 → 방향 바로잡기 → 목표 크기 계산 → 리사이즈·인코드.
+/// 목표 크기 식은 mac 쪽과 같은 값이다 (바꾸면 양쪽 함께 고칠 것).
+#[cfg(not(target_os = "macos"))]
+fn prepare_other(
+    image: &[u8],
+    target: &dyn Fn(u32, u32) -> (u32, u32),
+    format: &str,
+    quality: Option<u8>,
+) -> Result<Vec<u8>, AppError> {
+    if image.is_empty() {
+        return Err(invalid_image());
+    }
+    // JPEG·PNG·TIFF 등을 읽는다. HEIC은 디코더가 없어 여기서 걸러진다.
+    let decoded = image::load_from_memory(image).map_err(|_| invalid_image())?;
+    let (raw_w, raw_h) = (decoded.width(), decoded.height());
+    if raw_w == 0 || raw_h == 0 {
+        return Err(invalid_image());
+    }
+    let rgb = apply_orientation(decoded.to_rgb8(), exif_orientation(image));
+    let (eff_w, eff_h) = (rgb.width(), rgb.height());
+    let (dst_w, dst_h) = target(eff_w, eff_h);
+    if dst_w == 0 || dst_h == 0 {
+        return Err(invalid_image());
+    }
+    let rgb = if (dst_w, dst_h) != (eff_w, eff_h) {
+        image::imageops::resize(&rgb, dst_w, dst_h, image::imageops::FilterType::Lanczos3)
+    } else {
+        rgb
+    };
+    use image::ImageEncoder;
+    let mut out = Vec::new();
+    if format == "png" {
+        // Python `compress_level=1`(빠름)에 맞춘다.
+        let enc = image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::Adaptive,
+        );
+        enc.write_image(rgb.as_raw(), dst_w, dst_h, image::ExtendedColorType::Rgb8)
+            .map_err(|_| invalid_image())?;
+    } else {
+        let enc =
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.unwrap_or(90));
+        enc.write_image(rgb.as_raw(), dst_w, dst_h, image::ExtendedColorType::Rgb8)
+            .map_err(|_| invalid_image())?;
+    }
+    Ok(out)
+}
+
 /// 사진을 긴 쪽 1024px JPEG로 맞춘다 (휴대폰 사진의 회전 정보도 반영).
 /// Python `providers/vision/qwen.py`의 `prepare_image`와 같다.
 pub fn prepare_qwen(image: &[u8]) -> Result<Vec<u8>, AppError> {
@@ -372,8 +439,25 @@ pub fn prepare_qwen(image: &[u8]) -> Result<Vec<u8>, AppError> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = image;
-        Err(invalid_image())
+        // mac 쪽과 같은 식 (긴 쪽 1024, 작으면 그대로, 반올림).
+        prepare_other(
+            image,
+            &|w, h| {
+                const LONG_SIDE: u32 = 1024;
+                let long = w.max(h);
+                if long <= LONG_SIDE {
+                    (w, h)
+                } else {
+                    let scale = f64::from(LONG_SIDE) / f64::from(long);
+                    (
+                        (f64::from(w) * scale).round() as u32,
+                        (f64::from(h) * scale).round() as u32,
+                    )
+                }
+            },
+            "jpeg",
+            Some(90),
+        )
     }
 }
 
@@ -413,8 +497,31 @@ pub fn prepare_surya(image: &[u8]) -> Result<Vec<u8>, AppError> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = image;
-        Err(invalid_image())
+        // mac 쪽과 같은 식 (최소폭 1440·화소 상한·28칸, 은행원 반올림).
+        prepare_other(
+            image,
+            &|w, h| {
+                const MIN_WIDTH: u32 = 1440;
+                const MAX_PIXELS: f64 = (3072 * 2048) as f64;
+                const GRID: u32 = 28;
+                let mut scale = 1.0;
+                if w < MIN_WIDTH {
+                    scale = f64::from(MIN_WIDTH) / f64::from(w);
+                }
+                if (f64::from(w) * scale) * (f64::from(h) * scale) > MAX_PIXELS {
+                    scale = (MAX_PIXELS / (f64::from(w) * f64::from(h))).sqrt();
+                }
+                let grid_w = ((f64::from(w) * scale / f64::from(GRID)).round_ties_even() as u32
+                    * GRID)
+                    .max(GRID);
+                let grid_h = ((f64::from(h) * scale / f64::from(GRID)).round_ties_even() as u32
+                    * GRID)
+                    .max(GRID);
+                (grid_w, grid_h)
+            },
+            "png",
+            None,
+        )
     }
 }
 
@@ -447,7 +554,25 @@ pub fn shrink_photo(image: &[u8]) -> Option<Vec<u8>> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = image;
-        None
+        // mac 쪽과 같은 식 (긴 쪽 1600, 작으면 그대로, 반올림).
+        prepare_other(
+            image,
+            &|w, h| {
+                const KEEP_SIDE: u32 = 1600;
+                let long = w.max(h);
+                if long <= KEEP_SIDE {
+                    (w, h)
+                } else {
+                    let scale = f64::from(KEEP_SIDE) / f64::from(long);
+                    (
+                        (f64::from(w) * scale).round() as u32,
+                        (f64::from(h) * scale).round() as u32,
+                    )
+                }
+            },
+            "jpeg",
+            Some(80),
+        )
+        .ok()
     }
 }

@@ -56,7 +56,7 @@
 | 44 | `PUT /api/v1/medications/visits/{visit_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 45 | `DELETE /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 46 | `PUT /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
-| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출. envelope_lookup 연결 (허가→DUR→e약·60초·report, mock·무키면 None). tests/envelope_lookup.rs 8종 (실API·실DB 미검증) |
+| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출. envelope_lookup 연결 (허가→DUR→e약·60초·report, mock·무키면 None). tests/envelope_lookup.rs 8종 (실API·실DB 미검증, Windows `image` 경로 통과·PNG 고정물 CRC 수정) |
 | 48 | `POST /api/v1/ocr/envelope/check-name` | 일치 | tests/photo_api.rs 픽스처 대조 (정상+422) | mock 경로 |
 | 49 | `POST /api/v1/ocr/envelope/stream` | 일치 | tests/photo_api.rs NDJSON 줄 순서·형식 대조 | mock 경로. 버퍼 모아 보내기 (진행 중 취소 미연결) |
 | 50 | `POST /api/v1/pharmacies/nearby` | 일치 | tests/providers_search.rs 픽스처 대조 | 5-1·평일 낮 값 |
@@ -84,7 +84,7 @@
 
 | 부품 | 상태 | 검증 방법 |
 |---|---|---|
-| 채팅 C방식 (REWRITE→의미검색→리랭커, 약마다 카드, 지름길·이전비교·내약한정) | 진행 | tests/chat_c.rs 13종 통과. `save_ingredients` DB 저장은 미연결 |
+| 채팅 C방식 (REWRITE→의미검색→리랭커, 약마다 카드, 지름길·이전비교·내약한정) | 일치 | tests/chat_c.rs 13종 + tests/save_ingredients.rs mock 1종·live 1종(검증DB 4분기) 통과. `save_ingredients` 연결됨 |
 | 프롬프트 C (`symptom_search` 신규, `symptom_rule` 교체 등) | 일치 | tests/prompts_c.rs 10종, 원문 대조 |
 | 리랭커 (`bge-reranker`, mock·llamacpp) | 일치 | tests/prompts_c.rs (mock 1등·파싱) |
 | 리트리버 확장 (`search_section`·효능어·`_word_pattern`, 가드·규칙 추가) | 일치 | tests/rules_c.rs 13종 |
@@ -177,7 +177,7 @@
 | `providers/web_search/base.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mcp_client.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mock.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
-| `providers/web_search/naver.py` | `providers/web_search.rs` | 차이 있음 | tests/providers_search.rs(mock 일치). 실키 실호출: Python 3건 성공, Rust는 `default_fetch`가 미연동 스텁이라 항상 0건 (전환 전 검증). 위키 실호출 1회는 기존 완료 |
+| `providers/web_search/naver.py` | `providers/web_search.rs` | 제외 | tests/providers_search.rs(mock 일치). 실검색 API 호출이 막혀 있어 연동 불가 — `default_fetch` 스텁 유지 (의도적 제외). 위키 실호출 1회는 기존 완료 |
 | `providers/web_search/text.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/wikipedia.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `rag/chunker.py` | `rag/chunker.rs` | 일치 | 청커 단위 테스트 (Python 출력 대조) |
@@ -249,16 +249,16 @@
 | `services/chat_tools/symptom.py` | `services/chat_tools/symptom.rs` | 일치 | tests/chat_tools.rs 38개 |
 | `services/consents.py` | `services/consents.rs` | 일치 | tests/consents.rs 4종 |
 | `services/date_memos.py` | `services/date_memos.rs` | 일치 | tests/medications.rs memos 2종 |
-| `services/drug_loader.py` | `ingest.rs` 일부(상수·저장 흐름) | 진행 | 적재에 필요한 `SKIP_EMBED`·저장 흐름만 옮김. 전환 전 검증: bge-m3 실임베딩 1024차원 저장·의미검색 1위 확인, 동물 CSV Python 동등 확인. 백그라운드 실API 저장(DUR 상세·임베딩)은 실키 없어 미검증 |
+| `services/drug_loader.py` | `ingest.rs` 일부(상수·저장 흐름) | 일치 | tests/drug_loader_bg.rs mock 7종 + live 1종 통과 (검증DB 저장·읽기·삭제, 임베딩은 mock). 기존: bge-m3 실임베딩 1024차원·의미검색 1위·동물CSV 동등 확인 |
 | `services/drug_safety_store.py` | `services/drug_safety_store.rs` | 일치 | `tests/drug_safety_store.rs` 라이브 2개 (저장 적중·주문·실패·망각). 동시 주문 단일성은 `order` 동기 가드, 타이밍 테스트 제외. 실API 저장은 미검증 | 10단계 |
 | `services/drugs.py` | `services/drugs.rs` | 일치 | tests/drugs.rs 10종+404 메시지. resolve 적재 후 재조회·combo 실시간 배선, 무키는 안내로. tests/drugs_human_fetch.rs 15종 (실API·실DB 미검증) |
 | `services/foods.py` | `services/foods.rs` | 일치 | tests/drugs.rs foods_empty |
 | `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종. judge DUR 병렬 실경로·explain LLM 설명 배선, 키 없으면 unchecked로. tests/summary_interactions.rs 11종 (실DUR·실LLM 미검증) |
 | `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종. SQL 카탈로그 배선 (저장 읽기·pending, 무키 501은 Python과 동일). 라우터 실DB 분기 연결. tests/medication_caution_safety.rs 8종 (실DB·실API 미검증) |
 | `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF. 동시저장 ADD_LOCK·주의 prefetch 배선 (mock은 무시, 실DB는 미리 계산·실패해도 등록 유지). tests/meds_add_lock_prefetch.rs 3종 (실DB 워밍 미검증) |
-| `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결) |
+| `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결). Windows `image` 경로에서도 56개 통과 |
 | `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙. 실조회 배선 (find_live·get_live_detail), 무키는 예시 안내로 폴백. tests/pharmacy_live.rs 13종 (실키 없어 mock으로만) | 5단계 |
-| `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결) |
+| `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결). HEIC은 macOS(sips)만 — Windows는 libheif가 없어 미지원 (JPEG·PNG·TIFF 지원) |
 | `services/schedule.py` | `services/schedule.rs` | 일치 | tests/misc_apis.rs schedule |
 | `services/search.py` | `services/search.rs` | 일치 | 실경로+스트림 mock 완료 (6단계 게이트). 실경로 배선 (load_by_name 재검색·api_search·LATE·animal 실DB). tests/search_real.rs 12종 (실DB·실API·LATE는 키 없어 미검증) | 6단계 |
 | `services/summary.py` | `services/summary.rs` | 일치 | tests/misc_apis.rs summary. 마지막 줄 LLM 실경로, 실패 시 안내 폴백 (Python은 raise, 무키 조건 따라 의도적 차이). tests/summary_interactions.rs 11종 (실LLM·실DUR 미검증) |
@@ -273,9 +273,9 @@
 
 ## 집계
 
-전체 205개 중 일치 197개, 차이 3개, 제외 4개 (진행 1개, 미착수 0개).
+전체 205개 중 일치 198개, 차이 2개, 제외 5개 (진행 0개, 미착수 0개).
 
-내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 133·차이 2·진행 1·미착수 0) + 제외 3개. 차이 3개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적)·naver live fetch 미연동, 제외 4개는 라우터 identify 1개 + 별도 3개다.
+내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 134·차이 1·제외 1) + 제외 3개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 5개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 3개다.
 
 ## 전환 전 검증 메모 (실환경)
 
@@ -289,6 +289,7 @@
   - DUR: 양쪽 저장 0·건너뜀 3으로 동일. Rust는 유형별 상세를 순차 조회해서 느림 (Python은 7개 유형 병렬) — 결과는 같음.
   - 낱알식별: 양쪽 total 25557·첫행(200808877 페라트라정 'YH') 동일.
   - 동물용: 양쪽 total 16·3건, 키 목록 동일.
-  - 네이버 백과: Python 3건 성공. Rust는 `default_fetch` 미연동이라 0건 — 차이 1개로 기록 (위 `naver.py` 행).
+  - 네이버 백과: Python 3건 성공. Rust는 실검색 API가 막혀 있어 `default_fetch` 스텁 유지 — 제외로 기록 (위 `naver.py` 행).
   - 성분·마약류 백필: 양쪽 채움 동작 확인. 마약류는 API 간헐 타임아웃으로 대상 약이 엇갈렸으나 같은 약 재조회 시 양쪽 동일 (구현 차이 아님).
   - 약국 API: 키 미제공이라 미검증 유지. `search_human`·`pharmacies_nearby` 실호출 대조도 미검증.
+- 사진 Windows 경로(`image` 크레이트, macOS는 sips 유지): ocr_rules 56·photo_api 12·envelope_lookup 8·images 9(신규 EXIF 6/8 회전 포함) 전부 통과. 합성 이미지 대조에서 크기·회전·형식이 sips 기대값과 같음. HEIC은 `libheif-sys`가 시스템 libheif(pkg-config/vcpkg, MSVC 전용)를 요구해 Windows GNU에서 빌드 불가 — 미지원 유지.

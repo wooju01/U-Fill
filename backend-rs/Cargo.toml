@@ -10,6 +10,7 @@ chrono = { version = "0.4.46", features = ["serde"] }
 dotenvy = "0.15.7"
 encoding_rs = "0.8"
 futures-util = "0.3.34"
+image = "0.25"
 ipnet = "2.11.0"
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 pgvector = { version = "0.4.2", features = ["sqlx"] }
