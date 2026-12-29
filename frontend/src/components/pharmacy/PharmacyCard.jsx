@@ -1,34 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { getPlaceDetail } from '../../api'
-import { useApi } from '../../hooks/useApi.js'
-import { ErrorMessage, Loading } from '../common/Status.jsx'
-import { DAY_LABELS, KINDS, STATUS, distanceText, hoursText, statusText } from './pharmacyFormat.js'
-
-// 요일별 운영 시간, 병원은 진료과목도 (카드를 펼칠 때 불러온다)
-function PlaceDetail({ kind, id }) {
-  const { data, error, loading } = useApi(() => getPlaceDetail(kind, id), [kind, id])
-  if (loading) return <Loading />
-  if (error) return <ErrorMessage error={error} />
-  return (
-    <>
-      {data.departments.length > 0 && (
-        <p className="mb-2 text-sm">
-          <span className="text-slate-500">진료과목</span> {data.departments.join(', ')}
-        </p>
-      )}
-      {data.hours.length === 0 && <p className="text-sm text-slate-500">등록된 {KINDS[kind].hours}이 없어요.</p>}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        {data.hours.map((h) => (
-          <div key={h.day} className="contents">
-            <dt className="text-slate-500">{DAY_LABELS[h.day]}</dt>
-            <dd>{hoursText(h.open_time, h.close_time)}</dd>
-          </div>
-        ))}
-      </dl>
-      {data.hours.length > 0 && <p className="mt-2 text-xs text-slate-400">표시되지 않은 요일은 쉬거나 등록된 시간이 없는 날이에요.</p>}
-    </>
-  )
-}
+import { PlaceActions, PlaceDetail } from './PlaceInfo.jsx'
+import { KINDS, STATUS, distanceText, hoursText, statusText } from './pharmacyFormat.js'
 
 // 약국·병원 한 줄. 누르면 지도에서 고르고 자세한 정보를 펼친다
 export default function PharmacyCard({ item, selected, isSample, onSelect }) {
@@ -66,23 +38,7 @@ export default function PharmacyCard({ item, selected, isSample, onSelect }) {
       {selected && (
         <div className="border-t border-slate-100 p-3">
           <PlaceDetail kind={item.kind} id={item.id} />
-          {!isSample && (
-            <div className="mt-3 flex flex-wrap gap-2 text-sm">
-              {item.tel && (
-                <a href={`tel:${item.tel.replace(/[^\d+]/g, '')}`} className="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-50">
-                  전화 {item.tel}
-                </a>
-              )}
-              <a
-                href={`https://map.kakao.com/link/to/${encodeURIComponent(item.name.replaceAll(',', ' '))},${item.lat},${item.lng}`}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-50"
-              >
-                카카오맵 길찾기
-              </a>
-            </div>
-          )}
+          {!isSample && <PlaceActions item={item} />}
         </div>
       )}
     </li>

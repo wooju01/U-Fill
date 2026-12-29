@@ -26,7 +26,8 @@ function labelNode(text, className) {
 }
 
 // 카카오맵. 불러오지 못하면 onFail을 불러 간이 지도로 바꾸게 한다
-export default function KakaoMap({ center, items, selectedId, onSelect, onFail }) {
+// wheelZoom=false면 휠·두 손가락 확대를 끄고 ＋/－ 버튼으로만 (스크롤되는 화면 안에 넣을 때 스크롤을 가로채지 않게)
+export default function KakaoMap({ center, items, selectedId, onSelect, onFail, wheelZoom = true }) {
   const boxRef = useRef(null)
   const [view, setView] = useState(null) // {maps, map}
   const pins = useMemo(() => groupPins(items), [items])
@@ -39,6 +40,7 @@ export default function KakaoMap({ center, items, selectedId, onSelect, onFail }
       .then((maps) => {
         if (!alive) return
         const map = new maps.Map(boxRef.current, { center: new maps.LatLng(center.lat, center.lng), level: 4 })
+        map.setZoomable(wheelZoom)
         map.addControl(new maps.ZoomControl(), maps.ControlPosition.RIGHT)
         setView({ maps, map })
       })

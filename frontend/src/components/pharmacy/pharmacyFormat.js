@@ -6,6 +6,9 @@ export const KINDS = {
   hospital: { label: '병원', mark: '병', openPin: '#2563eb', badge: 'bg-blue-50 text-blue-700', word: '진료', hours: '진료 시간' },
 }
 
+// 고를 수 있는 거리 범위 (m)
+export const RADIUS_OPTIONS = [500, 1000, 2000, 5000]
+
 export const STATUS = {
   open: { label: '중', badge: 'bg-emerald-100 text-emerald-800' },
   before: { label: '전', badge: 'bg-amber-100 text-amber-800', pin: '#d97706' },
