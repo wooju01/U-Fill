@@ -146,7 +146,7 @@ def test_my_meds_splits_current_and_past():
         med("직접약", "", "", ["아침"]),
     ] + [med(f"옛약{i}", f"2020010{i}", "3") for i in range(1, 6)]
     repo = SimpleNamespace(list=lambda _pid: meds)
-    body = get_my_meds(SimpleNamespace(user_id="1", my_meds=repo)).observation
+    body = get_my_meds(SimpleNamespace(user_id="1", my_meds=repo, my_drugs={})).observation
     assert body.startswith("[지금 먹는 약 · 2개]")
     # 괄호 속 성분·규격은 뺀다 (사용자 요청: 잘 보이게)
     assert "- 타론캡슐 (" in body and "티로프라미드" not in body and "0.1g" not in body and "_(" not in body
@@ -188,7 +188,7 @@ def test_my_meds_adds_efficacy_from_our_db():
         SimpleNamespace(drug_name="직접약", product_name="", dispense_date="", days_total="", time_slots=[],
                         memo=None, dose_once="", doses_daily="", drug_id=None),
     ]
-    ctx = SimpleNamespace(user_id="1", my_meds=SimpleNamespace(list=lambda _p: meds), drug_repo=drugs)
+    ctx = SimpleNamespace(user_id="1", my_meds=SimpleNamespace(list=lambda _p: meds), drug_repo=drugs, my_drugs={})
     body = get_my_meds(ctx).observation
     assert "- 타론캡슐 (효능: 위장운동조절)" in body
     # 답 아래에 붙일 목록: 줄마다 약 하나 + 효능

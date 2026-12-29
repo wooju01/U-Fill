@@ -106,7 +106,7 @@ def test_my_meds_counts_past_narcotics_when_nothing_is_current(monkeypatch):
         return {}
 
     monkeypatch.setattr(records, "_efficacies", fake_efficacies)
-    ctx = SimpleNamespace(user_id="1", my_meds=SimpleNamespace(list=lambda uid: [past("수면정"), past("해열정")]))
+    ctx = SimpleNamespace(user_id="1", my_meds=SimpleNamespace(list=lambda uid: [past("수면정"), past("해열정")]), my_drugs={})
     text = records.get_my_meds(ctx).observation
     assert "- 오늘이 복용 기간인 약은 없어요" in text
     assert "[지난 약(지금 먹는 약 아님) 중 마약류 1개: 수면정(향정신성의약품)]" in text

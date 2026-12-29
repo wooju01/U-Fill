@@ -753,8 +753,9 @@ def test_my_drugs_question_searches_only_my_drug_labels():
             return labels.get(drug_id)
 
     retriever = _Retriever([_hit("다른약정(예시)", "졸음")])
-    ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}, [])
-    ctx.retriever, ctx.drugs = retriever, Drugs()
+    from dataclasses import replace
+
+    ctx = replace(_ctx({"kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}, []), retriever=retriever, drugs=Drugs())
     ctx.my_drugs["items"] = [("수면정(예시)", 1), ("위장정(예시)", 2), ("가져온약(예시)", None)]
     result = find_drugs_by_symptom(ctx)
     assert "수면정(예시): 적혀 있음" in result.observation and "졸음" in result.observation
