@@ -78,6 +78,7 @@ from app.services.chat_tools.interactions import (  # noqa: F401
 )
 from app.services.chat_tools.symptom import (  # noqa: F401
     find_drugs_by_symptom,
+    question_kind,
 )
 from app.services.chat_tools.registry import (  # noqa: F401
     Tool,

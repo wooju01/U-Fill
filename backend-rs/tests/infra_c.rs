@@ -307,8 +307,8 @@ fn ini_is_generated_from_models_jsonc() {
         "bge-reranker 묶음이 있어야 한다"
     );
     assert!(
-        !packs.contains_key("qwen35-pill"),
-        "로컬 LoRA 묶음(qwen35-pill)은 빼야 한다"
+        packs.contains_key("qwen35-pill"),
+        "dev 시험 묶음(qwen35-pill)이 있어야 한다 (로컬 파일이라 없는 PC에서는 ensure가 건너뜀)"
     );
     let rendered = render_ini(&packs).expect("ini를 만들지 못함");
     let on_disk = std::fs::read_to_string(&ini_path).expect("ini 파일을 읽지 못함");

@@ -3,7 +3,7 @@ name: deploy-frontend
 
 on:
   push:
-    branches: [dev-rs]
+    branches: [dev]
     paths:
       - 'frontend/**'
       - '.github/workflows/deploy-frontend.yml'

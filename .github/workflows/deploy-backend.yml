@@ -7,7 +7,7 @@ name: backend
 
 on:
   push:
-    branches: [dev-rs]
+    branches: [dev]
     paths:
       - "backend-rs/**"
       - "backend/**"

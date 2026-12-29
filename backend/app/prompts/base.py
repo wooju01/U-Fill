@@ -57,6 +57,16 @@ class ChatPrompts:
     no_source: str = ""
     # 자료에 마약류(향정 등) 표시가 있을 때 답 끝에 붙이는 지시. 위험 판단은 AI가 한다 (코드는 표시·개수만)
     narcotic_rule: str = ""
+    # (2026-12-23) 증상 도구가 부작용·주의사항·상호작용 글에서 찾은 결과로 답할 때 symptom_rule 대신 쓰는 지시 ({section})
+    section_rule: str = ""
+    # 증상(효능) 답에만 도구 결과 뒤 맨 끝에 붙이는 짧은 다시 말하기 (2026-12-24 — 앞쪽 지시만으로는 카드 모양을 그대로 옮겼음)
+    symptom_tail: str = ""
+    # (2026-12-24 시험) 증상 답을 약마다 따로 쓸 때: 첫머리·끝맺음 지시({names}, 약 카드는 주지 않음)와
+    # 약 하나의 목록 줄·주의 줄 지시({card}). 비어 있으면 예전처럼 한 번에 쓴다
+    symptom_intro: str = ""
+    symptom_drug: str = ""
+    symptom_caution_note: str = ""  # 약 종류의 주의 질문일 때 ({drug_type})
+    symptom_type_note: str = ""  # 약 종류의 부작용 질문일 때 symptom_intro·symptom_drug 뒤에 붙임 ({drug_type})
     # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
     length_markdown: str = ""
     length_whole_drug: str = ""  # 실험 모드: 약을 통째로 물을 때 (칸을 정하지 않음)
@@ -71,9 +81,17 @@ class ChatPrompts:
         label_alcohol: bool = False,
         records: bool = False,
         narcotic: bool = False,
+        symptom_section: str = "",
     ) -> str:
-        head = self.answer_head + (self.web_rule if from_web else "") + (self.symptom_rule if symptom else "")
+        # 증상 도구 결과: 효능 글이면 증상 지시, 부작용 등 다른 항목 글이면 그 항목 전용 지시 — 한 지시문에 둘을 섞으면
+        # 작은 모델이 본문('약 이름 + 용도')을 따라 부작용 목록을 통째로 옮겼음 (2026-12-23 실측 chat-1356)
+        rule = ""
+        if symptom:
+            rule = self.section_rule.format(section=symptom_section) if symptom_section and self.section_rule else self.symptom_rule
+        head = self.answer_head + (self.web_rule if from_web else "") + rule
         text = (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
+        if symptom and not symptom_section and self.symptom_tail:
+            text += self.symptom_tail
         if missing_foods:
             foods = "·".join(missing_foods)
             fill = {"foods": foods, "foods_wa": foods + _wa(foods)}

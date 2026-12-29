@@ -16,8 +16,8 @@ class SearchHit(BaseModel):
     snippet: str
     score: float
     source: str
-    # name: 제품명이 검색어와 일치(오타 허용) / semantic: 임베딩 의미 검색
-    match: Literal["name", "semantic"] = "semantic"
+    # name: 제품명이 검색어와 일치(오타 허용) / semantic: 임베딩 의미 검색 / word: 효능 글에 그 말이 그대로 적혀 있음
+    match: Literal["name", "semantic", "word"] = "semantic"
     permit_status: str | None = None  # 동물용 약: 2023 허가 목록에 있음 / 없음
 
 

@@ -3,7 +3,9 @@
 - 백엔드가 켜질 때 AI를 실제로 쓰면(MOCK_LLM·MOCK_EMBEDDING 중 하나가 false) 꺼져 있을 때만 띄운다.
   따로 켜는 설정은 없다 — 이미 떠 있으면(직접 켠 서버) 그대로 쓴다
 - 백엔드가 꺼져도 llama 서버는 끄지 않는다 (`--reload`로 백엔드가 다시 켜질 때마다 모델을 다시 올리면 수십 초씩 걸림)
-- 상태 파일은 저장소의 `.llm/`에 둔다: `llama-server.pid`(번호), `llama-server.log`(출력). git에는 올리지 않는다
+- 백엔드가 켜져 있는 동안 llama 서버가 꺼지거나 멈추면 다시 켠다(`watch`). `stop`으로 일부러 끈 것은 켜지 않는다
+- 상태 파일은 저장소의 `.llm/`에 둔다: `llama-server.pid`(번호), `llama-server.log`(출력),
+  `stopped`(`stop`으로 끈 표시). git에는 올리지 않는다
 - 띄운 뒤 쓸 모델들을 VRAM에 맞게 조절하고(models.jsonc 순서대로 전부(999)부터 낮춰 올리기,
   결과는 models.local.jsonc) 미리 올린다. 임베딩 → 같이 쓰는 채팅 모델 → 기본 채팅 모델 순이다.
   모델 파일이 없으면 llama 서버가 이때 Hugging Face에서 받는다(첫 질문에서 받느라 시간 초과가 나지 않게).
@@ -51,6 +53,14 @@ HEALTH_TIMEOUT = 2.0
 WAIT_SERVER_SECONDS = 120
 WAIT_MODEL_SECONDS = 60 * 60
 POLL_SECONDS = 3.0
+# 켜져 있는 동안 지켜보기(watch): 확인 간격, 꺼진 것으로 볼 연속 실패 수,
+# 프로세스는 있는데 답이 없을 때 멈춘 것으로 볼 연속 실패 수(약 2분 — 바빠서 늦는 것과 가리려고 넉넉히)
+WATCH_SECONDS = 10.0
+DOWN_CHECKS = 2
+HUNG_CHECKS = 10
+# 다시 켜도 안 살아나면 이만큼씩 늘려 가며 쉰다 (계속 띄우기를 되풀이하지 않게)
+RETRY_SECONDS = 30.0
+RETRY_MAX_SECONDS = 600.0
 
 
 def _root_url(base_url: str) -> str:
@@ -169,8 +179,14 @@ def _log_name() -> object:
         return LOG_FILE
 
 
+def _stopped_file() -> Path:
+    """`stop`으로 일부러 껐다는 표시. 있으면 watch가 다시 켜지 않는다 (start가 지운다)."""
+    return STATE_DIR / "stopped"
+
+
 def start(settings: Settings) -> str:
     """꺼져 있으면 띄우고 무엇을 했는지 한 줄로 돌려준다. 이미 떠 있으면 그대로 둔다."""
+    _stopped_file().unlink(missing_ok=True)
     if is_healthy(settings.llm_base_url):
         return "이미 떠 있음"
     pid = running_pid()
@@ -221,6 +237,13 @@ def _start_windows(settings: Settings) -> str:
 
 
 def stop() -> str:
+    result = _kill()
+    STATE_DIR.mkdir(exist_ok=True)
+    _stopped_file().touch()  # 일부러 끈 것이라 켜져 있는 백엔드가 다시 켜지 않게
+    return result
+
+
+def _kill() -> str:
     pid = running_pid()
     if not pid:
         return "우리가 띄운 llama 서버가 없음 (직접 켠 서버는 그 터미널에서 끄세요)"
@@ -720,6 +743,68 @@ def autostart(settings: Settings, wait_for_models: bool = False) -> None:
     else:
         # 기본 모델은 뒤에서 받고 올린다 (몇 GB를 받는 동안 백엔드 시작을 붙잡지 않게)
         _ensure_in_background(settings)
+
+
+def _is_llama(pid: int) -> bool:
+    """그 번호가 정말 llama 서버인지. 컴퓨터를 다시 켜면 예전 번호를 다른 프로그램이 쓸 수 있어 끄기 전에 확인한다."""
+    command = (["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"] if os.name == "nt"
+               else ["ps", "-p", str(pid), "-o", "command="])
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=10).stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "llama" in out or SCRIPT.name in out
+
+
+def _revive(settings: Settings) -> bool:
+    """꺼진 llama 서버를 다시 띄우고 기본 채팅 모델을 올린다. 서버가 답하면 True."""
+    pid = running_pid()
+    if pid and _is_llama(pid):
+        logger.warning("llama 서버가 응답하지 않아 끄고 다시 켬: %s", _kill())
+    elif pid:
+        PID_FILE.unlink(missing_ok=True)  # 다른 프로그램의 번호 — 건드리지 않고 표시만 지운다
+    logger.warning("llama 서버가 꺼져 있어 다시 켬: %s", start(settings))
+    if not _wait_server(settings.llm_base_url):
+        return False
+    models = _wanted_models(settings)
+    if models:
+        # 마지막(기본 채팅) 모델만 올린다 — 나머지는 이미 받아 두었고 쓸 때 라우터가 올린다
+        _ensure_model(_root_url(settings.llm_base_url), models[-1])
+    return True
+
+
+def _watch_loop(settings: Settings, stopping: threading.Event) -> None:
+    failures, retry = 0, RETRY_SECONDS
+    while not stopping.wait(WATCH_SECONDS):
+        try:
+            if is_healthy(settings.llm_base_url):
+                failures, retry = 0, RETRY_SECONDS
+                continue
+            if _stopped_file().exists():
+                failures = 0
+                continue
+            failures += 1
+            pid = running_pid()
+            if failures < (HUNG_CHECKS if pid and _is_llama(pid) else DOWN_CHECKS):
+                continue
+            failures = 0
+            if _revive(settings):
+                logger.info("llama 서버가 다시 켜짐")
+                continue
+            logger.warning("llama 서버를 다시 켜지 못함 — %.0f초 뒤 다시 시도 (로그 %s)", retry, _log_name())
+        except Exception:  # 지켜보기가 실패해도 백엔드에는 영향이 없게
+            logger.exception("llama 서버 다시 켜기 실패 — %.0f초 뒤 다시 시도", retry)
+        if stopping.wait(retry):
+            return
+        retry = min(retry * 2, RETRY_MAX_SECONDS)
+
+
+def watch(settings: Settings) -> threading.Event:
+    """백엔드가 켜져 있는 동안 llama 서버를 지켜보다가 꺼지면 다시 켠다. 돌려준 Event를 set하면 멈춘다."""
+    stopping = threading.Event()
+    if not (settings.is_mock("llm") and settings.is_mock("embedding")):
+        threading.Thread(target=_watch_loop, args=(settings, stopping), name="llm-watch", daemon=True).start()
+    return stopping
 
 
 if __name__ == "__main__":

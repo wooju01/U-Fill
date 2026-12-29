@@ -5,5 +5,8 @@ from app.schemas.pill import PillLook
 
 
 class MockVision(VisionProvider):
-    def read_pill(self, image: bytes) -> PillLook:
-        return PillLook(imprint="EX", shape="장방형", color="하양", line="-", form="정제")
+    def read_look(self, image: bytes) -> tuple[PillLook, bool]:
+        return PillLook(shape="장방형", color="하양", line="-", form="정제"), False
+
+    def read_imprint(self, image: bytes, turned: bool = False) -> str:
+        return "EX"

@@ -40,7 +40,6 @@ def search_stream(
     top_k: int = Query(5, ge=1, le=50),
     embedder: EmbeddingProvider = Depends(embedding_dep),
     retriever: Retriever = Depends(retriever_dep),
-    llm: LLMProvider = Depends(llm_dep),
     api_search=Depends(api_search_dep),
 ) -> StreamingResponse:
     """공공 API 검색 결과를 API 응답이 올 때마다 한 줄(NDJSON)씩 보낸다.
@@ -50,7 +49,7 @@ def search_stream(
 
     def lines() -> Iterator[str]:
         yield _line({"type": "start", "query": q, "disclaimer": DISCLAIMER})
-        for event in service.unified_search_stream(embedder, retriever, llm, q, kind, top_k, api_search):
+        for event in service.unified_search_stream(embedder, retriever, q, kind, top_k, api_search):
             if "hits" in event:
                 event = {**event, "hits": [h.model_dump() for h in event["hits"]]}
             yield _line(event)

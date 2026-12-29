@@ -25,9 +25,12 @@ from app.providers.public_data.dur import DurApiClient
 from app.providers.public_data.e_drug import EDrugApiClient
 from app.providers.public_data.mock import MockPillIdClient, MockPublicDataClient
 from app.providers.public_data.pill_id import PillIdApiClient
+from app.providers.rerank.base import Reranker
+from app.providers.rerank.llamacpp import LlamaCppReranker
+from app.providers.rerank.mock import MockReranker
 from app.providers.vision.base import VisionProvider
 from app.providers.vision.mock import MockVision
-from app.providers.vision.qwen import QwenVision
+from app.providers.vision.llamacpp import LlamaVision
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.mock import MockWebSearch
 from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
@@ -60,6 +63,13 @@ def make_embedding(settings: Settings) -> EmbeddingProvider:
     )
 
 
+def make_reranker(settings: Settings) -> Reranker:
+    """리랭커 연결 (임베딩과 같은 라우터라 MOCK_EMBEDDING을 따른다)."""
+    if settings.is_mock("embedding"):
+        return MockReranker()
+    return LlamaCppReranker(settings.llm_base_url, settings.request_timeout_seconds)
+
+
 def make_ocr(settings: Settings) -> OCRProvider:
     """채팅 사진 첨부(약 이름 찾기)용 OCR: 약 봉투 분석과 같은 Surya 2.5 서버 (MOCK_OCR=true면 mock)."""
     if settings.is_mock("ocr"):
@@ -76,10 +86,13 @@ def make_envelope_ocr(settings: Settings) -> OCRProvider:
 
 
 def make_vision(settings: Settings) -> VisionProvider:
-    """알약 사진 읽기: MOCK_VISION=false면 8080 라우터의 Qwen2.5-VL 3B."""
+    """알약 사진 읽기: MOCK_VISION=false면 8080 라우터의 MedGemma 2 E4B (겉모습·각인)."""
     if settings.is_mock("vision"):
         return MockVision()
-    return QwenVision(settings.vision_base_url or settings.llm_base_url, settings.vision_model, settings.vision_timeout_seconds)
+    return LlamaVision(
+        settings.vision_base_url or settings.llm_base_url, settings.vision_model,
+        settings.vision_timeout_seconds,
+    )
 
 
 def make_pill_id_client(settings: Settings) -> PillIdClient:
@@ -143,6 +156,11 @@ def make_e_drug_client(settings: Settings) -> EDrugApiClient:
     return EDrugApiClient(settings.e_drug_api_url, settings.data_go_kr_api_key, settings.request_timeout_seconds)
 
 
+def make_dur_client_once(settings: Settings, timeout: float) -> DurApiClient:
+    """안에서 다시 시도하지 않는 DUR 클라이언트 (스트리밍 검색용, 다시 시도는 부르는 쪽이 한 번만 한다)."""
+    return DurApiClient(settings.dur_api_url, settings.dur_api_key, timeout, retries=1)
+
+
 def make_dur_client(settings: Settings) -> DurApiClient:
     """식약처 DUR 품목정보 API (적재 스크립트·제품명 즉시 조회용)."""
     return DurApiClient(settings.dur_api_url, settings.dur_api_key, settings.request_timeout_seconds)
@@ -165,8 +183,8 @@ def make_drug_safety(settings: Settings) -> DrugSafetyProvider:
     )
 
 
-def make_animal_client(settings: Settings) -> AnimalApiClient:
+def make_animal_client(settings: Settings, retries: int = 3) -> AnimalApiClient:
     """농림축산검역본부 동물의약품 허가 현황 API (제품명 실시간 조회용)."""
     return AnimalApiClient(
-        settings.animal_api_url, settings.animal_api_path, settings.animal_api_key, settings.request_timeout_seconds
+        settings.animal_api_url, settings.animal_api_path, settings.animal_api_key, settings.request_timeout_seconds, retries
     )

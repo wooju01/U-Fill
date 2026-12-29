@@ -6,7 +6,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from app.providers.drug_label.base import DrugLabel, DrugLabelProvider
+from app.providers.embedding.base import EmbeddingProvider
+from app.providers.llm.base import LLMProvider
 from app.providers.public_data.base import PublicDataClient
+from app.providers.rerank.base import Reranker
 from app.providers.web_search.base import WebSearchProvider
 from app.providers.web_search.text import keywords, raw_word
 from app.rag.retriever import Retriever
@@ -67,6 +70,19 @@ class ToolContext:
     # 우리 DB를 쓰는 도구는 이 잠금 안에서 하나씩 돈다 (run_tool). 저장소·검색기가 요청 하나의 DB 세션을 같이 쓰는데,
     # 여러 약을 동시에 찾을 때 세션을 여러 스레드가 함께 쓰면 안 된다. replace()로 만든 약별 ctx도 같은 잠금을 쓴다
     db_lock: threading.Lock = field(default_factory=threading.Lock)
+    # 증상으로 약 찾기의 C 방식(AI가 질문 정리 → 우리 DB 그 항목에서 찾기 → 리랭커). 하나라도 없으면 예전 방식(e약은요)만
+    llm: LLMProvider | None = None
+    embedder: EmbeddingProvider | None = None
+    reranker: Reranker | None = None
+    # 식약처에서 받은 성분을 품목기준코드로 DB에 저장 (따로 연 DB 세션 — 답이 끝난 뒤 늦게 온 조회도 저장할 수 있게).
+    # 비우면(mock DB·테스트) 늦은 조회는 버린다
+    save_ingredients: Callable[[str, list[str]], None] | None = None
+    # C 방식 질문 정리 결과를 한 질문 안에서 다시 쓰려고 담아 둔다 (계획 앞에서 한 번 정리하면 도구가 다시 묻지 않음)
+    question_plan: dict = field(default_factory=dict)
+    # (2026-12-24) 이번 질문에 '내 약·내 기록'이 보여 준 약: {"items": [(이름, 우리 약 번호 또는 None), …]}. 비어 있으면 내 약 도구를 부르지 않음.
+    # 있으면 증상 도구는 우리 약 데이터 전체가 아니라 이 약들의 설명서에서만 찾는다 ('내가 먹는 약 중 졸린 거 있어?').
+    # 단계마다 ctx를 복사(replace)해도 이어지도록 question_plan처럼 같은 dict를 함께 쓴다
+    my_drugs: dict = field(default_factory=dict)
 
     @property
     def drug_repo(self) -> DrugsRepository:
@@ -94,6 +110,12 @@ class ToolResult:
     drug_names: tuple[str, ...] | None = None
     # 내 약·내 기록: 답 아래에 붙인 약 목록(appendix)의 약 이름. AI가 같은 목록을 또 옮겨 적은 문장은 보내지 않는다
     record_names: tuple[str, ...] = ()
+    # 증상 도구가 효능이 아닌 항목(부작용·주의사항·상호작용) 글에서 찾았으면 그 항목 이름 — 답 지시를 그 항목 전용으로 바꾼다
+    symptom_section: str = ""
+    # 증상(효능) 질문의 약별 카드 ((약 이름, 카드 글), …) — 답을 약마다 따로 쓸 때 그 약 카드만 AI에게 준다 (2026-12-24)
+    symptom_cards: tuple[tuple[str, str], ...] = ()
+    # 약 종류의 부작용을 물었을 때('감기약 부작용이 뭐야') 그 약 종류 낱말 — 약마다 쓰는 답 지시에 '증상이 아니라 부작용 질문'을 붙인다
+    symptom_focus: str = ""
 
     # 허가가 끝난 약 안내 문장 (규칙이 답 맨 앞에 붙인다. AI에게는 넘기지 않는다)
     notices: tuple[str, ...] = ()
