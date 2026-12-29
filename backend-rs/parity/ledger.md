@@ -56,7 +56,7 @@
 | 44 | `PUT /api/v1/medications/visits/{visit_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 45 | `DELETE /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
 | 46 | `PUT /api/v1/medications/{med_id}` | 일치 | tests/medications.rs 픽스처 대조 | 4단계 |
-| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출 |
+| 47 | `POST /api/v1/ocr/envelope` | 일치 | tests/photo_api.rs 픽스처 대조 | mock 경로. reread는 mock None (실 Surya 필요). 실서버 미호출. envelope_lookup 연결 (허가→DUR→e약·60초·report, mock·무키면 None). tests/envelope_lookup.rs 8종 (실API·실DB 미검증) |
 | 48 | `POST /api/v1/ocr/envelope/check-name` | 일치 | tests/photo_api.rs 픽스처 대조 (정상+422) | mock 경로 |
 | 49 | `POST /api/v1/ocr/envelope/stream` | 일치 | tests/photo_api.rs NDJSON 줄 순서·형식 대조 | mock 경로. 버퍼 모아 보내기 (진행 중 취소 미연결) |
 | 50 | `POST /api/v1/pharmacies/nearby` | 일치 | tests/providers_search.rs 픽스처 대조 | 5-1·평일 낮 값 |
