@@ -77,7 +77,7 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
   const cutOff = loaded.filter((k) => results[k].truncated && radius > (results[k].items.at(-1)?.distance_m ?? 0))
 
   return (
-    <section aria-label={title} className="my-2 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm leading-normal">
+    <section aria-label={title} className="my-2 w-full max-w-[420px] overflow-hidden rounded-lg border border-slate-200 bg-white text-sm leading-normal">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
         <p className="font-semibold text-slate-900">📍 {title}</p>
         <Link to={ROUTES.pharmacies} className="text-xs text-emerald-700 hover:underline">
