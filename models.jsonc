@@ -176,7 +176,7 @@
     },
     "qwen35": {
       // 알약 사진으로 약 찾기: ① 겉모습(모양·색·제형·분할선)과 ② 각인을 따로 물어 JSON으로 읽는다 (약 이름은 식약처 낱알식별 정보에서 코드가 찾음).
-      // Qwen3.5-4B Q4_K_M + 사진 부품 mmproj Q8_0(같은 저장소에 BF16도 있어 mmproj-url로 고름), GPU로 돌린다.
+      // 동료 파인튜닝 알약 LoRA 700 병합본(Q4_K_M) + 사진 부품 mmproj Q8_0(원본 저장소에서 mmproj-url로 받음), GPU로 돌린다.
       // 채팅 모델이 아니라서 프롬프트 묶음은 만들지 않고(chat:false) 서버 옵션만 둔다. 프롬프트는 backend/app/prompts/pill.py.
       // 생각(reasoning)은 끈다. 백엔드를 켤 때 미리 받는다.
       "chat": false,
@@ -184,10 +184,11 @@
       "server": {
         "note": [
           "알약 사진 겉모습·각인: Qwen3.5-4B + mmproj Q8_0 (8080 라우터에서 같이 씀, 사용자 결정 2026-12-24 — 12-23 MedGemma 2 E4B에서 되돌림)",
-          "실측(세운 31조각): 겉모습 색 30/31, 각인은 MedGemma 2 E4B와 같은 점수"
+          "실측(세운 31조각): 겉모습 색 30/31, 각인은 MedGemma 2 E4B와 같은 점수",
+          "알약 LoRA 700 병합본(file-path)으로 교체, mmproj는 원본 저장소 사용 (사용자 결정 2026-12-29)"
         ],
         "options": {
-          "hf-repo": "ggml-org/Qwen3.5-4B-GGUF:Q4_K_M",
+          "file-path": "/Users/home/Server/models/Qwen3.5-4B-pill-lora-700.Q4_K_M.gguf",
           "mmproj-url": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mmproj-Qwen3.5-4B-Q8_0.gguf",
           "c": 4096,
           "b": 1024,
