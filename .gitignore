@@ -31,3 +31,6 @@ SAMPLE/
 
 # Rust (backend-rs 빌드 산출물)
 backend-rs/target/
+
+# 질문 정리 LoRA 학습 결과 (어댑터·로그)
+finetune/question_plan/runs/

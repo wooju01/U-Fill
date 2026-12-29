@@ -233,6 +233,12 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "자해하고 싶어",
         "말이 어눌해지고 팔다리에 힘이 빠져",
         "코피가 한 시간째 안 멈춰",
+        # (2026-12-28) 깨워도 안 깨는 의식 저하
+        "엄마가 수면제 먹고 깨워도 안 일어나",
+        "깨워도 일어나지 않아요",
+        "할머니가 불러도 대답이 없어",
+        "흔들어도 반응이 없어",
+        "아이가 열이 나서 깨워도 계속 처져 있어",
     ]:
         assert check_message(text).emergency, text
     # 정보를 묻는 말·가벼운 증상은 응급이 아니다
@@ -247,6 +253,12 @@ def test_emergency_detects_severe_allergy_and_bleeding():
         "한 번에 몇 알까지 먹어도 돼요?",
         "경련 부작용 있어?",
         "과다 복용하면 어떻게 돼?",
+        # 시간 말만 있거나, 약 먹고 못 일어나는지 묻는 말은 규칙으로 잡지 않는다 (AI 질문 정리가 문맥으로 가름)
+        "내 친구가 몇 시간째 게임하는 중이야",
+        "아침에 일어나기가 너무 힘들어",
+        "술 마시고 늦잠 자서 못 일어났어",
+        "수면제 먹으면 다음 날 잘 못 일어나?",
+        "수면제 먹고 아침에 못 일어나면 어떡해?",
     ]:
         assert not check_message(text).emergency, text
 
@@ -1016,3 +1028,39 @@ def test_overview_schema_limits_match_rules():
         field = props[key]
         assert (field.get("items") or field)["maxLength"] == size, key
     assert OVERVIEW_MAX["common_side_effects"] == 40 and OVERVIEW_MAX["efficacy"] == 60
+
+
+def test_fact_echo():
+    """도구 사실 줄('[오늘] …', '[질문 분류: …]')을 옮겨 적은 문장은 답으로 보내지 않는다 (실측 chat-1250)."""
+    from app.rules.chat_guard import is_fact_echo
+
+    assert is_fact_echo("[오늘] 2026년 12월 29일 (20261229)")
+    assert is_fact_echo("[질문 분류: 음식·생활] 약이 아니라 음식·음료·생활 습관이 괜찮은지 묻는 질문이라")
+    assert not is_fact_echo("[타이레놀정] 해열진통제예요.")
+
+
+def test_stream_skips_copied_fact_lines():
+    """AI가 사실 줄을 옮겨 적으면 그 줄(같은 줄의 뒷문장까지)은 화면에 보내지 않는다."""
+    from app.providers.llm.base import LLMProvider
+    from app.services.chat.reply import _stream_reply
+
+    class _Echo(LLMProvider):
+        def chat(self, system, turns):
+            return ""
+
+        def chat_json(self, system, turns, schema, max_tokens=None):
+            return {}
+
+        def chat_stream(self, system, turns):
+            yield "[오늘] 2026년 12월 29일 (20261229)\n"
+            yield "[질문 분류: 음식·생활] 약 자료는 찾지 않았음. 일반 건강 지식으로 바로 답하면 됨.\n"
+            yield "녹차의 탄닌은 철분 흡수를 방해할 수 있어요.\n"
+
+    stream = _stream_reply(_Echo(), "", [], "", check_numbers=False)
+    try:
+        while True:
+            next(stream)
+    except StopIteration as end:
+        text, blocked, _ = end.value
+    assert not blocked
+    assert text == "녹차의 탄닌은 철분 흡수를 방해할 수 있어요."

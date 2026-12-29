@@ -351,3 +351,31 @@ def test_llm_json_think_gives_budget_only_to_thinking_model():
     plain = LlamaCppLLM(BASE, "medgemma", 5, transport=_transport(handler))
     plain.chat_json_think("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128)
     assert seen["thinking_budget_tokens"] == 0
+
+
+def test_llm_json_plan_turns_on_adapter_only_when_asked():
+    # (2026-12-29, 시험) 질문 정리 LoRA: QUESTION_PLAN_LORA면 질문 정리 요청에만 어댑터 0번을 켜고 생각 0
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"kind": "symptom"}'}}]})
+
+    tuned = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=256, plan_lora=True)
+    assert tuned.chat_json_plan("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128) == {"kind": "symptom"}
+    assert seen["lora"] == [{"id": 0, "scale": 1.0}] and seen["thinking_budget_tokens"] == 0
+
+    # 다른 JSON 요청(계획 등)에는 어댑터 꺼짐(scale 0)을 적어 보낸다
+    seen.clear()
+    tuned.chat_json("시스템", [ChatTurn("user", "질문")], {"type": "object"})
+    assert seen["lora"] == [{"id": 0, "scale": 0.0}]
+    # 답 쓰기에도 꺼짐을 적는다 (적지 않으면 라우터가 어댑터를 켠 채로 씀 — 2026-12-29 실측)
+    seen.clear()
+    tuned.chat("시스템", [ChatTurn("user", "질문")])
+    assert seen["lora"] == [{"id": 0, "scale": 0.0}]
+
+    # 끄면 예전처럼 생각 128
+    seen.clear()
+    base = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=256)
+    base.chat_json_plan("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128)
+    assert "lora" not in seen and seen["thinking_budget_tokens"] == 128

@@ -2,6 +2,8 @@
 
 import logging
 import re
+from dataclasses import replace
+from datetime import date
 
 from app.providers.web_search.text import keywords
 from app.rules.chat_guard import interaction_warning
@@ -12,13 +14,18 @@ from app.rules.interaction_rules import (
     taboo_matches,
 )
 from app.schemas.drugs import DrugDetail
-from app.services.chat_tools.base import ToolContext, ToolResult
+from app.services.chat_tools.base import NAME_WORDS, ToolContext, ToolResult
 from app.services.chat_tools.our_drugs import _find_drugs
 
 logger = logging.getLogger(__name__)
 
 # "내 약", "내가 먹는" 처럼 사용자 자신의 약을 가리키는 말
-_MY_MEDS_WORDS = re.compile(r"내\s*약|내가\s*(먹는|먹고|복용)|복용\s*중")
+# (2026-12-29) '복용 중'만으로는 보지 않는다 — '와파린 복용 중에 아스피린 먹어도 돼?'는 와파린 이야기인데
+# 등록된 내 약 전체가 섞여 엉뚱한 경고가 답 맨 앞에 붙었음(실측 a30-27: '슈다페드정와 슈다페드정는 같은 효능군')
+_MY_MEDS_WORDS = re.compile(
+    r"내\s*약|내가\s*(먹는|먹고|복용)|(?:지금|요즘|현재)\s*(?:먹는|먹고\s*있는|복용\s*중인|복용하는)\s*약|복용\s*중인\s*약"
+)
+
 
 def _named(drug, words: list[str]) -> str | None:
     """우리 데이터의 약이 질문 낱말(약 이름·성분 이름)과 맞으면 부를 이름. 성분으로 맞았으면 질문 낱말 ('와파린')."""
@@ -34,10 +41,16 @@ def _my_drugs(ctx: ToolContext) -> list[DrugDetail]:
     """내 복약 목록의 약 중 약 정보가 있는 것 (로그인했을 때만).
 
     내 약의 drug_id는 F01이 우리 약 데이터(MOCK_DRUG_DB=false면 DB) 번호로 등록한다. 가져온 약(심평원)은 drug_id가 없어 빠진다.
+    지금 먹는 약만(복용 요약 F12와 같은 is_current), 같은 약은 하나만 — 심평원 기록처럼 같은 약이 여러 날짜로 쌓이면
+    같은 약 둘을 '효능군 중복'으로 봤음(실측 a30-27: 2026-01·06에 받은 슈다페드정 두 줄).
     """
+    from app.services.summary import is_current  # 오늘 먹는 약 판단은 복용 요약(F12)과 같은 기준
+
     if not ctx.user_id:
         return []
-    return [d for m in ctx.my_meds.list(ctx.user_id) if m.drug_id is not None and (d := ctx.drug_repo.get_drug(m.drug_id))]
+    today = date.today()
+    ids = dict.fromkeys(m.drug_id for m in ctx.my_meds.list(ctx.user_id) if m.drug_id is not None and is_current(m, today))
+    return [d for i in ids if (d := ctx.drug_repo.get_drug(i))]
 
 
 # 병용금기 사유는 길 수 있어 근거에는 앞부분만
@@ -97,6 +110,20 @@ def _taboo_hits(
     return hits, taboos_by_name
 
 
+def _asked_drugs(ctx: ToolContext, words: list[str]) -> list[DrugDetail]:
+    """검색어(AI가 적은 약 이름)로 찾은 약 + 질문 낱말 중 아직 못 찾은 약 이름으로 하나씩 더 찾은 약.
+
+    AI 검색어에 한 약만 적혀 있어도 질문에 나온 다른 약을 놓치지 않게 (이름 판단은 _find_drugs 그대로 — 제품명 일치만).
+    """
+    found = {d.id: d for d in _find_drugs(ctx)}
+    for w in words:
+        if any(w in d.product_name or any(w in x for x in d.ingredients) for d in found.values()):
+            continue
+        for drug in _find_drugs(replace(ctx, search_text=w)):
+            found.setdefault(drug.id, drug)
+    return list(found.values())
+
+
 def _taboo_list(name: str, taboos: list[dict]) -> str:
     """약 하나만 물었을 때: 함께 쓰면 안 되는 성분 목록 (식약처 DUR)."""
     lines = [f"[식약처 DUR 병용금기] {name} — 함께 쓰면 안 되는 성분 {len(taboos)}개"]
@@ -113,7 +140,10 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
     질문의 약에 대한 경고를 못 찾으면 '경고 없음'으로 답하지 않고 빈 결과를 돌려 식약처 설명서의 상호작용으로 넘어간다
     (실측: '와파린이랑 아스피린 같이 먹어도 돼?'에 "등록된 규칙에서 확인된 경고가 없어요"로 끝남 — 출혈 위험 조합).
     """
-    words = keywords(ctx.asked, limit=5)
+    # 질문 낱말은 넉넉히 본다 — keywords는 뒤쪽 낱말부터 세어 5개로 자르면 긴 질문의 앞 약 이름이 빠짐
+    # (2026-12-29 실측 a30-27: '와파린 복용 중에 두통이 있어서 아스피린 하나 먹으려고 하는데 괜찮아?'에서 와파린이 빠져
+    # 아스피린 하나의 병용금기 목록만 넘어가고 와파린 이야기 없이 답함)
+    words = keywords(ctx.asked, limit=NAME_WORDS)
     mine = bool(_MY_MEDS_WORDS.search(ctx.asked))
     # mock 예시 규칙(와파린+아스피린 등)은 약 데이터가 mock일 때만 (실제 데이터에 예시 경고가 섞이지 않게)
     rules = ctx.client.get_dur_rules() if ctx.client is not None else []
@@ -122,7 +152,7 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
     asked_named: list[tuple[str, DrugDetail]] = []
     seen_words: set[str | None] = set()
     asked_items: list[MedItem] = []
-    for drug in _find_drugs(ctx):
+    for drug in _asked_drugs(ctx, words):
         name = _named(drug, words)
         # 질문의 같은 낱말에 걸린 약('자렐토' → 자렐토정10·15·20밀리그램)은 하나만 쓴다 (실측: 세 제품을 서로 비교하느라
         # '자렐토랑 같이 먹으면 안 되는 약?'에 병용금기 목록을 못 넘김. 채팅이 저장한 약은 성분 칸이 비어 성분으로는 못 가림)
@@ -168,7 +198,9 @@ def check_interactions(ctx: ToolContext) -> ToolResult:
 
     asked_names = {i.name for i in asked_items}
     contra = find_contraindications(items, rules)
-    dup = find_efficacy_duplicates(items, rules)
+    # 효능군 중복은 mock 예시 규칙일 때만 — 실제 데이터의 efficacy_group은 약효 분류('기타의 호흡기관용약')라 범위가 넓고,
+    # 실제 DUR 효능군은 조합 경고(F09)가 따로 판정한다 (2026-12-29, 실측: 실제 DB에서 규칙 없이 기본 문구로 경고가 나옴)
+    dup = find_efficacy_duplicates(items, rules) if ctx.client is not None else []
     if not mine:
         # 내 약을 묻지 않았으면 질문의 약이 들어간 경고만
         contra = [h for h in contra if {h.item_a, h.item_b} & asked_names]

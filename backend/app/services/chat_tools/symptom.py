@@ -85,8 +85,10 @@ C_THINK = 128
 EMERGENCY_NOTE = "지금 상황이 위급할 수 있어요. 바로 119에 전화하거나 가까운 응급실로 가세요."
 # 약을 찾는 질문이 아니라고 AI가 정했을 때 넘기는 사실 (무엇을 말할지는 AI가 정한다)
 C_NOT_DRUG = {
+    # (2026-12-29) '일반 건강 상식으로 답할 수 있는 질문'이라고 적었더니 AI가 그 말을 답 첫 문장으로 옮기거나
+    # '자료가 없어 답할 수 없다'고만 함(실측 chat-1046·1353) → 무엇을 답하면 되는지만 적는다
     "food": "[질문 분류: 음식·생활] 약이 아니라 음식·음료·생활 습관이 괜찮은지 묻는 질문이라 약 자료는 찾지 않았음. "
-    "그 음식·습관이 말한 병(혈당·혈압·간·위 등)에 어떤지는 일반 건강 상식으로 답할 수 있는 질문.",
+    "그 음식·습관이 사용자가 말한 병·상황(혈당·혈압·간·위·임신·수유 등)에 어떤지를 일반 건강 지식으로 바로 답하면 됨.",
     "emergency": "[질문 분류: 응급] 지금 생명이 위험할 수 있는 상황으로 보여 약을 찾지 않았음.",
     "none": "[질문 분류: 약·건강과 관계없음] 약을 찾지 않았음.",
     # (2026-12-22) 이름을 말한 약이 무엇인지 묻는 질문 — 우리 DB에 없는 이름이면 잡담으로 빠져 도구 없이 짐작해 답했음
@@ -135,7 +137,7 @@ def _ask_plan(ctx: ToolContext) -> _Plan | None:
     earlier = ctx.question.replace(last, "").strip() if ctx.question else ""
     content = f"앞 질문: {earlier}\n지금 질문: {last}" if earlier else last
     with error_stage("증상 질문 정리"):
-        raw = ctx.llm.chat_json_think(REWRITE, [ChatTurn("user", content)], REWRITE_SCHEMA, C_THINK)
+        raw = ctx.llm.chat_json_plan(REWRITE, [ChatTurn("user", content)], REWRITE_SCHEMA, C_THINK)
     if not raw or raw.get("kind") not in (*C_SECTION, *C_NOT_DRUG):
         return None
     return _Plan(

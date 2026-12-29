@@ -397,6 +397,27 @@ class MfdsDrugLabel(DrugLabelProvider):
                 names = []
         return names or None
 
+    def etc_otc_of(self, item_code: str) -> str | None:
+        """품목기준코드로 전문/일반 구분: 허가정보(ETC_OTC_CODE) → 없으면 DUR 품목정보. 못 찾았거나 실패하면 None.
+
+        e약은요에는 이 칸이 없어 e약은요로만 저장된 약은 비어 있다 (2026-12-29 실측: 이 PC 사람 약 461개 중 177개).
+        비어 있는 약을 채우는 스크립트(scripts/backfill_etc_otc)와, 약을 저장한 뒤 뒤에서 채우는 일
+        (dependencies.fill_etc_otc_in_background)이 쓴다. 둘 다에 없으면 짐작해 넣지 않는다 (사용자 결정).
+        """
+        if not self._key or not item_code:
+            return None
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            items = _items(self._get(client, self._permit_url, {"item_seq": item_code, "numOfRows": 1}))
+        item = next((i for i in items if str(i.get("ITEM_SEQ") or "") == item_code), None)
+        value = clean_text(item.get("ETC_OTC_CODE")) if item is not None else ""
+        if not value and self._dur is not None:
+            try:
+                value = self._dur.fetch_etc_otc(item_code)
+            except Exception:
+                logger.warning("DUR 전문/일반 조회 실패")
+                value = ""
+        return value or None
+
     def search_permit(self, name: str, limit: int) -> PermitSearch | None:
         """의약품 제품 허가정보에서 제품명에 이 글자가 들어간 약: 살아 있는 약의 설명서 + 허가가 끝난 약의 이름.
         실패(시간 초과 등)하면 None — '없는 약'과 '확인 못 함'을 나눠 알리려고 (사용자 결정).

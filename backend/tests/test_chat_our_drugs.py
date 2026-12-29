@@ -210,10 +210,15 @@ def test_check_interactions_uses_real_dur_combo_taboos():
     assert result.warnings and result.warnings[0][1].startswith("예시응고정과 이트라코나졸은 함께 먹으면 안 되는 조합")
 
     # 금기 목록에 없는 상대는 경고를 지어내지 않는다 (금기 성분 목록과 '목록에 없다고 안전하지 않다'만 넘긴다)
-    ctx = replace(_ctx("예시응고정", "예시응고정이랑 아세트아미노펜 같이 먹어도 돼?"), combo_taboos=combo)
+    ctx = replace(_ctx("예시응고정", "예시응고정이랑 이부프로펜 같이 먹어도 돼?"), combo_taboos=combo)
     result = check_interactions(ctx)
-    assert not result.warnings and "아세트아미노펜" not in result.observation
+    assert not result.warnings and "이부프로펜" not in result.observation
     assert "이 목록에 없다고 함께 먹어도 안전하다는 뜻은 아닙니다." in result.observation
+
+    # 상대 약도 우리 데이터에 있는데(아세트아미노펜 → 타이레놀정) 금기에 없으면 빈 결과 — 식약처 설명서의 상호작용으로 넘어간다
+    # (2026-12-29: 질문 낱말을 넓게 보면서 상대 약도 찾게 됨. 와파린+아스피린처럼 DUR에 없는 위험 조합을 설명서로 확인하게)
+    ctx = replace(_ctx("예시응고정", "예시응고정이랑 아세트아미노펜 같이 먹어도 돼?"), combo_taboos=combo)
+    assert check_interactions(ctx).observation == ""
 
     # 조회가 실패하면 mock 규칙·설명서로 넘어간다 (오류로 채팅을 멈추지 않음)
     def broken(drug_id, item_code):
@@ -221,3 +226,51 @@ def test_check_interactions_uses_real_dur_combo_taboos():
 
     ctx = replace(_ctx("예시응고정", "예시응고정이랑 같이 먹으면 안 되는 약 있어?"), combo_taboos=broken)
     assert check_interactions(ctx).observation == ""
+
+
+def test_my_drugs_only_current_and_once():
+    """내 약은 지금 먹는 약만, 같은 약은 한 번만 (실측 a30-27: 지난 슈다페드정 두 줄이 '같은 효능군'으로 답 맨 앞에 붙음)."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from app.services.chat_tools.interactions import _MY_MEDS_WORDS, _my_drugs
+
+    today = date.today().strftime("%Y%m%d")
+    meds = [
+        SimpleNamespace(drug_id=103, dispense_date=today, days_total="7"),
+        SimpleNamespace(drug_id=103, dispense_date=today, days_total="3"),  # 같은 약을 또 받음
+        SimpleNamespace(drug_id=104, dispense_date="20260109", days_total="3"),  # 지난 약
+        SimpleNamespace(drug_id=None, dispense_date="", days_total=""),  # 약 번호 없는 가져온 약
+    ]
+
+    class Meds:
+        def list(self, user_id):
+            return meds
+
+    ctx = replace(_ctx("타이레놀"), my_meds=Meds())
+    assert [d.id for d in _my_drugs(ctx)] == [103]
+    # '와파린 복용 중에'는 와파린 이야기 — 내 약을 섞지 않는다. '내 약'·'지금 먹는 약'·'복용 중인 약'은 그대로
+    assert not _MY_MEDS_WORDS.search("와파린 복용 중에 두통이 있어서 아스피린 하나 먹으려고 하는데 괜찮아?")
+    for q in ("내 약이랑 같이 먹어도 돼?", "내가 먹는 약", "지금 먹고 있는 약이랑 타이레놀", "복용 중인 약이랑 겹쳐?"):
+        assert _MY_MEDS_WORDS.search(q), q
+
+
+def test_efficacy_duplicates_count_same_drug_once():
+    from app.rules.interaction_rules import MedItem, find_efficacy_duplicates
+
+    same = [MedItem("슈다페드정", ("슈도에페드린",), "기타의 호흡기관용약")] * 2
+    assert find_efficacy_duplicates(same, []) == []
+
+
+def test_interactions_find_drug_named_early_in_long_question():
+    """긴 질문 앞쪽의 약 이름도 찾는다 (실측 a30-27: 뒤쪽 낱말 5개만 봐서 '와파린'이 빠지고 아스피린 하나로 답함)."""
+    from dataclasses import replace
+
+    from app.providers.web_search.text import keywords
+    from app.services.chat_tools.base import NAME_WORDS
+    from app.services.chat_tools.interactions import _asked_drugs
+
+    q = "예시응고정 복용 중에 두통이 있어서 타이레놀 하나 먹으려고 하는데 괜찮아?"
+    ctx = replace(_ctx("타이레놀", q))
+    ids = {d.id for d in _asked_drugs(ctx, keywords(q, limit=NAME_WORDS))}
+    assert 103 in ids and ids & {105, 106}

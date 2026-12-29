@@ -74,8 +74,9 @@ def find_efficacy_duplicates(items: list[MedItem], rules: list[InteractionRule])
     group_rules = {r.ingredient_a: r for r in rules if r.rule_type == "효능군중복"}
     groups: dict[str, list[str]] = {}
     for item in items:
-        if item.efficacy_group:
-            groups.setdefault(item.efficacy_group, []).append(item.name)
+        # 같은 약이 두 번 들어와도 하나로 센다 (같은 약 둘을 중복으로 보지 않게)
+        if item.efficacy_group and item.name not in groups.setdefault(item.efficacy_group, []):
+            groups[item.efficacy_group].append(item.name)
 
     hits: list[DuplicateHit] = []
     for group, names in groups.items():
