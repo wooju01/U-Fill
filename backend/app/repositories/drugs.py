@@ -288,6 +288,50 @@ class SqlDrugsRepository:
                 self.session.rollback()
                 raise
 
+    def codes_missing_etc_otc(self, limit: int, skip: Iterable[str] = ()) -> list[str]:
+        """전문/일반 구분이 빈 사람 약의 품목기준코드 (먼저 저장된 약부터). skip의 코드는 뺀다."""
+        query = (
+            select(Drug.item_code)
+            .where(
+                Drug.kind == "human",
+                Drug.item_code.is_not(None),
+                Drug.item_code != "",
+                or_(Drug.etc_otc.is_(None), Drug.etc_otc == ""),
+            )
+            .order_by(Drug.id)
+            .limit(limit)
+        )
+        if skip := list(skip):
+            query = query.where(Drug.item_code.not_in(skip))
+        return list(self.session.scalars(query))
+
+    def missing_etc_otc_among(self, codes: list[str]) -> list[str]:
+        """이 품목기준코드들 중 저장돼 있고 전문/일반 구분이 빈 사람 약의 코드."""
+        if not codes:
+            return []
+        rows = self.session.scalars(
+            select(Drug.item_code).where(
+                Drug.kind == "human",
+                Drug.item_code.in_(codes),
+                or_(Drug.etc_otc.is_(None), Drug.etc_otc == ""),
+            )
+        )
+        return list(dict.fromkeys(rows))
+
+    def set_etc_otc_by_code(self, item_code: str, value: str) -> bool:
+        """품목기준코드로 찾은 약의 빈 전문/일반 구분을 채운다 (이미 있으면 그대로). 그 약이 없으면 False."""
+        d = self._drug_by_code(item_code)
+        if d is None:
+            return False
+        if not d.etc_otc and value:
+            d.etc_otc = value[:20]
+            try:
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
+                raise
+        return True
+
     def drug_id(self, item_code: str) -> int | None:
         """품목 코드로 DB id (없으면 None)."""
         d = self._drug_by_code(item_code)

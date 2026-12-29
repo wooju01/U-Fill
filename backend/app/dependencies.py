@@ -185,8 +185,55 @@ _looked_up: dict[tuple[str, str], float] = {}
 LOOKUP_TTL_SECONDS = 600
 
 
+# 전문/일반 구분을 허가정보·DUR 둘 다에서 못 찾은 품목기준코드 → 찾아본 시각. 같은 약을 하루 안에 다시 묻지 않는다
+_etc_otc_missed: dict[str, float] = {}
+ETC_OTC_RETRY_SECONDS = 24 * 3600
+
+
+def fill_etc_otc_in_background(codes: list[str], settings: Settings) -> None:
+    """방금 저장한 사람 약 중 전문/일반 구분이 빈 약을 식약처 허가정보 → DUR로 채운다 (2026-12-29 사용자 결정).
+
+    e약은요에는 이 칸이 없어 e약은요로만 저장된 약이 비어 있었다. 둘 다에 없으면 짐작해 넣지 않고 비워 둔다.
+    이미 저장돼 있던 약은 scripts/backfill_etc_otc로 채운다. 실패해도 저장된 약은 그대로다."""
+    if not codes or settings.is_mock("drug_db"):
+        return
+    label = factory.make_drug_label(settings)
+    if not hasattr(label, "etc_otc_of"):  # 식약처 설명서가 mock
+        return
+    now = time.monotonic()
+    for code, at in list(_etc_otc_missed.items()):
+        if now - at > ETC_OTC_RETRY_SECONDS:
+            _etc_otc_missed.pop(code, None)
+    codes = [c for c in dict.fromkeys(codes) if c and c not in _etc_otc_missed]
+    if not codes:
+        return
+    try:
+        with get_sessionmaker()() as session:
+            repo = SqlDrugsRepository(session)
+            codes = repo.missing_etc_otc_among(codes)  # 저장할 때 다른 출처가 이미 채운 약은 빼고
+            if not codes:
+                return
+            with ThreadPoolExecutor(max_workers=min(4, len(codes))) as pool:
+                values = list(pool.map(label.etc_otc_of, codes))
+            filled = 0
+            for code, value in zip(codes, values):
+                if value:
+                    filled += repo.set_etc_otc_by_code(code, value)
+                else:
+                    _etc_otc_missed[code] = time.monotonic()
+            logging.getLogger(__name__).info("전문/일반 채움 %d · 못 찾음 %d", filled, len(codes) - filled)
+    except Exception as error:
+        _warn_failure("전문/일반 구분 채우기 실패", error)
+
+
+def _empty_etc_otc(new) -> list[str]:
+    """새로 저장한 (약, API) 중 사람 약이고 전문/일반 구분이 없는 것의 품목기준코드."""
+    return [d.item_code for d, na in new if na.kind == "human" and d.item_code and not d.etc_otc]
+
+
 def _embed_in_background(drugs, settings: Settings) -> None:
     """요청이 끝난 뒤 새로 받은 약을 임베딩한다. 실패해도 일괄 적재 스크립트가 나중에 채운다."""
+    fill_etc_otc_in_background(_empty_etc_otc(drugs), settings)
     try:
         with get_sessionmaker()() as session:
             drug_loader.embed_and_save(drugs, factory.make_embedding(settings), SqlDrugsRepository(session))
@@ -196,6 +243,7 @@ def _embed_in_background(drugs, settings: Settings) -> None:
 
 def _complete_in_background(drugs, name: str, settings: Settings) -> None:
     """스트리밍 검색 뒤: 빠른 조회로 넣은 약의 전체 정보를 받아 채우고 임베딩한다."""
+    fill_etc_otc_in_background(_empty_etc_otc(drugs), settings)
     try:
         with get_sessionmaker()() as session:
             drug_loader.complete_and_embed(
@@ -222,6 +270,7 @@ def save_chat_labels_in_background(labels: list, settings: Settings) -> None:
             saved = drug_loader.save_labels(labels, repo)
             if saved:
                 log.info("채팅 식약처 설명서 저장: %d건", len(saved))
+                fill_etc_otc_in_background([f.item_code for f, _ in saved if not f.etc_otc], settings)
                 drug_loader.embed_labels(saved, factory.make_embedding(settings), repo, before_each=_chat_jobs.wait_idle)
     except Exception:
         log.exception("채팅 식약처 설명서 저장·임베딩 실패")
@@ -272,6 +321,7 @@ def _save_late_in_background(future, na, name: str, settings: Settings) -> None:
             shown, new = drug_loader.save_fetched(na, fetched, repo)
             _remember_stream(na.source, name, [_to_hit(d, i, na.kind, na.source) for d, i in shown])
             if new:
+                fill_etc_otc_in_background(_empty_etc_otc(new), settings)
                 drug_loader.complete_and_embed(
                     new, name, factory.make_embedding(settings), repo, STREAM_FETCH_LIMIT, before_each=_chat_jobs.wait_idle
                 )
@@ -408,6 +458,8 @@ def envelope_lookup_dep(
                             background.add_task(_complete_in_background, [item], item[0].product_name, settings)
                     else:
                         background.add_task(_complete_in_background, new, term, settings)
+                elif new:  # 임베딩이 mock이어도 전문/일반 구분은 채운다 (_complete_in_background가 하던 것)
+                    background.add_task(fill_etc_otc_in_background, _empty_etc_otc(new), settings)
                 # 허가가 끝난 바로 그 약을 찾았어도 다음으로 가지 않는다 (DUR에 남은 옛 정보로 '확인됨'이 되지 않게)
                 return bool(fetched) or any(compact_name(c.product_name) == compact_name(term) for c in ended)
 

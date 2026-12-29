@@ -208,6 +208,14 @@ class DurApiClient:
                 return parse_ingredients(_get(item, "MATERIAL_NAME"))
         return []
 
+    def fetch_etc_otc(self, item_seq: str) -> str:
+        """품목기준코드 하나의 전문/일반 구분 ('전문의약품'·'일반의약품', DUR 품목정보 ETC_OTC_CODE). 없으면 ''."""
+        page = self.fetch(LIST_OP, 1, 5, item_seq=item_seq)
+        for item in page.items:
+            if _get(item, "ITEM_SEQ") in ("", item_seq):
+                return _get(item, "ETC_OTC_CODE")
+        return ""
+
     def fetch_efficacy_groups(self, item_seq: str) -> list[str]:
         """품목기준코드 하나의 DUR 효능군 이름들 ('해열진통소염제' 등). 효능군중복 대상이 아니면 빈 목록."""
         page = self.fetch(EFFICACY_DUP_OP, 1, 100, item_seq=item_seq)
