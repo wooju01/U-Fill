@@ -41,6 +41,7 @@ const EXAMPLES = [
   { icon: '💊', label: '부작용', q: '타이레놀 부작용 알려줘' },
   { icon: '📋', label: '내 약', q: '최근에 먹은 약 알려줘' },
   { icon: '🔀', label: '같이 먹기', q: '타이레놀이랑 내 약 같이 먹어도 돼?' },
+  { icon: '📍', label: '약국·병원', q: '내 주변 약국이랑 병원 알려줘' },
 ]
 
 // 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (약 봉투·처방전을 누르면 사진을 고르고 바로 약 이름을 찾는다, 알약은 준비 중)
@@ -58,7 +59,7 @@ function Welcome({ onPick, onPhoto }) {
       <p className="mt-1 max-w-md text-sm text-slate-500">
         약 이름과 함께 물어보시면 등록된 약 정보 → 식약처 약 설명서 → 백과사전 순서로 찾아보고 답해 드려요.
       </p>
-      <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-2">
         {EXAMPLES.map((ex) => (
           <button
             key={ex.q}
@@ -118,6 +119,7 @@ function responseFields(res) {
     emergency: res?.emergency,
     suggestions: res?.suggestions,
     links: res?.links,
+    placeMap: res?.place_map,
   }
 }
 
@@ -317,7 +319,7 @@ export default function Chat() {
   // 블록은 서버가 온 순서대로 쌓아 보내므로(live 조립과 같은 순서) 그대로 쓴다
   function settle(result) {
     if (result.stored) updateLast(() => fromStored(result.stored))
-    else updateLast((msg) => ({ ...msg, pending: false, content: result.response.reply, ...responseFields(result.response) }))
+    else updateLast((msg) => ({ ...msg, pending: false, content: result.response.reply, ...responseFields(result.response), mapAutoStart: true }))
     pendingRef.current = { messageId: null, seq: 0 }
     refreshList()
   }

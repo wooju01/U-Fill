@@ -7,6 +7,7 @@ import DrugNameLink from '../drug/DrugNameLink.jsx'
 import { TraceFooter, ToolGroup, groupSteps } from './AgentTrace.jsx'
 import PhotoConfirm from './PhotoConfirm.jsx'
 import SourceList from './SourceList.jsx'
+import PlaceMapCard from '../pharmacy/PlaceMapCard.jsx'
 import PhotoModal from '../common/PhotoModal.jsx'
 
 // 약을 통째로 물은 답변의 항목 이름 ('효능: …') — 굵게 보여 준다 (백엔드 chat_guard.OVERVIEW_LABELS와 같은 이름)
@@ -332,11 +333,12 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
 
   const working = message.pending && !message.content
   const finished = !message.pending && !typing
+  const wide = message.placeMap ? 'w-full ' : '' // 지도는 글 길이와 상관없이 말풍선을 넓게 쓴다
   return (
     <div className="flex items-start">
       {/* AI 답은 바탕색 없이 옅은 테두리 상자 (사용자 말은 회색 말풍선). 응급·실패는 색 상자 */}
       <div
-        className={`text-[15px] leading-7 ${
+        className={`text-[15px] leading-7 ${wide}${
           message.emergency
             ? 'max-w-[92%] rounded-3xl border border-red-300 bg-red-50 px-5 py-4 text-red-900 sm:max-w-[85%]'
             : message.failed
@@ -347,6 +349,8 @@ export default function MessageBubble({ message, onSuggest, onAskPhoto, onAddedP
         {message.emergency && <p className="mb-1 text-xs font-semibold text-red-700">🚨 응급 안내</p>}
         {message.failed && <p className="mb-1 text-xs font-semibold text-amber-700">⚠️ 답변을 만들지 못했어요 — 다시 물어봐 주세요</p>}
         <TraceSegments message={message} shown={shown} typing={typing} working={working} />
+        {/* 방금 받은 답만 바로 찾고, 다시 연 대화는 '지도 보기'를 눌러야 찾는다 (위치 권한을 다시 묻지 않게) */}
+        {finished && message.placeMap && <PlaceMapCard place={message.placeMap.place} kinds={message.placeMap.kinds} autoStart={!!message.mapAutoStart} />}
         {finished && message.photo && <PhotoConfirm photo={message.photo} onAsk={onAskPhoto} onAdded={onAddedPhoto} />}
         {finished && message.links?.length > 0 && <PageLinks items={message.links} />}
         {finished && message.suggestions?.length > 0 && onSuggest && <Suggestions items={message.suggestions} onPick={onSuggest} />}

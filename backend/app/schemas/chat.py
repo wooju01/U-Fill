@@ -98,6 +98,13 @@ class ChatLink(BaseModel):
     page: Literal["medications", "medications_import"]
 
 
+class ChatPlaceMap(BaseModel):
+    """답 아래에 붙는 약국·병원 지도. 좌표는 넣지 않는다 — 대화 기록에 사용자의 위치가 남지 않게 화면이 그때 찾는다."""
+
+    place: str = ""  # 찾을 장소 이름, 비면 내 위치
+    kinds: list[Literal["pharmacy", "hospital"]]
+
+
 class NameSuggestion(BaseModel):
     """약 이름 제안: 질문 속 original을 name으로 바꿔 다시 물어볼 수 있다 (오타 대응)."""
 
@@ -154,6 +161,8 @@ class ChatResponse(ApiResponse):
     suggestions: list[NameSuggestion] = []
     # 답 아래 화면 이동 버튼 (진료정보 넣기 요청 → 내 정보·가져오기 화면)
     links: list[ChatLink] = []
+    # 약국·병원을 찾는 질문이면 답 아래에 보여 줄 지도
+    place_map: ChatPlaceMap | None = None
     # true면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것
     emergency: bool
 

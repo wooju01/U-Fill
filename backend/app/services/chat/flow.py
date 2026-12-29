@@ -39,6 +39,7 @@ from app.rules.chat_guard import (
 )
 from app.providers.web_search.text import keywords
 from app.rules.drug_classes import ensure_interaction_caution
+from app.rules.place_request import find_place_request, place_reply
 from app.rules.symptoms import (
     CAPABILITY_REPLY,
     CLARIFY_REPLY,
@@ -52,7 +53,7 @@ from app.rules.symptoms import (
     to_introduction,
     wants_record_import,
 )
-from app.schemas.chat import AgentStep, ChatBlock, ChatEvent, ChatLink, ChatMessage, ChatResponse, NameSuggestion
+from app.schemas.chat import AgentStep, ChatBlock, ChatEvent, ChatLink, ChatMessage, ChatPlaceMap, ChatResponse, NameSuggestion
 from app.services.chat_tools import (
     ANSWER,
     NO_TOOL,
@@ -273,6 +274,14 @@ def _chat_events(
             ChatLink(label="내 정보", page="medications"),
         ]
         yield _done(ChatResponse(reply=RECORD_IMPORT_REPLY, sources=[], emergency=False, steps=[step], links=links))
+        return
+
+    # 약국·병원을 찾는 질문은 AI 없이 지도로 답한다 (사용자 요청). 응급 표현이 있으면 지도 대신 아래 응급 흐름을 그대로 탄다.
+    # 위치·찾은 목록은 화면이 직접 불러오고 대화 기록에는 장소 이름과 종류만 남는다
+    if not drug_names and not check_message(question).emergency and (place := find_place_request(question)):
+        step = AgentStep(thought="약국·병원을 지도에서 찾아요", tool="약국/병원 찾기", query=place.place or "내 주변", found=True, by_rule=True)
+        place_map = ChatPlaceMap(place=place.place, kinds=list(place.kinds))
+        yield _done(ChatResponse(reply=place_reply(place), sources=[], emergency=False, steps=[step], place_map=place_map))
         return
 
     # (실험 모드) 앞 답변 다시 정리 — 요약·다시 정리도 코드가 줄이지 않고 AI가 앞 답변을 보고 사용자가 원한 대로 쓴다 (도구는 다시 부르지 않음).
