@@ -25,6 +25,7 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
   const [radius, setRadius] = useState(1000)
   const [selectedId, setSelectedId] = useState(null)
   const [mapFailed, setMapFailed] = useState(false)
+  const cardRef = useRef(null)
   const turn = useRef(0) // 늦게 온 예전 위치를 버리기 위한 번호
 
   const useKakao = hasKakaoKey && !mapFailed
@@ -77,7 +78,7 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
   const cutOff = loaded.filter((k) => results[k].truncated && radius > (results[k].items.at(-1)?.distance_m ?? 0))
 
   return (
-    <section aria-label={title} className="my-2 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm leading-normal">
+    <section ref={cardRef} aria-label={title} className="my-2 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm leading-normal">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
         <p className="font-semibold text-slate-900">📍 {title}</p>
         <Link to={ROUTES.pharmacies} className="text-xs text-emerald-700 hover:underline">
@@ -156,6 +157,7 @@ export default function PlaceMapCard({ place = '', kinds: wanted = ALL_KINDS, au
           item={selected}
           places={selectedPin.places}
           isSample={results[selected.kind].is_sample}
+          cardRef={cardRef}
           onSelect={setSelectedId}
           onClose={closeModal}
         />
