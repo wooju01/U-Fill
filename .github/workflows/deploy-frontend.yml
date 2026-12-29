@@ -1,0 +1,76 @@
+# dev-rs 푸시 때 프론트를 빌드해 Caddy dist로 교체한다 (정적 파일만, 리로드 없음).
+name: deploy-frontend
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-frontend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, ufill-frontend]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 프론트 빌드
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+        # VITE_* 없음 (카카오키 미설정 유지)
+
+      - name: 스테이징 + rename 교체
+        id: swap
+        run: |
+          set -e
+          DEPLOY=/home/oje/server/U-Fill-frontend
+          TS=$(date +%Y%m%d-%H%M%S)
+          BACKUP="dist-backup-$TS"
+          rm -rf "$DEPLOY/dist-staging" "$DEPLOY/dist-failed"
+          cp -a frontend/dist "$DEPLOY/dist-staging"
+          mv "$DEPLOY/dist" "$DEPLOY/$BACKUP"
+          mv "$DEPLOY/dist-staging" "$DEPLOY/dist"
+          echo "backup=$BACKUP" >> "$GITHUB_OUTPUT"
+          echo "swapped=true" >> "$GITHUB_OUTPUT"
+          # 백업은 최근 3개만 유지 (dist-backup-3e6e452-* 영구 보관)
+          ls -dt $DEPLOY/dist-backup-* | grep -v 'dist-backup-3e6e452-' | tail -n +4 | xargs -r rm -rf
+          ls -d $DEPLOY/dist-backup-*
+
+      - name: 서빙 검증
+        run: |
+          set -e
+          DEPLOY=/home/oje/server/U-Fill-frontend
+          DOMAIN=ojh1158.duckdns.org
+          RESOLVE="--resolve $DOMAIN:443:127.0.0.1"
+          EXPECTED=$(grep -o 'assets/index-[^"]*\.js' "$DEPLOY/dist/index.html" | head -1)
+          SERVED=$(curl -s -k $RESOLVE --max-time 10 "https://$DOMAIN/" | grep -o 'assets/index-[^"]*\.js' | head -1)
+          echo "expected=$EXPECTED served=$SERVED"
+          [ -n "$SERVED" ] && [ "$SERVED" = "$EXPECTED" ]
+          CODE=$(curl -s -k $RESOLVE -o /dev/null -w '%{http_code}' --max-time 10 "https://$DOMAIN/health")
+          echo "health=$CODE"
+          [ "$CODE" = "200" ]
+
+      - name: 실패 시 백업으로 복구
+        if: failure() && steps.swap.outputs.swapped == 'true'
+        run: |
+          DEPLOY=/home/oje/server/U-Fill-frontend
+          BACKUP="${{ steps.swap.outputs.backup }}"
+          rm -rf "$DEPLOY/dist-failed"
+          mv "$DEPLOY/dist" "$DEPLOY/dist-failed"
+          cp -a "$DEPLOY/$BACKUP" "$DEPLOY/dist"
+          echo "rolled back from $BACKUP"
+          curl -s -k --resolve ojh1158.duckdns.org:443:127.0.0.1 -o /dev/null -w 'after-rollback /: %{http_code}\n' --max-time 10 https://ojh1158.duckdns.org/

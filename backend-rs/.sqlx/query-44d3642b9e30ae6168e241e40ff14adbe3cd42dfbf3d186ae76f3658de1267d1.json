@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT product_name AS \"product_name: String\",\n                max(similarity($1, bare))::float8 AS \"sim: f64\",\n                max(word_similarity($1, bare))::float8 AS \"word_sim: f64\"\n                FROM (SELECT product_name,\n                    regexp_replace(regexp_replace(regexp_replace(regexp_replace(\n                        product_name, '\\([^)]*\\)', '', 'g'),\n                        '캡\\s*[술슬셀]|캅\\s*셀', '캡슐', 'g'),\n                        '([0-9][가-힣\\s]{0,5})그람', '\\1그램', 'g'),\n                        '([0-9])\\s*(?:㎎|[mM][gG]|밀리그램)', '\\1mg', 'g') AS bare\n                    FROM drugs WHERE kind = $2) AS t\n                WHERE similarity($1, bare) >= 0.3 OR word_similarity($1, bare) >= 0.6\n                GROUP BY product_name\n                ORDER BY max(similarity($1, bare)) DESC, max(word_similarity($1, bare)) DESC,\n                    length(product_name)\n                LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "drugs",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sim: f64",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "word_sim: f64",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "44d3642b9e30ae6168e241e40ff14adbe3cd42dfbf3d186ae76f3658de1267d1"
+}

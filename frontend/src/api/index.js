@@ -1,6 +1,7 @@
 // API 함수 모음. 화면에서는 '../api' 한 곳에서 가져다 쓴다.
 export { ApiError } from './client.js'
 export * from './auth.js'
+export * from './admin.js'
 export * from './health.js'
 export * from './medications.js'
 export * from './hiraImport.js'

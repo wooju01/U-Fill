@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM drug_sections\n                JOIN drugs ON drugs.id = drug_sections.drug_id\n                WHERE drugs.item_code = $1 AND drug_sections.source = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!: i64",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d7c9733ce9ef6cbfc6a6fd890ce2b32c0500bdcefd1a544824e70291057a7715"
+}

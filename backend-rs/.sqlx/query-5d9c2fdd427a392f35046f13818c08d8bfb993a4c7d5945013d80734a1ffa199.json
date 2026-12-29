@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT consent_key, version, title, intro, text, caution_key, caution_text\n               FROM consent_forms WHERE consent_key = $1\n               ORDER BY version DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "consent_key",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "consent_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "intro",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "intro"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "caution_key",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "caution_key"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "caution_text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_forms",
+            "name": "caution_text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5d9c2fdd427a392f35046f13818c08d8bfb993a4c7d5945013d80734a1ffa199"
+}

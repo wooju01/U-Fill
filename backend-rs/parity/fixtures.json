@@ -1,0 +1,2586 @@
+[
+  {
+    "name": "health",
+    "method": "GET",
+    "path": "/health",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "api": "up",
+      "db": "up"
+    }
+  },
+  {
+    "name": "auth_signup",
+    "method": "POST",
+    "path": "/api/v1/auth/signup",
+    "request": {
+      "login_id": "parity",
+      "password": "<REDACTED>"
+    },
+    "status": 201,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "message": "신청을 접수했습니다. 관리자 승인 후 로그인할 수 있습니다."
+    }
+  },
+  {
+    "name": "auth_login",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "request": {
+      "login_id": "parity",
+      "password": "<REDACTED>"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "access_token": "<VOLATILE>",
+      "token_type": "bearer"
+    }
+  },
+  {
+    "name": "auth_me",
+    "method": "GET",
+    "path": "/api/v1/auth/me",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "user": {
+        "id": 1,
+        "login_id": "parity",
+        "nickname": null,
+        "created_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "medications_empty",
+    "method": "GET",
+    "path": "/api/v1/medications",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "user_id": "1",
+      "items": []
+    }
+  },
+  {
+    "name": "drugs_human_list",
+    "method": "GET",
+    "path": "/api/v1/drugs/human",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "kind": "human",
+      "query": "",
+      "total": 4,
+      "items": [
+        {
+          "id": 1,
+          "kind": "human",
+          "product_name": "해열진통정 500mg (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00001",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "아세트아미노펜"
+          ],
+          "efficacy_group": "해열진통제"
+        },
+        {
+          "id": 2,
+          "kind": "human",
+          "product_name": "종합감기시럽 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00002",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "아세트아미노펜",
+            "클로르페니라민"
+          ],
+          "efficacy_group": "해열진통제"
+        },
+        {
+          "id": 3,
+          "kind": "human",
+          "product_name": "항응고정 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00003",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "와파린"
+          ],
+          "efficacy_group": "항응고제"
+        },
+        {
+          "id": 4,
+          "kind": "human",
+          "product_name": "소염진통정 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00004",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "아스피린"
+          ],
+          "efficacy_group": "소염진통제"
+        }
+      ]
+    }
+  },
+  {
+    "name": "drugs_animal_list",
+    "method": "GET",
+    "path": "/api/v1/drugs/animal",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "kind": "animal",
+      "query": "",
+      "total": 2,
+      "items": [
+        {
+          "id": 11,
+          "kind": "animal",
+          "product_name": "반려견 구충정 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00011",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "이버멕틴"
+          ],
+          "efficacy_group": "구충제"
+        },
+        {
+          "id": 12,
+          "kind": "animal",
+          "product_name": "반려묘 외부기생충 스팟온 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00012",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "피프로닐"
+          ],
+          "efficacy_group": "외부기생충약"
+        }
+      ]
+    }
+  },
+  {
+    "name": "supplements_list",
+    "method": "GET",
+    "path": "/api/v1/supplements",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "kind": "supplement",
+      "query": "",
+      "total": 2,
+      "items": [
+        {
+          "id": 21,
+          "kind": "supplement",
+          "product_name": "비타민C 1000 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00021",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "비타민C"
+          ],
+          "efficacy_group": "비타민"
+        },
+        {
+          "id": 22,
+          "kind": "supplement",
+          "product_name": "오메가3 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00022",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "EPA 및 DHA 함유 유지"
+          ],
+          "efficacy_group": "오메가3"
+        }
+      ]
+    }
+  },
+  {
+    "name": "foods_empty",
+    "method": "GET",
+    "path": "/api/v1/foods?drug_id=1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "drug_id": 1,
+      "items": [
+        {
+          "food": "술",
+          "caution": "복용 중 음주는 간에 부담을 줄 수 있다는 예시 문장입니다.",
+          "source": "mock"
+        }
+      ]
+    }
+  },
+  {
+    "name": "schedule",
+    "method": "POST",
+    "path": "/api/v1/schedule",
+    "request": {
+      "items": [
+        {
+          "drug_name": "예시약",
+          "time_slots": [
+            "아침",
+            "저녁"
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "slots": [
+        {
+          "time_slot": "아침",
+          "entries": [
+            {
+              "drug_name": "예시약",
+              "dose": null
+            }
+          ]
+        },
+        {
+          "time_slot": "점심",
+          "entries": []
+        },
+        {
+          "time_slot": "저녁",
+          "entries": [
+            {
+              "drug_name": "예시약",
+              "dose": null
+            }
+          ]
+        },
+        {
+          "time_slot": "자기전",
+          "entries": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "summary",
+    "method": "GET",
+    "path": "/api/v1/summary",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "user_id": "1",
+      "med_count": 0,
+      "lines": [
+        "등록된 약이 없습니다."
+      ]
+    }
+  },
+  {
+    "name": "search_human",
+    "method": "GET",
+    "path": "/api/v1/search?kind=human&q=타이레놀",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "query": "타이레놀",
+      "answer": "관련 정보를 찾지 못했습니다.",
+      "hits": []
+    }
+  },
+  {
+    "name": "consents_health",
+    "method": "GET",
+    "path": "/api/v1/consents/health_info",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "key": "health_info",
+      "version": "2026-12-16",
+      "title": "민감정보(건강정보) 수집·이용 동의서",
+      "intro": "이 동의는 일회성 승인이 아니라 U-Fill을 사용하는 동안 계속 유효하며, 철회하기 전까지 유지됩니다.",
+      "text": "U-Fill은 「개인정보 보호법」 제23조에 따라 아래와 같이 민감정보를 수집·이용합니다.\n\n1. 수집·이용 목적\nU-Fill을 사용하는 동안 아래 목적으로 건강정보를 계속 수집·이용합니다: 복약 내역 등록·조회(심평원 진료정보 가져오기, 약 봉투 사진), 하루 복용 일정 정리, 병용금기·효능군중복 경고, 복용 요약 제공, AI 채팅에서 어떤 사진으로 질문했는지 다시 보기. 서비스 이용 중 새로 등록·가져오는 기록은 같은 목적을 위해 별도 동의 없이 계속 수집·이용됩니다.\n\n2. 수집 항목\n- 심평원 진료정보: 진료일자, 진료기관·진료과, 입원·외래 구분, 주상병코드·주상병명, 내원일수, 진료비(총액·혜택액·본인부담액), 처방·조제 약품명·성분명, 1회 투약량, 1일 투여횟수, 총 투약일수\n- 약 봉투 사진: 사진에서 읽은 약 이름, 복용방법(1회 양·하루 횟수·일수·복용 시간), 조제일자\n- AI 채팅에 올린 사진: 보기용으로 줄인 사진(사진에 적힌 환자 이름·병원·약국 정보가 함께 담길 수 있음), 대화 기록과 함께 저장\n\n3. 민감정보 고지\n위 항목 중 상병·처방·복약 정보와 채팅에 올린 사진은 건강에 관한 정보로서 민감정보에 해당합니다.\n\n4. 보유·이용 기간\n위 정보는 U-Fill 서비스 이용이 이어지는 동안 보관됩니다(회원 탈퇴 시 지체 없이 파기). 심평원 파일 원본·비밀번호(생년월일)는 브라우저에서만 처리하고 서버에 저장하지 않습니다. 약 봉투 화면에 올린 사진 원본과 사진에서 읽은 글자 전체(환자 이름·병원·약국 정보 포함)는 저장하지 않으며, 서비스 이용에 필요한 복약 정보만 계속 저장·이용합니다. AI 채팅에 올린 사진은 원본이 아니라 보기용으로 줄인 사진만 대화와 함께 저장하며, 그 대화를 지우거나 동의를 철회하거나 회원 탈퇴하면 함께 삭제합니다.\n\n5. 동의 거부 및 철회\n동의를 거부할 수 있으며, 거부 시 진료정보 가져오기, 약 봉투 사진 결과 자동 저장, AI 채팅 사진 분석을 이용할 수 없습니다. 동의 후에도 언제든 철회할 수 있으며, 철회 시 저장된 진료·투약 정보와 채팅에 올린 사진을 삭제합니다. 동의 내용이 바뀌면 새 버전에 다시 동의해야 합니다.\n\n시행일: 2026년 12월 16일 / U-Fill (수업 프로젝트)",
+      "caution_key": "동의 거부 및 철회",
+      "caution_text": "언제든 동의를 거부하거나 철회할 수 있습니다. 거부 시 진료정보 가져오기, 약 봉투 사진 결과 자동 저장, AI 채팅 사진 분석을 이용할 수 없습니다. 동의 후에도 언제든 철회할 수 있으며, 철회 시 저장된 진료·투약 정보와 채팅에 올린 사진을 모두 삭제합니다.",
+      "agreed": false
+    }
+  },
+  {
+    "name": "chat_models",
+    "method": "GET",
+    "path": "/api/v1/chat/models",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "models": [
+        {
+          "id": "medgemma2",
+          "label": "MedGemma 2 E4B",
+          "available": true
+        },
+        {
+          "id": "medgemma",
+          "label": "MedGemma 4B",
+          "available": true
+        },
+        {
+          "id": "lfm3",
+          "label": "LFM3-VL 2B (시험 중)",
+          "available": true
+        }
+      ],
+      "default": "medgemma2"
+    }
+  },
+  {
+    "name": "pharmacies_nearby",
+    "method": "POST",
+    "path": "/api/v1/pharmacies/nearby",
+    "request": {
+      "lat": 37.5,
+      "lng": 127.0,
+      "radius_km": 1.0
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "items": [
+        {
+          "id": "MOCK0001",
+          "name": "(예시) 가까운약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.5012,
+          "lng": 127.001,
+          "distance_m": 160,
+          "open_time": "0900",
+          "close_time": "1900",
+          "status": "open",
+          "kind_name": ""
+        },
+        {
+          "id": "MOCK0002",
+          "name": "(예시) 햇살약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.4982,
+          "lng": 127.0021,
+          "distance_m": 273,
+          "open_time": "0830",
+          "close_time": "2000",
+          "status": "open",
+          "kind_name": ""
+        },
+        {
+          "id": "MOCK0003",
+          "name": "(예시) 이십사시약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.5031,
+          "lng": 126.9976,
+          "distance_m": 405,
+          "open_time": "0000",
+          "close_time": "2400",
+          "status": "open",
+          "kind_name": ""
+        },
+        {
+          "id": "MOCK0004",
+          "name": "(예시) 심야약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.496,
+          "lng": 126.9965,
+          "distance_m": 541,
+          "open_time": "1000",
+          "close_time": "2500",
+          "status": "open",
+          "kind_name": ""
+        },
+        {
+          "id": "MOCK0005",
+          "name": "(예시) 시장약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.5065,
+          "lng": 127.0058,
+          "distance_m": 886,
+          "open_time": "0900",
+          "close_time": "1900",
+          "status": "open",
+          "kind_name": ""
+        },
+        {
+          "id": "MOCK0006",
+          "name": "(예시) 주말약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.491,
+          "lng": 127.0075,
+          "distance_m": 1200,
+          "open_time": "1000",
+          "close_time": "2100",
+          "status": "open",
+          "kind_name": ""
+        },
+        {
+          "id": "MOCK0007",
+          "name": "(예시) 시간미정약국",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.513,
+          "lng": 126.989,
+          "distance_m": 1741,
+          "open_time": "",
+          "close_time": "",
+          "status": "unknown",
+          "kind_name": ""
+        }
+      ],
+      "is_sample": true,
+      "truncated": false,
+      "open_only": false
+    }
+  },
+  {
+    "name": "plant_disabled",
+    "method": "GET",
+    "path": "/api/v1/drugs/plant",
+    "request": null,
+    "status": 501,
+    "response": {
+      "code": "FEATURE_DISABLED",
+      "message": "식물용 약 정보는 아직 제공하지 않습니다.",
+      "status": 501,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "interactions_mock",
+    "method": "POST",
+    "path": "/api/v1/interactions",
+    "request": {
+      "drug_ids": [
+        1,
+        2
+      ]
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "contraindications": [],
+      "duplicates": [
+        {
+          "efficacy_group": "해열진통제",
+          "drugs": [
+            "해열진통정 500mg (예시)",
+            "종합감기시럽 (예시)"
+          ],
+          "description": "같은 효능군 약을 함께 먹으면 과량 복용 위험이 있습니다. (예시 데이터)",
+          "source": "mock"
+        }
+      ],
+      "same_ingredients": [
+        {
+          "ingredient": "아세트아미노펜",
+          "drugs": [
+            "해열진통정 500mg (예시)",
+            "종합감기시럽 (예시)"
+          ],
+          "description": "같은 성분이 든 약이에요. 함께 먹으면 그 성분을 생각보다 많이 먹게 될 수 있어요. 같이 먹어야 하는지 의사나 약사에게 꼭 확인하세요.",
+          "source": "성분 비교 (우리 약 데이터·식약처 DUR 품목정보)"
+        }
+      ],
+      "unchecked": [],
+      "explanation": "[mock 설명] 효능군 중복(해열진통제): 해열진통정 500mg (예시), 종합감기시럽 (예시)\n같은 성분 중복(아세트아미노펜): 해열진통정 500mg (예시)"
+    }
+  },
+  {
+    "name": "error_unauthenticated",
+    "method": "GET",
+    "path": "/api/v1/medications",
+    "request": null,
+    "status": 401,
+    "response": {
+      "code": "UNAUTHORIZED",
+      "message": "로그인이 필요합니다.",
+      "status": 401,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "error_validation",
+    "method": "POST",
+    "path": "/api/v1/auth/signup",
+    "request": {
+      "login_id": "x"
+    },
+    "status": 422,
+    "response": {
+      "code": "VALIDATION_ERROR",
+      "message": "요청 값이 올바르지 않습니다.",
+      "status": 422,
+      "request_id": "<VOLATILE>",
+      "details": [
+        {
+          "type": "string_too_short",
+          "loc": [
+            "body",
+            "login_id"
+          ],
+          "msg": "String should have at least 3 characters",
+          "input": "x",
+          "ctx": {
+            "min_length": 3
+          }
+        },
+        {
+          "type": "missing",
+          "loc": [
+            "body",
+            "password"
+          ],
+          "msg": "Field required",
+          "input": "[REDACTED]"
+        }
+      ]
+    }
+  },
+  {
+    "name": "error_not_found",
+    "method": "GET",
+    "path": "/api/v1/nonexistent",
+    "request": null,
+    "status": 404,
+    "response": {
+      "code": "NOT_FOUND",
+      "message": "Not Found",
+      "status": 404,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "error_login_failed",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "request": {
+      "login_id": "parity",
+      "password": "<REDACTED>"
+    },
+    "status": 401,
+    "response": {
+      "code": "INVALID_CREDENTIALS",
+      "message": "아이디 또는 비밀번호가 올바르지 않습니다.",
+      "status": 401,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "auth_logout",
+    "method": "POST",
+    "path": "/api/v1/auth/logout",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "message": "로그아웃했습니다."
+    }
+  },
+  {
+    "name": "auth_withdraw",
+    "method": "DELETE",
+    "path": "/api/v1/auth/me",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "deleted_medications": 0,
+      "deleted_visits": 0,
+      "deleted_memos": 0,
+      "deleted_consents": 0,
+      "deleted_conversations": 0
+    }
+  },
+  {
+    "name": "consents_agree",
+    "method": "POST",
+    "path": "/api/v1/consents/health_info",
+    "request": {
+      "version": "2026-12-16"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "key": "health_info",
+      "version": "2026-12-16",
+      "title": "민감정보(건강정보) 수집·이용 동의서",
+      "intro": "이 동의는 일회성 승인이 아니라 U-Fill을 사용하는 동안 계속 유효하며, 철회하기 전까지 유지됩니다.",
+      "text": "U-Fill은 「개인정보 보호법」 제23조에 따라 아래와 같이 민감정보를 수집·이용합니다.\n\n1. 수집·이용 목적\nU-Fill을 사용하는 동안 아래 목적으로 건강정보를 계속 수집·이용합니다: 복약 내역 등록·조회(심평원 진료정보 가져오기, 약 봉투 사진), 하루 복용 일정 정리, 병용금기·효능군중복 경고, 복용 요약 제공, AI 채팅에서 어떤 사진으로 질문했는지 다시 보기. 서비스 이용 중 새로 등록·가져오는 기록은 같은 목적을 위해 별도 동의 없이 계속 수집·이용됩니다.\n\n2. 수집 항목\n- 심평원 진료정보: 진료일자, 진료기관·진료과, 입원·외래 구분, 주상병코드·주상병명, 내원일수, 진료비(총액·혜택액·본인부담액), 처방·조제 약품명·성분명, 1회 투약량, 1일 투여횟수, 총 투약일수\n- 약 봉투 사진: 사진에서 읽은 약 이름, 복용방법(1회 양·하루 횟수·일수·복용 시간), 조제일자\n- AI 채팅에 올린 사진: 보기용으로 줄인 사진(사진에 적힌 환자 이름·병원·약국 정보가 함께 담길 수 있음), 대화 기록과 함께 저장\n\n3. 민감정보 고지\n위 항목 중 상병·처방·복약 정보와 채팅에 올린 사진은 건강에 관한 정보로서 민감정보에 해당합니다.\n\n4. 보유·이용 기간\n위 정보는 U-Fill 서비스 이용이 이어지는 동안 보관됩니다(회원 탈퇴 시 지체 없이 파기). 심평원 파일 원본·비밀번호(생년월일)는 브라우저에서만 처리하고 서버에 저장하지 않습니다. 약 봉투 화면에 올린 사진 원본과 사진에서 읽은 글자 전체(환자 이름·병원·약국 정보 포함)는 저장하지 않으며, 서비스 이용에 필요한 복약 정보만 계속 저장·이용합니다. AI 채팅에 올린 사진은 원본이 아니라 보기용으로 줄인 사진만 대화와 함께 저장하며, 그 대화를 지우거나 동의를 철회하거나 회원 탈퇴하면 함께 삭제합니다.\n\n5. 동의 거부 및 철회\n동의를 거부할 수 있으며, 거부 시 진료정보 가져오기, 약 봉투 사진 결과 자동 저장, AI 채팅 사진 분석을 이용할 수 없습니다. 동의 후에도 언제든 철회할 수 있으며, 철회 시 저장된 진료·투약 정보와 채팅에 올린 사진을 삭제합니다. 동의 내용이 바뀌면 새 버전에 다시 동의해야 합니다.\n\n시행일: 2026년 12월 16일 / U-Fill (수업 프로젝트)",
+      "caution_key": "동의 거부 및 철회",
+      "caution_text": "언제든 동의를 거부하거나 철회할 수 있습니다. 거부 시 진료정보 가져오기, 약 봉투 사진 결과 자동 저장, AI 채팅 사진 분석을 이용할 수 없습니다. 동의 후에도 언제든 철회할 수 있으며, 철회 시 저장된 진료·투약 정보와 채팅에 올린 사진을 모두 삭제합니다.",
+      "agreed": true
+    }
+  },
+  {
+    "name": "consents_withdraw",
+    "method": "DELETE",
+    "path": "/api/v1/consents/health_info",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "key": "health_info",
+      "agreed": false,
+      "deleted_medications": 0,
+      "deleted_visits": 0,
+      "deleted_chat_photos": 0
+    }
+  },
+  {
+    "name": "consents_agree_stale",
+    "method": "POST",
+    "path": "/api/v1/consents/health_info",
+    "request": {
+      "version": "2026-12-14"
+    },
+    "status": 422,
+    "response": {
+      "code": "INVALID_REQUEST",
+      "message": "동의서가 바뀌었습니다. 새로 고침 뒤 다시 동의하세요.",
+      "status": 422,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "meds_add",
+    "method": "POST",
+    "path": "/api/v1/medications",
+    "request": {
+      "product_name": "종합감기시럽 (예시)",
+      "time_slots": [
+        "아침",
+        "저녁"
+      ],
+      "dispense_date": "20261222",
+      "days_total": "3"
+    },
+    "status": 201,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 1,
+        "user_id": "1",
+        "drug_id": null,
+        "origin": "",
+        "drug_name": "종합감기시럽 (예시)",
+        "time_slots": [
+          "아침",
+          "저녁"
+        ],
+        "memo": null,
+        "dispense_date": "20261222",
+        "prescriber": "",
+        "dispenser": "",
+        "product_name": "종합감기시럽 (예시)",
+        "efficacy_class": "",
+        "ingredient_text": "",
+        "item_code": "",
+        "unit": "",
+        "dose_once": "",
+        "doses_daily": "",
+        "days_total": "3",
+        "row_hash": null,
+        "created_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "meds_update",
+    "method": "PUT",
+    "path": "/api/v1/medications/1",
+    "request": {
+      "product_name": "종합감기시럽 (예시)",
+      "time_slots": [
+        "아침",
+        "저녁"
+      ],
+      "dispense_date": "20261222",
+      "days_total": "3",
+      "memo": "저녁도 챙기기"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 1,
+        "user_id": "1",
+        "drug_id": null,
+        "origin": "",
+        "drug_name": "종합감기시럽 (예시)",
+        "time_slots": [
+          "아침",
+          "저녁"
+        ],
+        "memo": "저녁도 챙기기",
+        "dispense_date": "20261222",
+        "prescriber": "",
+        "dispenser": "",
+        "product_name": "종합감기시럽 (예시)",
+        "efficacy_class": "",
+        "ingredient_text": "",
+        "item_code": "",
+        "unit": "",
+        "dose_once": "",
+        "doses_daily": "",
+        "days_total": "3",
+        "row_hash": null,
+        "created_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "meds_delete",
+    "method": "DELETE",
+    "path": "/api/v1/medications/1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "deleted_id": 1
+    }
+  },
+  {
+    "name": "meds_delete_by_date",
+    "method": "DELETE",
+    "path": "/api/v1/medications/by-date/20261222",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "deleted_meds": 1,
+      "deleted_visits": 0,
+      "deleted_memo": false
+    }
+  },
+  {
+    "name": "meds_current",
+    "method": "GET",
+    "path": "/api/v1/medications/current",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "user_id": "1",
+      "items": [
+        {
+          "id": 1,
+          "user_id": "1",
+          "drug_id": null,
+          "origin": "",
+          "drug_name": "종합감기시럽 (예시)",
+          "time_slots": [
+            "아침",
+            "저녁"
+          ],
+          "memo": null,
+          "dispense_date": "20261222",
+          "prescriber": "",
+          "dispenser": "",
+          "product_name": "종합감기시럽 (예시)",
+          "efficacy_class": "",
+          "ingredient_text": "",
+          "item_code": "",
+          "unit": "",
+          "dose_once": "",
+          "doses_daily": "",
+          "days_total": "3",
+          "row_hash": null,
+          "created_at": "<VOLATILE>"
+        }
+      ]
+    }
+  },
+  {
+    "name": "meds_cautions",
+    "method": "GET",
+    "path": "/api/v1/medications/cautions",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "first_date": "2026-11-23",
+      "last_date": "2026-12-22",
+      "med_count": 1,
+      "cautions": [],
+      "unchecked": [
+        {
+          "name": "종합감기시럽 (예시)",
+          "reason": "1회 양이나 하루 횟수를 알 수 없어 하루 용량은 확인하지 못했어요."
+        }
+      ],
+      "pending": [],
+      "no_limit": []
+    }
+  },
+  {
+    "name": "meds_caution_combos",
+    "method": "GET",
+    "path": "/api/v1/medications/cautions/combinations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "first_date": "2026-11-23",
+      "last_date": "2026-12-22",
+      "med_count": 1,
+      "cautions": [],
+      "unchecked": [],
+      "pending": [],
+      "no_limit": []
+    }
+  },
+  {
+    "name": "meds_import",
+    "method": "POST",
+    "path": "/api/v1/medications/import",
+    "request": {
+      "rows": [
+        {
+          "dispense_date": "20261222",
+          "prescriber": "예시의원",
+          "dispenser": "예시약국",
+          "product_name": "해열진통정 500mg (예시)",
+          "efficacy_class": "해열진통제",
+          "ingredient_text": "아세트아미노펜",
+          "item_code": "MOCK00001",
+          "unit": "정",
+          "dose_once": "1",
+          "doses_daily": "3",
+          "days_total": "3"
+        },
+        {
+          "product_name": ""
+        }
+      ]
+    },
+    "status": 201,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "items": [
+        {
+          "id": 1,
+          "user_id": "1",
+          "drug_id": 1,
+          "origin": "",
+          "drug_name": "해열진통정 500mg (예시)",
+          "time_slots": [],
+          "memo": null,
+          "dispense_date": "20261222",
+          "prescriber": "예시의원",
+          "dispenser": "예시약국",
+          "product_name": "해열진통정 500mg (예시)",
+          "efficacy_class": "해열진통제",
+          "ingredient_text": "아세트아미노펜",
+          "item_code": "MOCK00001",
+          "unit": "정",
+          "dose_once": "1",
+          "doses_daily": "3",
+          "days_total": "3",
+          "row_hash": "37623a9795eba3b9583d193fb8b0c8952f87846b6b8afa3dc7bcdb07e215ff88",
+          "created_at": "<VOLATILE>"
+        }
+      ],
+      "skipped": [
+        2
+      ],
+      "duplicates": []
+    }
+  },
+  {
+    "name": "meds_import_pdf",
+    "method": "POST",
+    "path": "/api/v1/medications/import-pdf",
+    "request": {
+      "doses": [
+        {
+          "dispense_date": "2026-12-22",
+          "institution": "예시약국",
+          "origin": "조제",
+          "product_name": "소염진통정 (예시)",
+          "ingredient_text": "아스피린",
+          "dose_once": "1",
+          "doses_daily": "2",
+          "days_total": "5"
+        }
+      ],
+      "visits": [
+        {
+          "visit_date": "20261222",
+          "institution": "예시의원",
+          "department": "내과",
+          "visit_type": "외래",
+          "disease_code": "J00",
+          "disease_name": "감기",
+          "visit_days": "1",
+          "total_cost": "10000",
+          "benefit_amount": "7000",
+          "self_cost": "3000"
+        }
+      ],
+      "consent_version": "2026-12-16"
+    },
+    "status": 201,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "dose_items": [
+        {
+          "id": 1,
+          "user_id": "1",
+          "drug_id": 4,
+          "origin": "조제",
+          "drug_name": "소염진통정 (예시)",
+          "time_slots": [],
+          "memo": null,
+          "dispense_date": "20261222",
+          "prescriber": "",
+          "dispenser": "예시약국",
+          "product_name": "소염진통정 (예시)",
+          "efficacy_class": "",
+          "ingredient_text": "아스피린",
+          "item_code": "",
+          "unit": "",
+          "dose_once": "1",
+          "doses_daily": "2",
+          "days_total": "5",
+          "row_hash": "ae4ad8256a779966549785af7c97a4bfe4f00f78a1c5283e3dedc828a6e6ac61",
+          "created_at": "<VOLATILE>"
+        }
+      ],
+      "dose_skipped": [],
+      "dose_duplicates": [],
+      "visit_items": [
+        {
+          "id": 1,
+          "user_id": "1",
+          "visit_date": "20261222",
+          "institution": "예시의원",
+          "department": "내과",
+          "visit_type": "외래",
+          "disease_code": "J00",
+          "disease_name": "감기",
+          "visit_days": "1",
+          "total_cost": "10000",
+          "benefit_amount": "7000",
+          "self_cost": "3000",
+          "row_hash": "4245e08bcab1205ab9068dbca2c9bb060f964155163e9ebe853b0dcfcb773c9a",
+          "created_at": "<VOLATILE>"
+        }
+      ],
+      "visit_skipped": [],
+      "visit_duplicates": []
+    }
+  },
+  {
+    "name": "meds_add_422",
+    "method": "POST",
+    "path": "/api/v1/medications",
+    "request": {
+      "product_name": "",
+      "time_slots": []
+    },
+    "status": 422,
+    "response": {
+      "code": "VALIDATION_ERROR",
+      "message": "요청 값이 올바르지 않습니다.",
+      "status": 422,
+      "request_id": "<VOLATILE>",
+      "details": [
+        {
+          "type": "too_short",
+          "loc": [
+            "body",
+            "time_slots"
+          ],
+          "msg": "List should have at least 1 item after validation, not 0",
+          "input": [],
+          "ctx": {
+            "field_type": "List",
+            "min_length": 1,
+            "actual_length": 0
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "meds_import_pdf_stale",
+    "method": "POST",
+    "path": "/api/v1/medications/import-pdf",
+    "request": {
+      "doses": [
+        {
+          "dispense_date": "2026-12-22",
+          "institution": "예시약국",
+          "origin": "조제",
+          "product_name": "소염진통정 (예시)",
+          "ingredient_text": "아스피린",
+          "dose_once": "1",
+          "doses_daily": "2",
+          "days_total": "5"
+        }
+      ],
+      "visits": [],
+      "consent_version": "2026-12-14"
+    },
+    "status": 422,
+    "response": {
+      "code": "INVALID_REQUEST",
+      "message": "동의서가 바뀌었습니다. 새로 고침 뒤 다시 동의하세요.",
+      "status": 422,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "memos_upsert",
+    "method": "PUT",
+    "path": "/api/v1/medications/date-memos/20261222",
+    "request": {
+      "text": "감기 기운"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 0,
+        "user_id": "1",
+        "memo_date": "20261222",
+        "text": "감기 기운",
+        "created_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "memos_list",
+    "method": "GET",
+    "path": "/api/v1/medications/date-memos",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "user_id": "1",
+      "items": [
+        {
+          "id": 0,
+          "user_id": "1",
+          "memo_date": "20261222",
+          "text": "감기 기운",
+          "created_at": "<VOLATILE>"
+        }
+      ]
+    }
+  },
+  {
+    "name": "visits_add",
+    "method": "POST",
+    "path": "/api/v1/medications/visits",
+    "request": {
+      "visit_date": "20261222",
+      "institution": "예시의원",
+      "department": "내과",
+      "visit_type": "외래",
+      "disease_code": "J00",
+      "disease_name": "감기",
+      "visit_days": "1"
+    },
+    "status": 201,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 1,
+        "user_id": "1",
+        "visit_date": "20261222",
+        "institution": "예시의원",
+        "department": "내과",
+        "visit_type": "외래",
+        "disease_code": "J00",
+        "disease_name": "감기",
+        "visit_days": "1",
+        "total_cost": "",
+        "benefit_amount": "",
+        "self_cost": "",
+        "row_hash": "581ef11681135db66633e5d11eb44be0865a570b43fa595601985db362931b6d",
+        "created_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "visits_list",
+    "method": "GET",
+    "path": "/api/v1/medications/visits",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "user_id": "1",
+      "items": [
+        {
+          "id": 1,
+          "user_id": "1",
+          "visit_date": "20261222",
+          "institution": "예시의원",
+          "department": "내과",
+          "visit_type": "외래",
+          "disease_code": "J00",
+          "disease_name": "감기",
+          "visit_days": "1",
+          "total_cost": "",
+          "benefit_amount": "",
+          "self_cost": "",
+          "row_hash": "581ef11681135db66633e5d11eb44be0865a570b43fa595601985db362931b6d",
+          "created_at": "<VOLATILE>"
+        }
+      ]
+    }
+  },
+  {
+    "name": "visits_update",
+    "method": "PUT",
+    "path": "/api/v1/medications/visits/1",
+    "request": {
+      "visit_date": "20261222",
+      "institution": "예시의원",
+      "department": "내과",
+      "visit_type": "외래",
+      "disease_code": "J00",
+      "disease_name": "몸살",
+      "visit_days": "1"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 1,
+        "user_id": "1",
+        "visit_date": "20261222",
+        "institution": "예시의원",
+        "department": "내과",
+        "visit_type": "외래",
+        "disease_code": "J00",
+        "disease_name": "몸살",
+        "visit_days": "1",
+        "total_cost": "",
+        "benefit_amount": "",
+        "self_cost": "",
+        "row_hash": "581ef11681135db66633e5d11eb44be0865a570b43fa595601985db362931b6d",
+        "created_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "visits_delete",
+    "method": "DELETE",
+    "path": "/api/v1/medications/visits/1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "deleted_id": 1
+    }
+  },
+  {
+    "name": "drugs_human_ids",
+    "method": "POST",
+    "path": "/api/v1/drugs/human/ids",
+    "request": {
+      "names": [
+        "해열진통정 500mg (예시)",
+        "없는약"
+      ]
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "ids": {
+        "해열진통정 500mg (예시)": 1
+      }
+    }
+  },
+  {
+    "name": "drugs_human_resolve",
+    "method": "POST",
+    "path": "/api/v1/drugs/human/resolve",
+    "request": {
+      "name": "해열진통정 500mg (예시)"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "id": 1,
+      "fetched": false
+    }
+  },
+  {
+    "name": "drugs_human_detail",
+    "method": "GET",
+    "path": "/api/v1/drugs/human/1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 1,
+        "kind": "human",
+        "product_name": "해열진통정 500mg (예시)",
+        "company_name": "예시제약",
+        "item_code": "MOCK00001",
+        "image_url": null,
+        "etc_otc": null,
+        "permit_status": null,
+        "narcotic_kind": null,
+        "ingredients": [
+          "아세트아미노펜"
+        ],
+        "efficacy_group": "해열진통제",
+        "sections": [
+          {
+            "section_type": "효능",
+            "body": "해열진통정 500mg (예시)의 효능 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "사용법",
+            "body": "해열진통정 500mg (예시)의 사용법 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "주의사항",
+            "body": "해열진통정 500mg (예시)의 주의사항 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "상호작용",
+            "body": "해열진통정 500mg (예시)의 상호작용 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "부작용",
+            "body": "해열진통정 500mg (예시)의 부작용 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "보관법",
+            "body": "실온(1~30℃)에 보관하는 예시 문장입니다.",
+            "source": "mock"
+          }
+        ],
+        "source": "mock",
+        "updated_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "drugs_human_combo",
+    "method": "GET",
+    "path": "/api/v1/drugs/human/1/combo-taboos",
+    "request": null,
+    "status": 501,
+    "response": {
+      "code": "NOT_IMPLEMENTED",
+      "message": "병용금기 조회는 DUR API 설정(DUR_API_URL, DUR_API_KEY)이 필요합니다.",
+      "status": 501,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "drugs_animal_detail",
+    "method": "GET",
+    "path": "/api/v1/drugs/animal/11",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 11,
+        "kind": "animal",
+        "product_name": "반려견 구충정 (예시)",
+        "company_name": "예시제약",
+        "item_code": "MOCK00011",
+        "image_url": null,
+        "etc_otc": null,
+        "permit_status": null,
+        "narcotic_kind": null,
+        "ingredients": [
+          "이버멕틴"
+        ],
+        "efficacy_group": "구충제",
+        "sections": [
+          {
+            "section_type": "효능",
+            "body": "반려견 구충정 (예시)의 효능 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "사용법",
+            "body": "반려견 구충정 (예시)의 사용법 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "주의사항",
+            "body": "반려견 구충정 (예시)의 주의사항 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "상호작용",
+            "body": "반려견 구충정 (예시)의 상호작용 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "부작용",
+            "body": "반려견 구충정 (예시)의 부작용 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "보관법",
+            "body": "실온(1~30℃)에 보관하는 예시 문장입니다.",
+            "source": "mock"
+          }
+        ],
+        "source": "mock",
+        "updated_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "supplements_detail",
+    "method": "GET",
+    "path": "/api/v1/supplements/21",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "item": {
+        "id": 21,
+        "kind": "supplement",
+        "product_name": "비타민C 1000 (예시)",
+        "company_name": "예시제약",
+        "item_code": "MOCK00021",
+        "image_url": null,
+        "etc_otc": null,
+        "permit_status": null,
+        "narcotic_kind": null,
+        "ingredients": [
+          "비타민C"
+        ],
+        "efficacy_group": "비타민",
+        "sections": [
+          {
+            "section_type": "효능",
+            "body": "비타민C 1000 (예시)의 효능 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "사용법",
+            "body": "비타민C 1000 (예시)의 사용법 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "주의사항",
+            "body": "비타민C 1000 (예시)의 주의사항 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "상호작용",
+            "body": "비타민C 1000 (예시)의 상호작용 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "부작용",
+            "body": "비타민C 1000 (예시)의 부작용 설명 자리입니다.",
+            "source": "mock"
+          },
+          {
+            "section_type": "보관법",
+            "body": "실온(1~30℃)에 보관하는 예시 문장입니다.",
+            "source": "mock"
+          }
+        ],
+        "source": "mock",
+        "updated_at": "<VOLATILE>"
+      }
+    }
+  },
+  {
+    "name": "supplements_search",
+    "method": "GET",
+    "path": "/api/v1/supplements?q=비타민",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "kind": "supplement",
+      "query": "비타민",
+      "total": 1,
+      "items": [
+        {
+          "id": 21,
+          "kind": "supplement",
+          "product_name": "비타민C 1000 (예시)",
+          "company_name": "예시제약",
+          "item_code": "MOCK00021",
+          "image_url": null,
+          "etc_otc": null,
+          "permit_status": null,
+          "narcotic_kind": null,
+          "ingredients": [
+            "비타민C"
+          ],
+          "efficacy_group": "비타민"
+        }
+      ]
+    }
+  },
+  {
+    "name": "drugs_human_ids_422",
+    "method": "POST",
+    "path": "/api/v1/drugs/human/ids",
+    "request": {
+      "names": []
+    },
+    "status": 422,
+    "response": {
+      "code": "VALIDATION_ERROR",
+      "message": "요청 값이 올바르지 않습니다.",
+      "status": 422,
+      "request_id": "<VOLATILE>",
+      "details": [
+        {
+          "type": "too_short",
+          "loc": [
+            "body",
+            "names"
+          ],
+          "msg": "List should have at least 1 item after validation, not 0",
+          "input": [],
+          "ctx": {
+            "field_type": "List",
+            "min_length": 1,
+            "actual_length": 0
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "hospitals_nearby",
+    "method": "POST",
+    "path": "/api/v1/hospitals/nearby",
+    "request": {
+      "lat": 37.5,
+      "lng": 127.0,
+      "radius_km": 1.0
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "items": [
+        {
+          "id": "MOCKH0001",
+          "name": "(예시) 가까운의원",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.499,
+          "lng": 126.9984,
+          "distance_m": 180,
+          "open_time": "0900",
+          "close_time": "1800",
+          "status": "open",
+          "kind_name": "의원"
+        },
+        {
+          "id": "MOCKH0002",
+          "name": "(예시) 튼튼정형외과의원",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.5024,
+          "lng": 126.9991,
+          "distance_m": 278,
+          "open_time": "0930",
+          "close_time": "1900",
+          "status": "open",
+          "kind_name": "의원"
+        },
+        {
+          "id": "MOCKH0003",
+          "name": "(예시) 하얀치과의원",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.4969,
+          "lng": 127.0028,
+          "distance_m": 424,
+          "open_time": "1000",
+          "close_time": "1830",
+          "status": "open",
+          "kind_name": "치과의원"
+        },
+        {
+          "id": "MOCKH0004",
+          "name": "(예시) 종합병원",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.5052,
+          "lng": 127.0071,
+          "distance_m": 852,
+          "open_time": "0830",
+          "close_time": "1730",
+          "status": "open",
+          "kind_name": "종합병원"
+        },
+        {
+          "id": "MOCKH0005",
+          "name": "(예시) 달밤소아과의원",
+          "address": "예시 주소",
+          "tel": "",
+          "lat": 37.4915,
+          "lng": 126.9938,
+          "distance_m": 1092,
+          "open_time": "0900",
+          "close_time": "1900",
+          "status": "open",
+          "kind_name": "의원"
+        }
+      ],
+      "is_sample": true,
+      "truncated": false,
+      "open_only": false
+    }
+  },
+  {
+    "name": "pharmacy_one",
+    "method": "GET",
+    "path": "/api/v1/pharmacies/MOCK001",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "id": "MOCK001",
+      "name": "(예시) 가까운약국",
+      "address": "예시 주소",
+      "tel": "",
+      "hours": [
+        {
+          "day": 1,
+          "open_time": "0900",
+          "close_time": "1900"
+        },
+        {
+          "day": 2,
+          "open_time": "0900",
+          "close_time": "1900"
+        },
+        {
+          "day": 3,
+          "open_time": "0900",
+          "close_time": "1900"
+        },
+        {
+          "day": 4,
+          "open_time": "0900",
+          "close_time": "1900"
+        },
+        {
+          "day": 5,
+          "open_time": "0900",
+          "close_time": "1900"
+        },
+        {
+          "day": 6,
+          "open_time": "0900",
+          "close_time": "1500"
+        }
+      ],
+      "departments": [],
+      "is_sample": true
+    }
+  },
+  {
+    "name": "hospital_one",
+    "method": "GET",
+    "path": "/api/v1/hospitals/MOCKH0001",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "id": "MOCKH0001",
+      "name": "(예시) 가까운의원",
+      "address": "예시 주소",
+      "tel": "",
+      "hours": [
+        {
+          "day": 1,
+          "open_time": "0900",
+          "close_time": "1800"
+        },
+        {
+          "day": 2,
+          "open_time": "0900",
+          "close_time": "1800"
+        },
+        {
+          "day": 3,
+          "open_time": "0900",
+          "close_time": "1800"
+        },
+        {
+          "day": 4,
+          "open_time": "0900",
+          "close_time": "1800"
+        },
+        {
+          "day": 5,
+          "open_time": "0900",
+          "close_time": "1800"
+        },
+        {
+          "day": 6,
+          "open_time": "0900",
+          "close_time": "1300"
+        }
+      ],
+      "departments": [
+        "내과",
+        "가정의학과"
+      ],
+      "is_sample": true
+    }
+  },
+  {
+    "name": "search_typo",
+    "method": "GET",
+    "path": "/api/v1/search?q=%ED%83%80%EC%9D%B4%EB%A0%88%EB%A1%A4",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "query": "타이레롤",
+      "answer": "관련 정보를 찾지 못했습니다.",
+      "hits": []
+    }
+  },
+  {
+    "name": "search_sentence",
+    "method": "GET",
+    "path": "/api/v1/search?q=%EB%A8%B8%EB%A6%AC%20%EC%95%84%ED%94%8C%20%EB%95%8C%20%EB%A8%B9%EB%8A%94%20%EC%95%BD",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "query": "머리 아플 때 먹는 약",
+      "answer": "관련 정보를 찾지 못했습니다.",
+      "hits": []
+    }
+  },
+  {
+    "name": "search_partial",
+    "method": "GET",
+    "path": "/api/v1/search?q=%ED%95%B4%EC%97%B4%EC%A7%84%ED%86%B5",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "query": "해열진통",
+      "answer": "[mock 설명] 질문: 해열진통\n근거: 해열진통정 500mg (예시)의 효능 설명 자리입니다. / 해열진통정 500mg (예시)의 사용법 설명 자리입니다. / ",
+      "hits": [
+        {
+          "drug_id": 1,
+          "kind": "human",
+          "product_name": "해열진통정 500mg (예시)",
+          "section_type": "효능",
+          "snippet": "해열진통정 500mg (예시)의 효능 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 1,
+          "kind": "human",
+          "product_name": "해열진통정 500mg (예시)",
+          "section_type": "사용법",
+          "snippet": "해열진통정 500mg (예시)의 사용법 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 1,
+          "kind": "human",
+          "product_name": "해열진통정 500mg (예시)",
+          "section_type": "주의사항",
+          "snippet": "해열진통정 500mg (예시)의 주의사항 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 1,
+          "kind": "human",
+          "product_name": "해열진통정 500mg (예시)",
+          "section_type": "상호작용",
+          "snippet": "해열진통정 500mg (예시)의 상호작용 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 1,
+          "kind": "human",
+          "product_name": "해열진통정 500mg (예시)",
+          "section_type": "부작용",
+          "snippet": "해열진통정 500mg (예시)의 부작용 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "search_animal",
+    "method": "GET",
+    "path": "/api/v1/search?kind=animal&q=%EA%B5%AC%EC%B6%A9%EC%A0%95",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "query": "구충정",
+      "answer": "[mock 설명] 질문: 구충정\n근거: 반려견 구충정 (예시)의 효능 설명 자리입니다. / 반려견 구충정 (예시)의 사용법 설명 자리입니다. / 반려견 구충정 (",
+      "hits": [
+        {
+          "drug_id": 11,
+          "kind": "animal",
+          "product_name": "반려견 구충정 (예시)",
+          "section_type": "효능",
+          "snippet": "반려견 구충정 (예시)의 효능 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 11,
+          "kind": "animal",
+          "product_name": "반려견 구충정 (예시)",
+          "section_type": "사용법",
+          "snippet": "반려견 구충정 (예시)의 사용법 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 11,
+          "kind": "animal",
+          "product_name": "반려견 구충정 (예시)",
+          "section_type": "주의사항",
+          "snippet": "반려견 구충정 (예시)의 주의사항 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 11,
+          "kind": "animal",
+          "product_name": "반려견 구충정 (예시)",
+          "section_type": "상호작용",
+          "snippet": "반려견 구충정 (예시)의 상호작용 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        },
+        {
+          "drug_id": 11,
+          "kind": "animal",
+          "product_name": "반려견 구충정 (예시)",
+          "section_type": "부작용",
+          "snippet": "반려견 구충정 (예시)의 부작용 설명 자리입니다.",
+          "score": 0.9,
+          "source": "mock",
+          "match": "name",
+          "permit_status": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "search_stream_typo",
+    "method": "GET",
+    "path": "/api/v1/search/stream?q=%ED%83%80%EC%9D%B4%EB%A0%88%EB%A1%A4",
+    "request": null,
+    "status": 200,
+    "response": {
+      "lines": [
+        {
+          "type": "start",
+          "query": "타이레롤",
+          "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요."
+        },
+        {
+          "type": "hits",
+          "stage": "semantic",
+          "hits": []
+        },
+        {
+          "type": "done"
+        }
+      ]
+    }
+  },
+  {
+    "name": "ocr_envelope",
+    "method": "POST",
+    "path": "/api/v1/ocr/envelope",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "job_id": "<VOLATILE>",
+      "status": "done",
+      "extracted_names": [
+        "해열진통정500mg (예시)"
+      ],
+      "drugs": [
+        {
+          "name": "해열진통정500mg (예시)",
+          "amount": "1",
+          "unit": "정",
+          "times_per_day": 3,
+          "days": 3,
+          "timing": null,
+          "verified": true,
+          "unclear": false,
+          "read_text": null,
+          "truncated": false,
+          "not_found": false,
+          "cancelled": null,
+          "cancelled_date": null,
+          "lookup_failed": false,
+          "unclear_fields": [],
+          "suggestions": [],
+          "suggestion_units": {}
+        },
+        {
+          "name": "소화캡슐 (예시)",
+          "amount": "1",
+          "unit": "캡슐",
+          "times_per_day": 2,
+          "days": 3,
+          "timing": null,
+          "verified": false,
+          "unclear": false,
+          "read_text": null,
+          "truncated": false,
+          "not_found": true,
+          "cancelled": null,
+          "cancelled_date": null,
+          "lookup_failed": false,
+          "unclear_fields": [],
+          "suggestions": [],
+          "suggestion_units": {}
+        }
+      ],
+      "lines": [
+        "약품사진 | 약품명 | 복약안내(투약량/횟수/일수) | 주의사항",
+        "해열진통정500mg (예시)",
+        "백색의 원형 정제 | [해열진통제]",
+        "해열, 진통제 | 1정씩3회3일분",
+        "밀폐용기, 실온보관",
+        "소화캡슐 (예시)",
+        "흰색 분말이 충진된 경질캡슐제 | [소화제]",
+        "소화 효소제 | 1알술박2회3일분",
+        "기밀용기"
+      ],
+      "line_marks": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "dispense_date": null
+    }
+  },
+  {
+    "name": "ocr_envelope_stream",
+    "method": "POST",
+    "path": "/api/v1/ocr/envelope/stream",
+    "request": null,
+    "status": 200,
+    "response": {
+      "lines": [
+        {
+          "type": "step",
+          "step": "prepare"
+        },
+        {
+          "type": "step",
+          "step": "read"
+        },
+        {
+          "type": "lines",
+          "count": 11
+        },
+        {
+          "type": "step",
+          "step": "match"
+        },
+        {
+          "type": "step",
+          "step": "finish"
+        },
+        {
+          "type": "done",
+          "result": {
+            "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+            "job_id": "<VOLATILE>",
+            "status": "done",
+            "extracted_names": [
+              "해열진통정500mg (예시)"
+            ],
+            "drugs": [
+              {
+                "name": "해열진통정500mg (예시)",
+                "amount": "1",
+                "unit": "정",
+                "times_per_day": 3,
+                "days": 3,
+                "verified": true,
+                "unclear": false,
+                "truncated": false,
+                "not_found": false,
+                "lookup_failed": false,
+                "unclear_fields": [],
+                "suggestions": [],
+                "suggestion_units": {}
+              },
+              {
+                "name": "소화캡슐 (예시)",
+                "amount": "1",
+                "unit": "캡슐",
+                "times_per_day": 2,
+                "days": 3,
+                "verified": false,
+                "unclear": false,
+                "truncated": false,
+                "not_found": true,
+                "lookup_failed": false,
+                "unclear_fields": [],
+                "suggestions": [],
+                "suggestion_units": {}
+              }
+            ],
+            "lines": [
+              "약품사진 | 약품명 | 복약안내(투약량/횟수/일수) | 주의사항",
+              "해열진통정500mg (예시)",
+              "백색의 원형 정제 | [해열진통제]",
+              "해열, 진통제 | 1정씩3회3일분",
+              "밀폐용기, 실온보관",
+              "소화캡슐 (예시)",
+              "흰색 분말이 충진된 경질캡슐제 | [소화제]",
+              "소화 효소제 | 1알술박2회3일분",
+              "기밀용기"
+            ],
+            "line_marks": [
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              []
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "ocr_check_name",
+    "method": "POST",
+    "path": "/api/v1/ocr/envelope/check-name",
+    "request": {
+      "name": "타이레놀정500밀리그람"
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "name": "타이레놀정500밀리그람",
+      "verified": false,
+      "suggestions": [],
+      "suggestion_units": {},
+      "not_found": true,
+      "cancelled": null,
+      "cancelled_date": null,
+      "lookup_failed": false
+    }
+  },
+  {
+    "name": "ocr_check_name_422",
+    "method": "POST",
+    "path": "/api/v1/ocr/envelope/check-name",
+    "request": {
+      "name": ""
+    },
+    "status": 422,
+    "response": {
+      "code": "VALIDATION_ERROR",
+      "message": "요청 값이 올바르지 않습니다.",
+      "status": 422,
+      "request_id": "<VOLATILE>",
+      "details": [
+        {
+          "type": "string_too_short",
+          "loc": [
+            "body",
+            "name"
+          ],
+          "msg": "String should have at least 1 character",
+          "input": "",
+          "ctx": {
+            "min_length": 1
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "chat_photo",
+    "method": "POST",
+    "path": "/api/v1/chat/photo",
+    "request": null,
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "drugs": [
+        {
+          "text": "해열진통정500mg",
+          "confirmed": true,
+          "name": "해열진통정500mg",
+          "ask_name": "해열진통정500mg",
+          "source": "우리 약 정보",
+          "suggestion": null,
+          "suggestions": [],
+          "unclear": false,
+          "truncated": false,
+          "not_found": false,
+          "cancelled": null,
+          "cancelled_date": null,
+          "lookup_failed": false,
+          "amount": null,
+          "unit": null,
+          "times_per_day": null,
+          "days": null,
+          "timing": null,
+          "unclear_fields": [],
+          "suggestion_units": {}
+        },
+        {
+          "text": "항응고정",
+          "confirmed": true,
+          "name": "항응고정",
+          "ask_name": "항응고정",
+          "source": "우리 약 정보",
+          "suggestion": null,
+          "suggestions": [],
+          "unclear": false,
+          "truncated": false,
+          "not_found": false,
+          "cancelled": null,
+          "cancelled_date": null,
+          "lookup_failed": false,
+          "amount": null,
+          "unit": null,
+          "times_per_day": null,
+          "days": null,
+          "timing": null,
+          "unclear_fields": [],
+          "suggestion_units": {}
+        },
+        {
+          "text": "소염진퉁정",
+          "confirmed": false,
+          "name": null,
+          "ask_name": null,
+          "source": null,
+          "suggestion": "소염진통정 (예시)",
+          "suggestions": [
+            "소염진통정 (예시)"
+          ],
+          "unclear": false,
+          "truncated": false,
+          "not_found": false,
+          "cancelled": null,
+          "cancelled_date": null,
+          "lookup_failed": false,
+          "amount": null,
+          "unit": null,
+          "times_per_day": null,
+          "days": null,
+          "timing": null,
+          "unclear_fields": [],
+          "suggestion_units": {}
+        }
+      ],
+      "dispense_date": null,
+      "conversation_id": 1,
+      "message_id": 2
+    }
+  },
+  {
+    "name": "chat_photo_cards",
+    "method": "PATCH",
+    "path": "/api/v1/chat/photo-cards/{message_id}",
+    "request": {
+      "used": true,
+      "added": false
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "card": {
+        "drugs": [
+          {
+            "text": "해열진통정500mg",
+            "confirmed": true,
+            "name": "해열진통정500mg",
+            "ask_name": "해열진통정500mg",
+            "source": "우리 약 정보",
+            "suggestion": null,
+            "suggestions": [],
+            "unclear": false,
+            "truncated": false,
+            "not_found": false,
+            "cancelled": null,
+            "cancelled_date": null,
+            "lookup_failed": false,
+            "amount": null,
+            "unit": null,
+            "times_per_day": null,
+            "days": null,
+            "timing": null,
+            "unclear_fields": [],
+            "suggestion_units": {}
+          },
+          {
+            "text": "항응고정",
+            "confirmed": true,
+            "name": "항응고정",
+            "ask_name": "항응고정",
+            "source": "우리 약 정보",
+            "suggestion": null,
+            "suggestions": [],
+            "unclear": false,
+            "truncated": false,
+            "not_found": false,
+            "cancelled": null,
+            "cancelled_date": null,
+            "lookup_failed": false,
+            "amount": null,
+            "unit": null,
+            "times_per_day": null,
+            "days": null,
+            "timing": null,
+            "unclear_fields": [],
+            "suggestion_units": {}
+          },
+          {
+            "text": "소염진퉁정",
+            "confirmed": false,
+            "name": null,
+            "ask_name": null,
+            "source": null,
+            "suggestion": "소염진통정 (예시)",
+            "suggestions": [
+              "소염진통정 (예시)"
+            ],
+            "unclear": false,
+            "truncated": false,
+            "not_found": false,
+            "cancelled": null,
+            "cancelled_date": null,
+            "lookup_failed": false,
+            "amount": null,
+            "unit": null,
+            "times_per_day": null,
+            "days": null,
+            "timing": null,
+            "unclear_fields": [],
+            "suggestion_units": {}
+          }
+        ],
+        "dispense_date": null,
+        "question": "이 약 뭐야?",
+        "used": true,
+        "added": false
+      }
+    }
+  },
+  {
+    "name": "chat_photos_404",
+    "method": "GET",
+    "path": "/api/v1/chat/photos/999999",
+    "request": null,
+    "status": 404,
+    "response": {
+      "code": "NOT_FOUND",
+      "message": "사진을 찾을 수 없어요.",
+      "status": 404,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "chat_photo_403",
+    "method": "POST",
+    "path": "/api/v1/chat/photo",
+    "request": null,
+    "status": 403,
+    "response": {
+      "code": "CONSENT_REQUIRED",
+      "message": "사진을 분석하려면 민감정보(건강정보) 수집·이용에 동의해야 해요.",
+      "status": 403,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "chat_photo_400",
+    "method": "POST",
+    "path": "/api/v1/chat/photo",
+    "request": null,
+    "status": 400,
+    "response": {
+      "code": "INVALID_FILE",
+      "message": "이미지 파일만 올릴 수 있습니다.",
+      "status": 400,
+      "request_id": "<VOLATILE>",
+      "details": {
+        "content_type": "application/json"
+      }
+    }
+  },
+  {
+    "name": "chat_photo_cards_404",
+    "method": "PATCH",
+    "path": "/api/v1/chat/photo-cards/999999",
+    "request": {
+      "used": true
+    },
+    "status": 404,
+    "response": {
+      "code": "NOT_FOUND",
+      "message": "사진 카드를 찾을 수 없어요.",
+      "status": 404,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "chat_answer",
+    "method": "POST",
+    "path": "/api/v1/chat",
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "와파린 먹을 때 조심할 거 있어?"
+        }
+      ]
+    },
+    "status": 200,
+    "response": {
+      "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+      "reply": "[mock 답변] '와파린 먹을 때 조심할 거 있어?'에 대한 답변 자리예요. (첫 질문)\n\n자세한 건 의사나 약사와 상담하세요.",
+      "blocks": [
+        {
+          "kind": "tool",
+          "chat_id": "<VOLATILE>",
+          "seq": 1,
+          "step": {
+            "thought": "(규칙) AI 응답 형식이 맞지 않아 규칙으로 진행",
+            "tool": "우리 약 정보 검색",
+            "query": "와파린 먹을 때 조심할 거 있어?",
+            "found": true,
+            "by_rule": true,
+            "failed": false,
+            "anchor": null
+          },
+          "text": "",
+          "seconds": "<VOLATILE>"
+        },
+        {
+          "kind": "answer",
+          "chat_id": "<VOLATILE>",
+          "seq": 2,
+          "step": null,
+          "text": "[mock 답변] '와파린 먹을 때 조심할 거 있어?'에 대한 답변 자리예요. (첫 질문)\n\n자세한 건 의사나 약사와 상담하세요.",
+          "seconds": "<VOLATILE>"
+        }
+      ],
+      "chat_id": "<VOLATILE>",
+      "sources": [
+        {
+          "drug_id": 3,
+          "kind": "human",
+          "product_name": "항응고정 (예시)",
+          "section_type": "주의사항",
+          "source": "mock"
+        }
+      ],
+      "label_sources": [],
+      "web_sources": [],
+      "record_sources": [],
+      "tools_used": [
+        "우리 약 정보 검색"
+      ],
+      "steps": [
+        {
+          "thought": "(규칙) AI 응답 형식이 맞지 않아 규칙으로 진행",
+          "tool": "우리 약 정보 검색",
+          "query": "와파린 먹을 때 조심할 거 있어?",
+          "found": true,
+          "by_rule": true,
+          "failed": false,
+          "anchor": null
+        }
+      ],
+      "suggestions": [],
+      "links": [],
+      "emergency": false
+    }
+  },
+  {
+    "name": "chat_stream",
+    "method": "POST",
+    "path": "/api/v1/chat/stream",
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "와파린 먹을 때 조심할 거 있어?"
+        }
+      ]
+    },
+    "status": 200,
+    "response": [
+      {
+        "type": "status",
+        "message": "질문을 살펴보는 중"
+      },
+      {
+        "type": "thinking",
+        "message": "다음에 할 일을 생각하는 중"
+      },
+      {
+        "type": "tool",
+        "message": "우리 약 정보 검색 찾는 중",
+        "step": {
+          "thought": "(규칙) AI 응답 형식이 맞지 않아 규칙으로 진행",
+          "tool": "우리 약 정보 검색",
+          "query": "와파린 먹을 때 조심할 거 있어?",
+          "found": false,
+          "by_rule": true,
+          "failed": false
+        }
+      },
+      {
+        "type": "tool_done",
+        "message": "우리 약 정보 검색: 찾음",
+        "step": {
+          "thought": "(규칙) AI 응답 형식이 맞지 않아 규칙으로 진행",
+          "tool": "우리 약 정보 검색",
+          "query": "와파린 먹을 때 조심할 거 있어?",
+          "found": true,
+          "by_rule": true,
+          "failed": false
+        }
+      },
+      {
+        "type": "thinking",
+        "message": "다음에 할 일을 생각하는 중"
+      },
+      {
+        "type": "answering",
+        "message": "찾은 자료로 답변을 쓰는 중"
+      },
+      {
+        "type": "delta",
+        "message": "",
+        "text": "[mock 답변] '와파린 먹을 때 조심할 거 있어?'에 대한 답변 자리예요."
+      },
+      {
+        "type": "delta",
+        "message": "",
+        "text": " (첫 질문)"
+      },
+      {
+        "type": "delta",
+        "message": "",
+        "text": "\n\n자세한 건 의사나 약사와 상담하세요."
+      },
+      {
+        "type": "done",
+        "message": "완료",
+        "response": {
+          "disclaimer": "이 정보는 의학적 조언이 아닌 일반 정보 제공 목적입니다. 약의 복용·중단·변경은 반드시 의사 또는 약사와 상담하세요.",
+          "reply": "[mock 답변] '와파린 먹을 때 조심할 거 있어?'에 대한 답변 자리예요. (첫 질문)\n\n자세한 건 의사나 약사와 상담하세요.",
+          "blocks": [
+            {
+              "kind": "tool",
+              "chat_id": "<VOLATILE>",
+              "seq": 1,
+              "step": {
+                "thought": "(규칙) AI 응답 형식이 맞지 않아 규칙으로 진행",
+                "tool": "우리 약 정보 검색",
+                "query": "와파린 먹을 때 조심할 거 있어?",
+                "found": true,
+                "by_rule": true,
+                "failed": false
+              },
+              "text": ""
+            },
+            {
+              "kind": "answer",
+              "chat_id": "<VOLATILE>",
+              "seq": 2,
+              "text": "[mock 답변] '와파린 먹을 때 조심할 거 있어?'에 대한 답변 자리예요. (첫 질문)\n\n자세한 건 의사나 약사와 상담하세요."
+            }
+          ],
+          "chat_id": "<VOLATILE>",
+          "sources": [
+            {
+              "drug_id": 3,
+              "kind": "human",
+              "product_name": "항응고정 (예시)",
+              "section_type": "주의사항",
+              "source": "mock"
+            }
+          ],
+          "label_sources": [],
+          "web_sources": [],
+          "record_sources": [],
+          "tools_used": [
+            "우리 약 정보 검색"
+          ],
+          "steps": [
+            {
+              "thought": "(규칙) AI 응답 형식이 맞지 않아 규칙으로 진행",
+              "tool": "우리 약 정보 검색",
+              "query": "와파린 먹을 때 조심할 거 있어?",
+              "found": true,
+              "by_rule": true,
+              "failed": false
+            }
+          ],
+          "suggestions": [],
+          "links": [],
+          "emergency": false
+        }
+      }
+    ]
+  },
+  {
+    "name": "error_pending_approval",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "request": {
+      "login_id": "waiter",
+      "password": "<REDACTED>"
+    },
+    "status": 403,
+    "response": {
+      "code": "PENDING_APPROVAL",
+      "message": "관리자 승인 대기 중입니다. 승인 후 로그인할 수 있습니다.",
+      "status": 403,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  },
+  {
+    "name": "error_account_rejected",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "request": {
+      "login_id": "denied",
+      "password": "<REDACTED>"
+    },
+    "status": 403,
+    "response": {
+      "code": "ACCOUNT_REJECTED",
+      "message": "가입이 거절된 계정입니다. 다른 아이디로 다시 신청하세요.",
+      "status": 403,
+      "request_id": "<VOLATILE>",
+      "details": null
+    }
+  }
+]

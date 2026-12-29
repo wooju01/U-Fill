@@ -1,0 +1,204 @@
+# 실제 DB DDL 대조는 3단계에서 한다 (이 파일은 SQLAlchemy 모델 기준 동결본).
+EXTENSIONS: CREATE EXTENSION IF NOT EXISTS pg_trgm") | CREATE EXTENSION IF NOT EXISTS vector")
+TABLE care_visits
+  id: INTEGER null=False default=None [PK]
+  user_id: INTEGER null=False default=None
+  visit_date: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  institution: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  department: VARCHAR(100) null=False default=ScalarElementColumnDefault('')
+  visit_type: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  disease_code: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  disease_name: VARCHAR(300) null=False default=ScalarElementColumnDefault('')
+  visit_days: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  total_cost: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  benefit_amount: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  self_cost: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  row_hash: VARCHAR(64) null=True default=None
+  created_at: DATETIME null=False default=None
+  INDEX ix_care_visits_user_id (user_id) unique=False
+  CHECK ck_care_visits_user_id_positive (user_id > 0)
+  UNIQUE uq_care_visits_profile_hash (user_id,row_hash)
+TABLE chat_conversations
+  id: INTEGER null=False default=None [PK]
+  user_id: INTEGER null=False default=None [FK->users.id]
+  title: VARCHAR(100) null=False default=None
+  created_at: DATETIME null=False default=None
+  updated_at: DATETIME null=False default=None
+  INDEX ix_chat_conversations_user_updated (user_id,updated_at) unique=False
+TABLE chat_messages
+  id: INTEGER null=False default=None [PK]
+  conversation_id: INTEGER null=False default=None [FK->chat_conversations.id]
+  role: VARCHAR(20) null=False default=None
+  content: TEXT null=False default=ScalarElementColumnDefault('')
+  status: VARCHAR(20) null=False default=ScalarElementColumnDefault('done')
+  extra: JSONB null=True default=None
+  created_at: DATETIME null=False default=None
+  INDEX ix_chat_messages_conversation (conversation_id,id) unique=False
+  CHECK ck_chat_messages_role (role IN ('user', 'assistant'))
+  CHECK ck_chat_messages_status (status IN ('pending', 'done', 'error'))
+TABLE chat_photos
+  id: INTEGER null=False default=None [PK]
+  message_id: INTEGER null=False default=None [FK->chat_messages.id,unique]
+  mime: VARCHAR(30) null=False default=ScalarElementColumnDefault('image/jpeg')
+  data: BLOB null=False default=None
+  created_at: DATETIME null=False default=None
+TABLE consent_forms
+  id: INTEGER null=False default=None [PK]
+  consent_key: VARCHAR(50) null=False default=None
+  version: VARCHAR(20) null=False default=None
+  title: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  intro: TEXT null=False default=ScalarElementColumnDefault('')
+  text: TEXT null=False default=ScalarElementColumnDefault('')
+  caution_key: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  caution_text: TEXT null=False default=ScalarElementColumnDefault('')
+  created_at: DATETIME null=False default=None
+  INDEX ix_consent_forms_consent_key (consent_key) unique=False
+  UNIQUE uq_consent_forms_key_version (consent_key,version)
+TABLE date_memos
+  id: INTEGER null=False default=None [PK]
+  user_id: INTEGER null=False default=None
+  memo_date: VARCHAR(8) null=False default=ScalarElementColumnDefault('')
+  text: VARCHAR(500) null=False default=ScalarElementColumnDefault('')
+  created_at: DATETIME null=False default=None
+  INDEX ix_date_memos_user_id (user_id) unique=False
+  CHECK ck_date_memos_user_id_positive (user_id > 0)
+  UNIQUE uq_date_memos_profile_date (user_id,memo_date)
+TABLE drug_chunks
+  id: INTEGER null=False default=None [PK]
+  section_id: INTEGER null=False default=None [FK->drug_sections.id]
+  body: TEXT null=False default=None
+  embedding: VECTOR(1024) null=True default=None
+  INDEX ix_drug_chunks_section_id (section_id) unique=False
+TABLE drug_combo_taboo_fetches
+  drug_id: INTEGER null=False default=None [PK,FK->drugs.id]
+  total_rows: INTEGER null=False default=None
+  truncated: BOOLEAN null=False default=None
+  fetched_at: DATETIME null=False default=None
+TABLE drug_combo_taboos
+  id: INTEGER null=False default=None [PK]
+  drug_id: INTEGER null=False default=None [FK->drugs.id]
+  ingredient: VARCHAR(300) null=False default=None
+  ingredient_en: VARCHAR(300) null=True default=None
+  reason: TEXT null=False default=None
+  products: ARRAY null=False default=CallableColumnDefault(<function list at 0x10eee8180>)
+  INDEX ix_drug_combo_taboos_drug_id (drug_id) unique=False
+TABLE drug_safety_lookups
+  kind: VARCHAR(30) null=False default=None [PK]
+  lookup_key: VARCHAR(500) null=False default=None [PK]
+  value: JSONB null=False default=None
+  fetched_at: DATETIME null=False default=None
+TABLE drug_sections
+  id: INTEGER null=False default=None [PK]
+  drug_id: INTEGER null=False default=None [FK->drugs.id]
+  section_type: VARCHAR(20) null=False default=None
+  body: TEXT null=False default=None
+  source: VARCHAR(100) null=False default=None
+  INDEX ix_drug_sections_drug_id (drug_id) unique=False
+  CHECK ck_drug_sections_type (section_type IN ('효능', '사용법', '주의사항', '상호작용', '부작용', '보관법', '허가정보'))
+TABLE drugs
+  id: INTEGER null=False default=None [PK]
+  kind: VARCHAR(20) null=False default=None
+  product_name: VARCHAR(300) null=False default=None
+  company_name: VARCHAR(200) null=True default=None
+  item_code: VARCHAR(50) null=True default=None [unique]
+  image_url: VARCHAR(500) null=True default=None
+  ingredients: ARRAY null=False default=CallableColumnDefault(<function list at 0x10ee940e0>)
+  efficacy_group: VARCHAR(200) null=True default=None
+  etc_otc: VARCHAR(20) null=True default=None
+  narcotic_kind: VARCHAR(20) null=True default=None
+  permit_status: VARCHAR(30) null=True default=None
+  source: VARCHAR(100) null=False default=None
+  updated_at: DATETIME null=False default=None
+  INDEX ix_drugs_kind (kind) unique=False
+  INDEX ix_drugs_product_name (product_name) unique=False
+  CHECK ck_drugs_kind (kind IN ('human', 'animal', 'supplement', 'plant'))
+TABLE interaction_rules
+  id: INTEGER null=False default=None [PK]
+  rule_type: VARCHAR(20) null=False default=None
+  ingredient_a: VARCHAR(200) null=False default=None
+  ingredient_b: VARCHAR(200) null=False default=None
+  description: TEXT null=False default=None
+  source: VARCHAR(100) null=False default=None
+  INDEX ix_interaction_rules_ingredient_b (ingredient_b) unique=False
+  INDEX ix_interaction_rules_ingredient_a (ingredient_a) unique=False
+  CHECK ck_interaction_rules_type (rule_type IN ('병용금기', '효능군중복'))
+TABLE medications
+  id: INTEGER null=False default=None [PK]
+  user_id: INTEGER null=False default=None
+  drug_id: INTEGER null=True default=None [FK->drugs.id]
+  drug_name: VARCHAR(300) null=False default=ScalarElementColumnDefault('')
+  time_slots: ARRAY null=False default=CallableColumnDefault(<function list at 0x10eeea660>)
+  memo: VARCHAR(200) null=True default=None
+  dispense_date: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  prescriber: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  dispenser: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  product_name: VARCHAR(300) null=False default=ScalarElementColumnDefault('')
+  efficacy_class: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  ingredient_text: VARCHAR(500) null=False default=ScalarElementColumnDefault('')
+  item_code: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  unit: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  dose_once: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  doses_daily: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  days_total: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  origin: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  row_hash: VARCHAR(64) null=True default=None
+  created_at: DATETIME null=False default=None
+  INDEX ix_medications_user_id (user_id) unique=False
+  CHECK ck_medications_user_id_positive (user_id > 0)
+  UNIQUE uq_medications_profile_hash (user_id,row_hash)
+TABLE ocr_jobs
+  id: CHAR(32) null=False default=CallableColumnDefault(<function uuid4 at 0x10ef51080>) [PK]
+  status: VARCHAR(20) null=False default=None
+  extracted_names: ARRAY null=False default=CallableColumnDefault(<function list at 0x10ef50680>)
+  error: TEXT null=True default=None
+  created_at: DATETIME null=False default=None
+  CHECK ck_ocr_jobs_status (status IN ('pending', 'done', 'failed'))
+TABLE pill_identities
+  item_seq: VARCHAR(20) null=False default=None [PK]
+  item_name: VARCHAR(300) null=False default=ScalarElementColumnDefault('')
+  entp_name: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  print_front: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  print_back: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  print_front_key: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  print_back_key: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  drug_shape: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  color_front: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  color_back: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  line_front: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  line_back: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  form_name: VARCHAR(100) null=False default=ScalarElementColumnDefault('')
+  chart: TEXT null=False default=ScalarElementColumnDefault('')
+  image_url: VARCHAR(500) null=False default=ScalarElementColumnDefault('')
+  etc_otc: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  class_name: VARCHAR(200) null=False default=ScalarElementColumnDefault('')
+  change_date: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  fetched_at: DATETIME null=False default=None
+  INDEX ix_pill_identities_drug_shape (drug_shape) unique=False
+  INDEX ix_pill_identities_color_front (color_front) unique=False
+TABLE pill_identity_refreshes
+  id: INTEGER null=False default=None [PK]
+  finished_at: DATETIME null=False default=None
+  total: INTEGER null=False default=ScalarElementColumnDefault(0)
+TABLE privacy_consents
+  id: INTEGER null=False default=None [PK]
+  user_id: INTEGER null=False default=None
+  consent_key: VARCHAR(50) null=False default=ScalarElementColumnDefault('')
+  version: VARCHAR(20) null=False default=ScalarElementColumnDefault('')
+  agreed_at: DATETIME null=False default=None
+  created_at: DATETIME null=False default=None
+  INDEX ix_privacy_consents_user_id (user_id) unique=False
+  CHECK ck_privacy_consents_user_id_positive (user_id > 0)
+  UNIQUE uq_consents_profile_key_version (user_id,consent_key,version)
+TABLE revoked_sessions
+  sid: VARCHAR(64) null=False default=None [PK]
+  revoked_at: DATETIME null=False default=None
+TABLE users
+  id: INTEGER null=False default=None [PK]
+  login_id: VARCHAR(50) null=False default=None [unique]
+  password_hash: VARCHAR(100) null=False default=None
+  nickname: VARCHAR(50) null=True default=None
+  created_at: DATETIME null=False default=None
+  INDEX ix_users_login_id (login_id) unique=True
+  CHECK ck_users_id_positive (id > 0)
+
+TABLES: 20  MIGRATIONS: 25

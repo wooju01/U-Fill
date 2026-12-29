@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO revoked_sessions (sid) VALUES ($1) ON CONFLICT (sid) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7398932d78f142473ce4dae0652bb0edf310b042b2f5c115e09a42be4712fcfe"
+}

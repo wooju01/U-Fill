@@ -8,6 +8,11 @@ export const ENDPOINTS = {
     me: '/api/v1/auth/me',
     logout: '/api/v1/auth/logout',
   },
+  admin: {
+    users: '/api/v1/admin/users', // 가입 신청 목록 (?status=pending|approved|rejected)
+    approve: (id) => `/api/v1/admin/users/${id}/approve`, // 대기 → 승인
+    reject: (id) => `/api/v1/admin/users/${id}/reject`, // 대기 → 거절
+  },
   medications: MEDICATIONS_BASE, // F01
   medicationsCurrent: `${MEDICATIONS_BASE}/current`, // F01 오늘 먹는 약만 (약 검색의 조합확인 목록)
   medicationsCautions: `${MEDICATIONS_BASE}/cautions`, // F01 복용 주의 (최근 한 달: 하루 용량·기간·마약류·같은 성분)

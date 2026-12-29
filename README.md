@@ -161,6 +161,34 @@ uv run python -m pytest -q            # 테스트 (DB 없이 실행됨, 다른 �
 확인: http://localhost:8000/docs (API 문서), http://localhost:8000/health (`db`가 `"up"`이면 DB 연결 정상).
 DB가 꺼져 있어도 backend는 mock 모드로 동작한다. 이때 `/health`의 `db`는 `"down"`이다.
 
+### 2-R. Backend (Rust 포팅본, 같은 API)
+
+Python 대신 Rust 백엔드를 쓸 수 있다 (포팅 진행 상황은 `RUST_PORT_PLAN.md`, 부품별 상태는 `backend-rs/parity/ledger.md`).
+
+```bash
+cd backend-rs
+cargo run --offline                # http://localhost:8000 (.env는 backend/.env를 읽음)
+cargo test --offline               # 테스트 (DB 없이 실행됨)
+cargo test --offline -- --ignored  # 실DB 라이브 테스트 (TEST_DATABASE_URL 필요)
+```
+
+적재 스크립트는 `cargo run --offline --bin <이름> -- [인자]`로 같은 인자로 돈다:
+`ingest_e_drug` · `ingest_dur` · `ingest_animal_csv` · `ingest_pill_id` ·
+`backfill_ingredients` · `backfill_narcotic`, 모델 준비는 `ensure_models`.
+`setup_db.py`와 `start_llm.sh`/`start_llm.ps1`은 언어와 무관해 Python·셸 그대로 쓴다.
+`chat_eval.py`도 Python 그대로 두고 Rust 백엔드를 대상으로 돌린다.
+
+#### Windows에서 Rust 백엔드 쓰기 (실행 검증은 10단계에서)
+
+```powershell
+winget install Rustlang.Rustup    # 최초 1회, 설치 후 터미널을 다시 연다
+cd backend-rs
+cargo run --release --offline             # http://localhost:8000
+cargo run --release --offline --bin ensure_models   # 모델 준비 (ini + 받기·올리기)
+.\scripts\start_llm.ps1                   # llama 서버 직접 켜기 (백엔드 자동 실행 대신)
+python ..\scripts\setup_db.py --check     # DB 상태 확인 (Python 그대로)
+```
+
 ### 3. Frontend (React + Vite)
 
 ```bash

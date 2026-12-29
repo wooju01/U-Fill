@@ -23,3 +23,10 @@
 - 여러 명이 `main`에 직접 올린다. 작업 시작 전과 푸시 전에 `git pull --rebase`.
 - 푸시가 거절되면 강제 푸시(`--force`)하지 말고 pull --rebase 후 충돌을 해결한다.
 - 커밋 메시지: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:` 접두어 + 한국어 설명.
+
+## Backend Rust 포팅본 (`backend-rs/`)
+- 부품 단위로 원장(`backend-rs/parity/ledger.md`)에 먼저 올리고 상태(미착수/진행/일치/차이 있음/제외)와 검증 방법을 적는다. 제외는 이유를 원장에 적은 것만 친다.
+- 테스트 기대값은 원본 실측을 기준으로 하고, 원본과 다르면 테스트를 고친다. 코드 주석은 한국어로, Python 함수·상수·메시지명을 유지한다.
+- 새 외부 의존 크레이트는 오프라인 빌드(`cargo build --offline`)가 되는지 먼저 확인한다.
+- `sqlx::query!`는 `.sqlx/` 오프라인 캐시에 없는 새 쿼리에서 깨지니, 새 SQL은 동적 쿼리(`sqlx::query`)로 쓴다.
+- `clippy --all-targets` 경고 0을 유지한다 (`cargo fmt` 포함).

@@ -1,0 +1,232 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT item_seq AS \"item_seq: String\", item_name AS \"item_name: String\",\n                entp_name AS \"entp_name: String\", print_front AS \"print_front: String\",\n                print_back AS \"print_back: String\",\n                print_front_key AS \"print_front_key: String\",\n                print_back_key AS \"print_back_key: String\",\n                drug_shape AS \"drug_shape: String\", color_front AS \"color_front: String\",\n                color_back AS \"color_back: String\", line_front AS \"line_front: String\",\n                line_back AS \"line_back: String\", form_name AS \"form_name: String\",\n                chart AS \"chart: String\", image_url AS \"image_url: String\",\n                etc_otc AS \"etc_otc: String\", class_name AS \"class_name: String\",\n                change_date AS \"change_date: String\"\n                FROM pill_identities, unnest($1::text[]) AS k(v)\n                WHERE similarity(print_front_key, v) >= 0.3 OR similarity(print_back_key, v) >= 0.3\n                    OR strpos(print_front_key, v) > 0 OR strpos(print_back_key, v) > 0\n                    OR (print_front_key <> '' AND strpos(v, print_front_key) > 0)\n                    OR (print_back_key <> '' AND strpos(v, print_back_key) > 0)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_seq: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "item_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "item_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "item_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "entp_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "entp_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "print_front: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "print_front"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "print_back: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "print_back"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "print_front_key: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "print_front_key"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "print_back_key: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "print_back_key"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "drug_shape: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "drug_shape"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "color_front: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "color_front"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "color_back: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "color_back"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "line_front: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "line_front"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "line_back: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "line_back"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "form_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "form_name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "chart: String",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "chart"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "image_url: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "image_url"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "etc_otc: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "etc_otc"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "class_name: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "class_name"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "change_date: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "pill_identities",
+            "name": "change_date"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3e4866548a58482386809e8aa74f842b9505ec7ef979f5cd1518afb1c4fa1dac"
+}

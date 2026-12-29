@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id: i32\", user_id AS \"user_id: i32\", title AS \"title: String\",\n                created_at AS \"created_at: chrono::DateTime<chrono::Utc>\",\n                updated_at AS \"updated_at: chrono::DateTime<chrono::Utc>\"\n                FROM chat_conversations WHERE id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "chat_conversations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id: i32",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "chat_conversations",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "chat_conversations",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at: chrono::DateTime<chrono::Utc>",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "chat_conversations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "updated_at: chrono::DateTime<chrono::Utc>",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "chat_conversations",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bbf9c22833597b3057f4d3ebaf739509d01f18c58caa08eeeb4913d9a90dc546"
+}

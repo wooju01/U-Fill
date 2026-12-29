@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT chat_photos.data AS \"data: Vec<u8>\", chat_photos.mime AS \"mime: String\"\n                FROM chat_photos\n                JOIN chat_messages ON chat_messages.id = chat_photos.message_id\n                JOIN chat_conversations ON chat_conversations.id = chat_messages.conversation_id\n                WHERE chat_photos.message_id = $1 AND chat_conversations.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "data: Vec<u8>",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "chat_photos",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "mime: String",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "chat_photos",
+            "name": "mime"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "9bfd33b9d000f7b5141327ed59d34084951c6c3f8c3dd43f574c8166aee52bf7"
+}

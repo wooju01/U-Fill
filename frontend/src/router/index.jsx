@@ -4,6 +4,7 @@ import RequireAuth from './RequireAuth.jsx'
 import Home from '../pages/Home.jsx'
 import Login from '../pages/Login.jsx'
 import Signup from '../pages/Signup.jsx'
+import Admin from '../pages/Admin.jsx'
 import Search from '../pages/Search.jsx'
 import DrugDetail from '../pages/DrugDetail.jsx'
 import Medications from '../pages/Medications.jsx'
@@ -33,6 +34,7 @@ export default function AppRouter() {
           <Route path="schedule" element={<Schedule />} />
           <Route path="chat" element={<Chat />} />
           <Route path="pharmacies" element={<Pharmacies />} />
+          <Route path="admin" element={<Admin />} />
         </Route>
       </Route>
     </Routes>

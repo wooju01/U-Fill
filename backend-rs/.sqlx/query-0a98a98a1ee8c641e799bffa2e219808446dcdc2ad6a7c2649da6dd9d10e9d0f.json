@@ -1,0 +1,264 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE medications\n               SET drug_id = $3, drug_name = $4, product_name = $5, time_slots = $6,\n                   memo = $7, dispense_date = $8, days_total = $9\n               WHERE user_id = $1 AND id = $2\n               RETURNING id, user_id, drug_id, origin, drug_name,\n                         time_slots AS \"time_slots!\",\n                         memo, dispense_date, prescriber, dispenser, product_name,\n                         efficacy_class, ingredient_text, item_code, unit,\n                         dose_once, doses_daily, days_total, row_hash, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "drug_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "drug_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "origin",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "origin"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "drug_name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "drug_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "time_slots!",
+        "type_info": "VarcharArray",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "time_slots"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "memo",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "dispense_date",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "dispense_date"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "prescriber",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "prescriber"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "dispenser",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "dispenser"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "product_name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "efficacy_class",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "efficacy_class"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "ingredient_text",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "ingredient_text"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "item_code",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "item_code"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "unit",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "dose_once",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "dose_once"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "doses_daily",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "doses_daily"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "days_total",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "days_total"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "row_hash",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "row_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "medications",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "VarcharArray",
+        "Varchar",
+        "Varchar",
+        "Varchar"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "0a98a98a1ee8c641e799bffa2e219808446dcdc2ad6a7c2649da6dd9d10e9d0f"
+}
