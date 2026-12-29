@@ -24,6 +24,7 @@ class LlamaCppLLM(LLMProvider):
         transport: httpx.BaseTransport | None = None,
         think_budget: int = 0,
         overview_think_budget: int = 0,
+        plan_lora: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")  # LLM_BASE_URL (라우터, 포트 하나)
         self.model = model  # models.jsonc 이름 — 라우터가 이 이름으로 모델을 골라 올린다
@@ -36,16 +37,27 @@ class LlamaCppLLM(LLMProvider):
         # 항목별 정리(칸 채우기)에서 먼저 생각할 토큰 수 (models.jsonc의 overview_think_budget, 0이면 지금처럼 생각 끔).
         # 실측(E4B, 2026-12-16): 생각을 꺼 둬도 자료가 길면 몰래 생각해 1,600토큰을 다 쓰고 칸은 0자 → 상한을 줘서 끝내게 한다
         self.overview_think_budget = overview_think_budget
+        # 질문 정리에만 학습한 LoRA 어댑터(서버의 어댑터 0번)를 켠다 (QUESTION_PLAN_LORA, 시험).
+        # 어댑터는 생각 없이 바로 JSON을 쓰도록 학습했다(학습 글이 생각 예산 0의 모양). 다른 요청은 어댑터 없이 베이스 그대로
+        self.plan_lora = plan_lora
 
     def _chat_payload(self, system: str, turns: list[ChatTurn]) -> dict:
         messages = [{"role": "system", "content": system}]
         messages += [{"role": t.role, "content": t.content} for t in turns]
-        return {
+        return self._without_plan_lora({
             "model": self.model,
             "messages": messages,
             "max_tokens": self.max_tokens,
             "temperature": 0.2,  # 근거에서 벗어나지 않도록 낮게
-        }
+        })
+
+    def _without_plan_lora(self, payload: dict) -> dict:
+        """질문 정리 어댑터가 서버에 올라가 있으면 다른 요청에는 꺼짐(scale 0)을 꼭 적어 보낸다.
+        실측(2026-12-29): 라우터 프리셋의 lora-init-without-apply가 먹지 않아, 적지 않은 요청(계획·답 쓰기)에도
+        어댑터가 켜져 답이 {"answer": …} JSON 모양으로 나왔음."""
+        if self.plan_lora:
+            payload["lora"] = [{"id": 0, "scale": 0.0}]
+        return payload
 
     def _think_payload(self, system: str, turns: list[ChatTurn]) -> dict:
         """생각을 켠 답 쓰기 요청. 생각은 think_budget까지만 하고(넘으면 서버가 생각을 끝냄) 답 한도는 따로 남긴다.
@@ -105,6 +117,7 @@ class LlamaCppLLM(LLMProvider):
             "temperature": 0,
             "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": schema}},
         }
+        self._without_plan_lora(payload)
         if self.think_budget > 0:
             # 생각하는 모델(MedGemma 2)은 JSON(계획·질문 정리 등)을 쓸 때 생각을 켜고 예산 0을 준다 — 바로 JSON을 쓴다.
             # 서버에서 생각을 꺼도 몰래 생각해 192토큰 한도를 다 쓰고 JSON이 잘려 계획을 다시 묻느라 20~60초씩 들었음(2026-12-22 실측).
@@ -161,6 +174,22 @@ class LlamaCppLLM(LLMProvider):
         payload["thinking_budget_tokens"] = think_budget
         timeout = max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND)
         data = post_json(f"{self.base_url}/chat/completions", payload, timeout, self.transport)
+        try:
+            parsed = json.loads(data["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    def chat_json_plan(self, system: str, turns: list[ChatTurn], schema: dict, think_budget: int) -> dict | None:
+        if not self.plan_lora:
+            return self.chat_json_think(system, turns, schema, think_budget)
+        # 실측(2026-12-29, 시험 문항 42개): 어댑터 + 생각 0이 100%·2.6초, 어댑터 없이 생각 128은 68%·8.5초
+        tokens = 192
+        payload = self._json_payload(system, turns, schema, tokens)
+        payload |= {"chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 0,
+                    "lora": [{"id": 0, "scale": 1.0}]}
+        data = post_json(f"{self.base_url}/chat/completions", payload, max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND),
+                         self.transport)
         try:
             parsed = json.loads(data["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError):

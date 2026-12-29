@@ -14,6 +14,7 @@ class _LLM:
         return self.plan
 
     chat_json_think = chat_json
+    chat_json_plan = chat_json
 
 
 class _Embed:

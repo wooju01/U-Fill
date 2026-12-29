@@ -50,6 +50,10 @@ class LLMProvider(ABC):
         생각하지 않는 모델이면 chat_json(no_think=True)와 같다."""
         return self.chat_json(system, turns, schema, max_tokens, no_think=True)
 
+    def chat_json_plan(self, system: str, turns: list[ChatTurn], schema: dict, think_budget: int) -> dict | None:
+        """질문 정리(증상 도구 C)용 JSON. 학습한 어댑터가 있으면 그것을 켜고 바로 쓰고, 없으면 chat_json_think와 같다."""
+        return self.chat_json_think(system, turns, schema, think_budget)
+
     def chat_json_stream(
         self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None
     ) -> Iterator[str]:

@@ -51,6 +51,8 @@ def make_llm(settings: Settings, model: str | None = None) -> LLMProvider:
         settings.request_timeout_seconds, settings.chat_max_tokens,
         think_budget=think_budget_for(name),
         overview_think_budget=overview_think_budget_for(name),
+        # 어댑터는 기본 채팅 모델(medgemma2)에 학습한 것이라 그 모델일 때만
+        plan_lora=settings.question_plan_lora and name == "medgemma2",
     )
 
 

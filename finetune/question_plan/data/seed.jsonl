@@ -1,0 +1,713 @@
+{"id": "t001", "split": "train", "q": "머리가 깨질 것 같이 아파", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": ""}
+{"id": "t002", "split": "train", "q": "관자놀이가 욱신욱신해", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": ""}
+{"id": "t003", "split": "train", "q": "머리가 지끈거려서 일을 못하겠어", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": ""}
+{"id": "t004", "split": "train", "q": "속이 쓰려", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": ""}
+{"id": "t005", "split": "train", "q": "밥 먹고 나면 명치가 타는 것처럼 쓰려", "kind": "symptom", "keywords": "속쓰림, 위산과다", "form": "", "drug_type": ""}
+{"id": "t006", "split": "train", "q": "신물이 자꾸 올라와", "kind": "symptom", "keywords": "위산과다, 속쓰림", "form": "", "drug_type": ""}
+{"id": "t007", "split": "train", "q": "배가 더부룩하고 소화가 안 돼", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": ""}
+{"id": "t008", "split": "train", "q": "체한 것 같아 속이 답답해", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": ""}
+{"id": "t009", "split": "train", "q": "과식했더니 속이 너무 불편해", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": ""}
+{"id": "t010", "split": "train", "q": "사흘째 화장실을 못 갔어", "kind": "symptom", "keywords": "변비", "form": "", "drug_type": ""}
+{"id": "t011", "split": "train", "q": "변이 딱딱해서 잘 안 나와", "kind": "symptom", "keywords": "변비", "form": "", "drug_type": ""}
+{"id": "t012", "split": "train", "q": "배탈 났는지 자꾸 설사해", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": ""}
+{"id": "t013", "split": "train", "q": "물 같은 변이 계속 나와", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": ""}
+{"id": "t014", "split": "train", "q": "속이 울렁거리고 토할 것 같아", "kind": "symptom", "keywords": "구역", "form": "", "drug_type": ""}
+{"id": "t015", "split": "train", "q": "차 타면 멀미가 심해", "kind": "symptom", "keywords": "멀미", "form": "", "drug_type": ""}
+{"id": "t016", "split": "train", "q": "목이 따갑고 침 삼킬 때 아파", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": ""}
+{"id": "t017", "split": "train", "q": "목이 칼칼하고 부었어", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": ""}
+{"id": "t018", "split": "train", "q": "기침이 계속 나와", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": ""}
+{"id": "t019", "split": "train", "q": "가래가 끓어서 답답해", "kind": "symptom", "keywords": "가래", "form": "", "drug_type": ""}
+{"id": "t020", "split": "train", "q": "마른기침이 밤마다 심해", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": ""}
+{"id": "t021", "split": "train", "q": "콧물이 줄줄 흘러", "kind": "symptom", "keywords": "콧물", "form": "", "drug_type": ""}
+{"id": "t022", "split": "train", "q": "코가 꽉 막혀서 숨쉬기 힘들어", "kind": "symptom", "keywords": "코막힘", "form": "", "drug_type": ""}
+{"id": "t023", "split": "train", "q": "재채기가 멈추질 않아", "kind": "symptom", "keywords": "재채기, 콧물", "form": "", "drug_type": ""}
+{"id": "t024", "split": "train", "q": "열이 38도까지 올랐어", "kind": "symptom", "keywords": "발열", "form": "", "drug_type": ""}
+{"id": "t025", "split": "train", "q": "몸이 으슬으슬 춥고 열이 나", "kind": "symptom", "keywords": "발열, 오한", "form": "", "drug_type": ""}
+{"id": "t026", "split": "train", "q": "감기 기운이 있어", "kind": "symptom", "keywords": "감기", "form": "", "drug_type": ""}
+{"id": "t027", "split": "train", "q": "목도 아프고 콧물도 나고 감기 걸린 것 같아", "kind": "symptom", "keywords": "감기, 인후통, 콧물", "form": "", "drug_type": ""}
+{"id": "t028", "split": "train", "q": "생리통이 너무 심해", "kind": "symptom", "keywords": "생리통", "form": "", "drug_type": ""}
+{"id": "t029", "split": "train", "q": "생리할 때 아랫배가 쥐어짜듯 아파", "kind": "symptom", "keywords": "생리통", "form": "", "drug_type": ""}
+{"id": "t030", "split": "train", "q": "이가 욱신거려", "kind": "symptom", "keywords": "치통", "form": "", "drug_type": ""}
+{"id": "t031", "split": "train", "q": "어금니가 시리고 아파", "kind": "symptom", "keywords": "치통", "form": "", "drug_type": ""}
+{"id": "t032", "split": "train", "q": "허리가 뻐근하고 아파", "kind": "symptom", "keywords": "요통", "form": "", "drug_type": ""}
+{"id": "t033", "split": "train", "q": "어깨가 결리고 쑤셔", "kind": "symptom", "keywords": "근육통", "form": "", "drug_type": ""}
+{"id": "t034", "split": "train", "q": "운동하고 나서 온몸이 쑤셔", "kind": "symptom", "keywords": "근육통", "form": "", "drug_type": ""}
+{"id": "t035", "split": "train", "q": "무릎 관절이 시큰거려", "kind": "symptom", "keywords": "관절통", "form": "", "drug_type": ""}
+{"id": "t036", "split": "train", "q": "발목을 삐었어", "kind": "symptom", "keywords": "삔 통증", "form": "", "drug_type": ""}
+{"id": "t037", "split": "train", "q": "입안이 헐었어", "kind": "symptom", "keywords": "구내염", "form": "", "drug_type": ""}
+{"id": "t038", "split": "train", "q": "혓바늘이 돋아서 따가워", "kind": "symptom", "keywords": "구내염", "form": "", "drug_type": ""}
+{"id": "t039", "split": "train", "q": "모기 물린 데가 너무 가려워", "kind": "symptom", "keywords": "가려움, 벌레 물림", "form": "", "drug_type": ""}
+{"id": "t040", "split": "train", "q": "두드러기가 올라왔어", "kind": "symptom", "keywords": "두드러기", "form": "", "drug_type": ""}
+{"id": "t041", "split": "train", "q": "피부가 가렵고 오돌토돌 올라왔어", "kind": "symptom", "keywords": "가려움, 두드러기", "form": "", "drug_type": ""}
+{"id": "t042", "split": "train", "q": "손에 습진이 생겼어", "kind": "symptom", "keywords": "습진", "form": "", "drug_type": ""}
+{"id": "t043", "split": "train", "q": "무좀 때문에 발가락 사이가 가려워", "kind": "symptom", "keywords": "무좀", "form": "", "drug_type": ""}
+{"id": "t044", "split": "train", "q": "여드름이 자꾸 나", "kind": "symptom", "keywords": "여드름", "form": "", "drug_type": ""}
+{"id": "t045", "split": "train", "q": "손을 데었어", "kind": "symptom", "keywords": "화상", "form": "", "drug_type": ""}
+{"id": "t046", "split": "train", "q": "칼에 손가락이 베였어", "kind": "symptom", "keywords": "상처", "form": "", "drug_type": ""}
+{"id": "t047", "split": "train", "q": "잠이 안 와", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": ""}
+{"id": "t048", "split": "train", "q": "밤에 누워도 잠이 안 들어", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": ""}
+{"id": "t049", "split": "train", "q": "졸린 약 있어?", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": ""}
+{"id": "t050", "split": "train", "q": "잠 오는 약 뭐 있어", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": ""}
+{"id": "t051", "split": "train", "q": "시험 공부해야 하는데 잠 깨는 약 있어?", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "t052", "split": "train", "q": "운전하는데 너무 졸려서 깨는 약", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "t053", "split": "train", "q": "요즘 너무 피곤해", "kind": "symptom", "keywords": "피로", "form": "", "drug_type": ""}
+{"id": "t054", "split": "train", "q": "기운이 하나도 없고 늘 지쳐", "kind": "symptom", "keywords": "피로", "form": "", "drug_type": ""}
+{"id": "t055", "split": "train", "q": "머리가 멍하고 몸이 무거워", "kind": "symptom", "keywords": "피로", "form": "", "drug_type": ""}
+{"id": "t056", "split": "train", "q": "일이 손에 안 잡히고 마음이 불안해", "kind": "symptom", "keywords": "불안", "form": "", "drug_type": ""}
+{"id": "t057", "split": "train", "q": "긴장되면 가슴이 두근거려", "kind": "symptom", "keywords": "불안", "form": "", "drug_type": ""}
+{"id": "t058", "split": "train", "q": "눈이 뻑뻑하고 건조해", "kind": "symptom", "keywords": "안구건조", "form": "", "drug_type": ""}
+{"id": "t059", "split": "train", "q": "눈이 충혈됐어", "kind": "symptom", "keywords": "충혈", "form": "", "drug_type": ""}
+{"id": "t060", "split": "train", "q": "눈이 피로하고 침침해", "kind": "symptom", "keywords": "눈의 피로", "form": "", "drug_type": ""}
+{"id": "t061", "split": "train", "q": "귀가 먹먹하고 아파", "kind": "symptom", "keywords": "귀 통증", "form": "", "drug_type": ""}
+{"id": "t062", "split": "train", "q": "치질 때문에 너무 아파", "kind": "symptom", "keywords": "치질", "form": "", "drug_type": ""}
+{"id": "t063", "split": "train", "q": "술 마시고 머리가 아파", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": ""}
+{"id": "t064", "split": "train", "q": "어제 술을 많이 마셔서 속이 안 좋아", "kind": "symptom", "keywords": "숙취", "form": "", "drug_type": ""}
+{"id": "t065", "split": "train", "q": "아이가 열이 나요", "kind": "symptom", "keywords": "발열", "form": "어린이", "drug_type": ""}
+{"id": "t066", "split": "train", "q": "우리 애가 기침을 해", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": ""}
+{"id": "t067", "split": "train", "q": "아기가 콧물을 흘려", "kind": "symptom", "keywords": "콧물", "form": "어린이", "drug_type": ""}
+{"id": "t068", "split": "train", "q": "애가 배가 아프대", "kind": "symptom", "keywords": "복통", "form": "어린이", "drug_type": ""}
+{"id": "t069", "split": "train", "q": "배가 살살 아파", "kind": "symptom", "keywords": "복통", "form": "", "drug_type": ""}
+{"id": "t070", "split": "train", "q": "아랫배가 콕콕 쑤셔", "kind": "symptom", "keywords": "복통", "form": "", "drug_type": ""}
+{"id": "t071", "split": "train", "q": "배에 가스가 차서 빵빵해", "kind": "symptom", "keywords": "복부팽만", "form": "", "drug_type": ""}
+{"id": "t072", "split": "train", "q": "비염 때문에 코가 간지러워", "kind": "symptom", "keywords": "알레르기 비염", "form": "", "drug_type": ""}
+{"id": "t073", "split": "train", "q": "꽃가루 때문에 콧물이랑 눈물이 나", "kind": "symptom", "keywords": "알레르기 비염", "form": "", "drug_type": ""}
+{"id": "t074", "split": "train", "q": "다리에 쥐가 자주 나", "kind": "symptom", "keywords": "근육 경련", "form": "", "drug_type": ""}
+{"id": "t075", "split": "train", "q": "손발이 차고 저려", "kind": "symptom", "keywords": "손발 저림", "form": "", "drug_type": ""}
+{"id": "t076", "split": "train", "q": "입술에 물집이 생겼어", "kind": "symptom", "keywords": "입술 물집", "form": "", "drug_type": ""}
+{"id": "t077", "split": "train", "q": "머리에 비듬이 많아", "kind": "symptom", "keywords": "비듬", "form": "", "drug_type": ""}
+{"id": "t078", "split": "train", "q": "가슴이 쓰리고 트림이 자주 나", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": ""}
+{"id": "t079", "split": "train", "q": "코피가 났는데 무슨 약 발라?", "kind": "symptom", "keywords": "코피", "form": "바르는", "drug_type": ""}
+{"id": "t080", "split": "train", "q": "졸음 오는 약이 뭐가 있어?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "t081", "split": "train", "q": "먹으면 졸린 약 알려줘", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "t082", "split": "train", "q": "어떤 약이 변비를 일으켜?", "kind": "side_effect", "keywords": "변비", "form": "", "drug_type": ""}
+{"id": "t083", "split": "train", "q": "설사 부작용 있는 약", "kind": "side_effect", "keywords": "설사", "form": "", "drug_type": ""}
+{"id": "t084", "split": "train", "q": "속쓰림 부작용 생기는 약 뭐야", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": ""}
+{"id": "t085", "split": "train", "q": "두통이 부작용인 약 있어?", "kind": "side_effect", "keywords": "두통", "form": "", "drug_type": ""}
+{"id": "t086", "split": "train", "q": "감기약 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "감기"}
+{"id": "t087", "split": "train", "q": "콧물약 먹고 운전해도 돼?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "콧물"}
+{"id": "t088", "split": "train", "q": "진통제 먹으면 속 쓰려?", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": "통증"}
+{"id": "t089", "split": "train", "q": "수면제 부작용 뭐 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "불면"}
+{"id": "t090", "split": "train", "q": "위장약 부작용 알려줘", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "속쓰림"}
+{"id": "t091", "split": "train", "q": "소화제 부작용 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "소화불량"}
+{"id": "t092", "split": "train", "q": "기침약 부작용은?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "기침"}
+{"id": "t093", "split": "train", "q": "변비약 오래 먹으면 어떻게 돼?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "변비"}
+{"id": "t094", "split": "train", "q": "알레르기약 먹으면 입이 말라?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "알레르기"}
+{"id": "t095", "split": "train", "q": "해열제 먹고 땀이 많이 나", "kind": "side_effect", "keywords": "땀", "form": "", "drug_type": "발열"}
+{"id": "t096", "split": "train", "q": "멀미약 먹으면 눈이 침침해져?", "kind": "side_effect", "keywords": "시야 흐림", "form": "", "drug_type": "멀미"}
+{"id": "t097", "split": "train", "q": "진통제 부작용이 뭐야", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "통증"}
+{"id": "t098", "split": "train", "q": "감기약 먹으면 입 마르는 거 정상이야?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "감기"}
+{"id": "t099", "split": "train", "q": "내가 먹는 약 중에 졸린 거 있어?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "t100", "split": "train", "q": "지금 먹는 약 중에 속 쓰리게 하는 거 있어?", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": ""}
+{"id": "t101", "split": "train", "q": "임산부가 먹으면 안 되는 약 있어?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": ""}
+{"id": "t102", "split": "train", "q": "수유 중인데 먹으면 안 되는 약", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": ""}
+{"id": "t103", "split": "train", "q": "고혈압 있으면 피해야 하는 약", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": ""}
+{"id": "t104", "split": "train", "q": "당뇨 있는 사람이 조심할 약", "kind": "caution", "keywords": "당뇨병", "form": "", "drug_type": ""}
+{"id": "t105", "split": "train", "q": "어르신이 조심해야 하는 약 뭐 있어", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": ""}
+{"id": "t106", "split": "train", "q": "아이가 먹으면 안 되는 약", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": ""}
+{"id": "t107", "split": "train", "q": "임신 중인데 감기약 먹어도 돼?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "감기"}
+{"id": "t108", "split": "train", "q": "수유 중인데 진통제 먹어도 돼?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "통증"}
+{"id": "t109", "split": "train", "q": "고혈압 환자가 감기약 먹어도 돼?", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "감기"}
+{"id": "t110", "split": "train", "q": "간이 안 좋은데 진통제 먹어도 될까?", "kind": "caution", "keywords": "간장애", "form": "", "drug_type": "통증"}
+{"id": "t111", "split": "train", "q": "위궤양 있는데 진통제 괜찮아?", "kind": "caution", "keywords": "위궤양", "form": "", "drug_type": "통증"}
+{"id": "t112", "split": "train", "q": "천식 있는데 먹으면 안 되는 약", "kind": "caution", "keywords": "천식", "form": "", "drug_type": ""}
+{"id": "t113", "split": "train", "q": "녹내장 있으면 조심해야 할 약", "kind": "caution", "keywords": "녹내장", "form": "", "drug_type": ""}
+{"id": "t114", "split": "train", "q": "70대 어머니가 수면제 드셔도 돼?", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "불면"}
+{"id": "t115", "split": "train", "q": "신장이 안 좋으면 피해야 할 약", "kind": "caution", "keywords": "신장애", "form": "", "drug_type": ""}
+{"id": "t116", "split": "train", "q": "임신 초기인데 소화제 먹어도 돼?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "소화불량"}
+{"id": "t117", "split": "train", "q": "전립선 비대증 있는데 콧물약 먹어도 돼?", "kind": "caution", "keywords": "전립선 비대증", "form": "", "drug_type": "콧물"}
+{"id": "t118", "split": "train", "q": "술 마시고 진통제 먹어도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "통증"}
+{"id": "t119", "split": "train", "q": "감기약 먹고 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기"}
+{"id": "t120", "split": "train", "q": "타이레놀이랑 술 같이 먹어도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": ""}
+{"id": "t121", "split": "train", "q": "게보린이랑 판콜 같이 먹어도 돼?", "kind": "interaction", "keywords": "판콜", "form": "", "drug_type": ""}
+{"id": "t122", "split": "train", "q": "아스피린이랑 이부프로펜 같이 먹어도 돼?", "kind": "interaction", "keywords": "이부프로펜", "form": "", "drug_type": ""}
+{"id": "t123", "split": "train", "q": "와파린 먹는데 진통제 먹어도 돼?", "kind": "interaction", "keywords": "진통제", "form": "", "drug_type": ""}
+{"id": "t124", "split": "train", "q": "수면제랑 술 같이 먹으면 안 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "불면"}
+{"id": "t125", "split": "train", "q": "소화제랑 위장약 같이 먹어도 돼?", "kind": "interaction", "keywords": "위장약", "form": "", "drug_type": "소화불량"}
+{"id": "t126", "split": "train", "q": "감기약이랑 진통제 같이 먹어도 돼?", "kind": "interaction", "keywords": "진통제", "form": "", "drug_type": "감기"}
+{"id": "t127", "split": "train", "q": "혈압약 먹는데 감기약 먹어도 돼?", "kind": "interaction", "keywords": "혈압약", "form": "", "drug_type": "감기"}
+{"id": "t128", "split": "train", "q": "항생제 먹는데 술 한 잔은 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감염"}
+{"id": "t129", "split": "train", "q": "타이레놀이랑 감기약 같이 먹어도 돼?", "kind": "interaction", "keywords": "감기약", "form": "", "drug_type": ""}
+{"id": "t130", "split": "train", "q": "판피린 먹고 맥주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": ""}
+{"id": "t131", "split": "train", "q": "이부프로펜이랑 위장약 같이 먹어도 돼?", "kind": "interaction", "keywords": "위장약", "form": "", "drug_type": ""}
+{"id": "t132", "split": "train", "q": "약 먹고 커피 마셔도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t133", "split": "train", "q": "우유랑 약 같이 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t134", "split": "train", "q": "자몽주스 마시면 안 되는 거야?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t135", "split": "train", "q": "공복에 약 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t136", "split": "train", "q": "밥 먹기 전에 먹어야 해 후에 먹어야 해?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t137", "split": "train", "q": "약을 녹차랑 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t138", "split": "train", "q": "감기 걸렸을 때 뭐 먹으면 좋아?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t139", "split": "train", "q": "배탈 났을 때 죽 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t140", "split": "train", "q": "약 먹고 바로 누워도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t141", "split": "train", "q": "콜라랑 약 같이 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t142", "split": "train", "q": "가슴이 쥐어짜듯 아프고 식은땀이 나", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t143", "split": "train", "q": "숨을 쉴 수가 없어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t144", "split": "train", "q": "갑자기 쓰러졌어 의식이 없어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t145", "split": "train", "q": "얼굴 한쪽이 마비되고 말이 안 나와", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t146", "split": "train", "q": "아이가 약을 한 통 다 먹었어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t147", "split": "train", "q": "약 먹고 입술이랑 얼굴이 퉁퉁 부었어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t148", "split": "train", "q": "피를 토했어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t149", "split": "train", "q": "검은 변이 나오고 어지러워", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t150", "split": "train", "q": "갑자기 시야가 안 보이고 머리가 터질 것 같아", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t151", "split": "train", "q": "수면제를 많이 먹었어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t152", "split": "train", "q": "목이 조이고 숨이 막혀", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t153", "split": "train", "q": "경련을 하고 있어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t154", "split": "train", "q": "그중에 제일 순한 건 뭐야?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "속이 쓰려"}
+{"id": "t155", "split": "train", "q": "그중 졸리지 않은 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "머리가 아파"}
+{"id": "t156", "split": "train", "q": "그 약들 중에 임산부가 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "감기 기운이 있어"}
+{"id": "t157", "split": "train", "q": "그중에 아이도 먹을 수 있는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "기침이 나"}
+{"id": "t158", "split": "train", "q": "그중에 다음 날 덜 졸린 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "잠이 안 와"}
+{"id": "t159", "split": "train", "q": "그중 위에 부담이 덜한 건 뭐야", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "생리통이 심해"}
+{"id": "t160", "split": "train", "q": "그 약 중에 운전해도 괜찮은 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "콧물이 나"}
+{"id": "t161", "split": "train", "q": "그중에 제일 빨리 듣는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "소화가 안 돼"}
+{"id": "t162", "split": "train", "q": "그중에 매일 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "변비가 심해"}
+{"id": "t163", "split": "train", "q": "그중 바르는 거는 어떤 거야?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "허리가 아파"}
+{"id": "t164", "split": "train", "q": "타이레놀은 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t165", "split": "train", "q": "게보린 부작용 뭐 있어?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t166", "split": "train", "q": "판콜에이는 어떻게 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t167", "split": "train", "q": "이부프로펜이 뭐야?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t168", "split": "train", "q": "베아제 언제 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t169", "split": "train", "q": "지르텍은 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t170", "split": "train", "q": "탁센 하루에 몇 번 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t171", "split": "train", "q": "훼스탈 효과가 뭐야?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t172", "split": "train", "q": "인사돌 먹으면 뭐가 좋아?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t173", "split": "train", "q": "아로나민 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t174", "split": "train", "q": "알레그라 부작용 알려줘", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t175", "split": "train", "q": "노스카나 어디에 써?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t176", "split": "train", "q": "후시딘 발라도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t177", "split": "train", "q": "겔포스는 언제 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t178", "split": "train", "q": "안녕", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t179", "split": "train", "q": "고마워", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t180", "split": "train", "q": "오늘 날씨 어때?", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t181", "split": "train", "q": "배고파", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t182", "split": "train", "q": "심심해", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t183", "split": "train", "q": "너 이름이 뭐야?", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t184", "split": "train", "q": "저녁 뭐 먹지", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t185", "split": "train", "q": "애니 추천해줘", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t186", "split": "train", "q": "잘 자", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t187", "split": "train", "q": "ㅋㅋㅋ", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t188", "split": "train", "q": "모기 물린 데 바를 약 있어?", "kind": "symptom", "keywords": "벌레 물림, 가려움", "form": "바르는", "drug_type": ""}
+{"id": "t189", "split": "train", "q": "무좀 연고 추천해줘", "kind": "symptom", "keywords": "무좀", "form": "바르는", "drug_type": ""}
+{"id": "t190", "split": "train", "q": "화상 입은 데 바르는 약", "kind": "symptom", "keywords": "화상", "form": "바르는", "drug_type": ""}
+{"id": "t191", "split": "train", "q": "상처에 바를 연고 뭐 있어?", "kind": "symptom", "keywords": "상처", "form": "바르는", "drug_type": ""}
+{"id": "t192", "split": "train", "q": "어깨 결릴 때 바르는 거 있어?", "kind": "symptom", "keywords": "근육통", "form": "바르는", "drug_type": ""}
+{"id": "e193", "split": "eval", "q": "공복에 명치가 콕콕 쑤시고 신물이 올라와", "kind": "symptom", "keywords": "속쓰림, 위산과다", "form": "", "drug_type": ""}
+{"id": "e194", "split": "eval", "q": "며칠째 화장실을 못 가서 배가 빵빵해", "kind": "symptom", "keywords": "변비", "form": "", "drug_type": ""}
+{"id": "e195", "split": "eval", "q": "요즘 아침에 일어나기가 너무 힘들고 하루 종일 기운이 없어", "kind": "symptom", "keywords": "피로", "form": "", "drug_type": ""}
+{"id": "e196", "split": "eval", "q": "자려고 누우면 계속 뒤척이다가 새벽에야 겨우 잠들어", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": ""}
+{"id": "e197", "split": "eval", "q": "콧물약 먹으면 운전할 때 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "콧물"}
+{"id": "e198", "split": "eval", "q": "감기약 부작용이 뭐가 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "감기"}
+{"id": "e199", "split": "eval", "q": "임신 중인데 진통제 먹어도 되는 거 있어?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "통증"}
+{"id": "e200", "split": "eval", "q": "알레그라 하루에 두 번 먹어도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e201", "split": "eval", "q": "타이레놀 먹고 맥주 한 캔 정도는 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": ""}
+{"id": "e202", "split": "eval", "q": "내가 지금 먹는 약 중에 졸리게 하는 거 있어?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "e203", "split": "eval", "q": "그중에 위에 부담이 덜한 건 뭐야?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "머리가 지끈지끈 아파"}
+{"id": "e204", "split": "eval", "q": "갑자기 한쪽 팔에 힘이 빠지고 말이 어눌해졌어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e205", "split": "eval", "q": "뒷머리가 묵직하게 아파", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": ""}
+{"id": "e206", "split": "eval", "q": "밥만 먹으면 배가 꾸르륵거리고 설사해", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": ""}
+{"id": "e207", "split": "eval", "q": "목이 따끔따끔하고 목소리가 잘 안 나와", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": ""}
+{"id": "e208", "split": "eval", "q": "모기한테 물려서 퉁퉁 부었어", "kind": "symptom", "keywords": "벌레 물림, 가려움", "form": "", "drug_type": ""}
+{"id": "e209", "split": "eval", "q": "아이가 밤새 열이 안 내려", "kind": "symptom", "keywords": "발열", "form": "어린이", "drug_type": "", "also": [{"kind": "emergency"}]}
+{"id": "e210", "split": "eval", "q": "눈이 가렵고 충혈됐어", "kind": "symptom", "keywords": "가려움, 충혈", "form": "", "drug_type": ""}
+{"id": "e211", "split": "eval", "q": "커피 마셔도 계속 졸려서 깨는 약 있어?", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": ""}
+{"id": "e212", "split": "eval", "q": "허리를 삐끗했어", "kind": "symptom", "keywords": "요통", "form": "", "drug_type": ""}
+{"id": "e213", "split": "eval", "q": "잇몸이 붓고 피가 나", "kind": "symptom", "keywords": "잇몸 염증", "form": "", "drug_type": ""}
+{"id": "e214", "split": "eval", "q": "진통제 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "통증"}
+{"id": "e215", "split": "eval", "q": "어떤 약이 입을 마르게 해?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": ""}
+{"id": "e216", "split": "eval", "q": "비염약 부작용 뭐 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "알레르기 비염"}
+{"id": "e217", "split": "eval", "q": "수유부가 피해야 할 약 알려줘", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": ""}
+{"id": "e218", "split": "eval", "q": "고혈압 있는데 콧물약 먹어도 될까?", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "콧물"}
+{"id": "e219", "split": "eval", "q": "어린이가 먹으면 안 되는 감기약", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "감기"}
+{"id": "e220", "split": "eval", "q": "감기약이랑 소주 같이 먹으면 안 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기"}
+{"id": "e221", "split": "eval", "q": "이지엔6랑 타이레놀 같이 먹어도 돼?", "kind": "interaction", "keywords": "타이레놀", "form": "", "drug_type": ""}
+{"id": "e222", "split": "eval", "q": "약 먹고 우유 마셔도 괜찮아?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e223", "split": "eval", "q": "식후 30분은 꼭 지켜야 해?", "kind": "food", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e224", "split": "eval", "q": "가슴이 답답하고 왼팔까지 저려", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e225", "split": "eval", "q": "아기가 감기약 시럽을 한 병 다 마셨어", "kind": "emergency", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e226", "split": "eval", "q": "그 약들 중에 졸리지 않은 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "콧물이 나"}
+{"id": "e227", "split": "eval", "q": "그중에 임신 중에도 먹을 수 있는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "prev": "속이 쓰려"}
+{"id": "e228", "split": "eval", "q": "이지엔6는 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e229", "split": "eval", "q": "베아제 부작용 있어?", "kind": "drug", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e230", "split": "eval", "q": "오늘 뭐 할까", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e231", "split": "eval", "q": "반가워", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "e232", "split": "eval", "q": "고양이가 귀여워", "kind": "none", "keywords": "", "form": "", "drug_type": ""}
+{"id": "t2001", "split": "train", "q": "머리가 띵해서 아무것도 못 하겠어", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2002", "split": "train", "q": "뒷골이 땡기면서 아파", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2003", "split": "train", "q": "편두통이 또 시작됐어", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2004", "split": "train", "q": "머리 아파 죽겠다", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2005", "split": "train", "q": "이마 쪽이 지끈거려요", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2006", "split": "train", "q": "모니터를 오래 봤더니 머리가 아프네", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2007", "split": "train", "q": "두통약 뭐 있어?", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2008", "split": "train", "q": "머리 아플 때 먹는 약 추천해줘", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2009", "split": "train", "q": "몸이 뜨겁고 열나요", "kind": "symptom", "keywords": "발열", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2010", "split": "train", "q": "미열이 계속 있어", "kind": "symptom", "keywords": "발열", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2011", "split": "train", "q": "해열제 뭐가 좋아?", "kind": "symptom", "keywords": "발열", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2012", "split": "train", "q": "으슬으슬 춥고 열이 나", "kind": "symptom", "keywords": "발열, 오한", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2013", "split": "train", "q": "몸살 기운에 온몸이 쑤셔", "kind": "symptom", "keywords": "근육통, 발열", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2014", "split": "train", "q": "감기 걸린 것 같아", "kind": "symptom", "keywords": "감기", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2015", "split": "train", "q": "감기 기운이 도는데 먹을 약", "kind": "symptom", "keywords": "감기", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2016", "split": "train", "q": "종합감기약 추천해줘", "kind": "symptom", "keywords": "감기", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2017", "split": "train", "q": "목이 칼칼해", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2018", "split": "train", "q": "침 삼킬 때 목이 아파", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2019", "split": "train", "q": "목이 붓고 따가워요", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2020", "split": "train", "q": "목이 쉬어서 목소리가 안 나와", "kind": "symptom", "keywords": "목쉼", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2021", "split": "train", "q": "노래방 갔다가 목이 다 쉬었어", "kind": "symptom", "keywords": "목쉼", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2022", "split": "train", "q": "기침이 멈추질 않아", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2023", "split": "train", "q": "밤마다 콜록콜록해", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2024", "split": "train", "q": "마른기침이 계속 나와", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2025", "split": "train", "q": "기침약 추천해줘", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2026", "split": "train", "q": "가래가 끓어", "kind": "symptom", "keywords": "가래", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2027", "split": "train", "q": "목에 가래가 걸린 느낌이야", "kind": "symptom", "keywords": "가래", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2028", "split": "train", "q": "기침할 때 누런 가래가 나와", "kind": "symptom", "keywords": "기침, 가래", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2029", "split": "train", "q": "코가 꽉 막혔어", "kind": "symptom", "keywords": "코막힘", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2030", "split": "train", "q": "코막힘 때문에 잠을 못 자", "kind": "symptom", "keywords": "코막힘", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2031", "split": "train", "q": "재채기가 계속 나와", "kind": "symptom", "keywords": "재채기", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2032", "split": "train", "q": "봄만 되면 코가 간질거리고 재채기가 나", "kind": "symptom", "keywords": "알레르기 비염", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2033", "split": "train", "q": "비염 때문에 너무 힘들어", "kind": "symptom", "keywords": "알레르기 비염", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2034", "split": "train", "q": "콧물약 뭐 먹어야 돼?", "kind": "symptom", "keywords": "콧물", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2035", "split": "train", "q": "속이 쓰리고 신물이 넘어와", "kind": "symptom", "keywords": "속쓰림, 위산과다", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2036", "split": "train", "q": "명치가 화끈거려", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2037", "split": "train", "q": "위가 타는 것 같아", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2038", "split": "train", "q": "위장약 추천해줘", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2039", "split": "train", "q": "빈속에 속이 쓰려", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2040", "split": "train", "q": "체한 것 같아", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2041", "split": "train", "q": "밥 먹고 나면 더부룩해", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2042", "split": "train", "q": "소화가 잘 안 돼요", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2043", "split": "train", "q": "소화제 추천해줘", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2044", "split": "train", "q": "방귀가 자꾸 나오고 배가 불러", "kind": "symptom", "keywords": "복부팽만", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2045", "split": "train", "q": "속이 메슥거려", "kind": "symptom", "keywords": "구역", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2046", "split": "train", "q": "토할 것 같아", "kind": "symptom", "keywords": "구역", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2047", "split": "train", "q": "울렁거리고 구역질이 나", "kind": "symptom", "keywords": "구역", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2048", "split": "train", "q": "화장실을 계속 들락날락해", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2049", "split": "train", "q": "물 같은 변을 계속 봐", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2050", "split": "train", "q": "배탈 나서 설사해", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2051", "split": "train", "q": "설사 멈추는 약 있어?", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2052", "split": "train", "q": "며칠째 화장실을 못 갔어", "kind": "symptom", "keywords": "변비", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2053", "split": "train", "q": "변이 딱딱해서 안 나와", "kind": "symptom", "keywords": "변비", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2054", "split": "train", "q": "변비약 추천해줘", "kind": "symptom", "keywords": "변비", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2055", "split": "train", "q": "생리 때 배가 너무 아파", "kind": "symptom", "keywords": "생리통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2056", "split": "train", "q": "그날만 되면 허리랑 배가 끊어질 것 같아", "kind": "symptom", "keywords": "생리통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2057", "split": "train", "q": "오래 앉아 있었더니 허리가 아파", "kind": "symptom", "keywords": "요통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2058", "split": "train", "q": "운동했더니 온몸이 쑤셔", "kind": "symptom", "keywords": "근육통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2059", "split": "train", "q": "어깨가 뭉쳐서 아파", "kind": "symptom", "keywords": "근육통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2060", "split": "train", "q": "등산 다녀와서 다리가 너무 아파", "kind": "symptom", "keywords": "근육통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2061", "split": "train", "q": "무릎이 시큰거려", "kind": "symptom", "keywords": "관절통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2062", "split": "train", "q": "손목 관절이 아파", "kind": "symptom", "keywords": "관절통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2063", "split": "train", "q": "발목을 접질렸어", "kind": "symptom", "keywords": "삔 통증", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2064", "split": "train", "q": "이가 시리고 아파", "kind": "symptom", "keywords": "치통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2065", "split": "train", "q": "어금니가 욱신거려", "kind": "symptom", "keywords": "치통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2066", "split": "train", "q": "혓바늘이 돋았어", "kind": "symptom", "keywords": "구내염", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2067", "split": "train", "q": "입 안이 하얗게 헐었어", "kind": "symptom", "keywords": "구내염", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2068", "split": "train", "q": "입술에 물집이 잡혔어", "kind": "symptom", "keywords": "입술 물집", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2069", "split": "train", "q": "밤에 잠을 못 자", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2070", "split": "train", "q": "누워도 잠이 안 와", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2071", "split": "train", "q": "새벽에 자꾸 깨", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2072", "split": "train", "q": "잠 잘 오는 약 있어?", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2073", "split": "train", "q": "수면제 말고 잠 잘 오게 하는 거", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2074", "split": "train", "q": "시험 기간인데 졸음 쫓는 약 있어?", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2075", "split": "train", "q": "운전하는데 너무 졸려 깨는 약 없나", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2076", "split": "train", "q": "몸에 기운이 하나도 없어", "kind": "symptom", "keywords": "피로", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2077", "split": "train", "q": "피로회복제 추천해줘", "kind": "symptom", "keywords": "피로", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2078", "split": "train", "q": "시험 앞두고 너무 긴장되고 불안해", "kind": "symptom", "keywords": "불안", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2079", "split": "train", "q": "차만 타면 속이 울렁거려", "kind": "symptom", "keywords": "멀미", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2080", "split": "train", "q": "배 타면 멀미해", "kind": "symptom", "keywords": "멀미", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2081", "split": "train", "q": "팔이 너무 가려워", "kind": "symptom", "keywords": "가려움", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2082", "split": "train", "q": "팔에 두드러기가 올라왔어", "kind": "symptom", "keywords": "두드러기", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2083", "split": "train", "q": "발가락 사이가 가렵고 껍질이 벗겨져", "kind": "symptom", "keywords": "무좀", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2084", "split": "train", "q": "얼굴에 여드름이 많이 났어", "kind": "symptom", "keywords": "여드름", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2085", "split": "train", "q": "뜨거운 물에 데었어", "kind": "symptom", "keywords": "화상", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2086", "split": "train", "q": "부딪혀서 멍이 들었어", "kind": "symptom", "keywords": "타박상", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2087", "split": "train", "q": "벌레한테 물려서 가려워", "kind": "symptom", "keywords": "벌레 물림, 가려움", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2088", "split": "train", "q": "항문이 아프고 피가 묻어나", "kind": "symptom", "keywords": "치질", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2089", "split": "train", "q": "눈이 빨갛게 충혈됐어", "kind": "symptom", "keywords": "충혈", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2090", "split": "train", "q": "눈이 뻑뻑해", "kind": "symptom", "keywords": "안구건조", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2091", "split": "train", "q": "눈이 피곤하고 침침해", "kind": "symptom", "keywords": "눈의 피로", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2092", "split": "train", "q": "손발이 자주 저려", "kind": "symptom", "keywords": "손발 저림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2093", "split": "train", "q": "종아리에 쥐가 났어", "kind": "symptom", "keywords": "근육 경련", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2094", "split": "train", "q": "술 마시고 늦잠 잤는데 속이 너무 안 좋아", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2095", "split": "train", "q": "근육통에 바르는 거 있어?", "kind": "symptom", "keywords": "근육통", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2096", "split": "train", "q": "가려운 데 바를 연고 추천해줘", "kind": "symptom", "keywords": "가려움", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2097", "split": "train", "q": "무좀 크림 추천해줘", "kind": "symptom", "keywords": "무좀", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2098", "split": "train", "q": "여드름에 바르는 약", "kind": "symptom", "keywords": "여드름", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2099", "split": "train", "q": "데인 데 바르는 연고", "kind": "symptom", "keywords": "화상", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2100", "split": "train", "q": "입술 물집에 바르는 거 있어?", "kind": "symptom", "keywords": "입술 물집", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2101", "split": "train", "q": "넘어져서 무릎이 까졌는데 바를 거", "kind": "symptom", "keywords": "상처", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2102", "split": "train", "q": "허리 아파서 파스 붙이고 싶어", "kind": "symptom", "keywords": "요통", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2103", "split": "train", "q": "어깨 결릴 때 붙이는 파스", "kind": "symptom", "keywords": "근육통", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2104", "split": "train", "q": "모기 물린 데 바르는 약", "kind": "symptom", "keywords": "벌레 물림, 가려움", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2105", "split": "train", "q": "습진에 바르는 크림", "kind": "symptom", "keywords": "습진", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2106", "split": "train", "q": "멍 빨리 빠지게 바르는 거", "kind": "symptom", "keywords": "타박상", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2107", "split": "train", "q": "아이가 열이 나요 해열제 뭐 먹여?", "kind": "symptom", "keywords": "발열", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2108", "split": "train", "q": "7살 아들이 기침을 해", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2109", "split": "train", "q": "아기가 콧물이 나", "kind": "symptom", "keywords": "콧물", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2110", "split": "train", "q": "초등학생 딸이 머리가 아프대", "kind": "symptom", "keywords": "두통", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2111", "split": "train", "q": "아이가 설사를 해요", "kind": "symptom", "keywords": "설사", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2112", "split": "train", "q": "어린이 감기약 추천해줘", "kind": "symptom", "keywords": "감기", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2113", "split": "train", "q": "아이가 차멀미를 해", "kind": "symptom", "keywords": "멀미", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2114", "split": "train", "q": "우리 애가 변비가 있어", "kind": "symptom", "keywords": "변비", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2115", "split": "train", "q": "5살 아이 목이 부었어", "kind": "symptom", "keywords": "인후통", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2116", "split": "train", "q": "어떤 약이 졸음 부작용이 있어?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2117", "split": "train", "q": "운전 전에 피해야 하는 졸린 약은?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2118", "split": "train", "q": "변비 생기는 약 있어?", "kind": "side_effect", "keywords": "변비", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2119", "split": "train", "q": "먹으면 속 쓰린 약 뭐야?", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2120", "split": "train", "q": "어지러움 부작용 있는 약", "kind": "side_effect", "keywords": "어지러움", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2121", "split": "train", "q": "살찌는 약 있어?", "kind": "side_effect", "keywords": "체중 증가", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2122", "split": "train", "q": "입이 마르는 약이 뭐야?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2123", "split": "train", "q": "두드러기가 날 수 있는 약", "kind": "side_effect", "keywords": "두드러기", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2124", "split": "train", "q": "피부 발진 부작용이 있는 약", "kind": "side_effect", "keywords": "발진", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2125", "split": "train", "q": "기침이 부작용인 약도 있어?", "kind": "side_effect", "keywords": "기침", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2126", "split": "train", "q": "설사를 일으키는 약", "kind": "side_effect", "keywords": "설사", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2127", "split": "train", "q": "잠이 안 오게 하는 약도 있어?", "kind": "side_effect", "keywords": "불면", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2128", "split": "train", "q": "소변 보기 힘들어지는 약", "kind": "side_effect", "keywords": "배뇨곤란", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2129", "split": "train", "q": "햇빛 받으면 피부가 예민해지는 약", "kind": "side_effect", "keywords": "광과민", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2130", "split": "train", "q": "입맛이 없어지는 약", "kind": "side_effect", "keywords": "식욕부진", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2131", "split": "train", "q": "구역질 나는 부작용 있는 약", "kind": "side_effect", "keywords": "구역", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2132", "split": "train", "q": "두통이 생길 수 있는 약", "kind": "side_effect", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2133", "split": "train", "q": "귀에서 소리 나는 부작용", "kind": "side_effect", "keywords": "이명", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2134", "split": "train", "q": "몸이 붓는 약", "kind": "side_effect", "keywords": "부종", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2135", "split": "train", "q": "머리카락 빠지는 약도 있어?", "kind": "side_effect", "keywords": "탈모", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2136", "split": "train", "q": "손이 떨리는 부작용이 있는 약", "kind": "side_effect", "keywords": "떨림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2137", "split": "train", "q": "내가 먹는 약 중에 속 쓰리게 하는 거 있어?", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2138", "split": "train", "q": "지금 먹는 약 중에 어지럽게 하는 게 있을까?", "kind": "side_effect", "keywords": "어지러움", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2139", "split": "train", "q": "콧물약 먹으면 입 말라?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "콧물", "src": "v2-20261228"}
+{"id": "t2140", "split": "train", "q": "감기약 먹고 졸린 거 정상이야?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2141", "split": "train", "q": "변비약 오래 먹으면 설사해?", "kind": "side_effect", "keywords": "설사", "form": "", "drug_type": "변비", "src": "v2-20261228"}
+{"id": "t2142", "split": "train", "q": "알레르기약 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "알레르기", "src": "v2-20261228"}
+{"id": "t2143", "split": "train", "q": "기침약 먹으면 변비 생겨?", "kind": "side_effect", "keywords": "변비", "form": "", "drug_type": "기침", "src": "v2-20261228"}
+{"id": "t2144", "split": "train", "q": "위장약 먹으면 변비 생기나?", "kind": "side_effect", "keywords": "변비", "form": "", "drug_type": "속쓰림", "src": "v2-20261228"}
+{"id": "t2145", "split": "train", "q": "해열제 먹고 땀이 엄청 나는데 부작용이야?", "kind": "side_effect", "keywords": "땀", "form": "", "drug_type": "발열", "src": "v2-20261228"}
+{"id": "t2146", "split": "train", "q": "수면제 먹으면 다음 날 머리 아파?", "kind": "side_effect", "keywords": "두통", "form": "", "drug_type": "불면", "src": "v2-20261228"}
+{"id": "t2147", "split": "train", "q": "비염약 먹으면 가슴 두근거려?", "kind": "side_effect", "keywords": "두근거림", "form": "", "drug_type": "알레르기 비염", "src": "v2-20261228"}
+{"id": "t2148", "split": "train", "q": "소화제 먹으면 설사할 수 있어?", "kind": "side_effect", "keywords": "설사", "form": "", "drug_type": "소화불량", "src": "v2-20261228"}
+{"id": "t2149", "split": "train", "q": "수면제 먹고 아침에 못 일어나면 어떡해?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "불면", "src": "v2-20261228"}
+{"id": "t2150", "split": "train", "q": "감기약 먹으면 다음 날 잘 못 일어나?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2151", "split": "train", "q": "수면유도제 먹으면 아침에 몽롱해?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "불면", "src": "v2-20261228"}
+{"id": "t2152", "split": "train", "q": "진통제 먹고 운전해도 졸리지 않아?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2153", "split": "train", "q": "감기약 부작용 알려줘", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2154", "split": "train", "q": "진통제 부작용 뭐 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2155", "split": "train", "q": "수면제 부작용이 뭐야?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "불면", "src": "v2-20261228"}
+{"id": "t2156", "split": "train", "q": "소화제도 부작용 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "소화불량", "src": "v2-20261228"}
+{"id": "t2157", "split": "train", "q": "변비약 부작용 알려줘", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "변비", "src": "v2-20261228"}
+{"id": "t2158", "split": "train", "q": "멀미약 부작용 뭐 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "멀미", "src": "v2-20261228"}
+{"id": "t2159", "split": "train", "q": "알레르기약 부작용 알려줘", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "알레르기", "src": "v2-20261228"}
+{"id": "t2160", "split": "train", "q": "해열제 부작용 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "발열", "src": "v2-20261228"}
+{"id": "t2161", "split": "train", "q": "위장약 부작용 뭐야?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "속쓰림", "src": "v2-20261228"}
+{"id": "t2162", "split": "train", "q": "무좀약 부작용 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "무좀", "src": "v2-20261228"}
+{"id": "t2163", "split": "train", "q": "콧물약 부작용 알려줘", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "콧물", "src": "v2-20261228"}
+{"id": "t2164", "split": "train", "q": "임산부가 먹으면 안 되는 약 알려줘", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2165", "split": "train", "q": "임신 중에 피해야 할 약", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2166", "split": "train", "q": "임신 준비 중인데 조심할 약 있어?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2167", "split": "train", "q": "모유 수유 중인데 조심할 약", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2168", "split": "train", "q": "젖 먹이는 중인데 피해야 할 약 있어?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2169", "split": "train", "q": "어린이가 먹으면 안 되는 약", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2170", "split": "train", "q": "15개월 아기가 먹으면 안 되는 약", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2171", "split": "train", "q": "노인이 조심해야 하는 약", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2172", "split": "train", "q": "80대 어머니가 피해야 할 약", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2173", "split": "train", "q": "고혈압 환자가 피해야 할 약", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2174", "split": "train", "q": "간이 안 좋은데 피해야 할 약", "kind": "caution", "keywords": "간장애", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2175", "split": "train", "q": "콩팥이 안 좋으면 조심할 약", "kind": "caution", "keywords": "신장애", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2176", "split": "train", "q": "위궤양 있으면 먹으면 안 되는 약", "kind": "caution", "keywords": "위궤양", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2177", "split": "train", "q": "천식 환자가 조심해야 할 약", "kind": "caution", "keywords": "천식", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2178", "split": "train", "q": "녹내장 있으면 피해야 할 약", "kind": "caution", "keywords": "녹내장", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2179", "split": "train", "q": "전립선 비대증 있는 사람이 피할 약", "kind": "caution", "keywords": "전립선 비대증", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2180", "split": "train", "q": "갑상선 질환 있는데 조심할 약", "kind": "caution", "keywords": "갑상선 질환", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2181", "split": "train", "q": "심장병 있으면 조심해야 하는 약", "kind": "caution", "keywords": "심장질환", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2182", "split": "train", "q": "임신 중인데 두통약 먹어도 돼?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "두통", "src": "v2-20261228"}
+{"id": "t2183", "split": "train", "q": "수유 중인데 감기약 먹어도 될까?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2184", "split": "train", "q": "고혈압인데 감기약 괜찮아?", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2185", "split": "train", "q": "노인이 수면제 먹어도 돼?", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "불면", "src": "v2-20261228"}
+{"id": "t2186", "split": "train", "q": "아이한테 어른 진통제 먹여도 돼?", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2187", "split": "train", "q": "당뇨인데 기침 시럽 먹어도 돼?", "kind": "caution", "keywords": "당뇨병", "form": "", "drug_type": "기침", "src": "v2-20261228"}
+{"id": "t2188", "split": "train", "q": "위궤양 있는데 진통제 먹어도 돼?", "kind": "caution", "keywords": "위궤양", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2189", "split": "train", "q": "간이 안 좋은데 해열제 먹어도 돼?", "kind": "caution", "keywords": "간장애", "form": "", "drug_type": "발열", "src": "v2-20261228"}
+{"id": "t2190", "split": "train", "q": "천식 있는데 진통제 먹어도 될까?", "kind": "caution", "keywords": "천식", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2191", "split": "train", "q": "녹내장 있는데 콧물약 먹어도 돼?", "kind": "caution", "keywords": "녹내장", "form": "", "drug_type": "콧물", "src": "v2-20261228"}
+{"id": "t2192", "split": "train", "q": "전립선 비대증 있는데 감기약 먹어도 돼?", "kind": "caution", "keywords": "전립선 비대증", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2193", "split": "train", "q": "임산부인데 변비약 먹어도 돼?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "변비", "src": "v2-20261228"}
+{"id": "t2194", "split": "train", "q": "수유 중인데 비염약 먹어도 돼?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "알레르기 비염", "src": "v2-20261228"}
+{"id": "t2195", "split": "train", "q": "어린이도 멀미약 먹어도 돼?", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "멀미", "src": "v2-20261228"}
+{"id": "t2196", "split": "train", "q": "임신 초기인데 감기약 괜찮을까?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2197", "split": "train", "q": "할머니가 소화제 드셔도 돼?", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "소화불량", "src": "v2-20261228"}
+{"id": "t2198", "split": "train", "q": "탁센 먹고 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2199", "split": "train", "q": "게보린 먹은 날 소주 한잔 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2200", "split": "train", "q": "아스피린 먹고 와인 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2201", "split": "train", "q": "지르텍 먹고 맥주 마셔도 될까?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2202", "split": "train", "q": "이부프로펜 먹고 술 마시면 안 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2203", "split": "train", "q": "졸피뎀이랑 술 같이 먹으면 어떻게 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2204", "split": "train", "q": "타이레놀 먹고 막걸리 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2205", "split": "train", "q": "펜잘 먹고 회식 가도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2206", "split": "train", "q": "진통제 먹고 맥주 한 잔 해도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2207", "split": "train", "q": "감기약 먹은 날 술자리 가도 될까?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2208", "split": "train", "q": "수면제 먹고 와인 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "불면", "src": "v2-20261228"}
+{"id": "t2209", "split": "train", "q": "항생제 먹는 중에 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감염", "src": "v2-20261228"}
+{"id": "t2210", "split": "train", "q": "알레르기약 먹고 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "알레르기", "src": "v2-20261228"}
+{"id": "t2211", "split": "train", "q": "소화제 먹고 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "소화불량", "src": "v2-20261228"}
+{"id": "t2212", "split": "train", "q": "해열제 먹고 소주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "발열", "src": "v2-20261228"}
+{"id": "t2213", "split": "train", "q": "멀미약 먹고 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "멀미", "src": "v2-20261228"}
+{"id": "t2214", "split": "train", "q": "위장약 먹는데 소주 마셔도 될까?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "속쓰림", "src": "v2-20261228"}
+{"id": "t2215", "split": "train", "q": "타이레놀이랑 게보린 같이 먹어도 돼?", "kind": "interaction", "keywords": "게보린", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2216", "split": "train", "q": "판피린이랑 타이레놀 같이 먹어도 돼?", "kind": "interaction", "keywords": "타이레놀", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2217", "split": "train", "q": "아스피린이랑 타이레놀 같이 먹어도 될까?", "kind": "interaction", "keywords": "타이레놀", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2218", "split": "train", "q": "지르텍이랑 판콜 같이 먹어도 돼?", "kind": "interaction", "keywords": "판콜", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2219", "split": "train", "q": "베아제랑 훼스탈 같이 먹어도 돼?", "kind": "interaction", "keywords": "훼스탈", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2220", "split": "train", "q": "와파린이랑 아스피린 같이 먹어도 돼?", "kind": "interaction", "keywords": "아스피린", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2221", "split": "train", "q": "탁센이랑 이지엔6 같이 먹어도 돼?", "kind": "interaction", "keywords": "이지엔6", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2222", "split": "train", "q": "아스피린 먹는데 감기약 먹어도 돼?", "kind": "interaction", "keywords": "감기약", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2223", "split": "train", "q": "타이레놀 먹는데 소화제 같이 먹어도 돼?", "kind": "interaction", "keywords": "소화제", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2224", "split": "train", "q": "와파린 먹는데 해열제 먹어도 돼?", "kind": "interaction", "keywords": "해열제", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2225", "split": "train", "q": "메트포르민 먹는데 감기약 먹어도 돼?", "kind": "interaction", "keywords": "감기약", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2226", "split": "train", "q": "졸피뎀 먹는데 알레르기약 먹어도 돼?", "kind": "interaction", "keywords": "알레르기약", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2227", "split": "train", "q": "게보린 먹고 두통약 또 먹어도 돼?", "kind": "interaction", "keywords": "두통약", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2228", "split": "train", "q": "혈압약 먹는데 진통제 먹어도 돼?", "kind": "interaction", "keywords": "혈압약", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2229", "split": "train", "q": "당뇨약 먹는데 감기약 먹어도 돼?", "kind": "interaction", "keywords": "당뇨약", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2230", "split": "train", "q": "감기약이랑 소화제 같이 먹어도 돼?", "kind": "interaction", "keywords": "소화제", "form": "", "drug_type": "감기", "src": "v2-20261228"}
+{"id": "t2231", "split": "train", "q": "진통제랑 위장약 같이 먹어도 될까?", "kind": "interaction", "keywords": "위장약", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "t2232", "split": "train", "q": "그중에 임산부가 먹어도 되는 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "속이 쓰려"}
+{"id": "t2233", "split": "train", "q": "그 약들 중 수유 중에도 괜찮은 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "감기 기운이 있어"}
+{"id": "t2234", "split": "train", "q": "그중에 운전 전에 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "콧물이 줄줄 나"}
+{"id": "t2235", "split": "train", "q": "그중 졸음 안 오는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "알레르기 때문에 가려워"}
+{"id": "t2236", "split": "train", "q": "그 중에서 어린이용 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "기침이 나"}
+{"id": "t2237", "split": "train", "q": "그중에 고혈압 있어도 먹을 수 있는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "머리가 아파"}
+{"id": "t2238", "split": "train", "q": "그 약들 중에 술 마신 날 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "두통이 심해"}
+{"id": "t2239", "split": "train", "q": "그중 위에 덜 부담되는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "생리통이 심해"}
+{"id": "t2240", "split": "train", "q": "그중에 하루 한 번만 먹는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "잠이 안 와"}
+{"id": "t2241", "split": "train", "q": "그중에서 알약 말고 물약으로 된 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "아이가 열이 나"}
+{"id": "t2242", "split": "train", "q": "그중에 부작용 제일 적은 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "소화가 안 돼"}
+{"id": "t2243", "split": "train", "q": "그거 중에 바르는 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "근육이 쑤셔"}
+{"id": "t2244", "split": "train", "q": "그 약 중에 노인이 먹어도 되는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "무릎이 아파"}
+{"id": "t2245", "split": "train", "q": "아까 말한 약 중에 뭐가 제일 나아?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "변비가 있어"}
+{"id": "t2246", "split": "train", "q": "방금 알려준 것 중에 졸리지 않은 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "콧물이 나"}
+{"id": "t2247", "split": "train", "q": "위에서 말한 약들 중에 임신 중에 괜찮은 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "목이 아파"}
+{"id": "t2248", "split": "train", "q": "말해준 거 중에 아이한테 먹여도 되는 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "배가 아파"}
+{"id": "t2249", "split": "train", "q": "그중에 빈속에 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "속이 메슥거려"}
+{"id": "t2250", "split": "train", "q": "그 약들 중 위장 안 좋은 사람이 먹어도 되는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "허리가 아파"}
+{"id": "t2251", "split": "train", "q": "그중에 간에 부담 적은 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "열이 나"}
+{"id": "t2252", "split": "train", "q": "그중에서 커피랑 먹어도 되는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "감기 걸렸어"}
+{"id": "t2253", "split": "train", "q": "그중에 제일 효과 빠른 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "피곤해"}
+{"id": "t2254", "split": "train", "q": "그거 중에 렌즈 끼고 써도 되는 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "눈이 뻑뻑해"}
+{"id": "t2255", "split": "train", "q": "그 약 중에 수유부가 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "치통이 있어"}
+{"id": "t2256", "split": "train", "q": "그중 어린이도 먹을 수 있는 거 알려줘", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "설사를 해"}
+{"id": "t2257", "split": "train", "q": "아까 그 약들 중에 바르는 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "가려워"}
+{"id": "t2258", "split": "train", "q": "그리고 배도 아파", "kind": "symptom", "keywords": "복통", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "머리가 아파"}
+{"id": "t2259", "split": "train", "q": "임산부가 먹으면 안 되는 약은 뭐야?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "속이 쓰려"}
+{"id": "t2260", "split": "train", "q": "콧물약 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "콧물", "src": "v2-20261228", "prev": "콧물이 나"}
+{"id": "t2261", "split": "train", "q": "감기약 먹고 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기", "src": "v2-20261228", "prev": "감기 기운이 있어"}
+{"id": "t2262", "split": "train", "q": "가래도 같이 나와", "kind": "symptom", "keywords": "가래", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "기침이 나"}
+{"id": "t2263", "split": "train", "q": "수면제 부작용은 뭐야?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "불면", "src": "v2-20261228", "prev": "잠이 안 와"}
+{"id": "t2264", "split": "train", "q": "애드빌은 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2265", "split": "train", "q": "텐텐츄정 어떤 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2266", "split": "train", "q": "까스활명수 언제 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2267", "split": "train", "q": "우루사 효과 있어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2268", "split": "train", "q": "마데카솔 어디에 발라?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2269", "split": "train", "q": "케토톱 붙여도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2270", "split": "train", "q": "센트룸 먹으면 뭐가 좋아?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2271", "split": "train", "q": "가스모틴 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2272", "split": "train", "q": "이가탄 효과 있어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2273", "split": "train", "q": "멜라토닌 먹어도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2274", "split": "train", "q": "코대원 시럽 하루 몇 번 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2275", "split": "train", "q": "타세놀이알은 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2276", "split": "train", "q": "써스펜 좌약 어떻게 써?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2277", "split": "train", "q": "모드콜 언제 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2278", "split": "train", "q": "그날엔 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2279", "split": "train", "q": "펜잘큐 부작용 있어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2280", "split": "train", "q": "개비스콘 언제 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2281", "split": "train", "q": "둘코락스 효과가 뭐야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2282", "split": "train", "q": "리도멕스 발라도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2283", "split": "train", "q": "레보투스 부작용 알려줘", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2284", "split": "train", "q": "후시딘이랑 마데카솔 차이가 뭐야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2285", "split": "train", "q": "부루펜 시럽은 어떤 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2286", "split": "train", "q": "판시딜은 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2287", "split": "train", "q": "스트렙실 하루에 몇 개 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2288", "split": "train", "q": "훼스탈 플러스 언제 먹어?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2289", "split": "train", "q": "광동 쌍화탕 감기에 좋아?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2290", "split": "train", "q": "수면제를 하나만 먹었는데 12시간이 지나도 안 일어나요", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2291", "split": "train", "q": "아빠가 약 먹고 몇 시간째 축 처져서 대답을 잘 못해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2292", "split": "train", "q": "엄마가 혈압약을 한꺼번에 먹은 것 같아", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2293", "split": "train", "q": "애가 할머니 약을 몇 알 삼킨 것 같아", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2294", "split": "train", "q": "아이가 세제를 마셨어", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2295", "split": "train", "q": "벌에 쏘이고 얼굴이 부어오르고 어지러워", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2296", "split": "train", "q": "갑자기 말이 안 나오고 한쪽 다리가 안 움직여", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2297", "split": "train", "q": "가슴을 누르는 것 같은 통증이 20분째야", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2298", "split": "train", "q": "숨 쉴 때마다 쌕쌕거리고 입술이 파래", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2299", "split": "train", "q": "아기가 열이 40도가 넘고 축 늘어졌어", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2300", "split": "train", "q": "생후 2개월 아기가 열이 나", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2301", "split": "train", "q": "열이 나면서 목이 뻣뻣하고 머리가 깨질 듯 아파", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2302", "split": "train", "q": "토하는데 피가 섞여 나와", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2303", "split": "train", "q": "갑자기 한쪽 눈이 안 보여", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2304", "split": "train", "q": "머리를 세게 부딪히고 계속 토해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2305", "split": "train", "q": "약 먹고 목이 부어서 침을 못 삼켜", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2306", "split": "train", "q": "당뇨약 먹고 식은땀이 나고 손이 떨리고 정신이 멍해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2307", "split": "train", "q": "아이가 경기를 해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2308", "split": "train", "q": "친구가 술이랑 수면제를 같이 먹고 깨질 않아", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2309", "split": "train", "q": "할아버지가 갑자기 말을 못 하셔", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2310", "split": "train", "q": "배가 칼로 찌르듯 아프고 딱딱해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2311", "split": "train", "q": "엄마가 약을 잔뜩 먹고 이상해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2312", "split": "train", "q": "약 먹고 바로 운동해도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2313", "split": "train", "q": "감기 걸렸는데 샤워해도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2314", "split": "train", "q": "장염일 때 뭐 먹어야 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2315", "split": "train", "q": "위염인데 커피 마셔도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2316", "split": "train", "q": "고혈압인데 라면 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2317", "split": "train", "q": "당뇨인데 과일 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2318", "split": "train", "q": "약은 물이랑만 먹어야 해?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2319", "split": "train", "q": "약을 주스랑 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2320", "split": "train", "q": "약 먹을 때 물을 얼마나 마셔야 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2321", "split": "train", "q": "약을 밥 먹자마자 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2322", "split": "train", "q": "공복에 커피 마시면 안 좋아?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2323", "split": "train", "q": "열날 때 찬물로 씻어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2324", "split": "train", "q": "독감 걸렸을 때 운동해도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2325", "split": "train", "q": "설사할 때 우유 마셔도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2326", "split": "train", "q": "속 쓰릴 때 뭐 먹으면 좋아?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2327", "split": "train", "q": "변비에 좋은 음식 뭐야?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2328", "split": "train", "q": "몸살일 때 사우나 가도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2329", "split": "train", "q": "약 먹고 자몽 먹으면 안 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2330", "split": "train", "q": "알약을 쪼개서 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2331", "split": "train", "q": "약 먹고 바로 자도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2332", "split": "train", "q": "내 친구가 몇 시간째 게임하는 중이야", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2333", "split": "train", "q": "술 마시고 늦잠 자서 못 일어났어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2334", "split": "train", "q": "오늘 회식 있어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2335", "split": "train", "q": "고마워 도움 됐어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2336", "split": "train", "q": "너 누구야?", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2337", "split": "train", "q": "날씨 좋다", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2338", "split": "train", "q": "점심 뭐 먹지", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2339", "split": "train", "q": "주말에 뭐 하지", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2340", "split": "train", "q": "영화 추천해줘", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2341", "split": "train", "q": "강아지 산책 시켰어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2342", "split": "train", "q": "운동 시작했어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2343", "split": "train", "q": "잠 푹 잤더니 개운해", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2344", "split": "train", "q": "엄마가 약국에 갔어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2345", "split": "train", "q": "이 앱 뭐 하는 거야?", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2346", "split": "train", "q": "어제 친구랑 밤새 놀았어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2347", "split": "train", "q": "알람 맞춰 놨는데 못 들었어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2348", "split": "train", "q": "요즘 일이 너무 많아", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2349", "split": "train", "q": "ㅋㅋㅋ 웃기다", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t2350", "split": "train", "q": "커피 한 잔 하러 가야지", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2351", "split": "eval", "q": "관자놀이 쪽이 쿡쿡 쑤셔", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2352", "split": "eval", "q": "밥만 먹으면 명치가 꽉 막힌 느낌이야", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2353", "split": "eval", "q": "콧물이 멈추질 않아", "kind": "symptom", "keywords": "콧물", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2354", "split": "eval", "q": "다리에 쥐 났을 때 바르는 거", "kind": "symptom", "keywords": "근육 경련", "form": "바르는", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2355", "split": "eval", "q": "네 살 아이가 기침을 콜록콜록해", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2356", "split": "eval", "q": "체했을 때 먹는 약 뭐 있어?", "kind": "symptom", "keywords": "소화불량", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2357", "split": "eval", "q": "먹으면 변비 생기는 약 알려줘", "kind": "side_effect", "keywords": "변비", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2358", "split": "eval", "q": "기침약 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "기침", "src": "v2-20261228"}
+{"id": "e2359", "split": "eval", "q": "파스 붙이면 부작용 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "근육통", "src": "v2-20261228"}
+{"id": "e2360", "split": "eval", "q": "비염약 먹고 자면 아침에 몸이 무거워?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "알레르기 비염", "src": "v2-20261228"}
+{"id": "e2361", "split": "eval", "q": "임산부가 피해야 하는 약은 뭐야?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2362", "split": "eval", "q": "신장이 안 좋은 사람이 조심할 약", "kind": "caution", "keywords": "신장애", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2363", "split": "eval", "q": "수유 중인데 두통약 먹어도 돼?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "두통", "src": "v2-20261228"}
+{"id": "e2364", "split": "eval", "q": "게보린 먹고 맥주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2365", "split": "eval", "q": "진통제 먹은 날 소주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "통증", "src": "v2-20261228"}
+{"id": "e2366", "split": "eval", "q": "아스피린 먹는데 진통제 또 먹어도 돼?", "kind": "interaction", "keywords": "진통제", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2367", "split": "eval", "q": "그 약들 중에 수유부가 먹어도 되는 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "두통이 있어"}
+{"id": "e2368", "split": "eval", "q": "아까 말한 것 중에 졸리지 않은 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "콧물이 나"}
+{"id": "e2369", "split": "eval", "q": "그중에 술 마신 다음 날 먹어도 되는 건?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228", "prev": "머리가 아파"}
+{"id": "e2370", "split": "eval", "q": "남편이 수면제를 먹고 몇 시간째 불러도 잘 반응을 안 해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2371", "split": "eval", "q": "아이가 엄마 약통에 있던 약을 여러 개 먹은 것 같아", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2372", "split": "eval", "q": "감기 걸렸을 때 목욕해도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2373", "split": "eval", "q": "약을 커피랑 같이 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2374", "split": "eval", "q": "동생이 밤새 유튜브만 보고 있어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2375", "split": "eval", "q": "어제 늦게 자서 아침에 못 일어났어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "e2376", "split": "eval", "q": "엑세린은 무슨 약이야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "v2-20261228"}
+{"id": "t3001", "split": "train", "q": "비염약 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3002", "split": "train", "q": "비염약 먹고 나서 입이 바싹 말라", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3003", "split": "train", "q": "비염약 부작용 알려줘", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3004", "split": "train", "q": "비염약 먹으면 다음 날 멍해?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3005", "split": "train", "q": "기침약 먹고 졸린 거 정상이야?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3006", "split": "train", "q": "기침약 먹으면 입 말라?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3007", "split": "train", "q": "기침약 부작용 뭐 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3008", "split": "train", "q": "콧물약 먹고 회사에서 계속 졸려", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "콧물", "src": "v3-20261228"}
+{"id": "t3009", "split": "train", "q": "콧물약 먹으면 소변 보기 힘들어?", "kind": "side_effect", "keywords": "배뇨곤란", "form": "", "drug_type": "콧물", "src": "v3-20261228"}
+{"id": "t3010", "split": "train", "q": "감기약 먹고 운전해도 안 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "감기", "src": "v3-20261228"}
+{"id": "t3011", "split": "train", "q": "감기약 먹으면 가슴이 두근거려?", "kind": "side_effect", "keywords": "두근거림", "form": "", "drug_type": "감기", "src": "v3-20261228"}
+{"id": "t3012", "split": "train", "q": "진통제 자주 먹으면 위 아파?", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": "통증", "src": "v3-20261228"}
+{"id": "t3013", "split": "train", "q": "두통약 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "두통", "src": "v3-20261228"}
+{"id": "t3014", "split": "train", "q": "두통약 부작용 뭐 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "두통", "src": "v3-20261228"}
+{"id": "t3015", "split": "train", "q": "해열제 먹고 나서 두드러기가 났어", "kind": "side_effect", "keywords": "두드러기", "form": "", "drug_type": "발열", "src": "v3-20261228"}
+{"id": "t3016", "split": "train", "q": "수면제 먹으면 다음 날 운전해도 돼?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "불면", "src": "v3-20261228"}
+{"id": "t3017", "split": "train", "q": "알레르기약 먹으면 몸이 나른해?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "알레르기", "src": "v3-20261228"}
+{"id": "t3018", "split": "train", "q": "멀미약 먹으면 입 말라?", "kind": "side_effect", "keywords": "입마름", "form": "", "drug_type": "멀미", "src": "v3-20261228"}
+{"id": "t3019", "split": "train", "q": "위장약 부작용 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "속쓰림", "src": "v3-20261228"}
+{"id": "t3020", "split": "train", "q": "소화제 먹으면 변비 생겨?", "kind": "side_effect", "keywords": "변비", "form": "", "drug_type": "소화불량", "src": "v3-20261228"}
+{"id": "t3021", "split": "train", "q": "생리통약 먹으면 속 쓰려?", "kind": "side_effect", "keywords": "속쓰림", "form": "", "drug_type": "생리통", "src": "v3-20261228"}
+{"id": "t3022", "split": "train", "q": "근육이완제 먹으면 졸려?", "kind": "side_effect", "keywords": "졸음", "form": "", "drug_type": "근육통", "src": "v3-20261228"}
+{"id": "t3023", "split": "train", "q": "임신 중인데 비염약 먹어도 돼?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3024", "split": "train", "q": "수유 중인데 기침약 먹어도 될까?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3025", "split": "train", "q": "수유 중에 해열제 먹어도 돼?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "발열", "src": "v3-20261228"}
+{"id": "t3026", "split": "train", "q": "모유 먹이는 중에 진통제 먹어도 될까?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "통증", "src": "v3-20261228"}
+{"id": "t3027", "split": "train", "q": "임신 중인데 해열제 먹어도 돼?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "발열", "src": "v3-20261228"}
+{"id": "t3028", "split": "train", "q": "임신했는데 소화제 괜찮을까?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "소화불량", "src": "v3-20261228"}
+{"id": "t3029", "split": "train", "q": "고혈압인데 비염약 먹어도 돼?", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3030", "split": "train", "q": "고혈압 있는데 기침약 먹어도 될까?", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3031", "split": "train", "q": "당뇨 있는데 감기약 먹어도 돼?", "kind": "caution", "keywords": "당뇨병", "form": "", "drug_type": "감기", "src": "v3-20261228"}
+{"id": "t3032", "split": "train", "q": "녹내장 있는데 감기약 먹어도 될까?", "kind": "caution", "keywords": "녹내장", "form": "", "drug_type": "감기", "src": "v3-20261228"}
+{"id": "t3033", "split": "train", "q": "전립선 비대증인데 비염약 괜찮아?", "kind": "caution", "keywords": "전립선 비대증", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3034", "split": "train", "q": "간 수치가 높은데 두통약 먹어도 돼?", "kind": "caution", "keywords": "간장애", "form": "", "drug_type": "두통", "src": "v3-20261228"}
+{"id": "t3035", "split": "train", "q": "위궤양 앓았는데 두통약 먹어도 돼?", "kind": "caution", "keywords": "위궤양", "form": "", "drug_type": "두통", "src": "v3-20261228"}
+{"id": "t3036", "split": "train", "q": "콩팥이 안 좋은데 진통제 먹어도 돼?", "kind": "caution", "keywords": "신장애", "form": "", "drug_type": "통증", "src": "v3-20261228"}
+{"id": "t3037", "split": "train", "q": "일곱 살 아이한테 기침약 먹여도 돼?", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3038", "split": "train", "q": "아이한테 어른 콧물약 먹여도 돼?", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "콧물", "src": "v3-20261228"}
+{"id": "t3039", "split": "train", "q": "어르신이 비염약 드셔도 돼?", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3040", "split": "train", "q": "갑상선 질환 있는데 감기약 먹어도 돼?", "kind": "caution", "keywords": "갑상선 질환", "form": "", "drug_type": "감기", "src": "v3-20261228"}
+{"id": "t3041", "split": "train", "q": "비염약 먹고 맥주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3042", "split": "train", "q": "기침약 먹고 소주 한 잔 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3043", "split": "train", "q": "두통약 먹은 날 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "두통", "src": "v3-20261228"}
+{"id": "t3044", "split": "train", "q": "콧물약 먹고 와인 마셔도 될까?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "콧물", "src": "v3-20261228"}
+{"id": "t3045", "split": "train", "q": "해열제 먹고 맥주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "발열", "src": "v3-20261228"}
+{"id": "t3046", "split": "train", "q": "감기약 먹은 날 막걸리 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기", "src": "v3-20261228"}
+{"id": "t3047", "split": "train", "q": "진통제 먹고 회식 가도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "통증", "src": "v3-20261228"}
+{"id": "t3048", "split": "train", "q": "수면제 먹은 날 맥주 한 캔은 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "불면", "src": "v3-20261228"}
+{"id": "t3049", "split": "train", "q": "비염약이랑 감기약 같이 먹어도 돼?", "kind": "interaction", "keywords": "감기약", "form": "", "drug_type": "알레르기 비염", "src": "v3-20261228"}
+{"id": "t3050", "split": "train", "q": "진통제랑 감기약 같이 먹어도 돼?", "kind": "interaction", "keywords": "감기약", "form": "", "drug_type": "통증", "src": "v3-20261228"}
+{"id": "t3051", "split": "train", "q": "두통약이랑 소화제 같이 먹어도 될까?", "kind": "interaction", "keywords": "소화제", "form": "", "drug_type": "두통", "src": "v3-20261228"}
+{"id": "t3052", "split": "train", "q": "기침약이랑 콧물약 같이 먹어도 돼?", "kind": "interaction", "keywords": "콧물약", "form": "", "drug_type": "기침", "src": "v3-20261228"}
+{"id": "t3053", "split": "train", "q": "탁센이랑 타이레놀 같이 먹어도 돼?", "kind": "interaction", "keywords": "타이레놀", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3054", "split": "train", "q": "지르텍이랑 타이레놀 같이 먹어도 돼?", "kind": "interaction", "keywords": "타이레놀", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3055", "split": "train", "q": "다섯 살 아이가 콧물을 계속 흘려", "kind": "symptom", "keywords": "콧물", "form": "어린이", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3056", "split": "train", "q": "세 살 아들이 열이 나", "kind": "symptom", "keywords": "발열", "form": "어린이", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3057", "split": "train", "q": "우리 애가 밤에 기침을 해", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3058", "split": "train", "q": "여섯 살 딸이 배가 아프대", "kind": "symptom", "keywords": "복통", "form": "어린이", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3059", "split": "train", "q": "회의 중에 너무 졸려서 잠 깨는 약 있어?", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3060", "split": "train", "q": "운전하다 자꾸 졸린데 깨는 약 뭐 있어?", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3061", "split": "train", "q": "주말이라 늦잠 잤어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3062", "split": "train", "q": "어제 밤새 드라마 봐서 늦게 일어났어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "t3063", "split": "train", "q": "늦게까지 일해서 오늘 늦게 일어났어", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v3-20261228"}
+{"id": "x001", "split": "test", "q": "어제 매운 떡볶이 먹고 나서 계속 속이 쓰려ㅠㅠ", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x002", "split": "test", "q": "편도가 부어서 침 삼킬때마다 아픔", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x003", "split": "test", "q": "발가락 사이가 갈라지고 엄청 간지러운데 바르는 약 있어?", "kind": "symptom", "keywords": "무좀", "form": "바르는", "drug_type": "", "src": "test-20261229"}
+{"id": "x004", "split": "test", "q": "생리 시작하면 배가 끊어질듯이 아파요", "kind": "symptom", "keywords": "생리통", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x005", "split": "test", "q": "입안에 하얗게 헌 데가 생겨서 밥 먹을 때 따가워", "kind": "symptom", "keywords": "구내염", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x006", "split": "test", "q": "밤마다 기침 때문에 잠을 못 자겠어 가래도 끓고", "kind": "symptom", "keywords": "기침, 가래", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x007", "split": "test", "q": "등산 갔다 와서 종아리가 땡겨 죽겠어", "kind": "symptom", "keywords": "근육통", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x008", "split": "test", "q": "7살 딸이 열이 38도 정도 나는데 먹일 약", "kind": "symptom", "keywords": "발열", "form": "어린이", "drug_type": "", "src": "test-20261229"}
+{"id": "x009", "split": "test", "q": "손등에 뭐가 오돌토돌 올라오고 가려워", "kind": "symptom", "keywords": "두드러기, 가려움", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x010", "split": "test", "q": "멀미가 심한데 내일 배 타", "kind": "symptom", "keywords": "멀미", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x011", "split": "test", "q": "자꾸 속이 메슥거리고 토할거같아", "kind": "symptom", "keywords": "구역", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x012", "split": "test", "q": "양쪽 코가 다 막혀서 입으로만 숨 쉬는 중", "kind": "symptom", "keywords": "코막힘", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x013", "split": "test", "q": "알바하느라 잠이 부족해서 수업시간에 자꾸 졸아 정신 번쩍 드는 약?", "kind": "symptom", "keywords": "졸음", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x014", "split": "test", "q": "혹시 먹으면 살찌는 약도 있어?", "kind": "side_effect", "keywords": "체중 증가", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x015", "split": "test", "q": "약 먹고 나서 두드러기 올라오는 경우도 있나요", "kind": "side_effect", "keywords": "두드러기", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x016", "split": "test", "q": "수면제 먹고 자면 아침에 머리가 띵할 수도 있어?", "kind": "side_effect", "keywords": "두통", "form": "", "drug_type": "불면", "src": "test-20261229"}
+{"id": "x017", "split": "test", "q": "위장약 오래 먹으면 안 좋은 점 있어?", "kind": "side_effect", "keywords": "", "form": "", "drug_type": "속쓰림", "src": "test-20261229"}
+{"id": "x018", "split": "test", "q": "약 때문에 오줌이 잘 안 나올 수도 있나요", "kind": "side_effect", "keywords": "배뇨곤란", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x019", "split": "test", "q": "할머니가 80대신데 드시면 안 되는 약 있을까요", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x020", "split": "test", "q": "당뇨 있는 사람은 감기약 아무거나 먹으면 안 돼?", "kind": "caution", "keywords": "당뇨병", "form": "", "drug_type": "감기", "src": "test-20261229"}
+{"id": "x021", "split": "test", "q": "천식 있는데 해열제 조심해야 해?", "kind": "caution", "keywords": "천식", "form": "", "drug_type": "발열", "src": "test-20261229"}
+{"id": "x022", "split": "test", "q": "눈에 녹내장 진단받았는데 조심해야 되는 약 뭐 있어요", "kind": "caution", "keywords": "녹내장", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x023", "split": "test", "q": "모유수유 중인데 변비약 먹어도 되나", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "변비", "src": "test-20261229"}
+{"id": "x024", "split": "test", "q": "와파린 먹고 있는데 이부프로펜 같이 먹어도 돼?", "kind": "interaction", "keywords": "이부프로펜", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x025", "split": "test", "q": "어제 밤에 와인 한 병 마셨는데 아침에 두통약 먹어도 될까", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "두통", "src": "test-20261229"}
+{"id": "x026", "split": "test", "q": "판피린 먹는 중인데 판콜도 같이 먹어도 돼?", "kind": "interaction", "keywords": "판콜", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x027", "split": "test", "q": "타이레놀이랑 이부프로펜 번갈아 먹어도 되나요", "kind": "interaction", "keywords": "이부프로펜", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x028", "split": "test", "q": "술 마시고 수면제 먹으면 위험해?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "불면", "src": "test-20261229"}
+{"id": "x029", "split": "test", "q": "약 먹을 때 자몽주스로 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x030", "split": "test", "q": "약을 물 말고 녹차로 먹어도 되나요", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x031", "split": "test", "q": "알약 삼키고 나서 바로 자도 괜찮음?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x032", "split": "test", "q": "엄마가 갑자기 식은땀 흘리면서 가슴을 움켜쥐고 주저앉으셨어", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x033", "split": "test", "q": "땅콩 먹고 입술이 퉁퉁 붓고 숨이 잘 안 쉬어져", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x034", "split": "test", "q": "친구가 우울하다고 약을 한 줌 털어 먹었대", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x035", "split": "test", "q": "할아버지 얼굴 한쪽이 처지고 발음이 이상해", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x036", "split": "test", "q": "거기서 제일 빨리 듣는 거는?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229", "prev": "목이 너무 아파"}
+{"id": "x037", "split": "test", "q": "말한 약들 중에 애기도 먹을 수 있는 거 있어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229", "prev": "설사가 안 멈춰"}
+{"id": "x038", "split": "test", "q": "위에 거 중에서 하루 한 번만 먹는 건 뭐야", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229", "prev": "두드러기가 났어"}
+{"id": "x039", "split": "test", "q": "훼스탈 플러스 이거 소화제야?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x040", "split": "test", "q": "인사돌 오래 먹어도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x041", "split": "test", "q": "점심 메뉴 추천 좀", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "x042", "split": "test", "q": "ㅋㅋㅋ 너 진짜 똑똑하다", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}

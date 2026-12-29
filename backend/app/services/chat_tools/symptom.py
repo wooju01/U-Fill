@@ -135,7 +135,7 @@ def _ask_plan(ctx: ToolContext) -> _Plan | None:
     earlier = ctx.question.replace(last, "").strip() if ctx.question else ""
     content = f"앞 질문: {earlier}\n지금 질문: {last}" if earlier else last
     with error_stage("증상 질문 정리"):
-        raw = ctx.llm.chat_json_think(REWRITE, [ChatTurn("user", content)], REWRITE_SCHEMA, C_THINK)
+        raw = ctx.llm.chat_json_plan(REWRITE, [ChatTurn("user", content)], REWRITE_SCHEMA, C_THINK)
     if not raw or raw.get("kind") not in (*C_SECTION, *C_NOT_DRUG):
         return None
     return _Plan(

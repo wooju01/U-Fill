@@ -115,6 +115,11 @@ class Settings(BaseSettings):
     # 식약처 약 설명서 조회 타임아웃(초). 공공데이터포털은 보통 1초 안에 답하지만 느릴 때는 20~30초 걸린다
     drug_label_timeout_seconds: float = 30.0
 
+    # (시험, 2026-12-29) 질문 정리에 학습한 LoRA 어댑터를 쓴다. llama 서버가 채팅 모델에 어댑터를 꺼 둔 채로 올려 둬야 한다
+    # (models.local.jsonc의 server.options에 lora·lora-init-without-apply). 켜면 질문 정리 요청에만 어댑터를 켜고 생각은 0.
+    # 어댑터가 없는 서버에서 켜면 질문 정리 요청이 오류가 난다
+    question_plan_lora: bool = False
+
     log_level: str = "INFO"
 
     # 확장 기능: 식물용 약 정보 (기본 비활성화)
