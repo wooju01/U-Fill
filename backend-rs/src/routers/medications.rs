@@ -813,9 +813,30 @@ async fn medication_cautions(
         .get("retry")
         .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"));
     let (meds, _, _, _, _, catalog) = repos(&state);
+    // mock이면 예시 자료, 실DB면 저장된 식약처 자료 (Python `drug_safety_dep`와 같다).
+    let stored;
+    let safety = if state.use_mock_db() {
+        services::medication_cautions::Safety::Mock
+    } else {
+        let provider = crate::providers::drug_safety::make_drug_safety(&state.settings)?;
+        let crate::providers::drug_safety::DrugSafetyProvider::Live(inner) = provider else {
+            return Err(AppError::internal());
+        };
+        let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
+        let lookups = crate::repositories::drug_safety::SqlDrugSafetyLookups::new(pool);
+        stored = std::sync::Arc::new(
+            services::drug_safety_store::StoredDrugSafety::new(inner, lookups),
+        );
+        services::medication_cautions::Safety::Stored(&stored)
+    };
     Ok(Json(
-        services::medication_cautions::check_medications(&meds, &catalog, &ctx.user.id.to_string())
-            .await?,
+        services::medication_cautions::check_medications_with(
+            &meds,
+            &catalog,
+            &safety,
+            &ctx.user.id.to_string(),
+        )
+        .await?,
     ))
 }
 
@@ -825,10 +846,26 @@ async fn medication_caution_combinations(
     Extension(ctx): Extension<AuthContext>,
 ) -> Result<Json<crate::schemas::medication_cautions::MedicationCautionsResponse>, AppError> {
     let (meds, _, _, _, _, catalog) = repos(&state);
+    let stored;
+    let safety = if state.use_mock_db() {
+        services::medication_cautions::Safety::Mock
+    } else {
+        let provider = crate::providers::drug_safety::make_drug_safety(&state.settings)?;
+        let crate::providers::drug_safety::DrugSafetyProvider::Live(inner) = provider else {
+            return Err(AppError::internal());
+        };
+        let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
+        let lookups = crate::repositories::drug_safety::SqlDrugSafetyLookups::new(pool);
+        stored = std::sync::Arc::new(
+            services::drug_safety_store::StoredDrugSafety::new(inner, lookups),
+        );
+        services::medication_cautions::Safety::Stored(&stored)
+    };
     Ok(Json(
-        services::medication_cautions::check_combinations(
+        services::medication_cautions::check_combinations_with(
             &meds,
             &catalog,
+            &safety,
             &ctx.user.id.to_string(),
         )
         .await?,
