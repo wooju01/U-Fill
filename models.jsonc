@@ -19,7 +19,7 @@
         "options": {
           "hf-repo": "lmstudio-community/medgemma-4b-it-GGUF:Q4_K_M",
           "c": 4096,
-          "gpu": false,
+          "gpu": true,
           "jinja": true
         }
       },
@@ -61,7 +61,7 @@
         "options": {
           "hf-repo": "ggml-org/medgemma-2-E4B-it-GGUF:Q4_K_M",
           "c": 8192,
-          "gpu": false,
+          "gpu": true,
           "jinja": true,
           "mmproj-auto": false,
           "reasoning": "off"
@@ -93,7 +93,7 @@
         "options": {
           "hf-repo": "LiquidAI/LFM3-VL-2B-GGUF:Q4_0",
           "c": 8192,
-          "gpu": false,
+          "gpu": true,
           "jinja": true,
           "mmproj-auto": false,
           "reasoning": "off"
@@ -124,7 +124,7 @@
           "embedding": true,
           "pooling": "cls",
           "c": 8192,
-          "gpu": false,
+          "gpu": true,
           "b": 8192,
           "ub": 8192
         }
