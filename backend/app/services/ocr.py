@@ -974,6 +974,45 @@ def add_front_matches(drugs: list[EnvelopeDrug], reading: OcrReading, catalog: D
 FRONT_SCAN = 300
 
 
+def clear_front(name: str) -> str | None:
+    """흐린 글자 없이 읽었는데 못 찾은 이름의 앞 두 글자 ('라베종정 10mg' → '라베'). 제형을 뺀 이름이 3글자보다 짧으면 None."""
+    base = re.sub(r"\s+", "", _base_name(name))
+    stem = _FORM_END.sub("", base)
+    return base[:2] if len(stem) >= 3 else None
+
+
+def retry_clear_front(
+    drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository, lookup: Callable[..., None]
+) -> list[EnvelopeDrug]:
+    """또렷하게 읽었는데 약 데이터·공공 API 어디에도 없고 제안도 없는 약은 앞 두 글자로 한 번 더 찾는다 (사용자 결정).
+
+    또렷한데 없는 이름이면 글자를 틀리게 읽은 것이다. 실측: '라베졸정10mg'을 '라베종정'(네 글자 모두 0.99)으로 읽어
+    '라베종정'·'베종정'·'라베종' 모두 0건 — 틀린 글자가 가운데라 앞·뒤를 빼도 남는다. '라베'로 찾으면 라베졸정.
+    흐린 글자가 있는 이름은 처음 조회에서 이미 흐린 글자 앞(front_part)으로 찾았으므로 하지 않는다.
+    이름 전체가 많이 닮은 약(is_front_match)만 저장하고 '혹시 이 약인가요?'에 넣는다. 이름은 바꾸지 않는다.
+    """
+    wanted: dict[int, str] = {}
+    for i, d in enumerate(drugs):
+        if d.name and not d.verified and not d.truncated and not d.suggestions and front_part(reading, d.name) is None:
+            if front := clear_front(d.name):
+                wanted[i] = front
+    if not wanted:
+        return drugs
+    near: dict[str, list[str]] = {}
+    for i, front in wanted.items():
+        near.setdefault(front, []).append(drugs[i].name)
+    lookup(list(near), near)
+    result = list(drugs)
+    for i, front in wanted.items():
+        d = check_names([drugs[i]], catalog)[0]
+        if not d.verified:
+            found = [n for n in catalog.names_starting("human", front, FRONT_SCAN) if is_front_match(d.name, front, n)]
+            found.sort(key=lambda n: -letter_similarity(_base_or_full(d.name), n))
+            d = d.model_copy(update={"suggestions": found[:SUGGEST_LIMIT]})
+        result[i] = d
+    return result
+
+
 def add_letter_matches(drugs: list[EnvelopeDrug], catalog: DrugsRepository) -> list[EnvelopeDrug]:
     """확인되지 않은 이름은 자음·모음으로 쪼개 견줘 닮은 약을 '혹시 이 약인가요?'에 넣는다 (사용자 요청).
 
@@ -1293,6 +1332,7 @@ def _suggest(
     drugs = add_part_matches(drugs, reading, catalog)
     if lookup:
         drugs = retry_with_variants(drugs, reading, catalog, lookup)
+        drugs = retry_clear_front(drugs, reading, catalog, lookup)
     drugs = add_prefix_matches(drugs, catalog)
     drugs = drop_inserted(add_front_matches(add_letter_matches(drugs, catalog), reading, catalog))
     return reread_missing(drugs, ocr, image, catalog, lookup, progress, other_names)

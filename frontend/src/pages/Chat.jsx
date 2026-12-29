@@ -3,27 +3,26 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import {
   SOCKET_ABORTED,
   SOCKET_CLOSED,
-  HEALTH_INFO_CONSENT,
-  agreeConsent,
   askChat,
   deleteConversation,
   renameConversation,
-  findPhotoDrugs,
   forgetChatPhotos,
-  markPhotoCard,
-  getConsent,
   getConversation,
   listChatModels,
   listConversations,
+  recordEnvelope,
   resumeChat,
 } from '../api'
 import ChatComposer from '../components/chat/ChatComposer.jsx'
-import ConsentDialog from '../components/chat/ConsentDialog.jsx'
+import EnvelopeModal from '../components/chat/EnvelopeModal.jsx'
+import PillModal from '../components/chat/PillModal.jsx'
 import ConversationList from '../components/chat/ConversationList.jsx'
 import MessageBubble from '../components/chat/MessageBubble.jsx'
 import ModelPicker from '../components/chat/ModelPicker.jsx'
 import { ErrorMessage } from '../components/common/Status.jsx'
-import { fitUploadLimit, toJpegIfHeic } from '../utils/image.js'
+import { fitUploadLimit } from '../utils/image.js'
+import { clearEnvelopeAnalysis } from '../hooks/envelopeAnalysis.js'
+import { clearPillAnalysis } from '../hooks/pillAnalysis.js'
 import Icon from '../components/common/Icon.jsx'
 import ThemeToggle from '../components/common/ThemeToggle.jsx'
 
@@ -44,14 +43,8 @@ const EXAMPLES = [
   { icon: '📍', label: '약국·병원', q: '내 주변 약국이랑 병원 알려줘' },
 ]
 
-// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (약 봉투·처방전을 누르면 사진을 고르고 바로 약 이름을 찾는다, 알약은 준비 중)
-function Welcome({ onPick, onPhoto }) {
-  const fileRef = useRef(null)
-  function pickPhoto(e) {
-    const file = e.target.files?.[0]
-    e.target.value = '' // 같은 사진을 다시 고를 수 있게
-    if (file) onPhoto(file)
-  }
+// 처음 화면: 인사 + 질문 예시 + 사진으로 약 찾기 (약 봉투·처방전 / 알약을 누르면 그 사진 분석 창을 띄운다)
+function Welcome({ onPick, onEnvelope, onPill }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-4 text-center">
       <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-3xl">💊</div>
@@ -72,23 +65,23 @@ function Welcome({ onPick, onPhoto }) {
           </button>
         ))}
       </div>
-      {/* 사진 종류를 고른다: 약 봉투·처방전(지금 되는 것) / 알약(준비 중, 사용자 결정) */}
+      {/* 사진 종류를 고른다: 약 봉투·처방전 / 알약 (2026-12-29) */}
       <div className="mt-2 grid w-full max-w-xl grid-cols-2 gap-2">
-        <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} className="hidden" />
         <button
-          onClick={() => fileRef.current?.click()}
+          onClick={onEnvelope}
           className="rounded-xl border border-slate-200 bg-white p-3 text-left text-sm shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow"
         >
           <span className="text-lg">📄</span>
           <span className="mt-1 block text-xs font-medium text-emerald-700">약 봉투·처방전 사진</span>
           <span className="block text-slate-600">사진 속 약 이름으로 약 알아보기</span>
         </button>
-        <button disabled className="cursor-not-allowed rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-left text-sm opacity-70">
+        <button
+          onClick={onPill}
+          className="rounded-xl border border-slate-200 bg-white p-3 text-left text-sm shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow"
+        >
           <span className="text-lg">💊</span>
-          <span className="mt-1 block text-xs font-medium text-slate-500">
-            알약 사진 <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-normal">준비 중</span>
-          </span>
-          <span className="block text-slate-500">각인·모양·색으로 약 찾기</span>
+          <span className="mt-1 block text-xs font-medium text-emerald-700">알약 사진</span>
+          <span className="block text-slate-600">각인·모양·색으로 약 찾기</span>
         </button>
       </div>
     </div>
@@ -124,9 +117,9 @@ function responseFields(res) {
 }
 
 // 대화 기록(DB)의 말 하나 → 말풍선
-// 사진 카드: 대화 기록에 남긴 카드 내용 + 카드 메시지 번호 (질문함·추가함을 남길 때 씀)
+// 사진 카드: 대화 기록에 남긴 카드 내용 (약 봉투 모달의 찾은 약 목록, 예전 채팅 사진 카드도 같은 모양으로 읽기만)
 function photoFromCard(card, messageId) {
-  return { drugs: card.drugs ?? [], dispense_date: card.dispense_date ?? null, question: card.question ?? '', used: !!card.used, added: !!card.added, messageId }
+  return { drugs: card.drugs ?? [], dispense_date: card.dispense_date ?? null, source: card.source ?? null, messageId }
 }
 
 // 사진 분석 중 안내 (방금 올렸을 때·다른 곳에 갔다 와서 다시 열었을 때 같은 문구)
@@ -207,13 +200,12 @@ export default function Chat() {
   const [currentId, setCurrentId] = useState(() => Number(localStorage.getItem(CURRENT_KEY)) || null)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
-  const [image, setImage] = useState(null) // { file, preview }
-  const [preparing, setPreparing] = useState(false) // 아이폰 사진(HEIC)을 JPG로 바꾸는 중
+  // 약 봉투·처방전 사진 분석 창 (사용자 결정 2026-12-28: 약 봉투 화면을 창으로 띄움)
+  const [envelopeOpen, setEnvelopeOpen] = useState(false)
+  const [pillOpen, setPillOpen] = useState(false)
   const [listOpen, setListOpen] = useState(false) // 휴대폰에서 대화 목록 서랍을 열었는지
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  // 사진 분석 전 건강정보 동의: 동의서(서버)와 동의를 기다리는 사진 { consent, text, picked, busy }
-  const [consentAsk, setConsentAsk] = useState(null)
   const [models, setModels] = useState([])
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY))
   // 고를 수 있는 모델 목록·기본값 (모델을 다시 고를 때 쓴다)
@@ -361,7 +353,6 @@ export default function Chat() {
   function leave(nextId) {
     draftsRef.current.set(currentId ?? 'new', input)
     setInput(draftsRef.current.get(nextId ?? 'new') ?? '')
-    attach(null)
     viewRef.current.abort()
     viewRef.current = new AbortController()
     pendingRef.current = { messageId: null, seq: 0 }
@@ -495,116 +486,36 @@ export default function Chat() {
     }
   }
 
-  // 아이폰 사진(HEIC)이면 JPG로 바꾼다 (사용자 결정 A, Chrome은 HEIC를 띄우지 못함). 못 바꾸면 null
-  async function prepare(file) {
-    if (!file) return null
-    setPreparing(true)
-    try {
-      return await toJpegIfHeic(file)
-    } catch {
-      setError(new Error('사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.'))
-      return null
-    } finally {
-      setPreparing(false)
-    }
-  }
-
-  async function attach(picked) {
-    const file = await prepare(picked)
-    if (picked && !file) return
-    if (image) URL.revokeObjectURL(image.preview)
-    setImage(file ? { file, preview: URL.createObjectURL(file) } : null)
-  }
-
-  // 사진을 보내면: 서버가 약 이름을 찾아 확인 → 화면에 확인 카드. 답변은 사용자가 이름을 고른 뒤 글자 질문으로 한다
-  // picked: 처음 화면의 사진 카드처럼 입력창을 거치지 않고 바로 보낼 사진
-  // 동의 전에는 사진을 읽지 않는다: 지금 버전에 동의하지 않았으면 동의서 창을 먼저 띄운다 (서버도 403으로 막음)
-  async function sendPhoto(text, picked = image) {
-    if (!picked || loading) return
-    setError(null)
-    try {
-      const consent = await getConsent(HEALTH_INFO_CONSENT)
-      if (!consent.agreed) {
-        setConsentAsk({ consent, text, picked, busy: false })
-        return
-      }
-    } catch (err) {
-      setError(err)
-      return
-    }
-    await runPhoto(text, picked)
-  }
-
-  async function agreePhotoConsent() {
-    const { consent, text, picked } = consentAsk
-    setConsentAsk((ask) => ({ ...ask, busy: true }))
-    try {
-      await agreeConsent(HEALTH_INFO_CONSENT, consent.version)
-    } catch (err) {
-      setConsentAsk(null)
-      setError(err)
-      return
-    }
-    setConsentAsk(null)
-    await runPhoto(text, picked)
-  }
-
-  function declinePhotoConsent() {
-    setConsentAsk(null)
-    setError(new Error('민감정보(건강정보) 수집·이용에 동의해야 사진을 분석할 수 있어요.'))
-  }
-
-  async function runPhoto(text, picked) {
-    const { file, preview } = picked
+  // 약 봉투·알약 창에서 '이 약으로 질문하기': 사진(줄인 것, chat_photos)과 찾은·고른 약(chat_messages.extra.photo_card)을
+  // 대화에 남기고(사용자 결정 (다)), 고른 약으로 묻는다. 건강정보 동의는 창이 분석 전에 받음. 실패하면 창에 오류를 보여 준다(throw)
+  // source: 'envelope_modal' | 'pill_modal'. close: 질문했으면 창을 닫고 분석 결과를 지운다 (다음 사진은 새로 분석)
+  async function askFromPhoto({ file, card, names }, source, close) {
+    if (loading) throw new Error('지금 답을 만드는 중이에요. 끝난 뒤에 다시 눌러 주세요.')
+    const question = photoQuestion(names, '')
+    // 사진 말에는 글자를 넣지 않는다 (같은 질문이 사진 말과 질문 말에 두 번 남지 않게, 대화방 제목은 '사진으로 약 찾기')
+    const res = await recordEnvelope(file ? await fitUploadLimit(file) : null, card, { conversationId: currentId })
+    const preview = file ? URL.createObjectURL(file) : null
     setMessages((prev) => [
       ...prev,
-      { role: 'user', content: text.trim(), image: preview, local: true },
-      { role: 'assistant', content: '', steps: [], status: PHOTO_ANALYZING, pending: true, local: true },
+      { role: 'user', content: '', image: preview, photoSent: !preview, local: true },
+      { id: res.message_id, role: 'assistant', content: '', steps: [], blocks: [], photo: photoFromCard({ ...card, source }, res.message_id) },
     ])
-    setInput('')
-    if (picked === image) setImage(null) // 미리보기 주소는 말풍선이 계속 쓰므로 여기서 지우지 않는다
-    setError(null)
-    setLoading(true)
-    const { signal } = viewRef.current
-    try {
-      const res = await findPhotoDrugs(await fitUploadLimit(file), { question: text.trim(), conversationId: currentId })
-      refreshList() // 카드는 대화 기록에 남았다 (대화방이 없었으면 새로 생김)
-      if (signal.aborted) return
-      if (res.conversation_id && res.conversation_id !== currentId) rememberCurrent(res.conversation_id)
-      updateLast((msg) => ({
-        ...msg,
-        id: res.message_id,
-        pending: false,
-        photo: { drugs: res.drugs, dispense_date: res.dispense_date ?? null, question: text.trim(), used: false, added: false, messageId: res.message_id },
-      }))
-    } catch (err) {
-      refreshList() // 실패 카드도 대화 기록에 남았다 (사진을 받은 뒤 실패했으면)
-      if (signal.aborted) return
-      setMessages((prev) => prev.slice(0, -1))
-      setError(err)
-      // 그사이 동의서가 바뀌었으면(서버 403) 새 동의서를 보여 준다
-      if (err.code === 'CONSENT_REQUIRED') getConsent(HEALTH_INFO_CONSENT).then((consent) => setConsentAsk({ consent, text, picked, busy: false })).catch(() => {})
-    } finally {
-      if (!signal.aborted) setLoading(false)
-    }
+    if (res.conversation_id !== currentId) rememberCurrent(res.conversation_id)
+    refreshList()
+    close()
+    send(question, names, res.conversation_id)
   }
 
-  // 카드에서 한 일을 대화 기록에도 남긴다 (다시 열어도 같은 버튼 상태). 못 남겨도 화면은 그대로
-  function markPhoto(photo, mark) {
-    if (photo?.messageId) markPhotoCard(photo.messageId, mark).catch(() => {})
-  }
-
-  function addedPhoto(index) {
-    setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, photo: { ...m.photo, added: true } } : m)))
-    markPhoto(messages[index].photo, { added: true })
-  }
-
-  function askPhoto(index, names) {
-    const question = photoQuestion(names, messages[index].photo.question)
-    setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, photo: { ...m.photo, used: true } } : m)))
-    markPhoto(messages[index].photo, { used: true })
-    send(question, names)
-  }
+  const askFromEnvelope = (picked) =>
+    askFromPhoto(picked, 'envelope_modal', () => {
+      setEnvelopeOpen(false)
+      clearEnvelopeAnalysis()
+    })
+  const askFromPill = (picked) =>
+    askFromPhoto(picked, 'pill_modal', () => {
+      setPillOpen(false)
+      clearPillAnalysis()
+    })
 
   return (
     <div className="flex h-full overflow-hidden bg-page">
@@ -625,7 +536,10 @@ export default function Chat() {
         open={listOpen}
         onClose={() => setListOpen(false)}
       />
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* relative: 약 봉투 창이 이 채팅 화면 영역 안에만 뜨게 (대화 목록은 가리지 않음) */}
+      <div className="relative flex min-w-0 flex-1 flex-col">
+      {envelopeOpen && <EnvelopeModal onClose={() => setEnvelopeOpen(false)} onAsk={askFromEnvelope} />}
+      {pillOpen && <PillModal onClose={() => setPillOpen(false)} onAsk={askFromPill} />}
       <div className="flex items-center gap-2 px-3 py-3 sm:px-5">
         {/* 휴대폰: 예시처럼 '☰ 대화 제목' 알약 버튼으로 대화 목록을 연다 */}
         <button
@@ -660,7 +574,7 @@ export default function Chat() {
 
       <div className="flex-1 overflow-y-auto px-3 py-4 sm:px-6">
         {messages.length === 0 ? (
-          <Welcome onPick={send} onPhoto={async (picked) => { const file = await prepare(picked); if (file) sendPhoto('', { file, preview: URL.createObjectURL(file) }) }} />
+          <Welcome onPick={send} onEnvelope={() => setEnvelopeOpen(true)} onPill={() => setPillOpen(true)} />
         ) : (
           <div className="mx-auto max-w-4xl space-y-5">
             {messages.map((m, i) => (
@@ -668,8 +582,6 @@ export default function Chat() {
                 key={i}
                 message={m}
                 onSuggest={loading ? null : (sg) => send(withSuggestion(messages[i - 1]?.content ?? '', sg))}
-                onAskPhoto={loading ? null : (names) => askPhoto(i, names)}
-                onAddedPhoto={() => addedPhoto(i)}
               />
             ))}
             <div ref={bottomRef} />
@@ -680,19 +592,15 @@ export default function Chat() {
       <div className="px-3 pt-2 pb-3 sm:px-6">
         <div className="mx-auto max-w-4xl space-y-2">
           <ErrorMessage error={error} />
-          {preparing && <p className="text-center text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
           <ChatComposer
             value={input}
             onChange={setInput}
-            onSend={() => (image ? sendPhoto(input) : send(input))}
+            onSend={() => send(input)}
             disabled={loading}
-            image={image}
-            onImage={attach}
+            onEnvelope={() => setEnvelopeOpen(true)}
+            onPill={() => setPillOpen(true)}
           />
           <p className="text-center text-[11px] text-slate-500">AI 답변은 틀릴 수 있어요. 복용 전 의사·약사와 꼭 상담하세요.</p>
-          {consentAsk && (
-            <ConsentDialog consent={consentAsk.consent} busy={consentAsk.busy} onAgree={agreePhotoConsent} onDecline={declinePhotoConsent} />
-          )}
         </div>
       </div>
       </div>

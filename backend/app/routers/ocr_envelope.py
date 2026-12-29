@@ -1,4 +1,7 @@
-"""F05 약 봉투 사진 분석 (OCR → 약 이름·복용방법 추출)."""
+"""F05 약 봉투 사진 분석 (OCR → 약 이름·복용방법 추출).
+
+건강정보 동의가 있어야 분석하고, 분석이 끝나면 보기용으로 줄인 사진을 analysis_photos에 남긴다 (2026-12-29 사용자 결정).
+"""
 
 import logging
 import queue
@@ -12,11 +15,23 @@ from fastapi.responses import StreamingResponse
 
 from app.core.errors import get_request_id
 from app.core.exceptions import AppError
-from app.dependencies import drugs_repo_dep, envelope_lookup_dep, envelope_ocr_dep, ocr_jobs_repo_dep
+from app.dependencies import (
+    analysis_photos_repo_dep,
+    consent_forms_repo_dep,
+    consents_repo_dep,
+    current_user_dep,
+    drugs_repo_dep,
+    envelope_lookup_dep,
+    envelope_ocr_dep,
+    ocr_jobs_repo_dep,
+)
 from app.providers.ocr.base import OCRProvider
+from app.repositories.analysis_photos import AnalysisPhotosRepository
+from app.repositories.consents import ConsentFormsRepository, ConsentsRepository
 from app.repositories.drugs import DrugsRepository
 from app.repositories.ocr_jobs import OcrJobsRepository
 from app.routers._image import MAX_IMAGE_BYTES, check_image
+from app.schemas.auth import UserPublic
 from app.schemas.common import ErrorResponse
 from app.schemas.ocr import (
     EnvelopeNameCheckRequest,
@@ -24,6 +39,7 @@ from app.schemas.ocr import (
     OcrEnvelopeEvent,
     OcrEnvelopeResponse,
 )
+from app.services import analysis_photos as photo_store
 from app.services import ocr as service
 
 router = APIRouter(prefix="/api/v1/ocr", tags=["F05 약 봉투 분석"])
@@ -37,16 +53,24 @@ class _Cancelled(Exception):
 # async가 아닌 def: Surya 분석이 1분 안팎 걸려서 다른 요청을 막지 않게 스레드에서 돈다
 @router.post("/envelope", response_model=OcrEnvelopeResponse)
 def analyze_envelope(
-    image: UploadFile = File(..., description="약 봉투 사진 (저장하지 않음)"),
+    image: UploadFile = File(..., description="약 봉투 사진 (분석이 끝나면 보기용으로 줄인 사진만 저장)"),
     ocr: OCRProvider = Depends(envelope_ocr_dep),
     repo: OcrJobsRepository = Depends(ocr_jobs_repo_dep),
     # 읽은 이름 확인·비슷한 이름 제안용 약 데이터 (MOCK_DRUG_DB=false면 DB)
     catalog: DrugsRepository = Depends(drugs_repo_dep),
     # 약 데이터에 없는 이름을 공공 API에서 찾아 넣는 함수 (mock이거나 API 설정이 없으면 None)
     lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
+    photos: AnalysisPhotosRepository = Depends(analysis_photos_repo_dep),
+    consents: ConsentsRepository = Depends(consents_repo_dep),
+    forms: ConsentFormsRepository = Depends(consent_forms_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
 ) -> OcrEnvelopeResponse:
+    # 사진에 이름·병원·약국이 있어 건강정보 동의 없이는 읽지 않는다 (화면이 먼저 동의서를 띄움)
+    photo_store.require_photo_consent(forms, consents, user.id)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
-    return service.analyze_envelope(ocr, repo, catalog, data, lookup)
+    result = service.analyze_envelope(ocr, repo, catalog, data, lookup)
+    photo_store.save_photo(photos, user.id, "envelope", data)
+    return result
 
 
 @router.post(
@@ -56,16 +80,22 @@ def analyze_envelope(
 )
 def analyze_envelope_stream(
     request: Request,
-    image: UploadFile = File(..., description="약 봉투 사진 (저장하지 않음)"),
+    image: UploadFile = File(..., description="약 봉투 사진 (분석이 끝나면 보기용으로 줄인 사진만 저장)"),
     ocr: OCRProvider = Depends(envelope_ocr_dep),
     repo: OcrJobsRepository = Depends(ocr_jobs_repo_dep),
     catalog: DrugsRepository = Depends(drugs_repo_dep),
     lookup: Callable[[list[str]], None] | None = Depends(envelope_lookup_dep),
+    photos: AnalysisPhotosRepository = Depends(analysis_photos_repo_dep),
+    consents: ConsentsRepository = Depends(consents_repo_dep),
+    forms: ConsentFormsRepository = Depends(consent_forms_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
 ) -> StreamingResponse:
     """위와 같은 분석을 하면서 단계와 읽은 줄 수를 한 줄씩 보낸다 (사용자 결정: 진행 상황 표시). 마지막 줄은 done 또는 error.
 
-    사진 검사 오류는 보내기 전이라 일반 오류 응답으로 돌려준다. 읽은 글자 내용은 결과(done)에만 들어 있다.
+    사진 검사·동의 오류는 보내기 전이라 일반 오류 응답으로 돌려준다. 읽은 글자 내용은 결과(done)에만 들어 있다.
+    사진은 분석이 끝까지 됐을 때만 저장한다 (취소한 사진은 남기지 않음).
     """
+    photo_store.require_photo_consent(forms, consents, user.id)
     data = check_image(image, image.file.read(MAX_IMAGE_BYTES + 1))
     request_id = get_request_id(request)
     events: queue.Queue[OcrEnvelopeEvent | None] = queue.Queue()
@@ -100,6 +130,7 @@ def analyze_envelope_stream(
         try:
             result = service.analyze_envelope(ocr, repo, catalog, data, checked_lookup, progress)
             check()
+            photo_store.save_photo(photos, user.id, "envelope", data)
             events.put(OcrEnvelopeEvent(type="done", result=result))
         except _Cancelled:
             logger.info("약 봉투 분석을 취소함 (request_id=%s)", request_id)

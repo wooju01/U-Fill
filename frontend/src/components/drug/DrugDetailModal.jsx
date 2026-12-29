@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { getDrug } from '../../api'
-import { ROUTES } from '../../constants/routes.js'
 import { narcoticLabel } from '../../constants/drugs.js'
 import { useApi } from '../../hooks/useApi.js'
 import { useDraggable } from '../../hooks/useDraggable.js'
@@ -10,9 +9,9 @@ import ComboTaboos from './ComboTaboos.jsx'
 import MfdsLink from './MfdsLink.jsx'
 
 // 사람 약 상세 정보를 화면 가운데 창으로 보여 준다 (사용자 결정: 약 봉투 화면은 그대로 두고 창으로).
-// 항목(효능·사용법·주의사항 등) + 병용금기, 맨 아래 '크게 보기'는 상세 화면을 새 탭으로 연다.
-// 닫기: ✕ 버튼·Esc·창 바깥 누르기. fullLink=false면 '크게 보기'를 숨긴다 (AI 채팅은 창으로만 보여 줌 — 사용자 결정)
-export default function DrugDetailModal({ id, onClose, fullLink = true }) {
+// 항목(효능·사용법·주의사항 등) + 병용금기. 상세 화면으로 가는 '크게 보기'는 두지 않는다 (사용자 결정 2026-12-28).
+// 닫기: ✕ 버튼·Esc·창 바깥 누르기
+export default function DrugDetailModal({ id, onClose }) {
   const drug = useApi(() => getDrug('human', id), [id])
   const item = drug.data?.item
   const { boxProps, handleProps, backdropProps } = useDraggable() // 제목 줄을 끌어 창을 옮김 (사용자 요청)
@@ -83,19 +82,7 @@ export default function DrugDetailModal({ id, onClose, fullLink = true }) {
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3 text-sm">
-          {fullLink ? (
-            <a
-              href={ROUTES.drugDetail('human', id)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-emerald-700 hover:underline"
-            >
-              크게 보기 ↗
-            </a>
-          ) : (
-            <span />
-          )}
+        <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-3 text-sm">
           <button type="button" onClick={onClose} className="rounded border border-slate-300 px-3 py-1.5 text-slate-600 hover:bg-slate-50">
             닫기
           </button>

@@ -1,13 +1,15 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { ErrorMessage, PageTitle } from '../components/common/Status.jsx'
+import { ErrorMessage } from '../components/common/Status.jsx'
+import EnvelopePage from '../components/envelope/EnvelopePage.jsx'
 import DrugName, { Unread } from '../components/envelope/DrugName.jsx'
 import DrugEditor from '../components/envelope/DrugEditor.jsx'
 import { OK, useDialog } from '../components/envelope/dialog.jsx'
-import { LOOKUP_FAILED_NOTE, MISSING_NOTE, applyEdit, canEditName, dosageText, fromInput, isConfirmed, isFound, linkName, sameKey, toInput, toMedication } from '../components/envelope/drugFields.js'
+import { LOOKUP_FAILED_NOTE, applyEdit, canEditName, dosageText, fromInput, isConfirmed, isFound, linkName, sameKey, toInput, toMedication } from '../components/envelope/drugFields.js'
 import { addMedication, findHumanDrugIds, listMedications } from '../api'
 import {
   chooseName,
   clearEnvelopeAnalysis,
+  pickedPhoto,
   clearNameCheck,
   editDrug,
   recheckName,
@@ -19,6 +21,13 @@ import {
 import { buttonClass } from '../styles/classes.js'
 import { toJpegIfHeic } from '../utils/image.js'
 import PhotoModal from '../components/common/PhotoModal.jsx'
+import { MAX_DRUG_NAMES } from '../constants/drugs'
+
+// 질문에 넣을 이름: 끝의 괄호 속(성분·규격)을 뺀다 ('세브론캡슐(아세틸시스테인)' → '세브론캡슐')
+const askName = (name) => name.replace(/\s*[(_].*$/, '').trim() || name
+
+// 숫자 칸을 서버가 받는 모양으로 (못 읽었거나 숫자가 아니면 null)
+const intOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)))
 
 // 분석 결과의 약 하나 → 저장할 기록 (사용자 결정: '혹시 이 약인가요?'에서 고른 이름이 있으면 그 이름,
 // 흐려서 못 읽은 약은 사진에서 읽은 글자('?래신정')로 저장). 사진과 읽은 글자 전체는 보내지 않는다
@@ -110,8 +119,12 @@ function Progress({ step, lines, readSince }) {
   )
 }
 
-export default function EnvelopeUpload() {
-  const [file, setFile] = useState(null)
+// AI 채팅의 약 봉투 모달(2026-12-28)도 이 화면을 그대로 쓴다 (사용자 결정): 분석 상태도 같은 hooks/envelopeAnalysis.
+// inModal: 모달 안 (제목은 모달이 보여 줌). embedded: 알약·약봉투 검색 화면(PhotoSearch) 안 (제목은 그 화면이 보여 줌). onAsk: 고른 약으로 채팅에 질문 — 있으면 약마다 체크 칸과 '이 약으로 질문하기'를 보여 준다.
+// beforeAnalyze: 분석 전에 부르고 false면 분석하지 않는다 (채팅은 건강정보 동의 — 사진과 찾은 약을 대화에 남기므로)
+export default function EnvelopeUpload({ inModal = false, embedded = false, onAsk = null, beforeAnalyze = null } = {}) {
+  // 다른 화면에 갔다 오면 화면 밖에 기억해 둔 사진 파일로 되살린다 (그래야 '분석 시작하기'가 눌림)
+  const [file, setFile] = useState(() => pickedPhoto())
   // 아이폰 사진(HEIC)을 JPG로 바꾸는 중·실패 안내 (바꾼 JPG로 미리보기·분석을 지금과 똑같이 한다)
   const [prep, setPrep] = useState({ busy: false, error: null })
   // '사진 업로드' 버튼이 '파일 선택' 칸의 사진 고르는 창을 연다
@@ -255,8 +268,9 @@ export default function EnvelopeUpload() {
     }
   }
 
-  function submit(e) {
-    e.preventDefault()
+  async function submit(e) {
+    e?.preventDefault()
+    if (beforeAnalyze && !(await beforeAnalyze())) return
     setAdding({ busy: false, error: null })
     setEditing(null)
     setNeedFix([])
@@ -268,6 +282,81 @@ export default function EnvelopeUpload() {
     clearEnvelopeAnalysis()
     setFile(null)
     if (fileInput.current) fileInput.current.value = ''
+  }
+
+  // '새로 분석하기': 분석이 끝난 뒤 사진·결과·고친 값을 모두 지우고 처음 화면으로 (사용자 요청, 확인 창 먼저)
+  async function restart() {
+    const pick = await ask('분석 결과가 사라져요. 처음으로 돌아갈까요?', [
+      { label: '취소', value: null },
+      { label: '처음으로', tone: 'primary', value: 'ok' },
+    ])
+    if (pick !== 'ok') return
+    setNeedFix([])
+    cancel()
+  }
+
+  // 화면(EnvelopePage)의 '새로 분석하기': 옛 '다른 사진 고르기'와 합침 (사용자 요청). 결과가 있으면 확인 창 → 모두 지우고,
+  // 그다음 바로 사진 고르는 창을 연다. 분석 전(사진만 고름)이면 확인 없이 사진 고르기만
+  async function restartAndPick() {
+    if (state.data) {
+      const pick = await ask('분석 결과가 사라져요. 새 사진을 고를까요?', [
+        { label: '취소', value: null },
+        { label: '새 사진 고르기', tone: 'primary', value: 'ok' },
+      ])
+      if (pick !== 'ok') return
+      setNeedFix([])
+      cancel()
+    }
+    fileInput.current?.click()
+  }
+
+  // 채팅 모달: 질문에서 뺀 약의 줄 번호 (처음엔 약 데이터에서 확인된 약을 모두 고른 채). 새 분석이면 처음으로
+  const [unpicked, setUnpicked] = useState(() => new Set())
+  const [asking, setAsking] = useState({ busy: false, error: null })
+  useEffect(() => {
+    setUnpicked(new Set())
+    setAsking({ busy: false, error: null })
+  }, [state.data])
+
+  // '이 약으로 질문하기': 고른 약으로 채팅에 묻는다. 채팅 말풍선에는 확인된 약 목록 전체와 조제일자를 남긴다 (사용자 결정 (다))
+  async function askInChat() {
+    const confirmed = foundRows.filter((i) => isConfirmed(drugs[i], chosen[i]))
+    const picked = confirmed.filter((i) => !unpicked.has(i))
+    if (!picked.length) {
+      await ask(
+        confirmed.length
+          ? '질문할 약을 하나 이상 골라 주세요.'
+          : "약 데이터에서 확인된 약이 없어요. '혹시 이 약인가요?'에서 맞는 약을 먼저 골라 주세요.",
+        OK,
+      )
+      return
+    }
+    if (picked.length > MAX_DRUG_NAMES) {
+      await ask(`한 번에 ${MAX_DRUG_NAMES}개까지 물어볼 수 있어요. (지금 ${picked.length}개)`, OK)
+      return
+    }
+    const row = (i) => {
+      const r = recordOf(drugs[i], chosen[i])
+      return {
+        name: r.name,
+        amount: r.amount === null || r.amount === undefined || r.amount === '' ? null : String(r.amount),
+        unit: r.unit ?? null,
+        times_per_day: intOrNull(r.times_per_day),
+        days: intOrNull(r.days),
+        timing: r.timing ?? null,
+      }
+    }
+    const card = { drugs: confirmed.map(row), dispense_date: readDate || state.dispenseDate ? date : null }
+    setAsking({ busy: true, error: null })
+    try {
+      // 창을 닫았다 열면 고른 파일은 사라지지만 사진 주소(탭 메모리)는 남아 있어 거기서 다시 꺼낸다. 새로고침했으면 사진 없이
+      let photo = file
+      if (!photo && state.photoUrl) photo = await fetch(state.photoUrl).then((r) => r.blob()).catch(() => null)
+      await onAsk({ file: photo, card, names: [...new Set(picked.map((i) => askName(row(i).name)))] })
+      setAsking({ busy: false, error: null })
+    } catch (error) {
+      setAsking({ busy: false, error })
+    }
   }
 
   // 분석 결과 원본과, '수정'으로 고친 칸을 덮어쓴 약 (화면·저장·내 약 목록은 고친 약을 쓴다)
@@ -300,6 +389,7 @@ export default function EnvelopeUpload() {
     <table className="w-full text-sm">
       <thead>
         <tr className="border-b border-slate-200 text-left text-slate-500">
+          {onAsk && <th className="w-7 py-2 font-medium"><span className="sr-only">질문할 약</span></th>}
           <th className="py-2 pr-4 font-medium"><span className="sm:hidden">약 이름 · 복용방법</span><span className="hidden sm:inline">약 이름</span></th>
           <th className="hidden py-2 font-medium sm:table-cell">복용방법</th>
           <th className="py-2" aria-label="수정" />
@@ -311,6 +401,27 @@ export default function EnvelopeUpload() {
           return (
           <Fragment key={i}>
             <tr className={`border-b border-slate-100 last:border-0 ${needFix.includes(i) ? 'bg-amber-50' : ''}`}>
+              {onAsk && (
+                <td className="py-2 pr-2 align-top">
+                  {/* 약 데이터에서 확인된 약만 질문에 넣는다 (제안을 아직 고르지 않은 약은 고를 수 없음) */}
+                  <input
+                    type="checkbox"
+                    aria-label={`${drug.name ?? '이 약'} 질문에 넣기`}
+                    disabled={!isConfirmed(drug, chosen[i])}
+                    title={isConfirmed(drug, chosen[i]) ? '이 약으로 질문해요' : "'혹시 이 약인가요?'에서 맞는 약을 먼저 골라 주세요"}
+                    checked={isConfirmed(drug, chosen[i]) && !unpicked.has(i)}
+                    onChange={(e) =>
+                      setUnpicked((prev) => {
+                        const next = new Set(prev)
+                        if (e.target.checked) next.delete(i)
+                        else next.add(i)
+                        return next
+                      })
+                    }
+                    className="mt-1 h-4 w-4 accent-emerald-600"
+                  />
+                </td>
+              )}
               <td className="py-2 pr-4">
                 <DrugName
                   drug={drug}
@@ -338,7 +449,7 @@ export default function EnvelopeUpload() {
             </tr>
             {editing === i && (
               <tr>
-                <td colSpan={3} className="pb-3">
+                <td colSpan={onAsk ? 4 : 3} className="pb-3">
                   <DrugEditor
                     drug={drug}
                     chosen={chosen[i]}
@@ -367,69 +478,24 @@ export default function EnvelopeUpload() {
     </table>
   )
 
-  return (
-    // 오른쪽 '저장한 기록' 표는 화면에서 뺐다 (사용자 결정, 서버의 저장 기록 API는 그대로).
-    // 분석이 끝나면 오른쪽에 분석한 사진을 보여 준다 (사용자 요청, 좁은 화면에서는 결과 아래)
-    // 위쪽(제목·사진 고르기·진행 상황)은 한 줄로 두고, 아래에 '찾은 약' 칸과 분석한 사진 칸의 윗줄을 맞춘다 (사용자 요청)
-    <div className="space-y-4">
-      <div className="w-full max-w-2xl space-y-4">
-        <PageTitle>약 봉투 사진 분석</PageTitle>
-        <p className="text-sm text-slate-500">사진은 서버에 저장하지 않고, 약 이름과 복용방법만 보여줍니다.</p>
-        <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
-          {/* 분석 중에는 다른 사진을 고를 수 없다 (사용자 요청) */}
-          <input ref={fileInput} type="file" accept="image/*" required disabled={state.loading} onChange={async (e) => {
-            const picked = e.target.files[0]
-            setPrep({ busy: !!picked, error: null })
-            try {
-              const f = await toJpegIfHeic(picked)
-              setFile(f)
-              selectPhoto(f)
-              setPrep({ busy: false, error: null })
-            } catch {
-              setFile(null)
-              selectPhoto(null)
-              setPrep({ busy: false, error: '사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.' })
-            }
-          }} className="w-full min-w-0 text-sm disabled:opacity-50 sm:w-auto" />
-          <button
-            type="button"
-            onClick={() => fileInput.current?.click()}
-            disabled={state.loading}
-            className="rounded border border-emerald-600 bg-white px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
-          >
-            사진 업로드
-          </button>
-          {state.loading ? (
-            <button
-              type="button"
-              onClick={cancel}
-              className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              분석 취소
-            </button>
-          ) : (
-            <button className={buttonClass} disabled={!file || prep.busy}>분석</button>
-          )}
-        </form>
-        {prep.busy && <p className="text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
-        {prep.error && <p className="text-xs text-red-600">{prep.error}</p>}
-      </div>
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        {/* 왼쪽 칸: 진행 상황·오류·찾은 약. 분석 전·중·후 모두 오른쪽 사진의 윗줄이 이 칸과 맞는다 (사용자 요청) */}
-        <div className="w-full min-w-0 max-w-2xl space-y-4">
-        {state.loading && <Progress step={progress.step} lines={progress.lines} readSince={progress.readSince} />}
-        <ErrorMessage error={state.error} />
-        {/* OCR 서버가 보낸 오류 문장 (사용자 결정: 원인을 볼 수 있게 작은 회색 글씨로) */}
-        {state.error?.details?.server_message && (
-          <p className="-mt-1 px-3 text-xs text-slate-400">OCR 서버 내용: {state.error.details.server_message}</p>
-        )}
-        {state.interrupted && (
-          <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            분석하는 중에 새로고침해서 분석이 멈췄어요. 사진을 다시 골라 분석해 주세요.
-          </p>
-        )}
-        {state.data && (
-          <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+  // 사진 고르기 (파일 선택 칸·끌어다 놓기 공통). 아이폰 사진(HEIC)은 JPG로 바꾼 뒤 지금과 똑같이 쓴다
+  async function pickFile(picked) {
+    setPrep({ busy: !!picked, error: null })
+    try {
+      const f = await toJpegIfHeic(picked)
+      setFile(f)
+      selectPhoto(f)
+      setPrep({ busy: false, error: null })
+    } catch {
+      setFile(null)
+      selectPhoto(null)
+      setPrep({ busy: false, error: '사진을 열지 못했어요. JPG나 PNG 사진으로 다시 골라 주세요.' })
+    }
+  }
+
+  // 분석 결과 내용: 찾은 약 표·조제일자·내 약 목록에 추가·읽은 글자 (채팅 창과 약 봉투 화면이 같이 씀)
+  const resultBody = state.data && (
+          <>
             <p className="font-semibold">찾은 약 {foundRows.length}개</p>
             {foundRows.length > 0 ? (
               drugTable(foundRows)
@@ -438,7 +504,6 @@ export default function EnvelopeUpload() {
             ) : (
               <p className="text-sm text-slate-500">사진에서 약 이름이나 복용방법을 찾지 못했어요. 봉투가 잘 보이게 다시 찍어 주세요.</p>
             )}
-            {drugs.length > 0 && <p className="text-xs text-amber-700">{MISSING_NOTE}</p>}
             {missedRows.some((i) => drugs[i].lookup_failed) && <p className="text-xs text-amber-700">{LOOKUP_FAILED_NOTE}</p>}
             {foundRows.length > 0 && (
               <>
@@ -464,12 +529,17 @@ export default function EnvelopeUpload() {
                   >
                     {adding.busy ? '추가하는 중…' : '내 약 목록에 추가'}
                   </button>
-                  {dialog}
+                  {onAsk && (
+                    <button type="button" onClick={askInChat} disabled={asking.busy} className={buttonClass}>
+                      {asking.busy ? '대화에 남기는 중…' : '이 약으로 질문하기'}
+                    </button>
+                  )}
                 </div>
-                <p className="text-xs text-slate-500">'혹시 이 약인가요?'에서 고른 이름과 '수정'으로 고친 값으로 추가돼요. 사진과 읽은 글자는 저장하지 않아요.</p>
+                <p className="text-xs text-slate-500">'혹시 이 약인가요?'에서 고른 이름과 '수정'으로 고친 값으로 추가돼요. 읽은 글자 전체는 저장하지 않아요.</p>
               </>
             )}
             <ErrorMessage error={adding.error} />
+            <ErrorMessage error={asking.error} />
             {/* 화면에 약 이름이나 사진에서 읽은 글자가 하나라도 있을 때만 (비교할 정보가 있을 때만) */}
             {drugs.some((d) => d.name || d.read_text) && (
               <p className="text-xs text-slate-500">글자를 잘못 읽었을 수 있어요. 봉투와 꼭 비교해 보세요.</p>
@@ -487,10 +557,108 @@ export default function EnvelopeUpload() {
                 </pre>
               </details>
             )}
-          </div>
-        )}
+          </>
+  )
+
+  // 진행 상황·오류·새로고침 안내
+  const statusBody = (
+    <>
+      {state.loading && <Progress step={progress.step} lines={progress.lines} readSince={progress.readSince} />}
+      <ErrorMessage error={state.error} />
+      {/* OCR 서버가 보낸 오류 문장 (사용자 결정: 원인을 볼 수 있게 작은 회색 글씨로) */}
+      {state.error?.details?.server_message && (
+        <p className="-mt-1 px-3 text-xs text-slate-400">OCR 서버 내용: {state.error.details.server_message}</p>
+      )}
+      {state.interrupted && (
+        <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          분석하는 중에 새로고침해서 분석이 멈췄어요. 사진을 다시 골라 분석해 주세요.
+        </p>
+      )}
+    </>
+  )
+
+  // 숨겨 둔 '파일 선택' 칸 (버튼·끌어다 놓기 칸이 연다). 분석 중에는 다른 사진을 고를 수 없다 (사용자 요청)
+  const fileField = (
+    <input ref={fileInput} type="file" accept="image/*,.heic,.heif" disabled={state.loading}
+      onChange={(e) => pickFile(e.target.files[0])} className="sr-only" tabIndex={-1} />
+  )
+  const prepNote = (
+    <>
+      {prep.busy && <p className="text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
+      {prep.error && <p className="text-xs text-red-600">{prep.error}</p>}
+    </>
+  )
+
+  if (!inModal) return (
+    <EnvelopePage
+      embedded={embedded}
+      state={state}
+      file={file}
+      prep={prep}
+      fileField={fileField}
+      prepNote={prepNote}
+      statusBody={statusBody}
+      resultBody={resultBody}
+      dialog={dialog}
+      onPickClick={() => fileInput.current?.click()}
+      onDropFile={pickFile}
+      onAnalyze={submit}
+      onCancel={cancel}
+      onRestart={restartAndPick}
+    />
+  )
+
+  return (
+    // 채팅의 약 봉투 창(inModal): 사진은 버튼 바로 아래 왼쪽, 진행 상황·찾은 약은 오른쪽 (사용자 결정)
+    <div className="space-y-4">
+      {dialog}
+      <div className="w-full space-y-4">
+        <p className="text-sm text-slate-500">
+          {onAsk
+            ? "분석이 끝나면 약을 골라 '이 약으로 질문하기'를 눌러 주세요. 질문하면 사진(줄인 것)과 찾은 약 목록이 이 대화에 남아요."
+            : '분석한 사진은 보기용으로 줄여 내 계정에 저장하고, 약 이름과 복용방법을 보여줍니다.'}
+        </p>
+        <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
+          {fileField}
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={state.loading}
+            className="rounded border border-emerald-600 bg-white px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+          >
+            {file || state.photoUrl ? '다른 사진' : '사진 업로드'}
+          </button>
+          {state.loading ? (
+            <button
+              type="button"
+              onClick={cancel}
+              className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              분석 취소
+            </button>
+          ) : (
+            <button className={buttonClass} disabled={!file || prep.busy}>분석</button>
+          )}
+          {!state.loading && state.data && (
+            <button
+              type="button"
+              onClick={restart}
+              className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              새로 분석하기
+            </button>
+          )}
+        </form>
+        {/* 창 안에서는 브라우저 기본 '파일 선택' 칸을 숨기고 고른 파일 이름만 보여 준다 (사용자 요청) */}
+        <p className="truncate text-xs text-slate-500">{file ? `고른 사진: ${file.name}` : state.photoUrl ? '앞에서 고른 사진이에요.' : '약 봉투나 처방전 사진을 골라 주세요.'}</p>
+        {prepNote}
+      </div>
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        <div className="order-2 w-full min-w-0 space-y-4 lg:max-w-[60%]">
+          {statusBody}
+          {resultBody && <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{resultBody}</div>}
         </div>
-        {(state.data || state.photoUrl) && <AnalyzedPhoto url={state.photoUrl} />}
+        {(state.data || state.photoUrl) && <AnalyzedPhoto url={state.photoUrl} className="order-1" />}
       </div>
     </div>
   )
@@ -498,10 +666,10 @@ export default function EnvelopeUpload() {
 
 // 분석한 사진: 오른쪽 칸 너비에 맞추고, 누르면 이 화면 안의 창으로 크게 본다 (사용자 결정, 약 상세 정보 창과 같은 모양).
 // 사진은 탭 메모리에만 있어 새로고침하면 안내만 보인다 (사용자 결정 A)
-function AnalyzedPhoto({ url }) {
+function AnalyzedPhoto({ url, className = '' }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="min-w-0 flex-1 space-y-2 rounded-lg border border-slate-200 bg-white p-4 lg:sticky lg:top-24">
+    <div className={`min-w-0 flex-1 space-y-2 rounded-lg border border-slate-200 bg-white p-4 lg:sticky lg:top-24 ${className}`}>
       <p className="font-semibold">분석한 사진</p>
       {url ? (
         <>

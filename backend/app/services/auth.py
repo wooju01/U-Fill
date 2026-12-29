@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from app.core.exceptions import AppError, NotFoundError
 from app.core.security import create_access_token, hash_password, verify_against_dummy, verify_password
 from app.repositories.care_visits import CareVisitsRepository
+from app.repositories.analysis_photos import AnalysisPhotosRepository
 from app.repositories.chat_history import ChatHistoryRepository
 from app.repositories.consents import ConsentsRepository
 from app.repositories.date_memos import DateMemosRepository
@@ -81,8 +82,9 @@ def withdraw_account(
     sessions: SessionsRepository,
     user_id: int,
     sid: str,
+    analysis_photos: AnalysisPhotosRepository | None = None,
 ) -> dict:
-    """회원탈퇴: 계정과 저장된 모든 사용자 정보(복약·진찰·메모·동의·대화)를 함께 지운다. 복구할 수 없다."""
+    """회원탈퇴: 계정과 저장된 모든 사용자 정보(복약·진찰·메모·동의·대화·분석 사진)를 함께 지운다. 복구할 수 없다."""
     if users.get_by_id(user_id) is None:
         raise NotFoundError("없는 계정이에요.")
     with _withdraw_lock:
@@ -91,6 +93,7 @@ def withdraw_account(
         deleted_memos = memos_repo.delete_all(str(user_id))
         deleted_consents = consents_repo.delete_user(str(user_id))
         deleted_conversations = history_repo.delete_all_user(user_id)
+        deleted_analysis = analysis_photos.delete_user(user_id) if analysis_photos is not None else 0
         sessions.revoke(sid)
         users.delete(user_id)
     return {
@@ -99,4 +102,5 @@ def withdraw_account(
         "deleted_memos": deleted_memos,
         "deleted_consents": deleted_consents,
         "deleted_conversations": deleted_conversations,
+        "deleted_analysis_photos": deleted_analysis,
     }

@@ -17,6 +17,13 @@ from app.services.pill_photo import find_candidates, refresh_all, search
 from tests.conftest import assert_error, assert_ok
 
 
+@pytest.fixture(autouse=True)
+def _agree_before_photo_api(request):
+    """API를 부르는 테스트는 건강정보 동의를 먼저 한다 (사진 분석은 동의가 있어야 한다, 2026-12-29)."""
+    if "auth_headers" in request.fixturenames:
+        request.getfixturevalue("health_consent")
+
+
 def _png(color="white", size=(40, 20)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format="PNG")
@@ -381,3 +388,32 @@ def test_misread_first_letter_finds_pill_by_dropping_one_letter():
     assert found[0].item_name == "쿨넥신캡슐 (예시)" and "각인" in found[0].matched
     # 읽은 글자가 그대로 들어 있는 약이 있으면 한 글자 빼기는 하지 않는다
     assert service._rare_parts(repo, ["쿨넥신"]) == {"쿨넥신": [("쿨넥신", 0.9)]}
+
+
+# ─── 분석한 사진 저장 (2026-12-29) ───
+
+
+def test_pill_look_saves_full_photos(client, auth_headers, health_consent):
+    # 자른 알약과 함께 원래 사진을 보내면 원래 사진(줄인 것)을 남긴다
+    files = {
+        "front": ("front.jpg", _png(), "image/png"),
+        "back": ("back.jpg", _png(), "image/png"),
+        "front_photo": ("front_full.jpg", _png(), "image/png"),
+        "back_photo": ("back_full.jpg", _png(), "image/png"),
+    }
+    assert_ok(client.post("/api/v1/pills/look", files=files, headers=auth_headers))
+    assert [p[1] for p in health_consent._items] == ["pill_front", "pill_back"]
+    # 각인·약 찾기는 사진을 더 남기지 않는다
+    assert_ok(client.post("/api/v1/pills/imprint", files={"front": files["front"]}, headers=auth_headers))
+    assert len(health_consent._items) == 2
+
+
+def test_pill_look_without_full_photo_saves_crop(client, auth_headers, health_consent):
+    assert_ok(client.post("/api/v1/pills/look", files={"front": ("front.jpg", _png(), "image/png")}, headers=auth_headers))
+    assert [p[1] for p in health_consent._items] == ["pill_front"]
+
+
+def test_withdraw_account_deletes_analysis_photos(client, auth_headers, health_consent):
+    assert_ok(client.post("/api/v1/pills/look", files={"front": ("front.jpg", _png(), "image/png")}, headers=auth_headers))
+    body = assert_ok(client.delete("/api/v1/auth/me", headers=auth_headers))
+    assert body["deleted_analysis_photos"] == 1 and health_consent._items == []

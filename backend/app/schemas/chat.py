@@ -225,6 +225,37 @@ class ChatPhotoResponse(ApiResponse):
     message_id: int | None = None
 
 
+class EnvelopeRecordDrug(BaseModel):
+    """채팅의 약 봉투 모달에서 찾은 약 하나 (모달이 고른 이름·고친 복용방법을 덮어쓴 값). 약 데이터에서 확인된 약만."""
+
+    name: str = Field(..., min_length=1, max_length=200)
+    amount: str | None = Field(None, max_length=20)
+    unit: str | None = Field(None, max_length=20)
+    times_per_day: int | None = Field(None, ge=1, le=24)
+    days: int | None = Field(None, ge=1, le=3650)
+    timing: str | None = Field(None, max_length=50)
+    # 알약 모달(2026-12-29)에서 고른 후보의 식약처 각인 (앞/뒤). 약 봉투는 비움
+    imprint: str | None = Field(None, max_length=80)
+
+
+class EnvelopeRecordCard(BaseModel):
+    """모달의 분석 결과 중 채팅 말풍선에 남길 요점 (사용자 결정 (다), 2026-12-28): 찾은 약 목록·조제일자.
+
+    kind: 'envelope'(약 봉투·처방전) / 'pill'(알약 사진, 2026-12-29 — 후보 중 사용자가 고른 약 하나만).
+    """
+
+    kind: Literal["envelope", "pill"] = "envelope"
+    drugs: list[EnvelopeRecordDrug] = Field(..., min_length=1, max_length=30)
+    dispense_date: str | None = Field(None, pattern=r"^\d{8}$")
+
+
+class EnvelopeRecorded(ApiResponse):
+    """모달의 분석 결과를 남긴 대화방·카드 메시지 번호 (대화방이 없었으면 새로 만듦)."""
+
+    conversation_id: int
+    message_id: int
+
+
 class PhotoCardMark(BaseModel):
     """사진 카드에서 한 일: 고른 약으로 질문함(used)·내 정보에 추가함(added). 보낸 것만 바꾼다."""
 

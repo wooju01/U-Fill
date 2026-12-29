@@ -5,7 +5,8 @@
 - GET/DELETE /api/v1/chat/conversations[/{id}]: 내 대화 목록·내용·지우기 (다른 기기에서 로그인해도 같은 대화)
 - POST /api/v1/chat: 최종 답변만 한 번에 (대화 기록을 화면이 보냄, 저장하지 않음 — 테스트·다른 용도)
 - POST /api/v1/chat/stream: 진행 상황을 한 줄씩 (NDJSON, 저장하지 않음)
-- POST /api/v1/chat/photo: 사진에서 약 이름을 찾아 확인한다 (답변은 사용자가 이름을 확인한 뒤 글자 질문으로)
+- POST /api/v1/chat/photo: 사진에서 약 이름을 찾아 확인한다 (답변은 사용자가 이름을 확인한 뒤 글자 질문으로). 2026-12-28부터 화면은 쓰지 않음
+- POST /api/v1/chat/envelope-record: 채팅의 약 봉투·알약 모달에서 끝난 분석 결과(찾은 약 목록)와 사진을 대화에 남긴다
 """
 
 import asyncio
@@ -77,6 +78,8 @@ from app.schemas.chat import (
     ChatModelOption,
     ChatModels,
     ChatPhotoResponse,
+    EnvelopeRecordCard,
+    EnvelopeRecorded,
     PhotoCardMark,
     PhotoCardMarked,
     ChatRequest,
@@ -105,6 +108,7 @@ from app.services.chat_jobs import (
     finish_photo_card,
     mark_photo_card,
     run_answer,
+    save_photo_card,
     start_photo_card,
     start_answer,
     start_in_background,
@@ -379,6 +383,43 @@ def chat_photo_drugs(
         drugs=found, dispense_date=read.get("dispense_date"),
         conversation_id=started.conversation.id, message_id=started.answer.id,
     )
+
+
+@router.post("/envelope-record", response_model=EnvelopeRecorded)
+def record_envelope(
+    card: str = Form(..., max_length=20000, description="찾은 약 목록·조제일자 JSON (EnvelopeRecordCard)"),
+    image: UploadFile | None = File(None, description="분석한 약 봉투 사진 (보기용으로 줄여 남김, 없으면 카드만)"),
+    question: str = Form("", max_length=2000, description="모달에서 고른 약으로 할 질문 (대화방 제목에 씀)"),
+    conversation_id: int | None = Form(None, description="카드를 남길 대화방 (없으면 새로 만듦)"),
+    history: ChatHistoryRepository = Depends(chat_history_repo_dep),
+    chat_jobs: ChatJobs = Depends(chat_jobs_dep),
+    consents: ConsentsRepository = Depends(consents_repo_dep),
+    forms: ConsentFormsRepository = Depends(consent_forms_repo_dep),
+    user: UserPublic = Depends(current_user_dep),
+) -> EnvelopeRecorded:
+    """채팅의 약 봉투 모달(사용자 결정 2026-12-28)·알약 모달(2026-12-29, card.kind 'pill', source 'pill_modal')에서
+    '이 약으로 질문하기'를 누르면 분석 결과의 요점을 대화에 남긴다.
+
+    분석은 모달이 약 봉투 화면과 같은 /ocr/envelope/stream으로 이미 했다. 여기서는 사진(보기용으로 줄인 것)과
+    찾은 약 목록만 남긴다 — 사용자 말(사진) + 카드(extra.photo_card, source 'envelope_modal'). 질문은 이어서 WebSocket으로 묻는다.
+    사진에서 읽은 약 정보를 남기므로 건강정보 동의가 있어야 한다(403). 답·분석 중인 대화방이면 409.
+    """
+    if not consent_service.has_consent(forms, consents, str(user.id), consent_service.HEALTH_INFO_KEY):
+        raise AppError("CONSENT_REQUIRED", "사진을 분석하려면 민감정보(건강정보) 수집·이용에 동의해야 해요.", 403)
+    try:
+        parsed = EnvelopeRecordCard.model_validate_json(card)
+    except ValidationError as exc:
+        raise AppError("VALIDATION_ERROR", "찾은 약 목록이 올바르지 않아요.", 422, {"errors": exc.errors(include_url=False, include_input=False)}) from None
+    if parsed.kind == "pill" and len(parsed.drugs) != 1:
+        raise AppError("VALIDATION_ERROR", "알약 사진은 후보 중 약 하나만 골라 남길 수 있어요.", 422)
+    photo = None
+    if image is not None:
+        photo = chat_photo.shrink_photo(check_image(image, image.file.read(MAX_IMAGE_BYTES + 1)))
+    # 사진(줄인 것)은 chat_photos, 고른 약 이름·카드는 chat_messages.extra.photo_card에 남는다 (save_photo_card)
+    source = "pill_modal" if parsed.kind == "pill" else "envelope_modal"
+    saved = {**parsed.model_dump(mode="json"), "question": question.strip(), "source": source}
+    started = save_photo_card(history, chat_jobs, user.id, conversation_id, question, saved, photo)
+    return EnvelopeRecorded(conversation_id=started.conversation.id, message_id=started.answer.id)
 
 
 @router.patch("/photo-cards/{message_id}", response_model=PhotoCardMarked)

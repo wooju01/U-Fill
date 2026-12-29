@@ -74,6 +74,27 @@ def auth_headers(client):
         app.dependency_overrides.pop(users_repo_dep, None)
 
 
+@pytest.fixture
+def health_consent(client, auth_headers):
+    """건강정보 동의를 마친 사용자 (약 봉투·알약 사진 분석은 동의가 있어야 한다, 2026-12-29).
+    이 테스트만 쓰는 빈 동의 저장소·분석 사진 저장소를 쓰고, 분석 사진 저장소를 돌려준다."""
+    from app.dependencies import analysis_photos_repo_dep, consents_repo_dep
+    from app.repositories.analysis_photos import InMemoryAnalysisPhotosRepository
+    from app.repositories.consents import InMemoryConsentFormsRepository, InMemoryConsentsRepository
+    from app.services.consents import HEALTH_INFO_KEY
+
+    consents = InMemoryConsentsRepository()
+    photos = InMemoryAnalysisPhotosRepository()
+    app.dependency_overrides[consents_repo_dep] = lambda: consents
+    app.dependency_overrides[analysis_photos_repo_dep] = lambda: photos
+    version = InMemoryConsentFormsRepository().get(HEALTH_INFO_KEY).version
+    res = client.post(f"/api/v1/consents/{HEALTH_INFO_KEY}", json={"version": version}, headers=auth_headers)
+    assert res.status_code == 200, res.text
+    yield photos
+    app.dependency_overrides.pop(consents_repo_dep, None)
+    app.dependency_overrides.pop(analysis_photos_repo_dep, None)
+
+
 def assert_ok(res, status: int = 200) -> dict:
     """성공 응답이고 안내 문구가 들어 있는지 확인한다."""
     assert res.status_code == status, res.text

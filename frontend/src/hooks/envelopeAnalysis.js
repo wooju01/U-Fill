@@ -48,6 +48,9 @@ let state = load()
 let run = 0
 // 진행 중인 분석 요청을 끊을 때 쓴다 ('분석 취소')
 let controller = null
+// 고른 사진 파일. 다른 화면에 갔다 와도 '분석 시작하기'를 누를 수 있게 화면 밖에 둔다 (사진 주소와 같이 탭 메모리에만, 새로고침하면 사라짐)
+let pickedFile = null
+export const pickedPhoto = () => pickedFile
 const listeners = new Set()
 
 function persist() {
@@ -103,6 +106,7 @@ export function selectPhoto(file) {
   controller?.abort()
   controller = null
   releasePhoto()
+  pickedFile = file || null
   set({ ...EMPTY, photoUrl: file ? URL.createObjectURL(file) : null })
 }
 
@@ -140,5 +144,6 @@ export function clearEnvelopeAnalysis() {
   controller?.abort()
   controller = null
   releasePhoto()
+  pickedFile = null
   set({ ...EMPTY })
 }
