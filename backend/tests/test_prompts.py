@@ -121,3 +121,15 @@ def test_bad_pack_is_an_error(tmp_path):
     bad.write_text('{"models": {"x": {"label": "엑스"}}}', encoding="utf-8")
     with pytest.raises(ValueError, match="plan_observation_limit"):
         load_prompts(bad)
+
+
+def test_local_file_turns_off_preload(tmp_path):
+    from app.prompts.loader import preload_order
+
+    base = tmp_path / "models.jsonc"
+    base.write_text('{"default_chat": "chat", "default_embedding": "emb", "models": {'
+                    '"emb": {}, "chat": {}, "ocr": {"preload": true}, "vision": {"preload": true}}}')
+    assert preload_order(base) == ["emb", "ocr", "vision", "chat"]
+    # 이 기계에서 쓰지 않는 모델은 미리 받지 않는다 (서버 옵션 없이 preload만 적어도 됨)
+    (tmp_path / "models.local.jsonc").write_text('{"models": {"vision": {"preload": false}}}')
+    assert preload_order(base) == ["emb", "ocr", "chat"]

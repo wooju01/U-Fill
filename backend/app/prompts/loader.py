@@ -51,7 +51,7 @@ def loads_jsonc(text: str):
 def load_packs(path: Path = MODELS_FILE, local_path: Path | None = None) -> dict[str, dict]:
     """models.jsonc의 models를 읽는다 {모델 이름: 묶음 내용}.
 
-    같은 폴더의 models.local.jsonc가 있으면 기계별 조절값(server.options)을 덮어쓴다.
+    같은 폴더의 models.local.jsonc가 있으면 기계별 조절값(server.options)과 미리 받기(preload)를 덮어쓴다.
     조절값이 null이면 그 키를 지운다 (hf-repo를 file-path로 바꿀 때 씀).
     조절값에 n-gpu-layers가 있으면 base의 gpu 약식은 뺀다 (둘 다 있으면 오류가 나기 때문).
     base에 없는 이름은 무시한다.
@@ -66,8 +66,13 @@ def load_packs(path: Path = MODELS_FILE, local_path: Path | None = None) -> dict
         return models
     for name, pack in (local or {}).items():
         base = models.get(name)
+        if base is None:
+            continue
+        # 기계별로 미리 받기를 끄거나 켠다 (쓰지 않는 모델을 백엔드가 켜질 때 받지 않게, 사용자 요청 2026-12-29)
+        if isinstance((pack or {}).get("preload"), bool):
+            base["preload"] = pack["preload"]
         options = ((pack or {}).get("server") or {}).get("options") or {}
-        if base is None or not options:
+        if not options:
             continue
         merged = base.setdefault("server", {}).setdefault("options", {})
         for key, value in options.items():
