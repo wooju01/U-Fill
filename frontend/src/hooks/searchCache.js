@@ -4,11 +4,11 @@ import { searchDrugs } from '../api/drugs.js'
 import { streamSearch } from '../api/search.js'
 import { ROUTES } from '../constants/routes.js'
 
-// 약 검색 화면 상태(탭별 입력한 글자·검색어·결과·쪽·스크롤). 화면 밖에 두어 다른 메뉴에 갔다 와도 그대로 보인다.
+// 약 검색 화면 상태(탭별 입력한 글자·검색어·결과·결과 안에서 찾는 말·쪽·스크롤). 화면 밖에 두어 다른 메뉴에 갔다 와도 그대로 보인다.
 // - 검색하는 중에 다른 메뉴로 가도 검색은 계속되고, 돌아오면 이어서 보인다
 // - 새로고침해도 남게 sessionStorage에도 둔다 (브라우저 탭을 닫거나 로그인·로그아웃하면 지움)
 const CACHE_KEY = 'ufill.search.v2'
-const EMPTY_TAB = { q: '', input: '', data: null, error: null, loading: false, page: 1, scrollY: 0 }
+const EMPTY_TAB = { q: '', input: '', data: null, error: null, loading: false, refine: '', page: 1, scrollY: 0 }
 const EMPTY = { active: 'all', scope: 'human', tabs: {} }
 
 // 다 받지 못한 결과·오류는 남기지 않는다 (새로고침하면 요청이 끊기므로 다시 검색한다)
@@ -69,6 +69,8 @@ export const searchTab = (tab) => state.tabs[tab] ?? EMPTY_TAB
 export const setSearchActive = (active) => state.active !== active && set({ active })
 export const setSearchScope = (scope) => set({ scope })
 export const setSearchInput = (tab, input) => patchTab(tab, { input })
+// 결과 안에서 찾기: 받아 둔 결과를 좁히므로 첫 쪽부터 다시 본다 (새로 검색하면 지워진다)
+export const setSearchRefine = (tab, refine) => patchTab(tab, { refine, page: 1 })
 export const setSearchPage = (tab, page) => patchTab(tab, { page, scrollY: 0 })
 
 // 스크롤은 화면에 그리는 값이 아니라서 다시 그리지 않고 값만 바꾼다
