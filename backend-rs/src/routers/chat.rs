@@ -159,7 +159,11 @@ async fn chat_photo_drugs(
             403,
         ));
     }
-    let shrunk = images::shrink_photo(&data);
+    // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지). 원본은 아래 OCR에서 쓴다.
+    let owned = data.clone();
+    let shrunk = tokio::task::spawn_blocking(move || images::shrink_photo(&owned))
+        .await
+        .map_err(|_| AppError::internal())?;
     let jobs = state.chat_jobs.clone();
     let started = chat_jobs::start_photo_card(
         &history,
