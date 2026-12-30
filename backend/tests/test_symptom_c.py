@@ -1,9 +1,11 @@
 """증상으로 약 찾기의 C 방식 (AI 질문 정리 → 우리 DB 그 항목 → 리랭커) — 가짜 부품으로 확인."""
 
+from dataclasses import replace
+
 from app.core.exceptions import AppError
 from app.schemas.search import SearchHit
 from app.services.chat_tools.base import ToolContext, ToolResult
-from app.services.chat_tools.symptom import _c_find
+from app.services.chat_tools.symptom import _c_find, _c_plan
 
 
 class _LLM:
@@ -122,6 +124,24 @@ def test_c_does_not_search_for_food_or_emergency():
         result = _c_find(_ctx({"kind": kind, "keywords": "", "form": ""}, []), "삼겹살 먹어도 돼?")
         assert result is not None and "찾지 않았음" in result.observation
         assert not result.drug_names
+
+
+def test_c_interaction_without_medicine_word_becomes_food():
+    # (2026-12-30) 약 종류를 채운 병용인데 질문에 약을 가리키는 말이 없으면 food (실측: '머리가 아픈데 술 마시면 괜찮겠지')
+    plan = {"kind": "interaction", "keywords": "술", "form": "", "drug_type": "두통"}
+    ctx = replace(_ctx(plan, []), last_question="머리가 아픈데 술좀 마시면 괜찮겠지")
+    assert _c_plan(ctx).kind == "food"
+    assert "찾지 않았음" in _c_find(ctx, "머리가 아픈데 술좀 마시면 괜찮겠지").observation
+    # 두통약·진통제처럼 약을 말했으면 그대로 병용
+    for q in ("두통약 먹은 날 술 마셔도 돼?", "진통제 먹고 맥주 마셔도 돼?"):
+        ctx = replace(_ctx(plan, []), last_question=q)
+        assert _c_plan(ctx).kind == "interaction"
+
+
+def test_mentions_medicine():
+    from app.rules.symptoms import mentions_medicine
+    assert mentions_medicine("감기약 먹고 소주") and mentions_medicine("약 먹고 술") and mentions_medicine("수면제랑 술")
+    assert not mentions_medicine("머리 아픈데 술") and not mentions_medicine("약국 가기 전에 맥주") and not mentions_medicine("약간 어지러운데 와인")
 
 
 def test_c_falls_back_when_nothing_matches_or_fails():

@@ -1064,3 +1064,25 @@ def test_stream_skips_copied_fact_lines():
         text, blocked, _ = end.value
     assert not blocked
     assert text == "녹차의 탄닌은 철분 흡수를 방해할 수 있어요."
+
+
+def test_cut_fact_echo_in_joined_answer():
+    """약마다 쓰는 증상 답의 끝맺음에 옮겨 적은 사실 표시는 거기서부터 버린다 (실측 2026-12-30)."""
+    from app.rules.chat_guard import cut_fact_echo
+
+    text = "목이 쓰릴 때는 가글을 하세요. 궁금하면 문의해 주세요. [앞 답에서 보여 준 약: 에스코판정, 싸이베린정]"
+    assert cut_fact_echo(text) == "목이 쓰릴 때는 가글을 하세요. 궁금하면 문의해 주세요."
+    assert cut_fact_echo("[질문 분류: 음식·생활] 약이 아니라 …") == ""
+    assert cut_fact_echo("괄호 [참고] 는 그대로 둬요.") == "괄호 [참고] 는 그대로 둬요."
+
+
+def test_compact_per_drug_symptom_answer():
+    """AI에게 넘기는 대화 기록에서 약마다 쓴 증상 답의 약 줄·주의사항 칸은 약 이름 한 줄로 (실측 2026-12-30)."""
+    from app.rules.chat_guard import compact_code_lists
+
+    text = (
+        "속이 쓰리시군요.\n\n- **에스코판정** — 속쓰림에 먹는 약이에요.\n- **싸이베린정** — 위통에 먹는 약이에요.\n\n"
+        "**주의사항 및 부작용**\n- **에스코판정** — 7세 이하는 먹지 마세요.\n\n물을 자주 드세요.\n\n"
+        "**근거** 우리 약 데이터에서 효능 글이 '속쓰림'과 잘 맞는 약이에요: **에스코판정**, **싸이베린정**. 효능 원문은 근거 카드를 누르면 볼 수 있어요."
+    )
+    assert compact_code_lists(text) == "속이 쓰리시군요.\n\n물을 자주 드세요.\n\n[앞 답에서 보여 준 약: 에스코판정, 싸이베린정]"

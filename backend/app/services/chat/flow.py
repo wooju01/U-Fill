@@ -1,5 +1,6 @@
 """채팅 전체 흐름: 응급·요약·증상 되묻기 → 반복(계획·도구) → 답. chat_events가 입구."""
 
+import logging
 import re
 import time
 from datetime import datetime
@@ -48,6 +49,7 @@ from app.rules.symptoms import (
     usage_question,
     RECORD_IMPORT_REPLY,
     drop_unlisted_drugs,
+    mentions_medicine,
     general_health_question,
     symptom_request,
     to_introduction,
@@ -109,6 +111,8 @@ from app.services.chat.symptom_answer import symptom_card_reply
 from app.services.chat.multi import _may_ask_several, _multi_drug_events, extract_drug_names
 
 
+logger = logging.getLogger(__name__)
+
 # '등록·내 약·추가' 같은 말이 있으면 '내 정보' 화면 버튼을 붙인다 (답은 AI가, 버튼만 코드가)
 _MED_LINK_WORDS = re.compile(r"등록|내 약|추가|넣|올리|add|register|save|upload|enroll", re.IGNORECASE)
 
@@ -143,6 +147,8 @@ def _without_repeated_question(turns: list[ChatTurn]) -> list[ChatTurn]:
 # 내 약 목록 줄의 효능 ('- **타론캡슐** — 급성 경련성 동통…')
 _LISTED_EFFICACY = re.compile(r"^- \*\*.+?\*\* — (.+)$", re.MULTILINE)
 RECORD_LIST_INTRO = "내 정보에 저장된 약을 받은 날짜별로 정리했어요."
+# 증상 도구가 약을 찾지 않는 질문 종류의 화면 이름 (예전엔 늘 '증상으로 약 찾기'로 보여 약을 찾은 것처럼 보였음)
+NOT_DRUG_LABEL = {"food": "질문 분류: 음식·생활", "emergency": "질문 분류: 응급"}
 
 
 def _hide_record_names(context: str, names: Sequence[str], question: str) -> str:
@@ -434,6 +440,13 @@ def _chat_events(
         # 계획은 '감기'로 식약처·우리 약·백과사전을 헛돌다 AI 일반 정보로 답했음(chat-1030, 161초). 약 이름은 없으므로
         # 병용 힌트는 보지 않고 내 약·내 기록 힌트만 본다. 주의·병용은 찾을 말(사람·같이 먹는 것)이 있어야 한다
         plan = base_ctx.question_plan.get("plan")
+        last_answer = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant" and m.content.strip()), "")
+        # (2026-12-30) 약 종류 없는 주의 질문인데 지금 질문에 약 말이 없고 앞 답에 보여 준 약이 있으면 앞 답의 약을 묻는 것
+        # ('임산부인데 먹어도돼?') — 앞 답 약 비교로 본다. 실측: caution·임부로 정리돼 계획이 질문 전체로 찾다 백과사전 '임산부' 글로 답함.
+        # 약을 말한 주의 질문('할머니가 드시면 안 되는 약 있을까요')은 그대로
+        if kind == "caution" and plan is not None and not plan.drug_type and not mentions_medicine(question) and _previous_names(last_answer):
+            logger.info("질문 정리: 약 없는 주의 질문 + 앞 답 약 목록 → previous")
+            kind = "previous"
         drug_type_question = bool(
             kind in ("side_effect", "caution", "interaction") and plan is not None and plan.drug_type
             and (plan.keywords or kind in ("side_effect", "caution")) and not any(h in _RECORD_TOOLS for h in hints)
@@ -442,7 +455,6 @@ def _chat_events(
             yield from _small_talk()
             return
         # (2026-12-23) 앞 답의 약 비교: 계획이 한 약만 찾고 답해서 비교를 못 했음 → 코드가 앞 답 약들의 요점을 대 준다
-        last_answer = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant" and m.content.strip()), "")
         prev_names = _previous_names(last_answer) if kind == "previous" else []
         if prev_names:
             label = TOOLS["search_our_drugs"].label
@@ -459,7 +471,8 @@ def _chat_events(
             if shortcut:
                 done.append(_Step("search_our_drugs", step.query, step.query, thought, True, result))
         elif kind in ("emergency", "food") or (kind == "symptom" and not own_tools) or drug_type_question:
-            label = TOOLS[SYMPTOM_ACTION].label
+            # 음식·응급은 약을 찾지 않으므로 '증상으로 약 찾기' 대신 질문 분류로 보인다 (도구·tools_used는 그대로, 2026-12-30)
+            label = NOT_DRUG_LABEL.get(kind, TOOLS[SYMPTOM_ACTION].label)
             thought = {"emergency": "위급할 수 있는 상황이라 약을 찾지 않아요", "food": "음식·생활 질문이라 약을 찾지 않아요"}.get(
                 kind, "그 종류의 약을 찾아볼게요" if drug_type_question else "증상에 맞는 약을 찾아볼게요"
             )
@@ -472,7 +485,7 @@ def _chat_events(
                 step=step.model_copy(update={"found": shortcut}),
             )
             if shortcut:
-                done.append(_Step(SYMPTOM_ACTION, question, question, thought, False, result))
+                done.append(_Step(SYMPTOM_ACTION, question, question, thought, False, result, label=label))
     for _ in range(0 if shortcut else (MAX_STEPS_LOOSE if loose_rules() else MAX_STEPS)):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
         action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic, facts=typo_fact)
@@ -547,7 +560,7 @@ def _chat_events(
                     break
 
     steps = [
-        AgentStep(thought=s.thought, tool=TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule)
+        AgentStep(thought=s.thought, tool=s.label or TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule)
         for s in done
     ]
     tools_used = [TOOLS[s.action].label for s in done]

@@ -15,7 +15,7 @@ from collections.abc import Generator, Sequence
 from app.core.exceptions import AppError, error_stage
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
-from app.rules.chat_guard import _drop_sentences, has_overconfident_claim, ungrounded_numbers
+from app.rules.chat_guard import _drop_sentences, cut_fact_echo, has_overconfident_claim, ungrounded_numbers
 from app.schemas.chat import ChatEvent
 from app.services.chat.reply import NUMBER_DROPPED_NOTE
 
@@ -55,8 +55,30 @@ def _clean(text: str, name: str) -> str:
     return text.strip()
 
 
+def _without_drug_lines(text: str, names: Sequence[str]) -> str:
+    """첫머리·끝맺음에서 카드 약 이름으로 시작하는 줄을 뺀다 — 그 약 줄은 코드가 카드를 보고 쓴 것으로 이미 붙였다.
+    실측(2026-12-30): 끝맺음 칸에 약 목록을 또 쓰며 카드를 못 본 채 작용을 지어냄('파모콤푸츄정 — 위장 운동을 돕고…')."""
+    heads = {h for name in names for h in (name, re.sub(r"\(.*?\)", "", name).strip()) if h}
+    kept = []
+    for line in str(text or "").splitlines():
+        # 괄호 안이 카드 약 이름뿐인 줄('[에스코판정, 싸이베린정]') — 대화 기록의 '[앞 답에서 보여 준 약: …]'을 흉내 냄
+        inner = re.fullmatch(r"\s*\[([^\[\]]+)\]\s*", line)
+        if inner and all(item.strip().replace("**", "") in heads for item in re.split(r"[,·/]", inner.group(1)) if item.strip()):
+            continue
+        listed = bool(re.match(r"^\s*(?:[-*•]\s|\*\*)", line))  # 목록 기호나 굵은 이름으로 시작
+        bare = re.sub(r"^[\s\-*•]+", "", line).replace("**", "").strip()
+        hit = next((h for h in heads if bare.startswith(h)), None)
+        # 목록 줄이거나 '이름 — …'·'이름: …' 모양일 때만 뺀다 (약 이름으로 시작하는 보통 문장은 남김)
+        if hit and (listed or re.match(r"^(?:\([^)]*\))?\s*[—:\-]", bare[len(hit):])):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
 def _checked(text: str, context: str, flags: set[str]) -> str:
-    """근거 없는 숫자·'괜찮다' 단정이 든 문장만 뺀다 (스트리밍 답의 정식 방식 검사와 같음)."""
+    """근거 없는 숫자·'괜찮다' 단정이 든 문장만 뺀다 (스트리밍 답의 정식 방식 검사와 같음).
+    옮겨 적은 사실 줄('[앞 답에서 보여 준 약: …]' 등)은 거기서부터 버린다 (보통 답의 is_fact_echo와 같은 표시)."""
+    text = cut_fact_echo(text)
     text, dropped = _drop_sentences(text, lambda s: bool(ungrounded_numbers(s, context)))
     if dropped:
         flags.add("number")
@@ -93,7 +115,8 @@ def symptom_card_reply(
         return None
     flags: set[str] = set()
     out: list[str] = []
-    opening = _checked(str(intro.get("opening", "")).strip(), context, flags)
+    drug_names = [name for name, _ in cards]
+    opening = _checked(_without_drug_lines(intro.get("opening", ""), drug_names), context, flags)
     if opening:
         out.append(opening)
         yield ChatEvent(type="delta", text=opening)
@@ -143,7 +166,7 @@ def symptom_card_reply(
         tail.append(NO_DRUG_LINES)
     if cautions:
         tail.append(CAUTION_TITLE + "\n" + "\n".join(cautions))
-    if closing := _checked(str(intro.get("closing", "")).strip(), context, flags):
+    if closing := _checked(_without_drug_lines(intro.get("closing", ""), drug_names), context, flags):
         tail.append(closing)
     if "number" in flags:
         tail.append(NUMBER_DROPPED_NOTE)

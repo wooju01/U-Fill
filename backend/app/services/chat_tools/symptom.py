@@ -18,6 +18,7 @@ from app.prompts.symptom_search import REWRITE, REWRITE_SCHEMA
 from app.providers.drug_label.base import DrugLabel
 from app.providers.llm.base import ChatTurn
 from app.rules.symptoms import (
+    mentions_medicine,
     ALCOHOL_TALK,
     _found_what,
     _quoted_subject,
@@ -140,10 +141,17 @@ def _ask_plan(ctx: ToolContext) -> _Plan | None:
         raw = ctx.llm.chat_json_plan(REWRITE, [ChatTurn("user", content)], REWRITE_SCHEMA, C_THINK)
     if not raw or raw.get("kind") not in (*C_SECTION, *C_NOT_DRUG):
         return None
-    return _Plan(
+    plan = _Plan(
         raw["kind"], re.sub(r"\s+", " ", str(raw.get("keywords", ""))).strip(), str(raw.get("form", "")),
         re.sub(r"\s+", " ", str(raw.get("drug_type", ""))).strip(),
     )
+    # (2026-12-30) 약 종류를 채운 병용인데 지금 질문에 약을 가리키는 말이 없으면 앞뒤가 안 맞는 결과 — 약 없이 증상과 술만
+    # 물은 것('머리가 아픈데 술 마시면 괜찮겠지')이라 food로 본다. 실측: 어댑터가 '두통약 먹은 날 술' 학습 문장을 따라
+    # interaction·두통으로 정리해 두통약 상호작용 글에서 '술'을 찾고 약마다 '술 낱말 없음'만 답했음
+    if plan.kind == "interaction" and plan.drug_type and not mentions_medicine(last):
+        logger.info("질문 정리: 약 없는 병용 → food")
+        plan = _Plan("food", "", plan.form, "")
+    return plan
 
 
 def emergency_result() -> ToolResult:

@@ -97,6 +97,16 @@ ALCOHOL_PAINKILLER_NOTE = (
 )
 
 SYMPTOM_TOOL = "증상으로 약 찾기"
+
+# 질문에 약을 가리키는 말이 있는지 (두통약·감기약·진통제·수면제, '약을·약이' 등). 약국·약사·약간·약속은 약이 아니다.
+# 질문 정리가 'interaction + 약 종류'라고 했는데 이런 말이 없으면 약 없이 증상과 술만 물은 것이라 food로 본다 (2026-12-30)
+_MEDICINE_WORD = re.compile(
+    r"약(?!국|사|간|속|하|점|자|해|혼|관)|(?:진통|해열|수면|소화|지사|안정|항생|소염|제산|이뇨|변비|소독|영양)제"
+)
+
+
+def mentions_medicine(text: str) -> bool:
+    return bool(_MEDICINE_WORD.search(text))
 SYMPTOM_PICK = 5
 
 CLARIFY_REPLY = (

@@ -209,6 +209,8 @@ class _Step:
     thought: str
     by_rule: bool
     result: ToolResult
+    # 화면에 보일 단계 이름 (비우면 도구 이름). 음식·응급은 약을 찾지 않으므로 '질문 분류: …'로 보인다
+    label: str = ""
 
 
 def _search_key(query: str) -> frozenset[str] | str:

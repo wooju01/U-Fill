@@ -377,3 +377,13 @@ def is_fact_echo(sentence: str) -> bool:
     """도구 사실 줄('[오늘] …', '[질문 분류: …] …')을 옮겨 적은 문장인지 (그 줄은 끝까지 보내지 않는다)."""
     return bool(_FACT_TAG.match(sentence))
 
+
+_FACT_TAG_ANY = re.compile(_FACT_TAG.pattern.replace(r"^\s*", "", 1))
+
+
+def cut_fact_echo(text: str) -> str:
+    """글 중간에 옮겨 적은 사실 줄 표시가 있으면 거기서부터 끝까지 버린다 (줄을 합친 짧은 답 — 약마다 쓰는 증상 답).
+    실측(2026-12-30): 끝맺음에 대화 기록의 '[앞 답에서 보여 준 약: …]'을 그대로 옮겨 화면에 보였음."""
+    found = _FACT_TAG_ANY.search(text)
+    return text[: found.start()].rstrip() if found else text
+

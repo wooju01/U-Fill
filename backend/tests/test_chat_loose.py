@@ -5,6 +5,7 @@
 
 import pytest
 
+from tests.conftest import assert_ok
 from tests.test_chat import _ask, _PlanningLLM, _use_llm
 
 
@@ -242,6 +243,9 @@ def test_loose_emergency_skips_planner_and_adds_119(client, monkeypatch):
     assert llm.plans == []
     assert "119" in body["reply"]
     assert "찾지 않았음" in llm.systems[-1]
+    # (2026-12-30) 약을 찾지 않으므로 화면 단계 이름은 질문 분류로, 채점용 tools_used는 도구 이름 그대로
+    assert [s["tool"] for s in body["steps"]] == ["질문 분류: 응급"]
+    assert body["tools_used"] == ["증상으로 약 찾기"]
 
 
 def test_loose_rule_emergency_skips_question_plan_even_with_drug_name(client, monkeypatch):
@@ -262,6 +266,7 @@ def test_loose_food_skips_planner_without_drug_search(client, monkeypatch):
     assert llm.plans == []
     assert "119" not in body["reply"]
     assert "음식·생활" in llm.systems[-1]
+    assert [s["tool"] for s in body["steps"]] == ["질문 분류: 음식·생활"]
 
 
 def test_loose_drug_question_still_goes_through_planner(client, monkeypatch):
@@ -299,6 +304,34 @@ def test_loose_previous_drug_comparison_goes_through_planner(client, monkeypatch
     _use_kind(monkeypatch, llm)
     _ask(client, "그중에 위에 부담이 덜한 건 뭐야?")
     assert llm.plans
+
+
+def _ask_after(client, previous_answer, text):
+    msgs = [{"role": "user", "content": "토하고 나니까 목이 쓰린데"}, {"role": "assistant", "content": previous_answer},
+            {"role": "user", "content": text}]
+    return assert_ok(client.post("/api/v1/chat", json={"messages": msgs}))
+
+
+_PREVIOUS = "목이 쓰리시군요.\n\n**근거** 우리 약 데이터에서 효능 글이 '속쓰림'과 잘 맞는 약이에요: **가정(예시)**, **나정(예시)**. …"
+
+
+@pytest.mark.parametrize(
+    ("kind", "question", "to_previous"),
+    [
+        ("caution", "임산부인데 먹어도돼?", True),  # 약 말 없음 + 앞 답 약 목록 → 앞 답 약 비교
+        ("caution", "임산부가 먹으면 안 되는 약 있어?", False),  # 약을 말했으면 그대로 주의 질문
+    ],
+)
+def test_loose_caution_without_medicine_after_drug_list_goes_previous(client, monkeypatch, kind, question, to_previous):
+    # (2026-12-30) 실측: '임산부인데 먹어도돼?'가 caution·임부로 정리돼 계획이 백과사전 '임산부' 글로 답했음
+    from app.services.chat import flow
+    from app.services.chat_tools.base import ToolResult
+
+    seen = []
+    monkeypatch.setattr(flow, "previous_drugs_result", lambda ctx, names: seen.append(names) or ToolResult("[앞 답의 약 설명서 요점] …"))
+    _use_kind(monkeypatch, _KindLLM(kind))
+    _ask_after(client, _PREVIOUS, question)
+    assert (seen == [["가정(예시)", "나정(예시)"]]) is to_previous
 
 
 def test_loose_answer_stops_at_leaked_english_thought(client):

@@ -52,6 +52,9 @@ _EVIDENCE_HEAD = re.compile(r"^\*\*근거\*\*", re.M)
 _EVIDENCE_ITEM = re.compile(r"^- \*\*(.+?)\*\* — ", re.M)
 _EVIDENCE_LINE = re.compile(r"^\*\*근거\*\*[^\n]*?이에요: (.+)$", re.M)  # 한 줄 근거 (2026-12-23, 원문은 근거 카드)
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+_EVIDENCE_ITEM_LINE = re.compile(r"^- \*\*.+?\*\* — [^\n]*\n?", re.M)
+_EMPTY_BOLD_HEAD = re.compile(r"^\*\*[^*\n]+\*\*\s*\n(?=\s*(?:\n|$))", re.M)
+_SYMPTOM_CAUTION_TITLE = re.compile(r"^\*\*주의사항 및 부작용\*\*\s*$\n?", re.M)
 _RECORD_HEAD = re.compile(r"^\*\*(\d{4}년 \d{1,2}월 \d{1,2}일)에 받은 약\*\*\s*$", re.M)
 _RECORD_ITEM = re.compile(r"^- \*\*(.+?)\*\*( · 마약류)?", re.M)
 
@@ -63,6 +66,17 @@ def compact_code_lists(text: str) -> str:
     (2026-12-22 실측 chat-1535: t-throat·t-rash·t-sashimi). 통째로 빼면 '그중에 마약류는?'·'그중 위에 부담이 덜한 건?'에서
     어느 약인지 모르므로 약 이름은 남긴다 — 내 기록 답은 AI 글에 약 이름이 없고 목록에만 있다.
     """
+    # (2026-12-30) 약마다 쓴 증상 답('- **약** — 언제 먹는 약' 줄 + '**주의사항 및 부작용**' 칸)도 약 이름만 남긴다 —
+    # 다음 음식 질문 답이 약을 찾지 않았는데 이 모양을 베껴 앞 답의 약·주의사항을 다시 썼음(실측: '술마시고 머리아픈데 술마시면')
+    if _EVIDENCE_HEAD.search(text) or _SYMPTOM_CAUTION_TITLE.search(text):
+        cut = _EVIDENCE_HEAD.search(text)
+        body, rest = (text[: cut.start()], text[cut.start() :]) if cut else (text, "")
+        names = _EVIDENCE_ITEM.findall(body)
+        if names:
+            body = _SYMPTOM_CAUTION_TITLE.sub("", _EVIDENCE_ITEM_LINE.sub("", body))
+            body = _EMPTY_BOLD_HEAD.sub("", body.rstrip() + "\n")  # 항목이 다 빠져 제목만 남은 줄('**설명서의 술(음주) 주의**')
+            body = re.sub(r"\n{3,}", "\n\n", body).strip()
+            text = (body + "\n\n" + rest).strip() if rest else (body + f"\n\n[앞 답에서 보여 준 약: {', '.join(dict.fromkeys(names))}]").strip()
     head = _EVIDENCE_HEAD.search(text)
     if head:
         rest = text[head.start() :]
