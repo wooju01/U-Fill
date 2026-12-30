@@ -107,6 +107,10 @@ async fn analyze_envelope(
     mut multipart: Multipart,
 ) -> Result<Json<OcrEnvelopeResponse>, AppError> {
     let data = receive_image(&mut multipart).await?;
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 자리는 끝까지 쥐고 있는다.
+    // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
+    let photo_gate = state.photo_gate.clone();
+    let _photo_permit = photo_gate.enter().await?;
     let handle = Handle::current();
     let (result, sql_error) = tokio::task::spawn_blocking(move || {
         let catalog = RequestCatalog::of(&state, handle.clone());
@@ -136,6 +140,10 @@ async fn analyze_envelope_stream(
     mut multipart: Multipart,
 ) -> Result<Response, AppError> {
     let data = receive_image(&mut multipart).await?;
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 자리는 끝까지 쥐고 있는다.
+    // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
+    let photo_gate = state.photo_gate.clone();
+    let _photo_permit = photo_gate.enter().await?;
     let handle = Handle::current();
     let request_id = request_id.0.clone();
     let (events, sql_error) = tokio::task::spawn_blocking(move || {

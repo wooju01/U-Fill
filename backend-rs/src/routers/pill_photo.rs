@@ -148,6 +148,9 @@ async fn read_look(
     mut multipart: Multipart,
 ) -> Result<Json<PillLookResponse>, AppError> {
     let (front, back, _, _) = receive_photos(&mut multipart).await?;
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 자리는 끝까지 쥐고 있는다.
+    let photo_gate = state.photo_gate.clone();
+    let _photo_permit = photo_gate.enter().await?;
     let vision = make_vision(&state.settings);
     Ok(Json(
         services::pill_photo::read_look(&vision, &front, back.as_deref()).await?,
@@ -161,6 +164,9 @@ async fn read_imprint(
     mut multipart: Multipart,
 ) -> Result<Json<PillImprintResponse>, AppError> {
     let (front, back, front_turned, back_turned) = receive_photos(&mut multipart).await?;
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 자리는 끝까지 쥐고 있는다.
+    let photo_gate = state.photo_gate.clone();
+    let _photo_permit = photo_gate.enter().await?;
     let vision = make_vision(&state.settings);
     Ok(Json(
         services::pill_photo::read_imprint(

@@ -139,6 +139,15 @@ impl AppError {
         )
     }
 
+    /// 사진 분석이 밀려 지금은 못 받음 (429). Rust 단독 보호 장치(`photo_gate`).
+    pub fn photo_busy() -> Self {
+        Self::new(
+            "PHOTO_BUSY",
+            "지금 사진 분석이 몰려 있어요. 잠시 후 다시 시도하세요.",
+            429,
+        )
+    }
+
     /// 승인 대기 중이라 로그인할 수 없음 (403). 승인제.
     pub fn pending_approval() -> Self {
         Self::new(

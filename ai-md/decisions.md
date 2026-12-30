@@ -520,3 +520,6 @@
 - **2026-12-22** — 패리티 픽스처 70개 양쪽 diff 0 (multipart 6종·로그인 계정 2종은 스크립트 한계로 제외, 각 단계 테스트에서 대조. 제외: 변동값·계정별 ID·health db). 비교 스크립트는 일회성이라 저장소에 넣지 않음.
 - **2026-12-22** — 전환 전 필수: 공공 API 실키 실호출·실임베딩 저장·실모델 chat_eval·실 OCR·비전·Windows 실행(이미지 처리 포함)·실DB 마이그레이션+적재. 전환 후: 백그라운드 실API 저장·실모델 부하·rate limit 한계 픽스처.
 - **2026-12-22** — 원장 최종: 전체 205개 중 일치 201개, 차이 0개, 제외 3개 (진행 1개 `drug_loader.py` 검색 실경로 나머지, 미착수 0개). Python `backend/` 삭제·실제 전환은 승인 후에만.
+
+## 사진 동시 상한 (극단 테스트 후속, Rust 단독)
+- **2026-12-30** — 사진 50동시에서 tokio I/O 패닉(OS 1450)으로 프로세스 사망 (`docs/tech/flood-local-extreme.md` §3). 사진 5개 입구(`/chat/photo`·`/ocr/envelope`·`/ocr/envelope/stream`·`/pills/look`·`/pills/imprint`)가 전역 세마포어(`backend-rs/src/photo_gate.rs`)를 함께 지나감. 기본 실행 4·대기 32·대기 60초 (`PHOTO_MAX_CONCURRENT`·`PHOTO_QUEUE_MAX`·`PHOTO_QUEUE_TIMEOUT_SECONDS`, DB풀 5 감안). 초과는 429 `PHOTO_BUSY`, permit은 Drop 반납이라 성공·실패·취소 전 경로에서 돌아옴. 재측정: c100까지 무크래시, 200+429 합이 전건 응답, 방관자 평탄. Python에는 없는 Rust 단독 보호 장치라 패리티 원장 대상 아님.

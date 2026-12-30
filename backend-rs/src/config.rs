@@ -50,6 +50,12 @@ pub struct Settings {
     pub vision_model: String,
     pub vision_timeout_seconds: f64,
     pub llm_base_url: String,
+    /// 사진 동시 처리 상한. `PHOTO_MAX_CONCURRENT`, 기본 4 (DB풀 5보다 작게).
+    pub photo_max_concurrent: usize,
+    /// 사진 대기 상한 (실행+대기 합 기준). `PHOTO_QUEUE_MAX`, 기본 32.
+    pub photo_queue_max: usize,
+    /// 사진 자리 기다림 한도(초). `PHOTO_QUEUE_TIMEOUT_SECONDS`, 기본 60.
+    pub photo_queue_timeout_seconds: u64,
 
     pub use_mock_db: bool,
     pub embedding_dim: u32,
@@ -350,6 +356,24 @@ impl Settings {
                 &["VISION_TIMEOUT_SECONDS"],
                 "VISION_TIMEOUT_SECONDS",
                 300.0,
+            )?,
+            photo_max_concurrent: parse_num(
+                vars,
+                &["PHOTO_MAX_CONCURRENT"],
+                "PHOTO_MAX_CONCURRENT",
+                4_usize,
+            )?,
+            photo_queue_max: parse_num(
+                vars,
+                &["PHOTO_QUEUE_MAX"],
+                "PHOTO_QUEUE_MAX",
+                32_usize,
+            )?,
+            photo_queue_timeout_seconds: parse_num(
+                vars,
+                &["PHOTO_QUEUE_TIMEOUT_SECONDS"],
+                "PHOTO_QUEUE_TIMEOUT_SECONDS",
+                60_u64,
             )?,
             llm_base_url,
 
