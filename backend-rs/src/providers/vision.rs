@@ -406,7 +406,12 @@ impl LlamaVision {
 
     /// ① 겉모습. 앞면·뒷면을 이어서 읽어 모델을 한 번만 올린다 (부른 쪽이 두 번 부른다).
     pub async fn read_look(&self, image: &[u8]) -> Result<(PillLook, bool), AppError> {
-        let (jpeg, brightened) = prepare_image(image)?;
+        // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지).
+        let owned = image.to_vec();
+        let (jpeg, brightened) =
+            tokio::task::spawn_blocking(move || prepare_image(&owned))
+                .await
+                .map_err(|_| AppError::internal())??;
         let data = self
             .ask(&jpeg, PILL_LOOK, pill_look_schema(), "겉모습")
             .await?;
@@ -415,7 +420,11 @@ impl LlamaVision {
 
     /// ② 각인. 한 번만 읽는다 — 세워 보낸 면의 뒤집어 다시 읽기는 서비스가 맡는다.
     pub async fn read_imprint(&self, image: &[u8], _turned: bool) -> Result<String, AppError> {
-        let (jpeg, _) = prepare_image(image)?;
+        // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지).
+        let owned = image.to_vec();
+        let (jpeg, _) = tokio::task::spawn_blocking(move || prepare_image(&owned))
+            .await
+            .map_err(|_| AppError::internal())??;
         let data = self
             .ask(&jpeg, PILL_IMPRINT, pill_imprint_schema(), "각인")
             .await?;

@@ -19,6 +19,18 @@ fn public_of(user: &User) -> UserPublic {
     }
 }
 
+/// 블로킹 bcrypt를 전용 스레드풀로 분리한다 (워커 점유 방지).
+/// 실행 실패·내부 패닉은 500으로 바꾼다 (해시는 길이 검사 뒤라 실패하지 않는다).
+async fn blocking<T, F>(task: F) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|_| AppError::internal())
+}
+
 /// 가입 신청. 신규·기존 ID를 구분하지 않고 항상 성공을 돌린다 (계정 열거 방지).
 /// 이미 있는 아이디라도 해시를 한 번 돌려 시간 차이를 맞춘다.
 /// 가입하면 `pending`이라 로그인은 승인 뒤에 된다. 비밀번호가 72바이트를 넘으면 422다.
@@ -34,15 +46,20 @@ pub async fn signup(
     }
     if users.get_by_login_id(login_id).await?.is_some() {
         // 거절 계정의 같은 ID 재신청도 여기서 막힌다 (똑같은 성공 응답).
-        let _ = auth_core::hash_password(password);
+        let password = password.to_owned();
+        let _ = blocking(move || auth_core::hash_password(&password)).await?;
         return Ok(());
     }
     let now = Utc::now();
+    let password_hash = {
+        let password = password.to_owned();
+        blocking(move || auth_core::hash_password(&password)).await?
+    };
     users
         .add(User {
             id: users.next_id().await?,
             login_id: login_id.to_string(),
-            password_hash: auth_core::hash_password(password),
+            password_hash,
             nickname,
             created_at: now,
             status: "pending".to_string(),
@@ -63,10 +80,16 @@ pub async fn login(
 ) -> Result<(UserPublic, String), AppError> {
     let user = users.get_by_login_id(login_id).await?;
     let Some(user) = user else {
-        auth_core::verify_against_dummy(password);
+        let password = password.to_owned();
+        blocking(move || auth_core::verify_against_dummy(&password)).await?;
         return Err(AppError::invalid_credentials());
     };
-    if !auth_core::verify_password(password, &user.password_hash) {
+    let ok = {
+        let password = password.to_owned();
+        let hash = user.password_hash.clone();
+        blocking(move || auth_core::verify_password(&password, &hash)).await?
+    };
+    if !ok {
         return Err(AppError::invalid_credentials());
     }
     // 승인 전에는 토큰 발급 자체를 막는다. 상태별 안내를 구분한다.

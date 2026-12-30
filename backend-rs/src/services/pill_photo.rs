@@ -707,7 +707,12 @@ pub async fn read_imprint<V: VisionProvider>(
         }
         // 화면이 세운 알약: 위아래는 모르므로 뒤집어 한 번 더 읽는다.
         // 뒤집기는 모델을 부르기 전 바이트에서 하고, 읽기는 같은 자리에서 한다.
-        vision.read_imprint(&flip_image(image), turned).await
+        // 뒤집기 CPU 작업을 별 스레드로 (워커 점유 방지).
+        let owned = image.to_vec();
+        let flipped = tokio::task::spawn_blocking(move || flip_image(&owned))
+            .await
+            .map_err(|_| AppError::internal())?;
+        vision.read_imprint(&flipped, turned).await
     }
     let front = one(vision, front_image, front_turned).await?;
     let back = match back_image {
