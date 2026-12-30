@@ -33,7 +33,10 @@ fn gated_state() -> ufill::state::AppState {
     let settings = ufill::config::Settings::from_map(&vars, false).unwrap();
     assert_eq!(settings.photo_max_concurrent, 1);
     assert_eq!(settings.photo_queue_max, 0);
-    ufill::state::AppState::new_mock(settings)
+    let state = ufill::state::AppState::new_mock(settings);
+    // 시작값 4가 상한 1로 평탄화된다.
+    assert_eq!(state.photo_gate.current_limit(), 1);
+    state
 }
 
 /// 로그인 + 건강정보 동의 헤더 (채팅 사진·봉투 분석은 동의가 있어야 한다).

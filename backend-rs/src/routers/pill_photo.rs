@@ -148,13 +148,14 @@ async fn read_look(
     mut multipart: Multipart,
 ) -> Result<Json<PillLookResponse>, AppError> {
     let (front, back, _, _) = receive_photos(&mut multipart).await?;
-    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 자리는 끝까지 쥐고 있는다.
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
+    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
     let photo_gate = state.photo_gate.clone();
-    let _photo_permit = photo_gate.enter().await?;
+    let permit = photo_gate.enter().await?;
     let vision = make_vision(&state.settings);
-    Ok(Json(
-        services::pill_photo::read_look(&vision, &front, back.as_deref()).await?,
-    ))
+    let out = services::pill_photo::read_look(&vision, &front, back.as_deref()).await?;
+    permit.complete(false);
+    Ok(Json(out))
 }
 
 /// ② 각인(Qwen3.5-4B). 앞면 필수·뒷면 선택, 세워 보낸 면은 못 읽으면 뒤집어 한 번 더 읽는다.
@@ -164,20 +165,21 @@ async fn read_imprint(
     mut multipart: Multipart,
 ) -> Result<Json<PillImprintResponse>, AppError> {
     let (front, back, front_turned, back_turned) = receive_photos(&mut multipart).await?;
-    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 자리는 끝까지 쥐고 있는다.
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
+    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
     let photo_gate = state.photo_gate.clone();
-    let _photo_permit = photo_gate.enter().await?;
+    let permit = photo_gate.enter().await?;
     let vision = make_vision(&state.settings);
-    Ok(Json(
-        services::pill_photo::read_imprint(
-            &vision,
-            &front,
-            back.as_deref(),
-            front_turned,
-            back_turned,
-        )
-        .await?,
-    ))
+    let out = services::pill_photo::read_imprint(
+        &vision,
+        &front,
+        back.as_deref(),
+        front_turned,
+        back_turned,
+    )
+    .await?;
+    permit.complete(false);
+    Ok(Json(out))
 }
 
 /// ③ 약 찾기 (AI 없음, 식약처 낱알식별 정보).
