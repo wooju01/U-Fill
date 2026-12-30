@@ -12,6 +12,7 @@ mlx-lm의 기본 데이터셋(CompletionsDataset)은 채팅 템플릿을 다시 
     $UVX finetune/question_plan/train_mlx.py check                       # 토큰·손실 위치 확인 (토크나이저만 받음)
     $UVX finetune/question_plan/train_mlx.py eval                        # 베이스 점수 (MLX 조건)
     $UVX finetune/question_plan/train_mlx.py train                       # 학습 → finetune/question_plan/runs/<날짜>/
+    $UVX finetune/question_plan/train_mlx.py train --resume finetune/question_plan/runs/<날짜>   # 멈춘 학습 이어 하기
     $UVX finetune/question_plan/train_mlx.py eval --adapter finetune/question_plan/runs/<날짜>
 
 기본 베이스는 Xylolabs/medgemma-2-E4B-it-MLX-4bit(4bit, 약 5GB, QLoRA). 8bit(약 9GB, 동료분이 쓴 것)는 16GB 맥에서 학습이 빠듯해서
@@ -103,6 +104,20 @@ def cmd_check(args) -> None:
         sys.exit(1)
 
 
+def _last_checkpoint(run: Path) -> tuple[int, Path]:
+    """학습 폴더(이어 한 하위 폴더 포함)에서 가장 많이 학습한 체크포인트. 하위 폴더의 번호는 이어 한 자리부터 센다."""
+    best = (0, None)
+    for f in run.glob("*_adapters.safetensors"):
+        best = max(best, (int(f.name.split("_")[0]), f), key=lambda x: x[0])
+    for sub in run.glob("resume-*"):
+        base = int(sub.name.split("-")[1])
+        for f in sub.glob("*_adapters.safetensors"):
+            best = max(best, (base + int(f.name.split("_")[0]), f), key=lambda x: x[0])
+    if best[1] is None:
+        sys.exit(f"체크포인트가 없습니다: {run}")
+    return best
+
+
 def cmd_train(args) -> None:
     import mlx.optimizers as optim
     from mlx_lm import load
@@ -112,25 +127,50 @@ def cmd_train(args) -> None:
 
     rows = read_jsonl(HERE / "data" / "train_text.jsonl")
     train_rows, valid_rows = split_valid(rows, args.valid_ratio, args.seed)
-    out = Path(args.out or HERE / "runs" / datetime.now().strftime("%Y%m%d-%H%M"))
-    out.mkdir(parents=True, exist_ok=True)
+    if args.resume:
+        # 이어 하기 (2026-12-29): 같은 폴더의 마지막 체크포인트(<iter>_adapters.safetensors)부터. 설정·데이터는 처음 것을 그대로 쓴다
+        # (다르면 멈춤). Adam의 운동량은 저장되지 않아 처음부터 다시 쌓인다 — 학습률은 멈춘 자리부터 이어 간다
+        run = Path(args.resume)
+        saved = json.loads((run / "train_config.json").read_text())
+        if saved["valid_ids"] != [r["id"] for r in valid_rows] or saved["train"] != len(train_rows):
+            sys.exit("데이터가 처음 학습 때와 다릅니다 (train_text.jsonl을 다시 만들었나요?) — 이어 할 수 없음")
+        for k in ("rank", "dropout"):
+            setattr(args, k, saved["lora"][k])
+        args.alpha, args.num_layers, args.lr = saved["lora"]["scale"] * saved["lora"]["rank"], saved["num_layers"], saved["lr"]
+        args.epochs, args.batch, args.grad_accum, args.max_seq, args.model = (
+            saved["epochs"], saved["batch"], saved["grad_accum"], saved["max_seq"], saved["base"])
+        done, last = _last_checkpoint(run)
+        out = run / f"resume-{done:07d}"
+        out.mkdir(exist_ok=True)
+    else:
+        done, last = 0, None
+        out = Path(args.out or HERE / "runs" / datetime.now().strftime("%Y%m%d-%H%M"))
+        out.mkdir(parents=True, exist_ok=True)
 
     model, tok = load(args.model)
     model.freeze()
     lora = {"rank": args.rank, "scale": args.alpha / args.rank, "dropout": args.dropout}
     linear_to_lora_layers(model, args.num_layers, lora)
+    if last:
+        model.load_weights(str(last), strict=False)
+        print(f"이어 하기: {last.name} ({done}번째까지 학습함) → 결과는 {out}")
     print_trainable_parameters(model)
 
-    iters = math.ceil(len(train_rows) * args.epochs / args.batch)
-    updates = max(1, iters // args.grad_accum)
+    total = math.ceil(len(train_rows) * args.epochs / args.batch)
+    iters = total - done
+    if iters <= 0:
+        sys.exit(f"이미 끝까지 학습함 ({done}/{total})")
+    updates = max(1, total // args.grad_accum)
     warmup = max(1, round(updates * 0.05))
-    lr = optim.join_schedules(
+    schedule = optim.join_schedules(
         [optim.linear_schedule(0.0, args.lr, warmup), optim.cosine_decay(args.lr, updates - warmup, args.lr * 0.1)],
         [warmup],
     )
+    skip = done // args.grad_accum
+    lr = (lambda step: schedule(step + skip)) if skip else schedule
     config = {
         "base": args.model, "lora": lora, "num_layers": args.num_layers, "lr": args.lr, "warmup_updates": warmup,
-        "updates": updates, "iters": iters, "epochs": args.epochs, "batch": args.batch, "grad_accum": args.grad_accum,
+        "updates": updates, "iters": total, "resumed_from": done, "epochs": args.epochs, "batch": args.batch, "grad_accum": args.grad_accum,
         "max_seq": args.max_seq, "seed": args.seed, "train": len(train_rows), "valid": len(valid_rows),
         "valid_ids": [r["id"] for r in valid_rows], "format": "raw [<bos>]+prompt+completion, loss on completion",
     }
@@ -219,6 +259,7 @@ def main() -> None:
         p.add_argument("--max-seq", type=int, default=1280)
     t = sub.choices["train"]
     t.add_argument("--out", help="결과 폴더 (기본 runs/<날짜>)")
+    t.add_argument("--resume", help="멈춘 학습 폴더(runs/<날짜>) — 마지막 체크포인트부터 이어 함, 결과는 그 안 resume-<번째>/")
     t.add_argument("--rank", type=int, default=16)
     t.add_argument("--alpha", type=float, default=16.0, help="scale = alpha / rank (Unsloth·PEFT와 같은 뜻)")
     t.add_argument("--dropout", type=float, default=0.0)

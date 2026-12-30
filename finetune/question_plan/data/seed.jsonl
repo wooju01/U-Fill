@@ -711,3 +711,87 @@
 {"id": "x040", "split": "test", "q": "인사돌 오래 먹어도 돼?", "kind": "drug", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
 {"id": "x041", "split": "test", "q": "점심 메뉴 추천 좀", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
 {"id": "x042", "split": "test", "q": "ㅋㅋㅋ 너 진짜 똑똑하다", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "test-20261229"}
+{"id": "t4001", "split": "train", "q": "임산부가 날달걀 들어간 음식 먹어도 괜찮을까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4002", "split": "train", "q": "임신 7개월인데 초밥 먹고 싶어", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4003", "split": "train", "q": "임신 중에 커피는 하루 몇 잔까지 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4004", "split": "train", "q": "배 속에 아기 있는데 맥주 한 모금도 안 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4005", "split": "train", "q": "임신 초기에 육회 먹어도 되나요", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4006", "split": "train", "q": "임신했는데 매운 거 먹으면 아기한테 안 좋아?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4007", "split": "train", "q": "임산부 사우나 가도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4008", "split": "train", "q": "모유 수유하는데 녹차 마셔도 되나", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4009", "split": "train", "q": "수유 중인데 와인 한 잔 마셔도 될까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4010", "split": "train", "q": "젖 먹이는 엄마가 매운 음식 먹으면 아기가 설사해?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4011", "split": "train", "q": "수유 기간에 다이어트 해도 괜찮아?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4012", "split": "train", "q": "돌 지난 아기한테 꿀 먹여도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4013", "split": "train", "q": "세 살 아이한테 우유 대신 두유 줘도 될까", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4014", "split": "train", "q": "감기 걸린 애한테 아이스크림 줘도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4015", "split": "train", "q": "80대 아버지가 밤마다 막걸리를 드시는데 괜찮을까요", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4016", "split": "train", "q": "할머니가 당뇨인데 떡 드셔도 될까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4017", "split": "train", "q": "통풍 있는데 맥주 대신 소주는 괜찮아?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4018", "split": "train", "q": "신장 안 좋은 사람이 칼륨 많은 과일 먹어도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4019", "split": "train", "q": "임산부가 먹어도 되는 변비약 있어?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "변비", "src": "v4-20261229"}
+{"id": "t4020", "split": "train", "q": "수유 중에 먹어도 되는 알레르기약 있을까", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "알레르기", "src": "v4-20261229"}
+{"id": "t4021", "split": "train", "prev": "운동하고 나서 종아리가 땡겨", "q": "먹는 건 빼고 발라서 쓰는 거 있어?", "kind": "symptom", "keywords": "근육통", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4022", "split": "train", "prev": "허리가 뻐근하고 아파", "q": "알약 말고 붙이는 파스 있어?", "kind": "symptom", "keywords": "요통", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4023", "split": "train", "prev": "팔이 너무 가려워", "q": "먹지 말고 바를 수 있는 건?", "kind": "symptom", "keywords": "가려움", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4024", "split": "train", "prev": "손등이 긁혀서 피가 났어", "q": "연고로 된 거 있어?", "kind": "symptom", "keywords": "상처", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4025", "split": "train", "prev": "손에 습진이 생겼어", "q": "크림 같은 걸로 추천해 줘", "kind": "symptom", "keywords": "습진", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4026", "split": "train", "prev": "손목 관절이 시큰거려", "q": "붙이는 것도 있나?", "kind": "symptom", "keywords": "관절통", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4027", "split": "train", "prev": "발에 무좀이 생긴 것 같아", "q": "바르는 약으로 찾아 줘", "kind": "symptom", "keywords": "무좀", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4028", "split": "train", "prev": "부딪힌 데가 멍들고 아파", "q": "파스 종류로 알려줘", "kind": "symptom", "keywords": "타박상", "form": "바르는", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4029", "split": "train", "prev": "밤마다 기침이 나", "q": "아이가 먹을 수 있는 걸로 알려줘", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4030", "split": "train", "prev": "콧물이 줄줄 흘러", "q": "우리 애도 먹을 수 있는 거로", "kind": "symptom", "keywords": "콧물", "form": "어린이", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4031", "split": "train", "prev": "열이 나고 으슬으슬해", "q": "어린이용으로 찾아 줘", "kind": "symptom", "keywords": "발열", "form": "어린이", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4032", "split": "train", "prev": "설사를 자꾸 해", "q": "애기한테 먹일 수 있는 걸로", "kind": "symptom", "keywords": "설사", "form": "어린이", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4033", "split": "train", "prev": "무릎이 시큰거려", "q": "거기 나온 것 중에 파스는 없어?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4034", "split": "train", "prev": "목이 따갑고 아파", "q": "그 중에서 아이가 먹어도 되는 건 뭐야?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v4-20261229"}
+{"id": "t4035", "split": "train", "prev": "나 당뇨약 먹고 있어", "q": "종합감기약 먹어도 될까?", "kind": "caution", "keywords": "당뇨", "form": "", "drug_type": "감기", "src": "v4-20261229"}
+{"id": "t4036", "split": "train", "prev": "녹내장이 있어서 안약 넣고 있어", "q": "코감기약 사 먹어도 되나?", "kind": "caution", "keywords": "녹내장", "form": "", "drug_type": "콧물", "src": "v4-20261229"}
+{"id": "t4037", "split": "train", "prev": "위염이 있어", "q": "그럼 진통제는 괜찮아?", "kind": "caution", "keywords": "위염", "form": "", "drug_type": "통증", "src": "v4-20261229"}
+{"id": "t4038", "split": "train", "prev": "70대인데 밤에 잠이 안 와", "q": "수면유도제 먹어 봐도 될까", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "불면", "src": "v4-20261229"}
+{"id": "t4039", "split": "train", "prev": "천식이 있는데 요즘 기침이 심해", "q": "기침약 먹어도 돼?", "kind": "caution", "keywords": "천식", "form": "", "drug_type": "기침", "src": "v4-20261229"}
+{"id": "t4040", "split": "train", "prev": "두 돌 아기가 열이 나", "q": "해열제 먹여도 괜찮을까?", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "발열", "src": "v4-20261229"}
+{"id": "t4041", "split": "train", "q": "소변 보기 힘든 전립선 비대증인데 콧물약 먹어도 돼?", "kind": "caution", "keywords": "전립선 비대증", "form": "", "drug_type": "콧물", "src": "v4-20261229"}
+{"id": "t4042", "split": "train", "q": "갑상선 기능 항진증인데 코감기약 괜찮을까", "kind": "caution", "keywords": "갑상선 기능 항진증", "form": "", "drug_type": "콧물", "src": "v4-20261229"}
+{"id": "t4043", "split": "train", "q": "심장병 있으면 종합감기약 먹으면 안 돼?", "kind": "caution", "keywords": "심장병", "form": "", "drug_type": "감기", "src": "v4-20261229"}
+{"id": "t4044", "split": "train", "q": "간 수치가 높다고 들었는데 종합감기약 먹어도 돼?", "kind": "caution", "keywords": "간장애", "form": "", "drug_type": "감기", "src": "v4-20261229"}
+{"id": "t4045", "split": "train", "q": "투석 받는 중인데 소화제 먹어도 될까?", "kind": "caution", "keywords": "신장애", "form": "", "drug_type": "소화불량", "src": "v4-20261229"}
+{"id": "t4046", "split": "train", "prev": "당뇨 때문에 메트포르민 먹고 있어", "q": "감기약 같이 먹어도 돼?", "kind": "interaction", "keywords": "메트포르민", "form": "", "drug_type": "감기", "src": "v4-20261229"}
+{"id": "t4047", "split": "train", "prev": "피 묽게 하는 약 먹는 중이야", "q": "진통제 먹어도 괜찮아?", "kind": "interaction", "keywords": "항응고제", "form": "", "drug_type": "통증", "src": "v4-20261229"}
+{"id": "t5001", "split": "train", "q": "감기 기운이 있는데 오늘 회식에서 소주 마셔도 될까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5002", "split": "train", "q": "소주 마시고 나서 감기 기운이 심해졌는데 뭐 먹으면 좋아?", "kind": "symptom", "keywords": "감기", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5003", "split": "train", "q": "감기약 먹는 중인데 소주 한 잔 정도는 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기", "src": "v5-20261230"}
+{"id": "t5004", "split": "train", "q": "요즘 위가 쓰린데 맥주 마셔도 되나", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5005", "split": "train", "q": "맥주 마시고 위가 쓰린데 먹을 약 있어?", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5006", "split": "train", "q": "위장약 먹은 날 맥주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "속쓰림", "src": "v5-20261230"}
+{"id": "t5007", "split": "train", "q": "두통이 있는 날 와인 한 잔 마셔도 괜찮을까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5008", "split": "train", "q": "와인 마시고 다음 날 머리가 지끈거리는데 뭐 먹지?", "kind": "symptom", "keywords": "두통", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5009", "split": "train", "q": "진통제 먹고 와인 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "통증", "src": "v5-20261230"}
+{"id": "t5010", "split": "train", "q": "속이 메스꺼운데 막걸리 마셔도 될까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5011", "split": "train", "q": "막걸리 마시고 속이 울렁거리는데 먹을 거 있어?", "kind": "symptom", "keywords": "구역", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5012", "split": "train", "q": "멀미약 먹고 막걸리 마셔도 되나", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "멀미", "src": "v5-20261230"}
+{"id": "t5013", "split": "train", "q": "잠이 안 오는데 맥주 한 캔 마시고 자도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5014", "split": "train", "q": "술 마신 날 잠을 설쳤는데 먹을 약 있을까", "kind": "symptom", "keywords": "불면", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5015", "split": "train", "q": "수면유도제 먹고 맥주 마셔도 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "불면", "src": "v5-20261230"}
+{"id": "t5016", "split": "train", "q": "배탈 났는데 술자리 가도 될까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5017", "split": "train", "q": "어제 술 마시고 설사를 계속하는데 뭐 먹으면 돼?", "kind": "symptom", "keywords": "설사", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5018", "split": "train", "q": "지사제 먹은 날 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "설사", "src": "v5-20261230"}
+{"id": "t5019", "split": "train", "q": "구토하고 나서 목구멍이 쓰라려", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5020", "split": "train", "q": "토한 다음부터 목이 따끔거리고 쓰려", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5021", "split": "train", "q": "여러 번 토했더니 목이 화끈거려", "kind": "symptom", "keywords": "인후통", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5022", "split": "train", "q": "구토하고 나서 속이 쓰라려", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5023", "split": "train", "q": "토한 다음부터 명치가 쓰려", "kind": "symptom", "keywords": "속쓰림", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5024", "split": "train", "prev": "콧물이 계속 나", "q": "수유 중인데 먹어도 괜찮아?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5025", "split": "train", "prev": "머리가 지끈거려", "q": "고혈압이 있는데 먹어도 되나요?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5026", "split": "train", "prev": "허리가 쑤셔", "q": "우리 엄마가 70대인데 드셔도 돼?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5027", "split": "train", "prev": "열이 나고 오한이 들어", "q": "나 말고 다섯 살 조카가 먹을 건데", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5028", "split": "train", "prev": "속이 더부룩하고 소화가 안 돼", "q": "임신 중이면 괜찮아?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5029", "split": "train", "prev": "열이 나고 머리가 아파", "q": "천식 있는 사람도 먹어도 돼?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5030", "split": "train", "prev": "콧물이 계속 나", "q": "수유 중에 먹으면 안 되는 약이 있어?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5031", "split": "train", "prev": "머리가 지끈거려", "q": "고혈압 환자가 조심해야 하는 진통제 있어?", "kind": "caution", "keywords": "고혈압", "form": "", "drug_type": "통증", "src": "v5-20261230"}
+{"id": "t5032", "split": "train", "prev": "콧물이 계속 나", "q": "근데 기침도 나", "kind": "symptom", "keywords": "기침", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5033", "split": "train", "prev": "허리가 쑤셔", "q": "허리 말고 무릎도 아픈데", "kind": "symptom", "keywords": "관절통", "form": "", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5034", "split": "train", "prev": "위가 쓰려 근데 나 말고 여섯 살 아이가 먹을 거야", "q": "그럼 뭘 먹여야 해?", "kind": "symptom", "keywords": "속쓰림", "form": "어린이", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5035", "split": "train", "prev": "기침이 심해 근데 네 살 딸이 먹을 거야", "q": "그러면 애는 어떤 약을 먹어야 돼?", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5036", "split": "train", "prev": "어깨 근육이 뭉쳐서 아파 근데 먹는 약은 못 먹어", "q": "그럼 바르는 걸로는 뭐가 있어?", "kind": "symptom", "keywords": "근육통", "form": "바르는", "drug_type": "", "src": "v5-20261230"}
+{"id": "t5037", "split": "train", "prev": "머리가 아파 근데 나 임신 중이야", "q": "그럼 임산부는 뭘 먹을 수 있어?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "두통", "src": "v5-20261230"}
