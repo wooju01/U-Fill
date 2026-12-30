@@ -37,6 +37,7 @@ from app.core import llm_server
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import setup_logging
+from app.middleware.photo_gate import PhotoGateMiddleware
 from app.schemas.common import DISCLAIMER
 
 ROUTERS = [
@@ -104,6 +105,9 @@ def create_app() -> FastAPI:
         stop_watching.set()
 
     app = FastAPI(title="U-Fill API", version="0.1.0", description=DISCLAIMER, lifespan=lifespan)
+
+    # 사진 동시 상한. request_id보다 먼저 넣어 안에서 돌게 한다 (거절 응답에도 ID가 붙게).
+    app.add_middleware(PhotoGateMiddleware)
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
