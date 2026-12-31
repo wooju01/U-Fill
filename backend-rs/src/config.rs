@@ -50,8 +50,8 @@ pub struct Settings {
     pub vision_model: String,
     pub vision_timeout_seconds: f64,
     pub llm_base_url: String,
-    /// 사진 동시 처리 시작 상한. `PHOTO_INITIAL_CONCURRENT`, 기본 4 (DB풀 5보다 작게).
-    pub photo_initial_concurrent: usize,
+    /// 사진 동시 처리 시작 상한. `PHOTO_INITIAL_CONCURRENT`, 비우면 코어 수로 계산한다.
+    pub photo_initial_concurrent: Option<usize>,
     /// 사진 적응 하한. `PHOTO_MIN_CONCURRENT`, 기본 1.
     pub photo_min_concurrent: usize,
     /// 사진 적응 상한. `PHOTO_MAX_CONCURRENT`, 기본 8.
@@ -173,6 +173,21 @@ fn parse_bool(
     match get(vars, names) {
         None => Ok(default),
         Some(v) => parse_bool_flag(&v).ok_or(ConfigError::Invalid { name, value: v }),
+    }
+}
+
+/// 숫자 값 (없을 수 있음). 비워 두면 `None`, 적혀 있으면 반드시 형식에 맞아야 한다.
+fn parse_opt_num<T: std::str::FromStr>(
+    vars: &HashMap<String, String>,
+    names: &[&str],
+    name: &'static str,
+) -> Result<Option<T>, ConfigError> {
+    match get(vars, names) {
+        None => Ok(None),
+        Some(v) => v
+            .parse()
+            .map(Some)
+            .map_err(|_| ConfigError::Invalid { name, value: v }),
     }
 }
 
@@ -363,11 +378,10 @@ impl Settings {
                 "VISION_TIMEOUT_SECONDS",
                 300.0,
             )?,
-            photo_initial_concurrent: parse_num(
+            photo_initial_concurrent: parse_opt_num(
                 vars,
                 &["PHOTO_INITIAL_CONCURRENT"],
                 "PHOTO_INITIAL_CONCURRENT",
-                4_usize,
             )?,
             photo_min_concurrent: parse_num(
                 vars,

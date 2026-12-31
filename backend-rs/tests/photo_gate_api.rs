@@ -150,3 +150,30 @@ async fn released_permit_serves_again() {
     assert_eq!(status, axum::http::StatusCode::OK);
     assert!(body.get("drugs").is_some(), "채팅 사진 응답 모양");
 }
+
+#[test]
+fn initial_computed_from_cores_when_unset() {
+    // 시작 상한을 안 적으면 코어 수로 계산한다 (이 기기 16스레드면 4).
+    let vars = common::mock_vars();
+    let settings = ufill::config::Settings::from_map(&vars, false).unwrap();
+    assert_eq!(settings.photo_initial_concurrent, None);
+    let gate = ufill::photo_gate::PhotoGate::from_settings(&settings);
+    let cores = std::thread::available_parallelism().unwrap().get();
+    assert_eq!(gate.current_limit(), ufill::photo_gate::computed_initial(cores));
+    assert!((1..=8).contains(&gate.current_limit()));
+}
+
+#[test]
+fn initial_env_overrides_computed() {
+    // 직접 적으면 계산보다 우선하고, 범위를 벗어나면 자른다.
+    let mut vars = common::mock_vars();
+    vars.insert("PHOTO_INITIAL_CONCURRENT".to_string(), "6".to_string());
+    let settings = ufill::config::Settings::from_map(&vars, false).unwrap();
+    let gate = ufill::photo_gate::PhotoGate::from_settings(&settings);
+    assert_eq!(gate.current_limit(), 6);
+
+    vars.insert("PHOTO_INITIAL_CONCURRENT".to_string(), "99".to_string());
+    let settings = ufill::config::Settings::from_map(&vars, false).unwrap();
+    let gate = ufill::photo_gate::PhotoGate::from_settings(&settings);
+    assert_eq!(gate.current_limit(), 8, "최대 8로 자른다");
+}

@@ -59,14 +59,37 @@ pub struct PhotoGateConfig {
     pub adaptive: bool,
 }
 
+/// 코어 수로 시작 상한을 계산한다. 사진 1건이 디코딩·리사이즈로 코어 하나를
+/// 잠깐 쓰므로 4코어당 1와이드로 잡는다. DB풀 5는 사진 경로에서 병목이 아님을
+/// 측정으로 확인해서 계산에 넣지 않는다.
+pub fn computed_initial(cores: usize) -> usize {
+    (cores / 4).clamp(1, 8)
+}
+
 impl PhotoGateConfig {
     /// 설정값으로 만든다. 어긋난 값은 평탄화한다 (최소 1, 최소≤시작≤최대).
+    /// 시작 상한을 직접 적지 않았으면 코어 수로 계산한다.
     pub fn from_settings(settings: &crate::config::Settings) -> Self {
         let min_limit = settings.photo_min_concurrent.max(1);
         let max_limit = settings.photo_max_concurrent.max(min_limit);
-        let initial = settings
-            .photo_initial_concurrent
-            .clamp(min_limit, max_limit);
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let computed = computed_initial(cores);
+        let initial = match settings.photo_initial_concurrent {
+            None => {
+                let initial = computed.clamp(min_limit, max_limit);
+                tracing::info!(
+                    "사진 초기 상한 계산: 코어 {cores} ÷ 4 = {computed} (최종 {initial})"
+                );
+                initial
+            }
+            Some(explicit) => {
+                let initial = explicit.clamp(min_limit, max_limit);
+                tracing::info!(
+                    "사진 초기 상한 직접 지정: {initial} (계산값 {computed} 무시, 코어 {cores})"
+                );
+                initial
+            }
+        };
         Self {
             initial,
             min_limit,
@@ -333,6 +356,17 @@ mod tests {
     fn feed(gate: &PhotoGate, ms: f64, is_error: bool) {
         gate.record(ms, is_error);
         gate.reconcile();
+    }
+
+    #[test]
+    fn computed_initial_follows_cores() {
+        // 4코어당 1와이드, 1~8로 자른다.
+        assert_eq!(computed_initial(1), 1);
+        assert_eq!(computed_initial(4), 1);
+        assert_eq!(computed_initial(8), 2);
+        assert_eq!(computed_initial(16), 4);
+        assert_eq!(computed_initial(32), 8);
+        assert_eq!(computed_initial(64), 8);
     }
 
     #[tokio::test]
