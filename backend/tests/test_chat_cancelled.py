@@ -9,7 +9,7 @@ from app.dependencies import drug_label_dep, web_search_dep
 from app.main import app
 from app.providers.drug_label.base import DrugLabel, LabelSection
 from app.providers.drug_label.mfds import MfdsDrugLabel
-from app.rules.chat_guard import LOOKUP_FAILED_NOTE, cancelled_note
+from app.rules.chat_guard import cancelled_note
 from app.services.chat_tools.base import is_other_drug
 from tests.test_chat import _ask, _EmptyWeb, _login, _PlanningLLM, _stream, _use_llm  # noqa: F401
 
@@ -52,28 +52,6 @@ def _shown(response):
 def test_note_wording():
     assert cancelled_note("가나정(성분)", "취하", "20240207") == NOTE
     assert cancelled_note("다라캡슐", "유효기간만료", None).startswith("다라캡슐은 식약처 허가 유효기간이 끝난 약이에요. 지금")
-
-
-def test_cancelled_drug_is_told_first(client, use_label):
-    use_label([_label()])
-    _use_llm(_PlanningLLM(("lookup_drug_label", "가나정")))
-    response = _stream(client, "가나정 부작용 알려줘")[-1]["response"]
-    assert response["reply"].startswith(NOTE) and response["reply"].count("취하된") == 1
-    assert _shown(response).startswith(NOTE)
-
-
-def test_active_drug_has_no_note(client, use_label):
-    use_label([_label(cancelled="")])
-    _use_llm(_PlanningLLM(("lookup_drug_label", "가나정")))
-    assert "허가가" not in _ask(client, "가나정 부작용 알려줘")["reply"]
-
-
-def test_not_found_reply_is_visible_in_blocks(client, use_label):
-    use_label([])
-    _use_llm(_PlanningLLM(("lookup_drug_label", "가나정")))
-    response = _stream(client, "가나정 부작용 알려줘")[-1]["response"]
-    assert LOOKUP_FAILED_NOTE not in response["reply"]
-    assert _shown(response) == response["reply"] != ""
 
 
 @pytest.mark.parametrize(

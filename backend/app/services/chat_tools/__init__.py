@@ -31,7 +31,6 @@ from app.services.chat_tools.labels import (  # noqa: F401
     shorten,
     _section_lines,
     _label_result,
-    lookup_drug_label,
     search_encyclopedia,
 )
 from app.services.chat_tools.our_drugs import (  # noqa: F401

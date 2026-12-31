@@ -35,7 +35,7 @@ def test_chat_falls_back_to_web(client):
     messages = [{"role": "user", "content": "타이레놀이 뭐야?"}]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
     assert body["sources"] == [] and body["web_sources"][0]["url"].startswith("https://")
-    assert body["tools_used"] == ["우리 약 정보 검색", "식약처 약 설명서", "백과사전 검색"]
+    assert body["tools_used"] == ["우리 약 정보 검색", "백과사전 검색"]
     assert body["reply"].startswith("[mock 답변]")
     # 안내 문구는 답변 글이 아니라 화면이 web_sources를 보고 표시한다 (대화 기록에 섞여 중복되지 않도록)
     assert "확인되지 않은" not in body["reply"]
@@ -77,8 +77,8 @@ def test_chat_follow_up_uses_previous_question(client):
         {"role": "user", "content": "그럼 술은 마셔도 돼?"},
     ]
     body = assert_ok(client.post("/api/v1/chat", json={"messages": messages}))
-    # 술 질문은 식약처 설명서(주의사항·상호작용)부터 찾는다 (음식 주의 도구는 뺐음). 앞 질문의 약 이름(와파린)으로 찾는다
-    assert body["tools_used"][0] == "식약처 약 설명서"
+    # 술 질문은 우리 약 데이터 설명서(주의사항·상호작용)부터 찾는다 (식약처 API 도구는 뺐음). 앞 질문의 약 이름(와파린)으로 찾는다
+    assert body["tools_used"][0] == "우리 약 정보 검색"
     assert all("와파린" in s["query"] for s in body["steps"]) and "지난 대화 참고" in body["reply"]
 
 
@@ -218,7 +218,7 @@ def test_agent_gets_keyword_hint_but_decides_itself(client):
     _use_llm(llm)
     body = _ask(client, "항응고정이랑 같이 먹으면 안 되는 음식 있어?")
     # 음식 질문의 힌트는 식약처 설명서(상호작용·주의사항). 음식 주의 도구는 없다 (음식 데이터는 넣지 않기로 함)
-    assert "[Hint]" in llm.plans[0] and "lookup_drug_label" in llm.plans[0] and "get_food_cautions" not in llm.plans[0]
+    assert "[Hint]" in llm.plans[0] and "search_our_drugs" in llm.plans[0] and "get_food_cautions" not in llm.plans[0]
     assert body["tools_used"] == ["백과사전 검색"]
 
 
@@ -237,7 +237,7 @@ def test_agent_repeating_same_search_is_redirected(client):
     llm = _PlanningLLM(("search_our_drugs", "타이레놀"), ("search_our_drugs", "타이레놀"))
     _use_llm(llm)
     body = _ask(client, "타이레놀 부작용 알려줘")
-    assert body["tools_used"][:2] == ["우리 약 정보 검색", "식약처 약 설명서"]
+    assert body["tools_used"][:2] == ["우리 약 정보 검색", "백과사전 검색"]
 
 
 def test_no_food_tool_in_agent():
@@ -246,7 +246,7 @@ def test_no_food_tool_in_agent():
     from app.services.chat_tools import TOOLS
 
     assert "get_food_cautions" not in TOOLS
-    assert keyword_hints("타이레놀 먹고 술 마셔도 돼?") == ["lookup_drug_label"]
+    assert keyword_hints("타이레놀 먹고 술 마셔도 돼?") == ["search_our_drugs"]
 
 
 class _NumberWeb(WebSearchProvider):
@@ -407,7 +407,7 @@ class _StreamingLLM(_PlanningLLM):
 def test_food_words_drop_interaction_hint():
     from app.services.chat import keyword_hints
 
-    assert keyword_hints("같이 먹으면 안되는 음식") == ["lookup_drug_label"]
+    assert keyword_hints("같이 먹으면 안되는 음식") == ["search_our_drugs"]
     assert keyword_hints("같이 먹으면 안되는 약은?") == ["check_interactions"]
 
 
@@ -417,13 +417,13 @@ def test_ai_query_keeps_drug_names_only_and_thought_has_no_conclusion(client):
             if self.plans:
                 return {"thought": "", "action": "answer", "query": ""}
             self.plans.append(system)
-            return {"thought": "콜라와 타이레놀 상호작용 정보가 없습니다. 따라서 안전하다고 볼 수 있습니다.", "action": "lookup_drug_label", "query": "콜라 타이레놀 상호작용"}
+            return {"thought": "콜라와 타이레놀 상호작용 정보가 없습니다. 따라서 안전하다고 볼 수 있습니다.", "action": "search_encyclopedia", "query": "콜라 타이레놀 상호작용"}
 
     _use_llm(ConcludingLLM())
     body = _ask(client, "타이레놀 콜라랑 먹어도 돼?")
     step = body["steps"][0]
     assert step["query"] in ("콜라 타이레놀", "타이레놀 콜라랑 먹어도 돼?")
-    assert step["thought"] == "'식약처 약 설명서' 도구로 찾아볼게요"
+    assert step["thought"] == "'백과사전 검색' 도구로 찾아볼게요"
 
 
 def test_dose_sentence_from_source_is_kept(client):
@@ -478,14 +478,14 @@ def test_thought_without_search_intent_is_replaced():
     from app.services.chat import _clean_thought
 
     # 찾는다는 말 없이 사실을 단정한 생각은 화면에 보이지 않게 바꾼다
-    assert _clean_thought("프라네어캡슐은 탁센의 한 종류예요.", "lookup_drug_label") == "'식약처 약 설명서' 도구로 찾아볼게요"
-    assert _clean_thought("프라네어캡슐 정보를 찾아요.", "lookup_drug_label") == "프라네어캡슐 정보를 찾아요."
+    assert _clean_thought("프라네어캡슐은 탁센의 한 종류예요.", "search_encyclopedia") == "'백과사전 검색' 도구로 찾아볼게요"
+    assert _clean_thought("프라네어캡슐 정보를 찾아요.", "search_encyclopedia") == "프라네어캡슐 정보를 찾아요."
 
 
 def test_thought_keeps_only_search_sentences():
     from app.services.chat import _clean_thought
 
-    assert _clean_thought("탁센은 나프록센의 약칭이에요. 나프록센 정보를 찾을게요.", "lookup_drug_label") == "나프록센 정보를 찾을게요."
+    assert _clean_thought("탁센은 나프록센의 약칭이에요. 나프록센 정보를 찾을게요.", "search_encyclopedia") == "나프록센 정보를 찾을게요."
 
 
 class _PerDrugLLM(_PlanningLLM):
@@ -627,7 +627,7 @@ class _OverviewLLM(_PlanningLLM):
 
 
 def test_specific_question_does_not_use_overview(client):
-    llm = _OverviewLLM({}, "lookup_drug_label")
+    llm = _OverviewLLM({}, "search_encyclopedia")
     _use_llm(llm)
     _ask(client, "감기약 부작용 알려줘")
     assert llm.overview_calls == 0
@@ -692,7 +692,7 @@ class _RepeatingLLM(_PlanningLLM):
 class _ThinkingStreamLLM(_PlanningLLM):
     """계획 JSON을 몇 글자씩 흘려 보내는 가짜 LLM (첫 계획만 정해 둔 생각, 그다음은 answer)."""
 
-    def __init__(self, thought, action="lookup_drug_label", query="해열진통정"):
+    def __init__(self, thought, action="search_encyclopedia", query="해열진통정"):
         super().__init__()
         self.first = {"thought": thought, "action": action, "query": query}
 
@@ -740,28 +740,6 @@ def test_partial_thought_reads_unfinished_json():
     # 끝나지 않은 마지막 낱말은 기다린다 ('없' → '없습니다'가 반쯤 보이지 않게)
     assert _visible_thought("설명서에서 찾", False) == "설명서에서"
     assert _visible_thought("정보가 없습니다 그래서", False) is None
-
-
-def test_label_lookup_skips_food_words():
-    # '콜라'로 식약처를 찾으면 콜라잘캡슐이 걸린다 — 음식 낱말은 약 이름 검색에 넣지 않는다
-    from app.services.chat_tools import lookup_drug_label
-
-    seen = []
-
-    class Label:
-        def lookup(self, query, max_results=3, need=()):
-            seen.append(query)
-            return []
-
-    class Ctx:
-        label, search_text, found_labels = Label(), "타이레놀 콜라랑 같이 먹어도 돼?", []
-        last_question = asked = search_text
-
-    lookup_drug_label(Ctx())
-    assert seen == ["타이레놀 같이 먹어도 돼?"]
-    Ctx.search_text = "콜라"
-    seen.clear()
-    assert lookup_drug_label(Ctx()).observation == "" and seen == []
 
 
 def test_rank_prefers_asked_form_then_tablet():
@@ -831,7 +809,7 @@ class _ReasoningLLM(_PlanningLLM):
 
 
 def test_reasoning_streams_before_answer_and_saved_as_block(client):
-    llm = _ReasoningLLM("lookup_drug_label")
+    llm = _ReasoningLLM("search_encyclopedia")
     _use_llm(llm)
     events = _stream(client, "해열진통정 부작용 알려줘")
     kinds = [e["type"] for e in events]

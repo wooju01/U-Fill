@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.services.chat_tools.base import ToolContext, ToolResult
-from app.services.chat_tools.labels import lookup_drug_label, search_encyclopedia
+from app.services.chat_tools.labels import search_encyclopedia
 from app.services.chat_tools.our_drugs import search_our_drugs
 from app.services.chat_tools.records import get_my_records
 from app.services.chat_tools.interactions import check_interactions
@@ -22,13 +22,7 @@ TOOLS: dict[str, Tool] = {
     t.name: t
     for t in (
         Tool("search_our_drugs", "우리 약 정보 검색", "Drug information registered in our service (efficacy, usage, cautions, side effects). Use first for questions about a drug.", search_our_drugs),
-        Tool(
-            "lookup_drug_label",
-            "식약처 약 설명서",
-            "Official Korean drug labels (e약은요 and permit data). Includes side effects, interactions, and cautions (including alcohol and food). Use when our drug data lacks the answer or when asked about taking with alcohol or food.",
-            lookup_drug_label,
-        ),
-        Tool("search_encyclopedia", "백과사전 검색", "Naver encyclopedia and Wikipedia summaries (unverified information). Use only when the official labels have nothing.", search_encyclopedia),
+        Tool("search_encyclopedia", "백과사전 검색", "Web search of trusted Korean health sites (summaries, unverified). Use when our drug data has nothing.", search_encyclopedia),
         Tool(
             "get_my_records",
             "내 약·내 기록",
@@ -67,7 +61,9 @@ def run_tool(action: str, ctx: ToolContext) -> ToolResult:
 
 
 # 약 자체에 대한 질문을 찾는 순서 (AI에게 알려 주고, AI가 결과 없이 멈추면 규칙이 이 순서로 이어 간다)
-SEARCH_CHAIN = ("search_our_drugs", "lookup_drug_label", "search_encyclopedia")
+# (2026-12-31) 식약처 API 실시간 조회(식약처 약 설명서 도구)는 채팅에서 뺌 — 응답이 1~30초로 들쭉날쭉해서.
+# 우리 약 데이터(덤프)에 없으면 웹 검색으로 보충한다
+SEARCH_CHAIN = ("search_our_drugs", "search_encyclopedia")
 
 # 도구가 필요 없는 인사·감사·잡담
 NO_TOOL = "none"

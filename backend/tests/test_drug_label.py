@@ -164,28 +164,6 @@ def test_lookup_goes_on_when_a_step_fails():
     assert not _ordered(EMPTY)[0].lookup("해열정").failed
 
 
-def test_label_tool_picks_sections_from_last_question_only():
-    from types import SimpleNamespace
-
-    from app.services.chat_tools import lookup_drug_label
-
-    label = DrugLabel(
-        "프라네어캡슐", "나제약", "식약처 의약품 제품 허가정보", "https://x",
-        [LabelSection("효능", "천식"), LabelSection("부작용", "쇼크"), LabelSection("주의사항", "유당")],
-    )
-    ctx = SimpleNamespace(
-        label=SimpleNamespace(lookup=lambda q, need=(): [label]),
-        search_text="프라네어캡슐",
-        # 최근 질문을 합친 것 — 앞 질문의 '뭐야'가 섞여 있다
-        asked="탁센 뭐야? 요약해서 알려줘 프라네어캡슐은?",
-        last_question="프라네어캡슐은?",
-        found_labels=[],
-    )
-    result = lookup_drug_label(ctx)
-    # 마지막 질문에 항목 낱말이 없으니 기본(효능·부작용·주의사항)을 넘긴다
-    assert [s.section_type for s in result.label_sources] == ["효능", "부작용", "주의사항"]
-
-
 def test_parse_permit_reads_prescription_flag():
     from app.providers.drug_label.mfds import parse_permit
 

@@ -78,14 +78,15 @@ _NOT_DRUG_WORDS = {
 # 검색에 쓸 최근 사용자 질문 수 ("그럼 술은?" 같은 이어지는 질문도 앞 질문의 약 이름으로 찾도록)
 _SEARCH_TURNS = 3
 
-FOOD_HINT = "lookup_drug_label"
+# 술·음식 질문: 우리 약 데이터의 설명서(상호작용·주의사항)로 찾는다 (2026-12-31 식약처 API 도구를 뺌)
+FOOD_HINT = "search_our_drugs"
 RECORDS_BY_DATE = "get_my_records"  # 실험: 내 정보 도구 하나
 # 내 정보(내 약·내 기록)를 보는 도구 — 약 이름 도구가 못 찾았을 때 힌트에 있으면 이쪽으로 (아래 decide 안전망)
 _RECORD_TOOLS = (RECORDS_BY_DATE,)
 # 힌트 키워드 (결정하지 않고 AI에게 알려만 준다). 맞는 것을 모두 알려 준다
 _KEYWORD_HINTS: tuple[tuple[str, str], ...] = (
     (r"같이|함께|병용|겹치|중복", "check_interactions"),
-    # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 술·음식 질문은 식약처 설명서의 상호작용·주의사항으로 찾는다
+    # 음식 주의 데이터는 넣지 않기로 함(팀 결정) — 술·음식 질문은 우리 약 데이터 설명서의 상호작용·주의사항으로 찾는다
     (r"술|음주|자몽|우유|커피|콜라|주스|녹차|음식", FOOD_HINT),
     # '지금 먹는 약은 뭐야?'처럼 '내'가 없어도 내 약을 묻는 말 (실측: 힌트가 없어 '지금'으로 우리 약·식약처·백과사전을 찾음)
     # '최근에 먹은 약'은 약을 받은 최근 날짜의 기록(1회·1일·일수까지)을 보는 게 맞다 — 내 약 목록은 오늘 먹는 약 위주
@@ -165,7 +166,7 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
     """AI 대신 규칙이 다음 행동을 정한다.
 
     결과가 하나라도 있으면 답하기. 첫 단계면 힌트(없으면 우리 약 검색).
-    결과가 없으면 약 정보 순서(우리 데이터 → 식약처 → 백과사전)에서 아직 안 쓴 것.
+    결과가 없으면 약 정보 순서(우리 데이터 → 웹 검색)에서 아직 안 쓴 것.
     약 정보 순서로도 못 찾았으면 힌트의 특별 도구(병용·내 기록·증상) 중 안 쓴 것을 태운다.
     """
     if _has_result(done):
@@ -175,9 +176,9 @@ def rule_next(done: list[_Step], hints: list[str]) -> str:
     used = {s.action for s in done}
     if SYMPTOM_ACTION in hints and SYMPTOM_ACTION not in used:
         return SYMPTOM_ACTION
-    # 병용 규칙에서 못 찾았으면 식약처 설명서의 상호작용·주의사항을 먼저 본다 (우리 약 검색엔 병용 정보가 없음)
-    if "check_interactions" in used and "lookup_drug_label" not in used:
-        return "lookup_drug_label"
+    # 병용 규칙에서 못 찾았으면 우리 약 데이터 설명서의 상호작용·주의사항을 먼저 본다
+    if "check_interactions" in used and "search_our_drugs" not in used:
+        return "search_our_drugs"
     nxt = next((tool for tool in SEARCH_CHAIN if tool not in used), None)
     if nxt is not None:
         return nxt

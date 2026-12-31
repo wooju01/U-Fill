@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 
 from app.providers.drug_label.base import DrugLabel
-from app.rules.chat_guard import FOOD_WORDS, cancelled_note
+from app.rules.chat_guard import cancelled_note
 from app.schemas.chat import LabelSource, WebSource
 from app.services.chat_tools.base import ToolContext, ToolResult, is_other_drug
 
@@ -152,20 +152,6 @@ def _label_result(labels: list[DrugLabel], question: str) -> ToolResult:
     sources = [LabelSource(product_name=label.product_name, section_type=t, source=label.source, url=label.url) for t in shown]
     notices = (cancelled_note(label.product_name, label.cancelled, label.cancelled_date),) if label.cancelled else ()
     return ToolResult("\n".join(lines), label_sources=sources, prescription=label.prescription, notices=notices)
-
-
-# 약 이름이 아닌 음식 낱말(rules/chat_guard). 식약처 약 이름 검색에 넣지 않는다
-# (실측: '타이레놀 콜라'에서 타이레놀 조회가 비자 '콜라'로 콜라잘캡슐을 찾아 그 설명서로 답함)
-
-
-def lookup_drug_label(ctx: ToolContext) -> ToolResult:
-    """식약처 약 설명서 (의약품 제품 허가정보 → DUR → e약은요). 부작용·상호작용까지 있는 공식 자료."""
-    query = " ".join(w for w in ctx.search_text.split() if re.sub(r"(이랑|랑|하고|와|과|은|는|이|가|을|를|도)$", "", w) not in FOOD_WORDS)
-    question = ctx.last_question or ctx.asked
-    found = ctx.label.lookup(query, need=_needed_topics(question)) if query else []
-    labels = [lb for lb in found if not is_other_drug(ctx, lb.product_name)]
-    ctx.found_labels.extend(labels)
-    return _label_result(labels, question) if labels else ToolResult("", lookup_failed=getattr(found, "failed", False))
 
 
 # 백과사전 제목이 제품 이름인지 ('알비스톨정 5mg(…) - 네이버 지식백과')

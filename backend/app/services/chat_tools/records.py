@@ -12,8 +12,6 @@ from app.services.chat_tools.labels import narcotic_label
 _EFFICACY_LIMIT = 60
 
 
-# 효능을 식약처에서 찾을 때 전체 기다리는 시간 (약마다 동시에 부른다. 실측: 6개 2.1초)
-_EFFICACY_WAIT_SECONDS = 8.0
 _PAREN = re.compile(r"\s*\([^()]*\)")
 _STRENGTH = re.compile(r"\s*\d+(?:\.\d+)?\s*(?:mg|밀리그람|밀리그램|그람|그램|g|mL|ml|밀리리터|mcg|마이크로그램|%)\s*$", re.I)
 
@@ -101,12 +99,10 @@ def _efficacies(
     ids: dict[str, int] | None = None,
     narcotics: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """약마다 효능 한 줄 (키 = 찾기 이름). 우리 약 데이터(약 번호 → 이름) → 없으면 식약처 설명서를 동시에 찾는다.
+    """약마다 효능 한 줄 (키 = 찾기 이름). 우리 약 데이터(약 번호 → 없으면 같은 이름)에서만 찾는다.
 
-    실측: 심평원에서 가져온 약은 약 번호가 거의 없고 우리 약 데이터에도 없어(16개 중 1개) 효능이 하나만 붙었다.
-    식약처에서 찾은 설명서는 채팅의 다른 식약처 결과처럼 응답 뒤 우리 약 데이터에 저장된다(다음부터는 DB).
-    ids를 주면 우리 약 데이터에서 찾은 약 번호를 담는다 (목록의 약 이름 링크, 식약처에서 방금 찾은 약은 아직 번호가 없음).
-    narcotics를 주면 마약류 구분(허가정보 '향정' 등)을 담는다 — 우리 약 데이터의 값 또는 방금 찾은 허가정보의 값.
+    ids를 주면 우리 약 데이터에서 찾은 약 번호를 담는다 (목록의 약 이름 링크).
+    narcotics를 주면 우리 약 데이터의 마약류 구분(허가정보 '향정' 등)을 담는다.
     """
     out: dict[str, str] = {}
     repo = getattr(ctx, "drug_repo", None)
@@ -134,26 +130,7 @@ def _efficacies(
             out[key] = _short_efficacy(body)
         else:
             missing.append(key)
-    label = getattr(ctx, "label", None)
-    if missing and label is not None:
-        from concurrent.futures import ThreadPoolExecutor, wait
-
-        pool = ThreadPoolExecutor(max_workers=min(8, len(missing)))
-        futures = {pool.submit(label.lookup, key, 1): key for key in missing}
-        done, _ = wait(futures, timeout=_EFFICACY_WAIT_SECONDS)
-        pool.shutdown(wait=False, cancel_futures=True)  # 늦은 조회는 기다리지 않는다
-        for future in done:
-            key = futures[future]
-            try:
-                labels = future.result()
-            except Exception:
-                continue
-            hit = next((lb for lb in labels if _core_name(lb.product_name).startswith(key) or key.startswith(_core_name(lb.product_name))), None)
-            if hit is not None and narcotics is not None and (kind := getattr(hit, "narcotic", None)):
-                narcotics[key] = kind
-            if hit is not None and hit.section("효능"):
-                out[key] = _short_efficacy(hit.section("효능"))
-                ctx.found_labels.append(hit)
+    # (2026-12-31) 우리 약 데이터에 없는 약은 식약처 API로 찾지 않는다(채팅에서 실시간 조회를 뺌) — 효능 없이 이름만
     return out
 
 
@@ -266,7 +243,7 @@ def get_my_meds(ctx: ToolContext) -> ToolResult:
         lines.append(summary)
 
     # 답 아래에 규칙이 붙일 약 목록 (모델마다 다르게 옮겨 적지 않게: 괄호 속을 빼고 줄마다 약 하나 + 효능)
-    listing = [f"**지금 먹는 약**\n" + "\n".join(_list_line(m, efficacies, ids, narcotics) for m in current)] if current else []
+    listing = ["**지금 먹는 약**\n" + "\n".join(_list_line(m, efficacies, ids, narcotics) for m in current)] if current else []
     if past:
         by_day: dict[str, list[str]] = {}
         for m in past:

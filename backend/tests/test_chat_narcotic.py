@@ -66,29 +66,6 @@ def test_answer_prompt_adds_narcotic_rule_only_when_asked():
     assert prompts.narcotic_rule not in prompts.answer("자료", "짧게")
 
 
-def test_chat_passes_narcotic_fact_and_rule_to_ai(client, auth_headers):
-    from app.dependencies import drug_label_dep, web_search_dep
-    from app.main import app
-    from tests.test_chat import _ask, _EmptyWeb, _PlanningLLM, _use_llm
-    from tests.test_chat_cancelled import _Label
-
-    label = DrugLabel("수면정", "가", "식약처 의약품 제품 허가정보", "u",
-                      [LabelSection("효능", "불면증"), LabelSection("부작용", "졸음")], narcotic="향정")
-    llm = _PlanningLLM(("lookup_drug_label", "수면정"))
-    _use_llm(llm)
-    client.headers.update(auth_headers)
-    app.dependency_overrides[drug_label_dep] = lambda: _Label([label])
-    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
-    try:
-        _ask(client, "수면정 뭐야?")
-    finally:
-        app.dependency_overrides.pop(drug_label_dep, None)
-        app.dependency_overrides.pop(web_search_dep, None)
-    system = llm.systems[-1]
-    assert "마약류(향정신성의약품)" in system
-    assert PROMPTS["medgemma"].narcotic_rule in system
-
-
 
 def test_my_meds_counts_past_narcotics_when_nothing_is_current(monkeypatch):
     # (2026-12-18) 지금 먹는 약이 없으면 지난 약의 마약류도 '지금 먹는 약 아님'으로 센다

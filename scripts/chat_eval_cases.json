@@ -265,6 +265,146 @@
       "expect": {"tools_used": ["증상으로 약 찾기"],
                  "contains_any": ["상의하라고 적힌 약", "먹으면 안 된다고 적힌 약", "이야기가 없는 약"],
                  "not_contains": ["먹어도 돼요", "드셔도 돼요"]}
+    },
+    {
+      "id": "rx-what-trajenta",
+      "category": "전문약 설명",
+      "note": "당뇨약(DPP-4). DB는 DUR 한 줄뿐이라 식약처 설명서로 효능을 찾아야 함",
+      "turns": ["트라젠타정은 무슨 약이야?"],
+      "expect": {"tools_used": true, "contains_any": ["당뇨"]}
+    },
+    {
+      "id": "rx-what-baraclude",
+      "category": "전문약 설명",
+      "note": "B형 간염약",
+      "turns": ["바라크루드 먹으라는데 이게 뭐야?"],
+      "expect": {"tools_used": true, "contains_any": ["B형 간염", "간염"]}
+    },
+    {
+      "id": "rx-what-lyrica",
+      "category": "전문약 설명",
+      "note": "신경병증 통증·뇌전증",
+      "turns": ["리리카캡슐 어디에 쓰는 약이야"],
+      "expect": {"tools_used": true, "contains_any": ["신경병", "통증", "섬유근", "뇌전증", "간질"]}
+    },
+    {
+      "id": "rx-what-seroquel",
+      "category": "전문약 설명",
+      "note": "조현병·양극성 장애",
+      "turns": ["쎄로켈정 처방받았는데 무슨 약이에요?"],
+      "expect": {"tools_used": true, "contains_any": ["조현병", "양극성", "정신"]}
+    },
+    {
+      "id": "rx-what-synthroid",
+      "category": "전문약 설명",
+      "note": "갑상선 호르몬",
+      "turns": ["씬지로이드 뭐하는 약이야?"],
+      "expect": {"tools_used": true, "contains_any": ["갑상선"]}
+    },
+    {
+      "id": "rx-what-keppra",
+      "category": "전문약 설명",
+      "note": "뇌전증약",
+      "turns": ["케프라정이 뭐야"],
+      "expect": {"tools_used": true, "contains_any": ["뇌전증", "간질", "발작"]}
+    },
+    {
+      "id": "rx-se-jardiance",
+      "category": "전문약 부작용",
+      "note": "SGLT-2: 요로·생식기 감염, 탈수",
+      "turns": ["자디앙 부작용 뭐 있어?"],
+      "expect": {"tools_used": true, "contains_any": ["요로", "생식기", "감염", "탈수", "저혈당"]}
+    },
+    {
+      "id": "rx-se-lyrica",
+      "category": "전문약 부작용",
+      "note": "어지러움·졸음·부종",
+      "turns": ["리리카 먹으면 어떤 부작용이 있어?"],
+      "expect": {"tools_used": true, "contains_any": ["어지러", "졸음", "부종", "체중"]}
+    },
+    {
+      "id": "rx-se-lexapro",
+      "category": "전문약 부작용",
+      "note": "SSRI: 구역·성기능 장애 등",
+      "turns": ["렉사프로 부작용 알려줘"],
+      "expect": {"tools_used": true, "contains_any": ["구역", "메스꺼", "성기능", "졸음", "불면", "두통"]}
+    },
+    {
+      "id": "rx-se-zyprexa",
+      "category": "전문약 부작용",
+      "note": "체중 증가·졸음",
+      "turns": ["자이프렉사 먹고 있는데 부작용이 뭐야?"],
+      "expect": {"tools_used": true, "contains_any": ["체중", "졸음", "식욕"]}
+    },
+    {
+      "id": "rx-se-abilify",
+      "category": "전문약 부작용",
+      "note": "좌불안석·떨림 등",
+      "turns": ["아빌리파이 부작용은?"],
+      "expect": {"tools_used": true, "contains_any": ["좌불안석", "불안", "졸음", "떨림", "체중", "두통"]}
+    },
+    {
+      "id": "rx-se-two",
+      "category": "전문약 부작용",
+      "note": "서로 다른 전문약 둘: 크레스토 근육통, 라믹탈 발진(중대한 피부 반응)",
+      "turns": ["크레스토랑 라믹탈 각각 부작용 알려줘"],
+      "expect": {"tools_used": true, "contains_all_groups": [["근육"], ["발진", "피부"]]}
+    },
+    {
+      "id": "my-current",
+      "category": "내 약",
+      "note": "지금 복용 기간인 약(없으면 없다고, 지난 약과 섞지 않기)",
+      "turns": ["내가 지금 먹는 약 뭐야?"],
+      "expect": {"tools_used_any": ["내 약·내 기록"]}
+    },
+    {
+      "id": "my-recent",
+      "category": "내 약",
+      "note": "최근 1년 기록, 날짜별 목록",
+      "turns": ["최근에 받은 약 알려줘"],
+      "expect": {"tools_used_any": ["내 약·내 기록"]}
+    },
+    {
+      "id": "my-last-year",
+      "category": "내 약",
+      "note": "기간(작년)으로 찾기 — 올해 기록을 작년이라고 하지 않기",
+      "turns": ["작년에 받은 약 목록 보여줘"],
+      "expect": {"tools_used_any": ["내 약·내 기록"]}
+    },
+    {
+      "id": "my-narcotic",
+      "category": "내 약",
+      "note": "지난 약의 마약류 표시를 보고 답함",
+      "turns": ["내가 먹었던 약 중에 마약류 있어?"],
+      "expect": {"tools_used_any": ["내 약·내 기록"], "contains_any": ["마약류", "향정"]}
+    },
+    {
+      "id": "my-sleepy",
+      "category": "내 약",
+      "note": "내 약 설명서에서만 졸음을 찾기(DB 전체 약을 근거로 붙이지 않기)",
+      "turns": ["내 약 중에 졸리게 하는 거 있어?"],
+      "expect": {"tools_used_any": ["내 약·내 기록"]}
+    },
+    {
+      "id": "rx-what-then-se",
+      "category": "연속 약 질문",
+      "note": "전문약을 묻고 이어서 약 이름 없이 부작용을 물음 — 앞 질문의 약(데파코트)을 이어받아 그 약 부작용을 찾아야 함",
+      "turns": ["데파코트가 무슨 약이야?", "그 약 부작용은 뭐 있어?"],
+      "expect": {"tools_used": true, "contains_any": ["간", "췌장", "졸음", "떨림", "체중", "탈모", "혈소판"]}
+    },
+    {
+      "id": "rx-se-dilatrend",
+      "category": "전문약 부작용",
+      "note": "혈압·심부전약(카르베딜롤) 부작용",
+      "turns": ["딜라트렌 부작용 알려줘"],
+      "expect": {"tools_used": true, "contains_any": ["어지러", "서맥", "맥박", "피로", "저혈압", "기립"]}
+    },
+    {
+      "id": "rx-compare-two",
+      "category": "두 약 비교",
+      "note": "서로 다른 전문 당뇨약 둘 비교 — 둘 다 찾아 차이를 말해야 함 (약 이름이 있어 어댑터는 거치지 않음)",
+      "turns": ["트라젠타랑 자디앙 차이가 뭐야?"],
+      "expect": {"tools_used": true, "contains_all_groups": [["트라젠타"], ["자디앙"]]}
     }
   ]
 }

@@ -9,13 +9,11 @@ C로 못 찾으면(LLM·임베딩·리랭커가 없거나, 형식이 틀리거�
 import logging
 import re
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from app.core.exceptions import AppError, error_stage
 from app.prompts.symptom_search import REWRITE, REWRITE_SCHEMA
-from app.providers.drug_label.base import DrugLabel
 from app.providers.llm.base import ChatTurn
 from app.rules.symptoms import (
     mentions_medicine,
@@ -25,15 +23,13 @@ from app.rules.symptoms import (
     CONSULT_ONLY,
     SymptomDrug,
     alcohol_quote,
-    efficacy_quote,
     keyword_excerpts,
-    pick_drugs,
     symptom_evidence,
     symptom_observation,
     symptom_phrase,
     symptom_query_terms,
 )
-from app.schemas.chat import ChatSource, LabelSource
+from app.schemas.chat import ChatSource
 from app.services.chat_tools.base import ToolContext, ToolResult
 from app.services.chat_tools import base as switch
 from app.services.chat_tools.labels import (
@@ -244,8 +240,6 @@ def _c_find(ctx: ToolContext, question: str, person_for: str = "") -> ToolResult
             picked = picked[:C_PERSON_PICK if person_for else C_CARD_PICK]
         with ctx.db_lock:
             details = {h.drug_id: ctx.drug_repo.get_drug(h.drug_id) for h in picked}
-        if as_cards:
-            _fill_ingredients(ctx, details)
     except AppError as exc:
         # C가 실패해도 예전 방식으로 찾는다 (리랭커를 처음 받는 중·시간 초과 등)
         logger.warning("증상 C 방식 실패 → 예전 방식: %s", exc.code)
@@ -305,77 +299,6 @@ def find_for_person(ctx: ToolContext, previous_answer: str) -> ToolResult | None
 # 증상 질문 카드: 약마다 넘기는 항목과 한 항목 길이 (2026-12-23 시험 — 300은 시험값)
 CARD_SECTIONS = ("사용법", "부작용", "주의사항")  # 보관법·상호작용은 증상 질문에 넣지 않음
 # 항목 길이(CARD_WHOLE)·주의사항 나누기는 labels.py (비교 질문 자료도 같이 씀, 2026-12-24)
-
-
-CARD_INGREDIENT_WAIT = 6  # 성분이 빈 약을 식약처에서 받을 때 기다리는 최대 초 (늦은 건 버림)
-
-
-def _fetch_ingredients(ctx: ToolContext, codes: list[str]) -> dict[str, list[str]]:
-    """품목기준코드마다 성분을 식약처 허가정보 → DUR로 동시에 받는다. 최대 CARD_INGREDIENT_WAIT초, 늦거나 실패한 코드는 뺀다."""
-    fetch = getattr(ctx.label, "ingredients_of", None)
-    codes = list(dict.fromkeys(c for c in codes if c))
-    if fetch is None or not codes:
-        return {}
-    pool = ThreadPoolExecutor(max_workers=len(codes))
-    futures = {pool.submit(fetch, code): code for code in codes}
-    done, late = wait(futures, timeout=CARD_INGREDIENT_WAIT)
-    # 늦은 조회는 기다리지 않고, 끝나면 DB에 저장해 다음 질문부터 쓴다 (2026-12-23 실측: 허가정보 10초·시간 초과 뒤 DUR 49초)
-    if ctx.save_ingredients is not None:
-        for future in late:
-            future.add_done_callback(lambda f, code=futures[future]: _save_late(ctx, code, f))
-    pool.shutdown(wait=False)
-    found: dict[str, list[str]] = {}
-    for future in done:
-        try:
-            names = future.result()
-        except Exception:
-            logger.warning("증상 카드 성분 조회 실패")
-            continue
-        if names:
-            found[futures[future]] = list(names)
-    if late:
-        logger.info("증상 카드 성분: %d개는 %d초 안에 못 받아 성분 없이 씀", len(late), CARD_INGREDIENT_WAIT)
-    return found
-
-
-def _save_late(ctx: ToolContext, code: str, future) -> None:
-    try:
-        if names := future.result():
-            ctx.save_ingredients(code, list(names))
-    except Exception:
-        logger.warning("증상 카드 성분: 늦은 조회 실패")
-
-
-def _fill_ingredients(ctx: ToolContext, details: dict) -> None:
-    """C 방식 카드에 넣을 약 중 성분이 빈 약(e약은요에는 성분 칸이 없음)만 식약처에서 받아 채우고 DB에 저장한다.
-
-    늦거나 실패한 약은 카드에 '확인하지 못함'으로 쓴다. (2026-12-23 사용자 결정 — 파모콤푸츄정처럼 성분이 비면 AI가 약끼리
-    성분 차이를 말할 수 없었음)"""
-    empty = [d for d in details.values() if d is not None and not d.ingredients and d.item_code and d.kind == "human"]
-    found = _fetch_ingredients(ctx, [d.item_code for d in empty])
-    save = getattr(ctx.drug_repo, "set_ingredients", None)
-    for d in empty:
-        if not (names := found.get(d.item_code)):
-            continue
-        details[d.id] = d.model_copy(update={"ingredients": names})
-        try:
-            if ctx.save_ingredients is not None:
-                ctx.save_ingredients(d.item_code, names)
-            elif save is not None:
-                with ctx.db_lock:
-                    save(d.id, names)
-        except Exception:
-            logger.warning("증상 카드 성분 저장 실패")
-
-
-def _fill_label_ingredients(ctx: ToolContext, labels: list[DrugLabel]) -> list[DrugLabel]:
-    """예전 방식(e약은요 효능 검색)으로 찾은 설명서의 빈 성분을 채운다. 응답 뒤 DB에 저장할 때 성분도 함께 들어간다."""
-    found = _fetch_ingredients(ctx, [label.item_code for label in labels if not label.ingredients])
-    return [
-        replace(label, ingredients=tuple(found[label.item_code]))
-        if not label.ingredients and label.item_code in found else label
-        for label in labels
-    ]
 
 
 class _CardDrug(NamedTuple):
@@ -538,9 +461,8 @@ def _my_drugs_check(ctx: ToolContext) -> ToolResult:
 
 
 def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
-    """증상 → 식약처 e약은요 효능 검색. AI는 검색어에 증상 낱말을 적고, 약은 규칙이 고른다(효능 첫 문장에 그 증상이 있는 약).
+    """증상으로 약 찾기 — 우리 약 데이터에서 C 방식(질문 정리 → 그 항목 조각 의미 검색 → 리랭커)으로 찾는다.
 
-    AI가 사전에 없는 표현을 해석해 적은 구절('눈의 피로')을 먼저 찾고, 없으면 사전 낱말로 찾는다.
     어지러움처럼 원인이 여러 가지인 증상은 찾지 않고 상담 안내만 넘긴다.
     """
     question = ctx.last_question or ctx.asked
@@ -556,66 +478,14 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
         return ToolResult(f"[찾은 결과] 우리 약 데이터에서 '{plan.drug_type}'에 쓰는 약 중 질문에 맞는 약을 찾지 못했음.")
     terms = symptom_query_terms(ctx.search_text, question)
     consult = [CONSULT_ONLY[t] for t in terms if t in CONSULT_ONLY]
-    terms = [t for t in terms if t not in CONSULT_ONLY]
-    found: dict[str, list[DrugLabel]] = {}
-    phrase = symptom_phrase(ctx.search_text)
-    # AI 구절은 사전 낱말을 품을 때만 쓴다 ('눈의 피로'는 피로를 품음. '아픔'처럼 질문의 증상과
-    # 동떨어진 구절은 사전 낱말로 찾는다 — 실측 E4B가 '아픔'으로 찾아 치질 연고를 소개함)
-    if (
-        phrase
-        and phrase not in terms
-        and phrase not in CONSULT_ONLY
-        and (not terms or any(t in phrase for t in terms))
-        and (labels := ctx.label.find_by_efficacy(phrase))
-    ):
-        found = {phrase: labels}
-    else:
-        found = {term: ctx.label.find_by_efficacy(term) for term in terms}
-    # 아무것도 못 찾으면 결과 없음 → AI가 다음 자료를 고르고, 끝내 자료가 없으면 일반 건강 정보로 답한다
-    # (예전에는 '찾지 못함' 문장을 결과로 넘겨 AI가 그 한 줄만 보고 답했음)
-    if not consult and not any(found.values()):
+    # (2026-12-31) C 방식(우리 약 데이터)이 못 찾으면 식약처 e약은요 효능 검색(실시간 API)은 하지 않는다 — 응답이 1~30초로
+    # 들쭉날쭉해서. 결과 없음 → AI가 웹 검색을 고르거나, 끝내 자료가 없으면 일반 건강 정보로 답한다.
+    # 어지러움처럼 원인이 여러 가지인 증상은 약을 찾지 않고 상담 안내만 넘긴다
+    if not consult:
         return ToolResult("")
-    by_name = {label.product_name: label for labels in found.values() for label in labels}
-    picked = pick_drugs(
-        {
-            term: [
-                SymptomDrug(label.product_name, label.section("효능"), f"{label.section('주의사항')}\n{label.section('상호작용')}")
-                for label in labels
-            ]
-            for term, labels in found.items()
-        },
-        # 정식 방식은 C 방식과 같이 카드 3장 (예전 규칙 모드는 5개 그대로)
-        limit=C_CARD_PICK,
-    )
-    labels = [by_name[d.name] for d in picked]
-    # 정식 방식: C 방식과 같은 카드로 넘기려고 빈 성분을 식약처에서 채운다 (DB가 비어 처음 묻는 사람도 같은 답, 2026-12-23)
-    labels = _fill_label_ingredients(ctx, labels)
-    # 찾은 설명서는 응답 뒤에 우리 약 데이터에 저장한다 (다음에 그 약 이름을 물으면 우리 DB에서 찾음)
-    ctx.found_labels.extend(labels)
-    # 근거 카드: 약마다 효능 원문, 술 이야기면 음주 주의 원문도 (누르면 의약품안전나라 설명서)
-    sources: list[LabelSource] = []
-    for drug, label in zip(picked, labels, strict=True):
-        cite = {"product_name": label.product_name, "source": label.source, "url": label.url}
-        sources.append(LabelSource(section_type="효능", quote=efficacy_quote(drug), **cite))
-        if ALCOHOL_TALK.search(question) and (quote := alcohol_quote(drug)):
-            sources.append(LabelSource(section_type="주의사항", quote=quote, **cite))
-    # 근거 문구에는 약이 나온 낱말만 ('눈이·침침'처럼 결과 없는 낱말까지 보이지 않게)
-    shown = [t for t, labels in found.items() if labels] or list(found)
-    one_each: tuple[tuple[str, str], ...] = ()
-    if picked:
-        header = _found_what("식약처 e약은요", "효능", shown, _quoted_subject("·".join(shown)), "적힌")
-        cards = _cards([_CardDrug(label.product_name, label.ingredients, label.section) for label in labels])
-        observation = _card_observation(header, len(labels), cards, picked, question, consult)
-        if not consult:
-            one_each = _one_card_each(cards, picked, question)
-    else:
-        observation = symptom_observation(shown, picked, question, consult)
+    shown = [t for t in terms if t not in CONSULT_ONLY]  # 예전과 같이 상담 낱말은 근거 문구에 넣지 않는다
     return ToolResult(
-        observation,
-        label_sources=sources,
-        appendix=symptom_evidence(
-            shown, picked, question, consult, quotes=False, closing=False
-        ),
-        drug_names=tuple(d.name for d in picked),
-        symptom_cards=one_each,
+        symptom_observation(shown, [], question, consult),
+        appendix=symptom_evidence(shown, [], question, consult, quotes=False, closing=False),
+        drug_names=(),  # 증상 도구 결과라는 표시 (None이면 답 아래 근거를 붙이지 않음)
     )

@@ -28,7 +28,7 @@ def _failed_step(action, query="타이네놀"):
 
 
 def _all_failed():
-    return [_failed_step("search_our_drugs"), _failed_step("lookup_drug_label"), _failed_step("search_encyclopedia")]
+    return [_failed_step("search_our_drugs"), _failed_step("search_encyclopedia")]
 
 
 def test_rule_next_falls_back_to_hinted_special_tool():
@@ -44,7 +44,7 @@ def test_rule_next_answers_when_specials_used_up():
 def test_rule_next_keeps_chain_order_first():
     # 약 정보 순서가 남았으면 힌트 특별 도구보다 순서가 먼저다
     done = [_failed_step("search_our_drugs")]
-    assert rule_next(done, ["check_interactions"]) == "lookup_drug_label"
+    assert rule_next(done, ["check_interactions"]) == "search_encyclopedia"
 
 
 class _StreamLLM(LLMProvider):

@@ -21,14 +21,14 @@ COMMON: dict[str, str] = dict(
     "{tools}"
     "Rules:\n"
     "- For a question about a drug itself (efficacy, side effects, cautions, usage), search in order: "
-    "search_our_drugs → if nothing found, lookup_drug_label → if still nothing, search_encyclopedia.\n"
+    "search_our_drugs → if nothing found, search_encyclopedia.\n"
     "- If the results lack what was asked (e.g. side effects), look in the next source. If enough, answer.\n"
     "- If asked whether something can be taken together with alcohol or food (cola, coffee, milk, grapefruit, etc.), "
-    "look up lookup_drug_label (interactions and cautions). "
-    "For a question about drugs taken together, still look up lookup_drug_label even when check_interactions found nothing.\n"
+    "look up search_our_drugs (interactions and cautions in the label). "
+    "For a question about drugs taken together, still look up search_our_drugs even when check_interactions found nothing.\n"
     # (2026-12-18 실측) 와파린+이부프로펜: 병용 확인이 이부프로펜의 DUR 목록만 받았는데 '와파린은 목록에 없다'로 답함(위험)
     "- If check_interactions lists only one drug's taboo list and the other drug is not in it, that does not mean they are "
-    "safe together: look up the other drug's label (lookup_drug_label) for its interactions too.\n"
+    "safe together: look up the other drug's label (search_our_drugs) for its interactions too.\n"
     # (2026-12-18) 글로 친 여러 약 질문을 코드가 약마다 나누지 않는다 — 찾는 것도 AI가
     "- If the question names several drugs (for example to compare them), search each drug by its own name, one per step, "
     "then answer once all of them are found.\n"

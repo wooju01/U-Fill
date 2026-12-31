@@ -89,7 +89,7 @@ def test_loose_no_source_is_answered_by_ai_with_mark(client):
             self.systems.append(system)
             return "가나정은 제가 정확히 아는 약이 아니에요. 약사에게 확인해 주세요."
 
-    llm = KnowLLM(("lookup_drug_label", "가나정"))
+    llm = KnowLLM(("search_our_drugs", "가나정"))
     _use_llm(llm)
     app.dependency_overrides[drug_label_dep] = lambda: _Label([])
     app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
@@ -102,30 +102,6 @@ def test_loose_no_source_is_answered_by_ai_with_mark(client):
     assert body["reply"].endswith(AI_KNOWLEDGE_NOTE)
     assert "찾지 못했어요" not in body["reply"]
     assert "[찾은 자료 없음]" in llm.systems[-1]
-
-
-def test_loose_lookup_failure_is_a_fact_for_ai(client):
-    # 식약처가 답하지 않았으면 코드가 안내를 붙이지 않고, 자료에 사실로 적어 AI가 말한다
-    from app.dependencies import drug_label_dep, web_search_dep
-    from app.main import app
-    from app.providers.drug_label.base import LabelList
-    from app.rules.chat_guard import LOOKUP_FAILED_NOTE
-    from tests.test_chat_cancelled import _Label
-    from tests.test_chat import _EmptyWeb
-
-    failed = LabelList()
-    failed.failed = True
-    llm = _PlanningLLM(("lookup_drug_label", "가나정"))
-    _use_llm(llm)
-    app.dependency_overrides[drug_label_dep] = lambda: _Label(failed)
-    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
-    try:
-        body = _ask(client, "가나정 부작용 알려줘")
-    finally:
-        app.dependency_overrides.pop(drug_label_dep, None)
-        app.dependency_overrides.pop(web_search_dep, None)
-    assert LOOKUP_FAILED_NOTE not in body["reply"]
-    assert "[식약처 조회 실패]" in llm.systems[-1]
 
 
 def test_loose_correction_is_a_fact_not_a_fixed_line():
