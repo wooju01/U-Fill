@@ -11,7 +11,6 @@
 
 use std::{
     collections::HashSet,
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -601,28 +600,13 @@ impl DateMemosRepository for MemosChat {
     }
 }
 
-/// `models.jsonc` 경로. 환경 변수 `MODELS_JSONC`가 있으면 그것을 쓰고,
-/// 없으면 작업 폴더에서 위로 찾는다 (서버는 저장소 맨 위, 테스트는 `backend-rs/`에서 돈다).
-fn models_path() -> PathBuf {
-    if let Ok(path) = std::env::var("MODELS_JSONC") {
-        return PathBuf::from(path);
-    }
-    for candidate in ["models.jsonc", "../models.jsonc", "../../models.jsonc"] {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return path;
-        }
-    }
-    PathBuf::from("models.jsonc")
-}
-
 /// 프롬프트 묶음 + 기본 채팅 모델 이름 + 파일 순서 모델 목록.
 /// 등록되지 않은 모델은 호출 쪽이 `PROMPTS_NOT_FOUND`로 실패한다
 /// (파이썬 `chat_model_parts`와 같다). 목록 순서는 파일 순서 그대로 둔다
 /// (`/models` 응답 순서를 파이썬과 맞추기 위해, `BTreeMap` 순서가 아님).
 pub(crate) fn registry() -> Result<(PromptRegistry, String, Vec<String>), AppError> {
     use crate::prompts::load_packs;
-    let path = models_path();
+    let path = crate::prompts::models_path();
     let registry = load_from_dir(&path)?;
     let (chat_default, _) = model_defaults(&path)?;
     let mut order = Vec::new();
