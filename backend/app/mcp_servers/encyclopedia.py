@@ -5,6 +5,7 @@
 검색 구현은 WEB_SEARCH_PROVIDER로 고른다:
 - naver     : 네이버 지식백과 (NAVER API HUB, NAVER_API_KEY_ID·NAVER_API_KEY 필요) — 국내 약 이름에 강함
 - wikipedia : 한국어 위키백과 (WIKI_USER_AGENT 필요)
+- searxng   : 자체 SearXNG (SEARXNG_URL, 키 없음) — 네이버 API가 막혀 그 자리를 대신한다
 
 실행: 백엔드가 필요할 때 stdio로 띄운다 (따로 켤 필요 없음).
 직접 확인: cd backend && uv run python -m app.mcp_servers.encyclopedia
@@ -52,6 +53,10 @@ def make_search(s: Settings) -> WebSearchProvider:
         from app.providers.web_search.naver import NaverEncycSearch
 
         return NaverEncycSearch(s.naver_api_url, s.naver_api_key_id, s.naver_api_key, s.request_timeout_seconds)
+    if s.web_search_provider == "searxng":
+        from app.providers.web_search.searxng import SearxngSearch
+
+        return SearxngSearch(s.searxng_url, s.searxng_timeout_seconds)
     from app.providers.web_search.wikipedia import WikipediaSearch
 
     return WikipediaSearch(s.wiki_api_url, s.wiki_user_agent, s.request_timeout_seconds)

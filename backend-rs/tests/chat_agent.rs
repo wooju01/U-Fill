@@ -1663,6 +1663,45 @@ async fn chat_stream_stops_before_sentence_with_ungrounded_number() {
 }
 
 #[tokio::test]
+async fn loose_mode_drops_number_sentence_and_continues() {
+    // 정식(loose): 근거 없는 숫자가 든 문장만 빼고 이어 간다. 끝에 안내 한 줄.
+    let _mode = use_loose_rules();
+    let llm = ScriptMock::planning(vec![PlanSpec::Query(
+        "search_our_drugs".to_string(),
+        "와파린".to_string(),
+    )]);
+    llm.stream_queue.lock().unwrap().push_back(vec![(
+        "answer".to_string(),
+        "항응고정은 출혈 위험이 있어요. 출혈은 3일 안에 생길 수 있어요. 상담하세요.".to_string(),
+    )]);
+    let (events, done) = run_chat(
+        &llm,
+        &user_messages(&["와파린 먹을 때 조심할 거 있어?"]),
+        &[],
+        test_ctx(),
+    )
+    .await;
+    let got = deltas(&events);
+    assert!(
+        got.iter().any(|d| d.contains("항응고정은 출혈 위험이 있어요.")),
+        "{got:?}"
+    );
+    assert!(
+        !got.iter().any(|d| d.contains("3일")),
+        "숫자 문장이 화면에 나가면 안 된다: {got:?}"
+    );
+    assert!(
+        got.iter().any(|d| d.contains("확인되지 않은 숫자")),
+        "끝에 안내가 붙어야 한다: {got:?}"
+    );
+    assert!(
+        !done.reply.contains("보여 드리지 않아요"),
+        "정식 모드는 전체 차단이 아니다: {}",
+        done.reply
+    );
+}
+
+#[tokio::test]
 async fn side_effect_question_without_side_effect_sources() {
     let _mode = use_strict_rules();
     let llm = ScriptMock::broken();
@@ -3029,6 +3068,30 @@ fn keyword_hints_cover_record_and_food_and_chitchat() {
         vec!["get_my_records".to_string()]
     );
     assert!(record_follow_up_hints("무슨약이있어?", &[]).is_empty());
+}
+
+#[test]
+fn answer_length_prefers_whole_drug_in_loose_mode() {
+    // Python과 같은 우선순위: whole_drug → overview_one/one → overview.
+    use ufill::services::chat::plan::_answer_length;
+    let _mode = use_loose_rules();
+    let prompts = test_prompts();
+    let got = _answer_length(&prompts, "타이레놀", false);
+    assert!(got.contains("whole drug"), "{got}");
+    let mut no_whole = test_prompts();
+    no_whole.length_whole_drug = String::new();
+    assert!(_answer_length(&no_whole, "타이레놀", true).contains("one-drug overview"));
+    assert!(_answer_length(&no_whole, "타이레놀", false).contains("long overview"));
+}
+
+#[test]
+fn record_follow_up_ignores_drug_names() {
+    // 회귀: 앵커 없는 is_match는 모든 낱말을 true로 봐 약 이름 질문에도
+    // 기록 힌트를 이어붙였다. Python fullmatch처럼 낱말 전체가 맞아야 한다.
+    use ufill::services::chat::record_follow_up_hints;
+    let earlier = ["지금 먹는 약은 뭐야?".to_string()];
+    assert!(record_follow_up_hints("타이레놀이랑 와파린 같이 먹어도 돼?", &earlier).is_empty());
+    assert!(record_follow_up_hints("아스피린 부작용 있어?", &earlier).is_empty());
 }
 
 #[test]

@@ -119,7 +119,6 @@ export default function EnvelopePage({
               <p className="font-medium text-slate-800">사진을 여기에 끌어다 놓거나 눌러서 올려 주세요</p>
               <p className="text-xs text-slate-500">JPG · PNG · HEIC(아이폰), 최대 10MB</p>
               <span className="mt-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white">사진 선택하기</span>
-              {state.data && <p className="mt-1 text-xs text-slate-500">분석한 사진은 새로고침하면 사라져요.</p>}
             </div>
           )}
           {prepNote}

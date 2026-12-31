@@ -345,6 +345,90 @@ pub async fn get_json(
     })
 }
 
+/// 리다이렉트를 따라가지 않는 공용 클라이언트 (SearXNG 전용). 한 번 만들어 계속 쓴다.
+static NOFOLLOW_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn nofollow_client() -> reqwest::Client {
+    NOFOLLOW_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("HTTP 클라이언트")
+        })
+        .clone()
+}
+
+/// 쿼리·헤더를 달아 GET하고 JSON 응답을 돌려준다. 리다이렉트(3xx)는 따라가지
+/// 않고 오류로 돌리고, 본문은 받는 도중에 상한을 넘기면 끊는다 (SearXNG 전용.
+/// 기존 `get_json` 호출자의 동작은 바꾸지 않는다).
+pub async fn get_json_capped(
+    url: &str,
+    params: &[(String, String)],
+    headers: &[(String, String)],
+    timeout_secs: f64,
+    max_bytes: usize,
+) -> Result<Value, AppError> {
+    let started = Instant::now();
+    let mut req = nofollow_client()
+        .get(url)
+        .query(params)
+        .timeout(Duration::from_secs_f64(timeout_secs.max(0.1)));
+    for (k, v) in headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let mut res = match req.send().await {
+        Ok(res) => res,
+        Err(err) if err.is_timeout() => {
+            return Err(timeout_error(url, None, timeout_secs, started, None).await);
+        }
+        Err(err) => return Err(connection_error(url, None, &err, None).await),
+    };
+    let status = res.status().as_u16();
+    if status >= 300 {
+        return Err(status_error(url, None, status, ""));
+    }
+    let mut body: Vec<u8> = Vec::new();
+    loop {
+        let chunk = res.chunk().await.map_err(|_| {
+            error(
+                "BAD_RESPONSE",
+                "응답을 읽을 수 없습니다.".to_string(),
+                502,
+                url,
+                None,
+                "",
+                Map::new(),
+            )
+        })?;
+        let Some(chunk) = chunk else { break };
+        if body.len() + chunk.len() > max_bytes {
+            tracing::warn!("응답이 상한({max_bytes}B)을 넘어 버린다 url={url}");
+            return Err(error(
+                "RESPONSE_TOO_LARGE",
+                "응답이 너무 큽니다.".to_string(),
+                502,
+                url,
+                None,
+                "",
+                Map::new(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| {
+        error(
+            "BAD_RESPONSE",
+            "응답을 읽을 수 없습니다.".to_string(),
+            502,
+            url,
+            None,
+            "",
+            Map::new(),
+        )
+    })
+}
+
 /// JSON을 POST하고 JSON 응답을 돌려준다. Python `post_json`과 같음.
 pub async fn post_json(
     url: &str,

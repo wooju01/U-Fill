@@ -82,9 +82,9 @@ const SHAPE_GROW = 1.04
 // 이보다 덜 기울었으면 세우지 않는다 (똑바로 선 알약은 그대로 보냄)
 const TILT_LIMIT = (15 * Math.PI) / 180
 
-// 세울 각도: 길쭉한 알약은 가로로 눕히기만 하면 되니 -90~90도, 원형은 사용자가 맞춘 '글자 위쪽'(▲)까지 -180~180도
+// 세울 각도: 세 모양 모두 사용자가 맞춘 '글자 위쪽'(▲)이 위로 오게 -180~180도 (사용자 결정 2026-12-30)
 export function tiltOf(sel) {
-  const turn = sel.kind === 'round' ? Math.PI * 2 : Math.PI
+  const turn = Math.PI * 2
   let a = sel.angle % turn
   if (a > turn / 2) a -= turn
   if (a <= -turn / 2) a += turn
@@ -95,7 +95,7 @@ export function tiltOf(sel) {
 // 포장·은박 글자가 AI에게 가지 않게 한다 — 흰색으로 칠하면 서버의 밝기 판정(가장자리 밝기)이 틀어진다.
 // 실측(맥시부펜, 네모 160×186): 네모면 은박 제조번호를 각인 '250'으로 읽고, 타원 바깥을 칠하면 'MXD'를 바로 읽음
 // 기울어진 알약(15도 넘게)은 그린 모양의 기울기만큼 세워 보낸다(turned) — 실측(알약 4개 사진): 세로로 누운 펜잘은 그대로면 'P1111',
-// 세우면 'PENZAL'. 세운 알약은 글자가 거꾸로일 수 있어 서버가 못 읽으면 뒤집어 한 번 더 읽는다
+// 세우면 'PENZAL'. ▲를 맞추지 않았으면 글자가 거꾸로일 수 있어 서버가 못 읽으면 뒤집어 한 번 더 읽는다
 export async function cropShape(file, sel) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
   const { hw, hh } = shapeHalfSize({ ...sel, rx: sel.rx * SHAPE_GROW, ry: sel.ry * SHAPE_GROW })

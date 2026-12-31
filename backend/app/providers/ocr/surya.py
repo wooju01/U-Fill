@@ -25,6 +25,13 @@ PROMPT = (
     "OCR this image to HTML. Each block is a div with data-label and data-bbox "
     "(x0 y0 x1 y1, normalized 0-1000)."
 )
+# 약 봉투 LoRA 어댑터(models.jsonc의 qwen35-envelope)가 학습한 지시문. 학습한 문장 그대로라 바꾸면 안 된다.
+# 실측(같은 사진 7장): Surya 지시문을 보내면 3장이 300초 시간 초과, 이 지시문은 22장 모두 오류 없음
+ENVELOPE_LORA_MODEL = "qwen35-envelope"
+ENVELOPE_LORA_PROMPT = (
+    "약봉투 사진에 적힌 약을 한 줄에 하나씩 '약이름|1회량|하루 횟수|일수|복용 시점' 형식으로 적어줘. "
+    "적혀 있지 않은 칸은 없음으로 적어줘"
+)
 # surya 패키지의 사진 한 장 읽기 최대 토큰 수 (SURYA_MAX_TOKENS_FULL_PAGE)
 MAX_TOKENS = 12288
 
@@ -90,6 +97,8 @@ class SuryaOCR(OCRProvider):
     ) -> None:
         self.base_url = base_url.rstrip("/")  # OCR_BASE_URL
         self.model = model  # OCR_MODEL — 서버의 --alias
+        # 지시문만 모델에 맞춘다. 사진 크기 맞춤과 약 이름·복용방법 뽑기는 모델과 상관없이 같다 (사용자 결정)
+        self.prompt = ENVELOPE_LORA_PROMPT if model == ENVELOPE_LORA_MODEL else PROMPT
         self.timeout = timeout
         self.transport = transport  # 테스트용 가짜 응답
 
@@ -126,7 +135,7 @@ class SuryaOCR(OCRProvider):
                     "role": "user",
                     "content": [
                         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}},
-                        {"type": "text", "text": PROMPT},
+                        {"type": "text", "text": self.prompt},
                     ],
                 }
             ],

@@ -77,8 +77,8 @@ class Settings(BaseSettings):
     use_mock_db: bool = True
     embedding_dim: int
 
-    # 백과사전 검색 구현: naver(네이버 지식백과) 또는 wikipedia(한국어 위키백과)
-    web_search_provider: Literal["naver", "wikipedia"] = "wikipedia"
+    # 백과사전 검색 구현: naver(네이버 지식백과)·wikipedia(한국어 위키백과)·searxng(자체 검색)
+    web_search_provider: Literal["naver", "wikipedia", "searxng"] = "wikipedia"
     # 네이버 지식백과 (NAVER API HUB). 키는 NCP 콘솔에서 발급, .env에만 넣는다
     naver_api_url: str = "https://naverapihub.apigw.ntruss.com"
     naver_api_key_id: str = ""
@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     wiki_user_agent: str = ""
     # 채팅 근거로 쓸 웹 검색 결과 수
     web_search_max_results: int = 3
+    # 자체 SearXNG 주소 (mymac 127.0.0.1:8888 네이티브 설치, 키 없음)
+    searxng_url: str = "http://127.0.0.1:8888"
+    # SearXNG 한 번 호출 대기 시간(초)
+    searxng_timeout_seconds: float = 10.0
 
     # 공공데이터포털 API 키 (mock 모드에서는 비어 있어도 됨)
     data_go_kr_api_key: str = ""

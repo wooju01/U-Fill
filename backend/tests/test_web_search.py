@@ -250,3 +250,128 @@ def test_mcp_suggest_round_trip():
 
     web = MCPWebSearch(create_server(TypoSearch()), TOOL_NAME, 5, suggest_tool=SUGGEST_TOOL_NAME)
     assert web.suggest("판콜애이 부작용") == [NameSuggestion("판콜애이", "판콜에이내복액")]
+
+
+# ---------- 자체 SearXNG (가짜 응답) ----------
+
+from app.providers.web_search.searxng import SearxngSearch, parse_results  # noqa: E402
+
+SEARXNG_SAMPLE = {
+    "results": [
+        {
+            "title": "<b>타이레놀</b>정",
+            "url": "https://terms.naver.com/entry.naver?docId=1",
+            "content": "아세트아미노펜 성분의 해열 진통제",
+            "engine": "naver",
+        },
+        {
+            "title": "타이레놀 - 위키백과",
+            "url": "https://ko.wikipedia.org/wiki/타이레놀",
+            "content": "해열진통제 브랜드이다.",
+            "engine": "wikipedia",
+        },
+        {
+            "title": "타이레놀 효능",
+            "url": "https://www.health.kr/drug_info/basedrug/show_detail_open.asp?idx=1",
+            "content": "아세트아미노펜 단일 성분 의약품",
+            "engine": "bing",
+        },
+        {"title": "타이레놀 후기", "url": "https://blog.naver.com/x/1", "content": "해열 진통제 먹어 봄"},
+        {"title": "타이레놀 최저가", "url": "https://shopping.naver.com/x", "content": "해열 진통제 팝니다"},
+        {"title": "타이레놀", "url": "https://namu.wiki/w/타이레놀", "content": "해열 진통제 문서"},
+        {"title": "타이레놀", "url": "http://terms.naver.com/entry.naver?docId=9", "content": "해열 진통제"},
+        {"title": "타이레놀 사칭", "url": "https://evilhealth.kr/x", "content": "해열 진통제 사칭 사이트"},
+        {"title": "날씨", "url": "https://ko.wikipedia.org/wiki/기상", "content": "대기 중의 물리 현상이다"},
+        {"title": "타이레놀정", "url": "https://terms.naver.com/entry.naver?docId=1", "content": "중복 주소"},
+    ]
+}
+
+
+def _searxng(handler):
+    return SearxngSearch("http://127.0.0.1:8888", 10, transport=httpx.MockTransport(handler))
+
+
+def test_searxng_parse_keeps_allowed_domains_only():
+    results = parse_results(SEARXNG_SAMPLE)
+    assert [r.url for r in results] == [
+        "https://terms.naver.com/entry.naver?docId=1",
+        "https://ko.wikipedia.org/wiki/타이레놀",
+        "https://www.health.kr/drug_info/basedrug/show_detail_open.asp?idx=1",
+    ]
+    assert results[0].title == "타이레놀정"  # HTML 태그 벗김
+
+
+def test_searxng_search_drops_results_without_keyword_or_drug_word():
+    data = {
+        "results": [
+            {"title": "혈압약 중 어떤 약이 좋은가", "url": "https://www.health.kr/a", "content": "항고혈압약제 의약품 처방"},
+            {"title": "판콜에이내복액", "url": "https://www.health.kr/b", "content": "감기약 이야기"},
+            {"title": "판콜에이내복액", "url": "https://www.health.kr/c", "content": "해열 진통 성분 의약품"},
+        ]
+    }
+    web = _searxng(lambda r: httpx.Response(200, json=data))
+    assert [r.url for r in web.search("판콜 알려줘", 3)] == ["https://www.health.kr/c"]
+
+
+def test_searxng_failure_returns_empty():
+    assert _searxng(lambda r: httpx.Response(500)).search("타이레놀", 3) == []
+    assert _searxng(lambda r: httpx.Response(200, content="깨진{json}".encode())).search("타이레놀", 3) == []
+    assert _searxng(lambda r: httpx.Response(200, json={"results": []})).search("타이레놀", 3) == []
+
+    def timeout(request):
+        raise httpx.TimeoutException("too slow")
+
+    assert _searxng(timeout).search("타이레놀", 3) == []
+
+
+def test_searxng_sends_encoded_query_with_format_json():
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.path
+        seen["params"] = dict(request.url.params)
+        seen["raw"] = str(request.url)
+        return httpx.Response(200, json={"results": []})
+
+    _searxng(handler).search("타이레놀은뭐야", 3)
+    assert seen["path"] == "/search"
+    assert seen["params"] == {"q": "타이레놀", "format": "json", "language": "ko"}
+    assert "q=%ED%83%80%EC%9D%B4%EB%A0%88%EB%86%80" in seen["raw"]  # 타이레놀 URL 인코딩
+
+
+def test_searxng_suggest_from_typo():
+    data = {
+        "results": [
+            {
+                "title": "판콜에이내복액 - 약학정보원",
+                "url": "https://www.health.kr/x",
+                "content": "판콜에이는 해열 진통 성분 의약품",
+            }
+        ]
+    }
+    web = _searxng(lambda r: httpx.Response(200, json=data))
+    assert web.suggest("판콜애이 부작용있어?", 3)[0].name == "판콜에이내복액"
+
+
+def test_searxng_mcp_round_trip():
+    from app.mcp_servers.encyclopedia import SUGGEST_TOOL_NAME
+
+    web = MCPWebSearch(
+        create_server(_searxng(lambda r: httpx.Response(200, json=SEARXNG_SAMPLE))),
+        TOOL_NAME,
+        10,
+        suggest_tool=SUGGEST_TOOL_NAME,
+    )
+    assert [r.url for r in web.search("타이레놀은뭐야", 3)] == [
+        "https://terms.naver.com/entry.naver?docId=1",
+        "https://ko.wikipedia.org/wiki/타이레놀",
+        "https://www.health.kr/drug_info/basedrug/show_detail_open.asp?idx=1",
+    ]
+
+
+def test_make_search_picks_searxng():
+    from app.core.config import get_settings
+    from app.mcp_servers.encyclopedia import make_search
+
+    s = get_settings()
+    assert isinstance(make_search(s.model_copy(update={"web_search_provider": "searxng"})), SearxngSearch)

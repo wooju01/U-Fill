@@ -18,7 +18,7 @@ use crate::{
         patient::{CLINICIAN_NOTE, to_patient_voice},
     },
     schemas::chat::{ChatEvent, ChatResponse, NameSuggestion},
-    services::chat::{ChatLlm, plan::_Step},
+    services::chat::{ChatLlm, plan::_Step, symptom_answer::NUMBER_DROPPED_NOTE},
     services::chat_tools::{TOOLS, loose_rules},
 };
 
@@ -441,8 +441,15 @@ pub async fn _stream_reply(
         let (item, pending_item_now) = (item || pending_item, false);
         let _ = pending_item_now;
         pending_item = false;
+        // 근거에 없는 숫자가 있으면 그 문장부터 멈추고 답 전체를 막는다.
+        // (정식 방식) 정식이 아니면 그 문장만 빼고 이어 간다 — 끝에 안내 한 줄.
         if check_numbers && !ungrounded_numbers(&text, context).is_empty() {
-            return Ok((events, (raw, true, flags)));
+            if !loose_rules() {
+                return Ok((events, (raw, true, flags)));
+            }
+            flags.insert("number".to_string());
+            skipped = true;
+            continue;
         }
         if has_overconfident_claim(&text) {
             flags.insert("safety".to_string());
@@ -504,6 +511,22 @@ pub async fn _stream_reply(
             message: String::new(),
             step: None,
             text: Some(delta),
+            response: None,
+            error: None,
+        });
+    }
+    if flags.contains("number") {
+        if sent.is_empty() {
+            // 보낸 문장이 하나도 없으면 예전처럼 막는다 (호출하는 쪽이 정해진 안내로 바꾼다)
+            return Ok((events, (raw, true, flags)));
+        }
+        let note = format!("\n\n{NUMBER_DROPPED_NOTE}");
+        sent.push(note.clone());
+        events.push(ChatEvent {
+            event_type: "delta".to_string(),
+            message: String::new(),
+            step: None,
+            text: Some(note),
             response: None,
             error: None,
         });

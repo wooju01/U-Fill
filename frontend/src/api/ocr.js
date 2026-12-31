@@ -8,8 +8,8 @@ export function analyzeEnvelope(file) {
   return request(ENDPOINTS.ocrEnvelope, { method: 'POST', formData })
 }
 
-// F05 약 봉투 사진 분석 — 진행 상황을 받으면서. onProgress({type:'step', step} | {type:'lines', count})를 부르고,
-// 마지막에 결과를 돌려준다(오류면 ApiError). 읽은 글자 내용은 결과에만 들어 있다(개인정보 때문에 중간에는 오지 않음)
+// F05 약 봉투 사진 분석 — 진행 상황을 받으면서. onProgress({type:'step', step} | {type:'lines', count} | {type:'search', names, count})를 부르고,
+// 마지막에 결과를 돌려준다(오류면 ApiError). 읽은 글자 전체는 결과에만 들어 있다(개인정보 때문에 중간에는 오지 않음)
 export async function analyzeEnvelopeStream(file, onProgress, signal) {
   const formData = new FormData()
   formData.append('image', file)

@@ -3,7 +3,7 @@
 //! `backend/tests/test_chat_guard.py`에서 4개 모듈이 cover하는 케이스만 옮겼다.
 
 use ufill::rules::chat_guard::{
-    _shorten_list, BODY_EMERGENCY_REPLY, EMERGENCY_REPLY, NO_SOURCE_REPLY, SUGGEST_REPLY,
+    _shorten_list, BODY_EMERGENCY_REPLY, EMERGENCY_PATTERNS, EMERGENCY_REPLY, NO_SOURCE_REPLY, SUGGEST_REPLY,
     SUMMARY_LIST_ITEMS, UNGROUNDED_REPLY, WEB_NUMBER_REPLY, check_message, claims_no_side_effects,
     cut_fabricated_turns, drop_contradicting_no_info, drop_overconfident, emergency_pre_check,
     emergency_reply, flatten_markdown, has_overconfident_claim, is_dose_advice, is_fabricated_turn,
@@ -238,8 +238,15 @@ fn emergency_detects_severe_allergy_and_bleeding() {
         "코피가 계속 안 멈춰요",
         "지혈이 안 돼",
         "출혈이 멈추지 않아요",
+        // 깨워도 안 깨는 의식 저하 (Python test_chat_guard.py와 동일 케이스)
+        "엄마가 수면제 먹고 깨워도 안 일어나",
+        "깨워도 일어나지 않아요",
+        "할머니가 불러도 대답이 없어",
+        "흔들어도 반응이 없어",
+        "아이가 열이 나서 깨워도 계속 처져 있어",
     ] {
         assert!(check_message(text).emergency, "{text}");
+        assert!(emergency_pre_check(text), "{text}");
     }
     // 정보를 묻는 말·가벼운 증상은 응급이 아니다
     for text in [
@@ -249,8 +256,48 @@ fn emergency_detects_severe_allergy_and_bleeding() {
         "목감기에 먹는 약 알려줘",
         "와파린 먹으면 피가 잘 안 멈춰?",
         "와파린 출혈 부작용 있어?",
+        // 시간 말만 있거나, 약 먹고 못 일어나는지 묻는 말은 규칙으로 잡지 않는다
+        "내 친구가 몇 시간째 게임하는 중이야",
+        "아침에 일어나기가 너무 힘들어",
+        "술 마시고 늦잠 자서 못 일어났어",
+        "수면제 먹으면 다음 날 잘 못 일어나?",
+        "수면제 먹고 아침에 못 일어나면 어떡해?",
     ] {
         assert!(!check_message(text).emergency, "{text}");
+    }
+}
+
+#[test]
+fn emergency_patterns_match_python_list() {
+    // Python safety.py EMERGENCY_PATTERNS 23개와 한 글자도 어긋나지 않게 고정한다.
+    let expected: &[&str] = &[
+        r"숨\s*(이|을)?\s*(안|못)\s*쉬",
+        r"의식\s*(이|을)?\s*(없|잃)",
+        r"과다\s*복용\s*(했|해\s*버렸|해서|한\s*것\s*같)",
+        r"(한꺼번에|한\s*번에|많이|통째로)\s*(다\s*)?(먹었|삼켰)",
+        r"(한\s?(통|병|갑|줌|움큼)|여러\s?알|수십\s?알).{0,12}(다\s?먹|먹었|삼켰|삼키|비웠|비우)",
+        r"(\d+|열|스무|서른|마흔|쉰|많은)\s?알.{0,12}(한\s?번에|한꺼번에|한꺼번|다\s?먹|먹었|삼켰)",
+        r"경련\s*(을|이)?\s*(해|하고|하며|하는\s*중|일으켰|일으키고|났|나요|나고)",
+        r"자살|자해|목숨.*끊|죽고\s*싶",
+        r"말이 어눌|팔다리.*힘.*빠|입이 돌아가|안면.*(마비|처짐)",
+        r"숨\s*(이|을|쉬기|쉬는\s*게)?\s*(힘들|가쁘|가빠|차요|차서|차고|막혀|막히|답답)",
+        r"호흡\s*(이)?\s*(곤란해|곤란하|힘들|가빠|가쁘)",
+        r"목\s*(이|안이|구멍이)?\s*(조여|조이|막혀|막히|부어서\s*숨)",
+        r"(입술|얼굴|혀|눈두덩이?|눈)\s*(이|가)?\s*(붓|부었|부어|퉁퉁)",
+        r"(온몸|전신)\s*(에|이)?\s*(두드러기|발진|붉어)",
+        r"피\s*(를)?\s*(토했|토해|토하)|토혈|각혈",
+        r"(검은|까만|시커먼)\s*(색\s*)?(변|똥)|혈변|피\s*(가\s*)?(섞인|나오는)\s*(변|똥)",
+        r"가슴\s*(이)?\s*(아파|아프|조여|조이|찢어)",
+        r"쓰러졌|쓰러질\s*것\s*같|정신\s*(이)?\s*(없|잃|흐려)|의식\s*(이)?\s*(흐려|희미)",
+        r"(깨워도|흔들어도)\s*(안|못)\s*(일어나|일어|깨어나|깨)|(깨워도|흔들어도)\s*(일어나지|깨어나지|깨지)\s*(않|못)",
+        r"(깨워도|흔들어도|불러도)\s*(반응|대답)\s*(이|도|을)?\s*(없|안\s*해|못\s*해)",
+        r"깨워도\s*(계속\s*)?(축\s*)?(처져|늘어져)",
+        r"코피.*(안\s*멈|계속)",
+        r"(피|출혈|코피)\s*(가|이)?\s*(계속\s*)?(안|못)\s*멈|(피|출혈|코피)\s*(가|이)?\s*(계속\s*)?멈추지\s*(않|안)|지혈\s*(이)?\s*(안|못)\s*(돼|되|해)|피\s*(가|이)?\s*(계속|많이)\s*(나|흘러|흐르|쏟아)",
+    ];
+    assert_eq!(EMERGENCY_PATTERNS.len(), expected.len());
+    for (actual, want) in EMERGENCY_PATTERNS.iter().zip(expected.iter()) {
+        assert_eq!(actual, want);
     }
 }
 
