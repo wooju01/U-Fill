@@ -5,6 +5,7 @@
 //! - 예시 대체(`mock.py`): 숫자가 없는 예시 결과 하나.
 //! - 네이버 백과사전(`naver.py`): 키가 없으면 건너뜀, 실패하면 빈 목록.
 //! - 한국어 위키백과(`wikipedia.py`): 연락처(User-Agent)가 없으면 건너뜀, 실패하면 빈 목록.
+//! - 자체 SearXNG(`searxng.py`): 키 없음. 허용 도메인만 쓰고 실패하면 빈 목록.
 //! - `make_web_search`: `Settings`로 예시·실물을 고른다 (`WEB_SEARCH_PROVIDER` 전환).
 //!
 //! 실제 HTTP 전송은 다른 작업자가 만드는 `crate::providers::http`가 맡는다.
@@ -539,6 +540,8 @@ impl NaverEncycSearch {
 
     /// 실제 HTTP 전송으로 바꾸기. 동기 자리에서 부르므로 새 OS 스레드에서
     /// `block_on`한다 (`routers::chat_agent::Blocker`와 같은 이유).
+    /// 핸들은 멀티스레드 런타임 것이어야 한다 (current_thread 핸들은
+    /// 다른 스레드에서 `block_on`하면 걸린다).
     /// 키가 비면 `ready()`에서 걸러 빈 목록이 된다 (Python과 같음).
     pub fn with_live(mut self, handle: tokio::runtime::Handle) -> Self {
         let timeout_secs = self.timeout_secs;
@@ -871,16 +874,228 @@ impl WebSearchProvider for WikipediaSearch {
     }
 }
 
+// 아래부터 자체 SearXNG (`searxng.py` 자리)
+
+// 허용 도메인. 호스트가 이와 정확히 같거나 그 서브도메인일 때만 통과한다.
+const ALLOWED_DOMAINS: [&str; 6] = [
+    "terms.naver.com",
+    "ko.wikipedia.org",
+    "health.kr",
+    "mfds.go.kr",
+    "nedrug.mfds.go.kr",
+    "kdca.go.kr",
+];
+
+// 요약 길이 상한 (글자 수).
+const MAX_SNIPPET_CHARS: usize = 500;
+
+// 응답 크기 상한 (1MiB, Python과 같음). 받는 도중에 넘기면 끊고 빈 목록이다.
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// `https://호스트/...`에서 호스트만 소문자로. https가 아니면 `None`.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split('/').next().unwrap_or("");
+    let host = host.split('@').next_back().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_lowercase())
+}
+
+/// https URL이고 호스트가 허용 도메인(또는 그 서브도메인)인지.
+/// 접미사 흉내(`evilhealth.kr`)를 막으려고 점(`.`) 경계로 본다.
+fn allowed_host(url: &str) -> bool {
+    let Some(host) = host_of(url) else {
+        return false;
+    };
+    ALLOWED_DOMAINS
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+/// SearXNG JSON 응답(results)에서 허용·약 관련 항목만 WebResult로 바꾼다.
+pub fn parse_results(data: &Value) -> Vec<WebResult> {
+    let mut results = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let items = data.get("results").and_then(|v| v.as_array());
+    for item in items.into_iter().flatten() {
+        let url = item
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if seen.contains(&url) || !allowed_host(&url) {
+            continue;
+        }
+        let title = strip_html(item.get("title").and_then(|v| v.as_str()).unwrap_or(""));
+        let snippet: String =
+            strip_html(item.get("content").and_then(|v| v.as_str()).unwrap_or(""))
+                .chars()
+                .take(MAX_SNIPPET_CHARS)
+                .collect();
+        if title.is_empty() || snippet.is_empty() {
+            continue;
+        }
+        if !DRUG_WORDS.is_match(&format!("{title} {snippet}")) {
+            continue;
+        }
+        seen.insert(url.clone());
+        results.push(WebResult {
+            title,
+            url,
+            snippet,
+        });
+    }
+    results
+}
+
+/// 자체 SearXNG 검색. 네이버 지식백과 API가 막혀 그 자리를 대신한다.
+/// 블로그·카페·지식iN·쇼핑·뉴스·나무위키는 버리고, 허용 도메인 결과가
+/// 0건이면 빈 목록으로 끝낸다 (블로그로 폴백 금지).
+pub struct SearxngSearch {
+    base_url: String,
+    timeout_secs: f64,
+    fetch: FetchFn,
+}
+
+impl SearxngSearch {
+    pub fn new(base_url: String, timeout_secs: f64) -> Self {
+        Self {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            timeout_secs,
+            fetch: default_fetch(),
+        }
+    }
+
+    /// 테스트용 가짜 응답 꽂기 (Python `transport` 자리).
+    pub fn with_fetch(mut self, fetch: FetchFn) -> Self {
+        self.fetch = fetch;
+        self
+    }
+
+    /// 실제 HTTP 전송으로 바꾸기. 동기 자리에서 부르므로 새 OS 스레드에서
+    /// `block_on`한다. 핸들은 멀티스레드 런타임 것이어야 한다 (current_thread
+    /// 핸들은 다른 스레드에서 `block_on`하면 걸린다). 운영은 멀티스레드다.
+    pub fn with_live(mut self, handle: tokio::runtime::Handle) -> Self {
+        let timeout_secs = self.timeout_secs;
+        self.fetch = Arc::new(move |req: FetchRequest| {
+            let res = std::thread::scope(|s| {
+                s.spawn(|| {
+                    handle.block_on(super::http::get_json_capped(
+                        &req.url,
+                        &req.params,
+                        &req.headers,
+                        timeout_secs,
+                        MAX_RESPONSE_BYTES,
+                    ))
+                })
+                .join()
+            });
+            match res {
+                Ok(Ok(data)) => Ok(data),
+                Ok(Err(err)) => Err(err.message),
+                Err(_) => Err("SearXNG 검색 스레드 실패".to_string()),
+            }
+        });
+        self
+    }
+
+    /// SearXNG을 부르고 허용·약 관련 항목만 돌려준다. 실패하면 빈 목록.
+    fn fetch_words(&self, words: &[String]) -> Vec<WebResult> {
+        let req = FetchRequest {
+            url: format!("{}/search", self.base_url),
+            params: vec![
+                ("q".to_string(), words.join(" ")),
+                ("format".to_string(), "json".to_string()),
+                ("language".to_string(), "ko".to_string()),
+            ],
+            headers: Vec::new(),
+        };
+        let _timeout = self.timeout_secs;
+        match (self.fetch)(req) {
+            Ok(data) => parse_results(&data),
+            Err(_) => {
+                tracing::warn!("SearXNG 검색 실패");
+                Vec::new()
+            }
+        }
+    }
+}
+
+impl WebSearchProvider for SearxngSearch {
+    fn search(&self, query: &str, max_results: usize) -> Vec<WebResult> {
+        let words = keywords(query, 3);
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let items = self.fetch_words(&words);
+        // 질문의 약 이름이 제목·요약에 없는 문서는 버린다 (네이버 방식과 같음)
+        items
+            .into_iter()
+            .filter(|r| {
+                words
+                    .iter()
+                    .any(|w| r.title.contains(w) || r.snippet.contains(w))
+            })
+            .take(max_results)
+            .collect()
+    }
+
+    /// 제목·요약에서 질문한 이름과 비슷한 약 이름을 골라 '혹시 이 약?'으로 제안한다 (답하지는 않는다).
+    fn suggest(&self, query: &str, limit: usize) -> Vec<NameSuggestion> {
+        let words = keywords(query, 3);
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let mut suggestions: Vec<NameSuggestion> = Vec::new();
+        for word in &words {
+            let items = self.fetch_words(std::slice::from_ref(word));
+            // 제목의 약 이름('판콜에이내복액 - 약학정보원' → '판콜에이내복액')과 요약 속 낱말이 후보
+            let mut names: Vec<String> = items
+                .iter()
+                .map(|r| {
+                    NAME_PART
+                        .split(&r.title)
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                })
+                .collect();
+            for r in &items {
+                names.extend(WORD.find_iter(&r.snippet).map(|m| m.as_str().to_string()));
+            }
+            let original = raw_word(query, word); // 화면이 질문 속 이 글자를 제안 이름으로 바꿔 다시 묻는다
+            for n in similar_names(word, &names, limit) {
+                suggestions.push(NameSuggestion {
+                    original: original.clone(),
+                    name: n,
+                });
+            }
+        }
+        // Python `dict.fromkeys` 자리: 전체가 같은 제안은 한 번만
+        let mut seen = HashSet::new();
+        suggestions
+            .into_iter()
+            .filter(|s| seen.insert((s.original.clone(), s.name.clone())))
+            .take(limit)
+            .collect()
+    }
+}
+
 // 아래부터 선택 (`factory.make_web_search` 자리)
 
 // MCP 클라이언트(`mcp_client.py`)는 Python 전용(mcp 크레이트 없음)이라 Rust에서는 직접 고른다.
 // Python 공장에서 백과사전 MCP 서버에 넘기던 `WEB_SEARCH_PROVIDER` 값을 여기서 그대로 쓴다.
 
-/// 예시·네이버·위키백과 중 하나. Python `WebSearchProvider` 자리에 둔다.
+/// 예시·네이버·위키백과·SearXNG 중 하나. Python `WebSearchProvider` 자리에 둔다.
 pub enum WebSearch {
     Mock(MockWebSearch),
     Naver(NaverEncycSearch),
     Wikipedia(WikipediaSearch),
+    Searxng(SearxngSearch),
 }
 
 impl WebSearchProvider for WebSearch {
@@ -889,6 +1104,7 @@ impl WebSearchProvider for WebSearch {
             Self::Mock(inner) => inner.search(query, max_results),
             Self::Naver(inner) => inner.search(query, max_results),
             Self::Wikipedia(inner) => inner.search(query, max_results),
+            Self::Searxng(inner) => inner.search(query, max_results),
         }
     }
 
@@ -897,6 +1113,7 @@ impl WebSearchProvider for WebSearch {
             Self::Mock(inner) => inner.suggest(query, limit),
             Self::Naver(inner) => inner.suggest(query, limit),
             Self::Wikipedia(inner) => inner.suggest(query, limit),
+            Self::Searxng(inner) => inner.suggest(query, limit),
         }
     }
 }
@@ -914,6 +1131,15 @@ pub fn make_web_search(settings: &Settings, handle: &tokio::runtime::Handle) -> 
                 settings.naver_api_key_id.clone(),
                 settings.naver_api_key.clone(),
                 settings.request_timeout_seconds,
+            )
+            .with_live(handle.clone()),
+        );
+    }
+    if settings.web_search_provider == "searxng" {
+        return WebSearch::Searxng(
+            SearxngSearch::new(
+                settings.searxng_url.clone(),
+                settings.searxng_timeout_seconds,
             )
             .with_live(handle.clone()),
         );

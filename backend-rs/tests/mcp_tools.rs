@@ -123,6 +123,146 @@ fn encyclopedia_suggest_mock() {
     );
 }
 
+// 스텁 SearXNG 서버: 받은 질의를 기록하고 정해진 상태·본문을 돌려준다.
+fn stub_searxng(
+    status: &'static str,
+    body: String,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let seen_in = seen.clone();
+    let body_in = std::sync::Arc::new(body);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버를 열어야 한다");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("주소가 있어야 한다")
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(8) {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = vec![0u8; 4096];
+            let Ok(n) = stream.read(&mut buf) else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            seen_in.lock().expect("잠금").push(head);
+            let body = body_in.clone();
+            let response = format!(
+                "{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len(),
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        }
+    });
+    (url, seen)
+}
+
+// SearXNG 설정 자리값 (스텁 주소만 꽂음).
+fn searxng_vars(url: &str) -> HashMap<String, String> {
+    [
+        ("DATABASE_URL", "postgres://localhost:5432/ufill_test"),
+        ("LLM_BASE_URL", "http://localhost:1"),
+        ("JWT_SECRET_KEY", "test-secret-for-mcp-tools"),
+        ("EMBEDDING_DIM", "1024"),
+        ("REQUEST_TIMEOUT_SECONDS", "5"),
+        ("MOCK_WEB", "false"),
+        ("WEB_SEARCH_PROVIDER", "searxng"),
+        ("SEARXNG_URL", url),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect()
+}
+
+// SearXNG provider로 MCP 왕복: 실제 HTTP 전송(with_live)까지 스텁 서버로 탄다.
+#[test]
+fn encyclopedia_search_searxng_stub_server() {
+    let body = r#"{"results": [
+        {"title": "<b>타이레놀</b>정", "url": "https://terms.naver.com/entry.naver?docId=1",
+         "content": "아세트아미노펜 성분의 해열 진통제"},
+        {"title": "타이레놀 후기", "url": "https://blog.naver.com/x/1", "content": "해열 진통제 먹어 봄"},
+        {"title": "타이레놀", "url": "https://namu.wiki/w/타이레놀", "content": "해열 진통제 문서"}
+    ]}"#;
+    let (url, seen) = stub_searxng("HTTP/1.1 200 OK", body.to_string());
+    let vars = searxng_vars(&url);
+    let settings = Settings::from_map(&vars, false).expect("테스트 설정이 있어야 한다");
+    // 실제 전송(with_live)은 다른 OS 스레드에서 block_on하므로 멀티스레드 핸들이 필요하다
+    // (current_thread 핸들은 다른 스레드에서 block_on하면 걸린다). 운영도 멀티스레드다.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("테스트 런타임");
+    let search = make_web_search(&settings, runtime.handle());
+    let actual = encyclopedia_call(
+        &search,
+        TOOL_SEARCH,
+        &json!({"query": "타이레놀은뭐야", "max_results": 3}),
+    )
+    .expect("스텁 검색이 있어야 한다");
+    assert_eq!(
+        actual,
+        json!({"result": [{
+            "title": "타이레놀정",
+            "url": "https://terms.naver.com/entry.naver?docId=1",
+            "snippet": "아세트아미노펜 성분의 해열 진통제",
+        }]})
+    );
+    let seen = seen.lock().expect("잠금");
+    assert_eq!(seen.len(), 1, "한 번만 부른다");
+    assert!(
+        seen[0].starts_with("GET /search?"),
+        "경로: {}",
+        seen[0].lines().next().unwrap_or("")
+    );
+    assert!(seen[0].contains("format=json"), "형식 파라미터");
+}
+
+// 302가 오면 따라가지 않고 빈 목록이다 (두 번째 요청이 없어야 한다).
+#[test]
+fn encyclopedia_search_searxng_redirect_empty() {
+    let (url, seen) = stub_searxng("HTTP/1.1 302 Found", String::new());
+    let settings =
+        Settings::from_map(&searxng_vars(&url), false).expect("테스트 설정이 있어야 한다");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("테스트 런타임");
+    let search = make_web_search(&settings, runtime.handle());
+    let actual = encyclopedia_call(
+        &search,
+        TOOL_SEARCH,
+        &json!({"query": "타이레놀은뭐야", "max_results": 3}),
+    )
+    .expect("호출 모양은 있어야 한다");
+    assert_eq!(actual, json!({"result": []}));
+    assert_eq!(seen.lock().expect("잠금").len(), 1, "따라가면 안 된다");
+}
+
+// 1MiB를 넘는 응답은 받는 도중에 끊고 빈 목록이다.
+#[test]
+fn encyclopedia_search_searxng_oversize_empty() {
+    let big = "x".repeat(1024 * 1024 + 100);
+    let (url, _) = stub_searxng("HTTP/1.1 200 OK", big);
+    let settings =
+        Settings::from_map(&searxng_vars(&url), false).expect("테스트 설정이 있어야 한다");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("테스트 런타임");
+    let search = make_web_search(&settings, runtime.handle());
+    let actual = encyclopedia_call(
+        &search,
+        TOOL_SEARCH,
+        &json!({"query": "타이레놀은뭐야", "max_results": 3}),
+    )
+    .expect("호출 모양은 있어야 한다");
+    assert_eq!(actual, json!({"result": []}));
+}
+
 // 모르는 도구는 오류.
 #[test]
 fn encyclopedia_unknown_tool() {

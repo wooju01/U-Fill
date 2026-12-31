@@ -178,6 +178,7 @@
 | `providers/web_search/mcp_client.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mock.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/naver.py` | `providers/web_search.rs` | 제외 | tests/providers_search.rs(mock 일치). 실검색 API 호출이 막혀 있어 연동 불가 — `default_fetch` 스텁 유지 (의도적 제외). 위키 실호출 1회는 기존 완료 |
+| `providers/web_search/searxng.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs 6개 + tests/mcp_tools.rs 스텁 HTTP 왕복 1개 + Python test_web_search.py 7개 대조 (실 SearXNG 호출은 배포 후 mymac에서 별도 검증) |
 | `providers/web_search/text.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/wikipedia.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `rag/chunker.py` | `rag/chunker.rs` | 일치 | 청커 단위 테스트 (Python 출력 대조) |
@@ -273,9 +274,9 @@
 
 ## 집계
 
-전체 205개 중 일치 198개, 차이 2개, 제외 5개 (진행 0개, 미착수 0개).
+전체 206개 중 일치 199개, 차이 2개, 제외 5개 (진행 0개, 미착수 0개).
 
-내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 136개(일치 134·차이 1·제외 1) + 제외 3개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 5개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 3개다.
+내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 137개(일치 135·차이 1·제외 1) + 제외 3개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 5개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 3개다.
 
 ## 전환 전 검증 메모 (실환경)
 

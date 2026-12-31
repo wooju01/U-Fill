@@ -28,7 +28,7 @@ TOOLS: dict[str, Tool] = {
             "Official Korean drug labels (e약은요 and permit data). Includes side effects, interactions, and cautions (including alcohol and food). Use when our drug data lacks the answer or when asked about taking with alcohol or food.",
             lookup_drug_label,
         ),
-        Tool("search_encyclopedia", "백과사전 검색", "Naver encyclopedia and Wikipedia summaries (unverified information). Use only when the official labels have nothing.", search_encyclopedia),
+        Tool("search_encyclopedia", "백과사전 검색", "Encyclopedia and official drug-info summaries (unverified information). Use only when the official labels have nothing.", search_encyclopedia),
         Tool(
             "get_my_records",
             "내 약·내 기록",
