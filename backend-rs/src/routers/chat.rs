@@ -159,6 +159,11 @@ async fn chat_photo_drugs(
             403,
         ));
     }
+    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
+    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
+    // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
+    let photo_gate = state.photo_gate.clone();
+    let permit = photo_gate.enter().await?;
     // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지). 원본은 아래 OCR에서 쓴다.
     let owned = data.clone();
     let shrunk = tokio::task::spawn_blocking(move || images::shrink_photo(&owned))
@@ -232,6 +237,7 @@ async fn chat_photo_drugs(
     ]);
     let card = chat_jobs::fresh_card(card);
     chat_jobs::finish_photo_card(&history, &jobs, &started, card).await?;
+    permit.complete(false);
     Ok(Json(ChatPhotoResponse {
         disclaimer: crate::schemas::common::default_disclaimer(),
         drugs: found,

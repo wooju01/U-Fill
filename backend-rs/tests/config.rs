@@ -166,6 +166,23 @@ fn invalid_values_exit_instead_of_defaults() {
 }
 
 #[test]
+fn photo_initial_absent_is_none() {
+    // 시작 상한을 안 적으면 None (게이트가 코어 수로 계산한다).
+    let s = Settings::from_map(&mock_vars(), false).unwrap();
+    assert_eq!(s.photo_initial_concurrent, None);
+
+    let mut v = mock_vars();
+    v.insert("PHOTO_INITIAL_CONCURRENT".into(), "6".into());
+    let s = Settings::from_map(&v, false).unwrap();
+    assert_eq!(s.photo_initial_concurrent, Some(6));
+
+    // 비워 두면 없는 것으로 본다.
+    v.insert("PHOTO_INITIAL_CONCURRENT".into(), "".into());
+    let s = Settings::from_map(&v, false).unwrap();
+    assert_eq!(s.photo_initial_concurrent, None);
+}
+
+#[test]
 fn find_dotenv_reads_same_file_from_backend_rs() {
     // 실행 위치가 달라도 같은 `.env` 파일을 쓴다.
     let probe = std::env::temp_dir().join(format!("ufill-dotenv-{}", std::process::id()));

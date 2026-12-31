@@ -85,17 +85,21 @@ pub struct AppState {
     pub rate_limiter: Arc<crate::rate_limit::RateLimiter>,
     /// 사진·답변 작업대. 상태마다 따로 두어 테스트를 격리한다.
     pub chat_jobs: Arc<crate::services::chat_jobs::ChatJobs>,
+    /// 사진 동시 처리 문. 상태마다 따로 두어 테스트를 격리한다.
+    pub photo_gate: Arc<crate::photo_gate::PhotoGate>,
 }
 
 impl AppState {
     /// mock 실행·테스트용. DB에 붙지 않는다.
     pub fn new_mock(settings: Settings) -> Self {
+        let photo_gate = Arc::new(crate::photo_gate::PhotoGate::from_settings(&settings));
         Self {
             settings,
             pool: None,
             mem: Arc::new(MemRepos::new()),
             rate_limiter: Arc::new(crate::rate_limit::RateLimiter::new()),
             chat_jobs: Arc::new(crate::services::chat_jobs::ChatJobs::default()),
+            photo_gate,
         }
     }
 

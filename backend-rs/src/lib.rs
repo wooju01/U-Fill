@@ -6,6 +6,7 @@ pub mod errors;
 pub mod ingest;
 pub mod llm_server;
 pub mod mcp;
+pub mod photo_gate;
 pub mod prompts;
 pub mod providers;
 pub mod rag;

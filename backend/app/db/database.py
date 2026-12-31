@@ -14,6 +14,8 @@ def get_engine() -> Engine:
     return create_engine(
         settings.database_url,
         pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
         connect_args={"connect_timeout": 3},  # DB가 꺼져 있을 때 /health가 오래 기다리지 않게
     )
 
