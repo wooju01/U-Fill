@@ -88,6 +88,9 @@ class PgVectorRetriever(Retriever):
     # 의미 검색에서 '효능' 항목에 주는 가산점(거리에서 뺌).
     # '속이 쓰릴 때' 검색에 속쓰림이 '부작용'으로 적힌 약이 먼저 나오지 않게 한다.
     EFFICACY_BOOST = 0.05
+    # 벡터 인덱스(HNSW)로 먼저 뽑는 조각 수. 이 안에서 가산점과 약별 묶기를 한다.
+    # 실측(24문항): 전부 견준 결과와 상위 10개 96%, 상위 50개 98%가 같음
+    CANDIDATES = 400
 
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -130,18 +133,38 @@ class PgVectorRetriever(Retriever):
         return [self._hit(r, round(float(r["name_score"]), 3), "name") for r in rows]
 
     def _search_by_vector(self, query_vector: list[float], kind: DrugKind | None, limit: int) -> list[SearchHit]:
-        kind_filter = "AND d.kind = :kind" if kind else ""
+        rows = self._nearest(query_vector, kind, limit, self.CANDIDATES)
+        if len(rows) < limit:
+            # 후보에 다른 종류(동물용 약)나 같은 약의 조각이 많아 모자라면 전부 견준다
+            rows = self._nearest(query_vector, kind, limit, None)
+        return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+
+    def _nearest(self, query_vector: list[float], kind: DrugKind | None, limit: int, candidates: int | None) -> list:
+        """candidates개의 가까운 조각에서만 고른다 (None이면 모든 조각).
+
+        ORDER BY 식이 인덱스 ix_drug_chunks_embedding_hnsw의 식(halfvec)과 같아야 인덱스를 쓴다. 인덱스가 없는 DB에서도
+        결과는 맞고 느릴 뿐이다.
+        """
+        dim = len(query_vector)
+        if candidates:
+            # 이 트랜잭션에서만. 기본값 40이면 후보가 40개쯤에서 끊긴다
+            self.session.execute(text("SELECT set_config('hnsw.ef_search', :n, true)"), {"n": str(candidates)})
+            near = f"""SELECT id, section_id, body, embedding FROM drug_chunks WHERE embedding IS NOT NULL
+                ORDER BY embedding::halfvec({dim}) <=> CAST(:qv AS halfvec({dim})) LIMIT :candidates"""
+        else:
+            near = "SELECT id, section_id, body, embedding FROM drug_chunks WHERE embedding IS NOT NULL"
+        kind_filter = "WHERE d.kind = :kind" if kind else ""
         sql = text(
             f"""
-            WITH ranked AS (
+            WITH near AS ({near}), ranked AS (
                 SELECT d.id AS drug_id, d.kind, d.product_name, d.permit_status, s.section_type, s.source, c.body,
                        c.embedding <=> CAST(:qv AS vector) AS distance,
                        (c.embedding <=> CAST(:qv AS vector))
                          - CASE WHEN s.section_type = '효능' THEN :efficacy_boost ELSE 0 END AS rank_distance
-                FROM drug_chunks c
+                FROM near c
                 JOIN drug_sections s ON s.id = c.section_id
                 JOIN drugs d ON d.id = s.drug_id
-                WHERE c.embedding IS NOT NULL {kind_filter}
+                {kind_filter}
             ), best AS (
                 SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, rank_distance
             )
@@ -153,10 +176,11 @@ class PgVectorRetriever(Retriever):
             "limit": limit,
             "efficacy_boost": self.EFFICACY_BOOST,
         }
+        if candidates:
+            params["candidates"] = candidates
         if kind:
             params["kind"] = kind
-        rows = self.session.execute(sql, params).mappings()
-        return [self._hit(r, round(1 - float(r["distance"]), 3), "semantic") for r in rows]
+        return list(self.session.execute(sql, params).mappings())
 
     def search_section(
         self, query_vector: list[float], section: str, limit: int, otc_only: bool = False,

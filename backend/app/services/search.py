@@ -12,6 +12,7 @@ from app.providers.public_data.dur import SOURCE as DUR_SOURCE
 from app.core.exceptions import AppError, error_stage
 from app.rag.retriever import Retriever
 from app.rules.animal_query import parse_animal_query
+from app.rules.search_phrases import phrase_words
 from app.rules.symptoms import SYMPTOMS
 from app.services.drug_loader import looks_like_product_name
 from app.schemas.drugs import DrugKind
@@ -206,7 +207,7 @@ def unified_search_stream(
                                                            동물용 약은 효능 자료가 없다는 안내·약 종류를 성분으로 찾았다는 안내
       {"type": "error", "code": ..., "message": ...}       실패한 단계 (앞서 보낸 결과는 그대로 둠)
       {"type": "done"}
-    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')은 제품명 API로 찾을 수 없어 저장된 정보에서 바로 찾는다.
+    문장 검색(띄어쓰기 있는 검색어)과 증상 낱말('속쓰림')·효능 글에 나오는 병 이름('심근경색')·돌려 말한 증상(rules/search_phrases)은 제품명 API로 찾을 수 없어 저장된 정보에서 바로 찾는다.
     의미 검색의 임베딩은 AI 서버를 쓰므로 AI 채팅이 답을 쓰는 동안 몇 분씩 기다릴 수 있다. 그래서 글에 적힌 약(word)을 먼저 보낸다.
     AI 설명은 만들지 않는다: 약 50개의 글을 채팅 모델에 넘기면 2분쯤 걸리고, 그동안 다음 검색의 임베딩이 AI 서버에서 기다린다.
     """
@@ -236,7 +237,9 @@ def unified_search_stream(
         # 2) 저장된 정보에 없으면 공공 API를 부른다. 증상·병 이름은 약 이름이 아니라서 부르지 않는다
         symptom = is_symptom_word(query)
         disease = _efficacy_word(retriever, query) if not symptom else None
-        if api_search and not symptom and not disease:
+        # 돌려 말한 증상 문장('차만 타면 속이 울렁거려요' → 멀미)
+        phrase = phrase_words(query) if not symptom and not disease else []
+        if api_search and not symptom and not disease and not phrase:
             for source, found in api_search(query, kind):
                 if found is None or found == LATE:
                     # 그 API가 실패했거나 응답이 늦어 건너뜀 (나머지 결과는 그대로)
@@ -248,10 +251,10 @@ def unified_search_stream(
             # API에서 못 찾았거나 늦으면 저장된 정보에서 찾는다.
             # 제품명 검색(띄어쓰기 없는 짧은 단어)은 이름이 비슷한 약(오타 허용)만 — 의미 검색은 제품명에 엉뚱한 약을 낸다.
             # 문장과 증상·병 이름만 의미 검색.
-            if looks_like_product_name(query) and not symptom and not disease:
+            if looks_like_product_name(query) and not symptom and not disease and not phrase:
                 hits = retriever.search_by_name(query, kind, top_k)
             else:
-                words = [disease] if disease else _symptom_words(query) if symptom else []
+                words = [disease] if disease else _symptom_words(query) if symptom else phrase
                 written = retriever.search_by_efficacy_words(words, top_k) if words else []
                 if written:
                     yield {"type": "hits", "stage": "word", "hits": written}
@@ -260,7 +263,8 @@ def unified_search_stream(
                     yield {"type": "done"}
                     return
                 with error_stage("검색어 이해(임베딩)"):
-                    vector = embedder.embed([query])[0]
+                    # 돌려 말한 문장은 남은 자리도 바꾼 낱말로 찾는다 (문장 그대로면 '속'이 든 감기약이 뒤에 붙는다)
+                    vector = embedder.embed([" ".join(phrase) or query])[0]
                 seen = {h.drug_id for h in written}
                 hits = retriever.search(query, vector, kind, top_k + len(seen))
                 if written:
