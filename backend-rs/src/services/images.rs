@@ -362,7 +362,7 @@ fn prepare_macos(
 
 /// EXIF 방향 바로잡기 (`image` 회전은 시계 방향 기준).
 /// 5·7은 뒤집기+회전 합성이다 (Pillow `exif_transpose`와 같은 좌표로 직접 대조함).
-#[cfg(not(target_os = "macos"))]
+/// `decode_oriented`(전 플랫폼 공통)가 쓰므로 cfg를 걸지 않는다.
 fn apply_orientation(img: image::RgbImage, orientation: u16) -> image::RgbImage {
     use image::imageops::{flip_horizontal, flip_vertical, rotate90, rotate180, rotate270};
     match orientation {
