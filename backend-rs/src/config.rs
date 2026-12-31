@@ -50,6 +50,18 @@ pub struct Settings {
     pub vision_model: String,
     pub vision_timeout_seconds: f64,
     pub llm_base_url: String,
+    /// 사진 동시 처리 시작 상한. `PHOTO_INITIAL_CONCURRENT`, 비우면 코어 수로 계산한다.
+    pub photo_initial_concurrent: Option<usize>,
+    /// 사진 적응 하한. `PHOTO_MIN_CONCURRENT`, 기본 1.
+    pub photo_min_concurrent: usize,
+    /// 사진 적응 상한. `PHOTO_MAX_CONCURRENT`, 기본 8.
+    pub photo_max_concurrent: usize,
+    /// 거짓이면 시작 상한에 고정 (킬 스위치). `PHOTO_ADAPTIVE`, 기본 true.
+    pub photo_adaptive: bool,
+    /// 사진 대기 상한 (실행+대기 합 기준). `PHOTO_QUEUE_MAX`, 기본 32.
+    pub photo_queue_max: usize,
+    /// 사진 자리 기다림 한도(초). `PHOTO_QUEUE_TIMEOUT_SECONDS`, 기본 60.
+    pub photo_queue_timeout_seconds: u64,
 
     pub use_mock_db: bool,
     pub embedding_dim: u32,
@@ -161,6 +173,21 @@ fn parse_bool(
     match get(vars, names) {
         None => Ok(default),
         Some(v) => parse_bool_flag(&v).ok_or(ConfigError::Invalid { name, value: v }),
+    }
+}
+
+/// 숫자 값 (없을 수 있음). 비워 두면 `None`, 적혀 있으면 반드시 형식에 맞아야 한다.
+fn parse_opt_num<T: std::str::FromStr>(
+    vars: &HashMap<String, String>,
+    names: &[&str],
+    name: &'static str,
+) -> Result<Option<T>, ConfigError> {
+    match get(vars, names) {
+        None => Ok(None),
+        Some(v) => v
+            .parse()
+            .map(Some)
+            .map_err(|_| ConfigError::Invalid { name, value: v }),
     }
 }
 
@@ -350,6 +377,36 @@ impl Settings {
                 &["VISION_TIMEOUT_SECONDS"],
                 "VISION_TIMEOUT_SECONDS",
                 300.0,
+            )?,
+            photo_initial_concurrent: parse_opt_num(
+                vars,
+                &["PHOTO_INITIAL_CONCURRENT"],
+                "PHOTO_INITIAL_CONCURRENT",
+            )?,
+            photo_min_concurrent: parse_num(
+                vars,
+                &["PHOTO_MIN_CONCURRENT"],
+                "PHOTO_MIN_CONCURRENT",
+                1_usize,
+            )?,
+            photo_max_concurrent: parse_num(
+                vars,
+                &["PHOTO_MAX_CONCURRENT"],
+                "PHOTO_MAX_CONCURRENT",
+                8_usize,
+            )?,
+            photo_adaptive: parse_bool(vars, &["PHOTO_ADAPTIVE"], "PHOTO_ADAPTIVE", true)?,
+            photo_queue_max: parse_num(
+                vars,
+                &["PHOTO_QUEUE_MAX"],
+                "PHOTO_QUEUE_MAX",
+                32_usize,
+            )?,
+            photo_queue_timeout_seconds: parse_num(
+                vars,
+                &["PHOTO_QUEUE_TIMEOUT_SECONDS"],
+                "PHOTO_QUEUE_TIMEOUT_SECONDS",
+                60_u64,
             )?,
             llm_base_url,
 

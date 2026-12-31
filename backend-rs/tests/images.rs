@@ -1,11 +1,12 @@
-//! 이미지 파이프라인 테스트. sips를 쓰는 준비 함수 검사는 macOS에서만 돈다.
+//! 이미지 파이프라인 테스트. 준비 함수 검사는 전 플랫폼에서 돈다
+//! (macOS는 sips, 바깥은 `image` 크레이트 — 크기·회전·형식이 같아야 한다).
 //!
-//! `image` 크레이트 없이 PNG 고정물을 직접 만든다 (새 의존성 금지).
+//! PNG 고정물은 직접 만든다 (무압축이라 작고 빠름). EXIF 검사는
+//! `image` 크레이트로 JPEG을 만든 뒤 APP1 조각을 끼워 넣는다.
 
 use ufill::services::images::{self, MAX_IMAGE_BYTES};
 
 /// CRC32 (ISO 3309). 테이블 없이 비트 연산으로.
-#[cfg(target_os = "macos")]
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {
@@ -22,7 +23,6 @@ fn crc32(data: &[u8]) -> u32 {
 }
 
 /// Adler32 (zlib 꼬리).
-#[cfg(target_os = "macos")]
 fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut s) = (1u32, 0u32);
     for &b in data {
@@ -33,7 +33,6 @@ fn adler32(data: &[u8]) -> u32 {
 }
 
 /// PNG 청크 하나를 붙인다.
-#[cfg(target_os = "macos")]
 fn chunk(kind: &[u8; 4], data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(kind);
@@ -44,8 +43,7 @@ fn chunk(kind: &[u8; 4], data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&crc32(&covered).to_be_bytes());
 }
 
-/// 단색 RGB PNG를 만든다 (무압축 저장 블록 — sips가 읽는 데 충분).
-#[cfg(target_os = "macos")]
+/// 단색 RGB PNG를 만든다 (무압축 저장 블록 — 디코더가 읽는 데 충분).
 fn solid_png(width: u32, height: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
     let mut row = vec![0]; // 필터 없음
     for _ in 0..width {
@@ -77,7 +75,6 @@ fn solid_png(width: u32, height: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
 }
 
 /// 결과 PNG의 가로·세로를 IHDR에서 읽는다.
-#[cfg(target_os = "macos")]
 fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     if png.len() < 33 || png[0..8] != *b"\x89PNG\r\n\x1a\n" || png[12..16] != *b"IHDR" {
         return None;
@@ -88,7 +85,6 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// 결과 JPEG의 가로·세로를 SOF 마커에서 읽는다.
-#[cfg(target_os = "macos")]
 fn jpeg_size(jpg: &[u8]) -> Option<(u32, u32)> {
     if jpg.len() < 4 || jpg[0] != 0xFF || jpg[1] != 0xD8 {
         return None;
@@ -164,7 +160,6 @@ fn broken_file_is_rejected() {
 }
 
 /// 작은 PNG는 Surya 최소폭(1440)·28칸 맞춤으로 커진다: 100x50 → 1428x728.
-#[cfg(target_os = "macos")]
 #[test]
 fn surya_upscales_small_png() {
     let out = images::prepare_surya(&solid_png(100, 50, 200, 30, 30)).expect("작은 PNG 준비 실패");
@@ -173,7 +168,6 @@ fn surya_upscales_small_png() {
 }
 
 /// 작은 PNG는 Qwen이 키우지 않고 JPEG로만 바꾼다.
-#[cfg(target_os = "macos")]
 #[test]
 fn qwen_keeps_small_png_size() {
     let out = images::prepare_qwen(&solid_png(100, 50, 30, 200, 30)).expect("작은 PNG 준비 실패");
@@ -182,7 +176,6 @@ fn qwen_keeps_small_png_size() {
 }
 
 /// 큰 사진은 shrink가 긴 쪽 1600으로 줄이고 JPEG로 남긴다: 2000x1000 → 1600x800.
-#[cfg(target_os = "macos")]
 #[test]
 fn shrink_caps_long_side_at_1600() {
     let out = images::shrink_photo(&solid_png(2000, 1000, 30, 30, 200)).expect("큰 PNG 축소 실패");
@@ -216,4 +209,78 @@ fn qwen_reads_sips_made_heic() {
     assert_eq!(&out[0..2], &[0xFF, 0xD8]);
     assert_eq!(jpeg_size(&out), Some((100, 50)));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 왼쪽 빨강·오른쪽 검정 JPEG에 EXIF 방향을 박는다 (SOI 바로 뒤 APP1 조각).
+fn jpeg_with_exif(width: u32, height: u32, orientation: u16) -> Vec<u8> {
+    let mut img = image::RgbImage::new(width, height);
+    for (x, _y, px) in img.enumerate_pixels_mut() {
+        *px = if x < width / 2 {
+            image::Rgb([255, 0, 0])
+        } else {
+            image::Rgb([0, 0, 0])
+        };
+    }
+    let mut jpg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 95)
+        .encode(img.as_raw(), width, height, image::ExtendedColorType::Rgb8)
+        .expect("JPEG 고정물 만들기 실패");
+    // TIFF (리틀엔디언): 방향 태그 하나짜리 IFD.
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+    tiff.extend_from_slice(&3u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&orientation.to_le_bytes());
+    tiff.extend_from_slice(&[0, 0]);
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    let mut app1 = vec![0xFF, 0xE1];
+    app1.extend_from_slice(&((tiff.len() + 8) as u16).to_be_bytes());
+    app1.extend_from_slice(b"Exif\0\0");
+    app1.extend_from_slice(&tiff);
+    let mut out = jpg[..2].to_vec();
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&jpg[2..]);
+    out
+}
+
+/// 디코드한 JPEG의 위·아래 절반 빨강 평균.
+fn red_top_bottom(jpg: &[u8]) -> (f64, f64) {
+    let img = image::load_from_memory(jpg)
+        .expect("결과 JPEG 읽기 실패")
+        .to_rgb8();
+    let (w, h) = (img.width(), img.height());
+    let (mut top, mut bottom) = (0u64, 0u64);
+    for (_, y, px) in img.enumerate_pixels() {
+        if y < h / 2 {
+            top += u64::from(px[0]);
+        } else {
+            bottom += u64::from(px[0]);
+        }
+    }
+    let half = u64::from(w) * u64::from(h / 2);
+    (top as f64 / half as f64, bottom as f64 / half as f64)
+}
+
+/// EXIF 6(시계 90도)은 세로로 세우고 왼쪽 빨강이 위로 간다: 100x50 → 50x100.
+#[test]
+fn exif_orientation_6_is_applied() {
+    let out = images::prepare_qwen(&jpeg_with_exif(100, 50, 6)).expect("EXIF 6 준비 실패");
+    assert_eq!(&out[0..2], &[0xFF, 0xD8]);
+    assert_eq!(jpeg_size(&out), Some((50, 100)));
+    let (top, bottom) = red_top_bottom(&out);
+    assert!(top > 150.0, "위가 빨개야 함: {top}");
+    assert!(bottom < 100.0, "아래는 검어야 함: {bottom}");
+}
+
+/// EXIF 8(반시계 90도)도 세로로 세우고 왼쪽 빨강이 아래로 간다: 100x50 → 50x100.
+#[test]
+fn exif_orientation_8_is_applied() {
+    let out = images::prepare_qwen(&jpeg_with_exif(100, 50, 8)).expect("EXIF 8 준비 실패");
+    assert_eq!(&out[0..2], &[0xFF, 0xD8]);
+    assert_eq!(jpeg_size(&out), Some((50, 100)));
+    let (top, bottom) = red_top_bottom(&out);
+    assert!(top < 100.0, "위는 검어야 함: {top}");
+    assert!(bottom > 150.0, "아래는 빨개야 함: {bottom}");
 }

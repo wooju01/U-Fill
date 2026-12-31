@@ -70,8 +70,8 @@ use crate::{
             ToolContext,
             base::{
                 ComboTaboos, DrugSource as ChatDrugSource, LabelStore as ChatLabelStore, PlanLlm,
-                QuestionPlan, Retriever as ChatRetriever, SectionEmbedder, SectionReranker,
-                WebSearch as ChatWebSearch,
+                QuestionPlan, Retriever as ChatRetriever, SaveIngredients, SectionEmbedder,
+                SectionReranker, WebSearch as ChatWebSearch, make_ingredient_saver,
             },
         },
         mock_clients::{DrugCatalog, MockDrugCatalog},
@@ -734,6 +734,13 @@ pub(crate) fn ctx_factory(
             )
         }));
     let combo: Option<ComboTaboos> = None;
+    // 증상 카드 성분 저장: mock DB면 `None`, 실DB면 저장 경로 (Python `make_ingredient_saver`).
+    let save: Option<SaveIngredients> = if mock_db {
+        None
+    } else {
+        // `pool`은 아래 `memos`에서 옮기므로 `state`에서 다시 빌린다.
+        make_ingredient_saver(state.pool.clone(), &handle)
+    };
     let client = mock_db.then(|| drugs.clone());
     // 증상 C 방식 자리: 질문 정리는 기본 채팅 모델, 임베딩·리랭커는 같은 라우터.
     // mock·실물은 각자 `MOCK_LLM`·`MOCK_EMBEDDING` 설정이 정한다.
@@ -772,8 +779,7 @@ pub(crate) fn ctx_factory(
         llm: Some(plan_llm.clone()),
         embedder: Some(section_embedder.clone()),
         reranker: Some(section_reranker.clone()),
-        // 성분 저장은 저장소 쪽(`set_ingredients_by_code`)이 붙을 때까지 비운다.
-        save_ingredients: None,
+        save_ingredients: save.clone(),
         question_plan: Arc::new(Mutex::new(None)),
         my_drugs: Arc::new(Mutex::new(Vec::new())),
     }

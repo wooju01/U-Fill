@@ -9,8 +9,9 @@ import { KIND_LABELS } from '../constants/drugs.js'
 // 검색 상태는 화면 밖에 둔다 (다른 메뉴·상세 화면에 갔다 와도 보던 그대로)
 import {
   lastSearchUrl, runSearch, saveSearchScroll, searchTab, searchUrl,
-  setSearchActive, setSearchInput, setSearchPage, setSearchScope, useSearchState,
+  setSearchActive, setSearchInput, setSearchPage, setSearchRefine, setSearchScope, useSearchState,
 } from '../hooks/searchCache.js'
+import { refineResults } from '../utils/refineResults.js'
 
 // 탭: 통합 검색(F06, 공공 API 실시간) / 사람 약(F02) / 동물용 약(F03). 건강기능식품(F04) 탭은 뺐다
 const TABS = [['all', '통합 검색'], ['human', KIND_LABELS.human], ['animal', KIND_LABELS.animal]]
@@ -18,10 +19,38 @@ const TABS = [['all', '통합 검색'], ['human', KIND_LABELS.human], ['animal',
 const SCOPES = [['human', '사람 약'], ['animal', '동물용 약']]
 // 한 페이지에 보여줄 결과 수
 const PAGE_SIZE = 10
+// 서버가 한 번에 주는 최대 결과 수 (통합 검색 api/search.js의 topK, 사람 약·동물용 약 백엔드 LIST_LIMIT)
+const MAX_RESULTS = { all: 50, human: 300, animal: 300 }
 
 // 목록에서 page(1부터)에 해당하는 10개
 function pageOf(list, page = 1) {
   return list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+}
+
+// 결과 수와 '결과 안에서 찾기' 칸. 받아 둔 결과 전체(모든 쪽)에서 좁히고 API는 부르지 않는다
+function ResultHeader({ total, shown, refine, onRefine, max }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+      <p className="text-sm text-slate-500" aria-live="polite">
+        검색 결과 <b className="font-semibold text-slate-800">{total}</b>건
+        {refine.trim() && <> 중 <b className="font-semibold text-slate-800">{shown}</b>건</>}
+      </p>
+      <div className="relative w-full sm:w-64">
+        <input value={refine} onChange={(e) => onRefine(e.target.value)} aria-label="결과 안에서 찾기" placeholder="결과 안에서 찾기"
+          className="w-full rounded-full bg-panel py-1.5 pl-4 pr-8 text-sm text-slate-800 outline-none ring-1 ring-slate-200 placeholder:text-slate-400 focus:ring-slate-400" />
+        {refine && (
+          <button type="button" aria-label="결과 안에서 찾기 지우기" title="지우기" onClick={() => onRefine('')}
+            className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-bubble hover:text-slate-600">
+            ✕
+          </button>
+        )}
+      </div>
+      {/* 다 받지 못한 결과에서 좁히면 빠진 약이 있을 수 있다 */}
+      {refine.trim() && total >= max && (
+        <p className="w-full text-xs text-slate-500">처음 검색 결과가 많아 {max}건까지만 가져왔고, 그 안에서만 찾았어요. 찾는 약이 없으면 위 검색창에서 더 자세한 이름으로 검색해 보세요.</p>
+      )}
+    </div>
+  )
 }
 
 export default function Search() {
@@ -37,6 +66,15 @@ export default function Search() {
   const tab = fromMenu ? active : TABS.some(([key]) => key === urlTab) ? urlTab : 'all'
   const state = searchTab(tab)
   const q = state.input
+  // 결과 안에서 찾기: 쪽을 나누기 전에 전체 결과를 좁힌다
+  const results = (tab === 'all' ? state.data?.hits : state.data?.items) ?? []
+  const refined = refineResults(results, state.refine)
+  const resultHeader = results.length > 0 && (
+    <ResultHeader total={results.length} shown={refined.length} max={MAX_RESULTS[tab]} refine={state.refine} onRefine={(text) => setSearchRefine(tab, text)} />
+  )
+  const noRefined = results.length > 0 && refined.length === 0 && (
+    <p className="rounded-3xl bg-bubble px-5 py-8 text-center text-sm text-slate-500">이 결과 안에는 ‘{state.refine.trim()}’에 맞는 약이 없어요.</p>
+  )
   // 검색어 입력란 (X 버튼으로 지운 뒤 다시 입력할 수 있게 포커스)
   const inputRef = useRef(null)
 
@@ -146,9 +184,10 @@ export default function Search() {
         <ErrorMessage error={state.error} />
         {state.data && tab !== 'all' && (
           <div className="space-y-3">
-            <p className="px-1 text-sm text-slate-500">검색 결과 <b className="font-semibold text-slate-800">{state.data.total}</b>건</p>
-            {pageOf(state.data.items, state.page).map((d) => <DrugCard key={d.id} drug={d} action={<ComboAddButton drug={d} />} />)}
-            <Pagination page={state.page ?? 1} total={state.data.items.length} pageSize={PAGE_SIZE} onChange={goPage} />
+            {resultHeader || <p className="px-1 text-sm text-slate-500">검색 결과 <b className="font-semibold text-slate-800">0</b>건</p>}
+            {noRefined}
+            {pageOf(refined, state.page).map((d) => <DrugCard key={d.id} drug={d} action={<ComboAddButton drug={d} />} />)}
+            <Pagination page={state.page ?? 1} total={refined.length} pageSize={PAGE_SIZE} onChange={goPage} />
           </div>
         )}
         {state.data && tab === 'all' && (
@@ -161,8 +200,9 @@ export default function Search() {
             )}
             {state.data.warning && <p className="rounded-2xl bg-amber-50 px-4 py-2.5 text-sm text-amber-800">{state.data.warning}</p>}
             {!state.data.pending && state.data.hits.length === 0 && <p className="rounded-3xl bg-bubble px-5 py-8 text-center text-sm text-slate-500">검색 결과가 없습니다.</p>}
-            {state.data.hits.length > 0 && <p className="px-1 text-sm text-slate-500">검색 결과 <b className="font-semibold text-slate-800">{state.data.hits.length}</b>건</p>}
-            {pageOf(state.data.hits, state.page).map((h) => (
+            {resultHeader}
+            {noRefined}
+            {pageOf(refined, state.page).map((h) => (
               <DrugCard key={`${h.drug_id}-${h.section_type}`} drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name, permit_status: h.permit_status }}
                 action={<ComboAddButton drug={{ id: h.drug_id, kind: h.kind, product_name: h.product_name }} />}>
                 <p className="mt-2.5 text-sm leading-6 text-slate-700">
@@ -174,7 +214,7 @@ export default function Search() {
                 </p>
               </DrugCard>
             ))}
-            <Pagination page={state.page ?? 1} total={state.data.hits.length} pageSize={PAGE_SIZE} onChange={goPage} />
+            <Pagination page={state.page ?? 1} total={refined.length} pageSize={PAGE_SIZE} onChange={goPage} />
           </div>
         )}
       </div>

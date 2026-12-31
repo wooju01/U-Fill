@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     # 사진 한 장 최대 대기 시간(초). M1 GPU에서 6~11초지만, 처음엔 모델을 받거나 채팅 답이 끝나기를 기다릴 수 있다
     vision_timeout_seconds: float = 300
 
+    # DB 커넥션 풀 (SQLAlchemy 기본값과 같음). 사진 초기 상한 계산에도 쓴다.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    # 사진 동시 처리 시작 상한. 비우면 풀 크기 ÷ 사진당 세션 수로 계산한다.
+    photo_initial_concurrent: int | None = None
+    # 사진 적응 하한
+    photo_min_concurrent: int = 1
+    # 사진 적응 상한
+    photo_max_concurrent: int = 8
+    # 거짓이면 시작 상한에 고정 (킬 스위치)
+    photo_adaptive: bool = True
+    # 사진 대기 상한 (실행+대기 합 기준)
+    photo_queue_max: int = 32
+    # 사진 자리 기다림 한도(초)
+    photo_queue_timeout_seconds: float = 60.0
+
     # llama.cpp llama-server 라우터 주소 (포트 하나, scripts/start_llm.sh)
     # 쓸 모델(기본 채팅·임베딩·미리 받기)은 models.jsonc(저장소 맨 위)에 있다
     llm_base_url: str

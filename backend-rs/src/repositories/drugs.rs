@@ -3526,6 +3526,43 @@ impl SqlDrugsRepository {
         Ok(row.map(|r| r.id as i64))
     }
 
+    /// 품목기준코드로 찾은 약의 빈 성분을 채운다. 그 약이 아직 없으면 `Ok(false)`.
+    /// Python `SqlDrugsRepository.set_ingredients_by_code`와 같다.
+    pub async fn set_ingredients_by_code(
+        &self,
+        item_code: &str,
+        names: &[String],
+    ) -> Result<bool, RepoError> {
+        let row = sqlx::query!(
+            r#"SELECT id AS "id: i32", ingredients AS "ingredients: Vec<String>"
+                FROM drugs WHERE item_code = $1"#,
+            item_code
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(RepoError::from)?;
+        let Some(drug) = row else {
+            return Ok(false);
+        };
+        if !drug.ingredients.is_empty() || names.is_empty() {
+            return Ok(true);
+        }
+        // Python `[name[:200] for name in names]` 자리 (글자 단위 자르기).
+        let cut: Vec<String> = names
+            .iter()
+            .map(|n| n.chars().take(200).collect())
+            .collect();
+        sqlx::query!(
+            r#"UPDATE drugs SET ingredients = $2 WHERE id = $1"#,
+            drug.id,
+            &cut as &[String]
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(RepoError::from)?;
+        Ok(true)
+    }
+
     /// 이 약에 이 출처의 항목이 이미 저장돼 있는지.
     pub async fn has_source(&self, item_code: &str, source: &str) -> Result<bool, RepoError> {
         let row = sqlx::query!(

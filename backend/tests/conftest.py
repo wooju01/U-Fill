@@ -39,6 +39,23 @@ from app.repositories.users import InMemoryUsersRepository  # noqa: E402
 from app.schemas.common import DISCLAIMER  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _ignore_machine_models_local(monkeypatch, tmp_path_factory):
+    """테스트는 이 PC의 models.local.jsonc(기계별 GPU·미리 받기 설정)를 읽지 않는다 — 팀 공용 models.jsonc만 보고 같은 결과가 나오게.
+    tmp 경로로 따로 넘긴 기계별 파일은 그대로 읽는다 (그 기능 자체를 보는 테스트)."""
+    from app.core import llm_server
+    from app.prompts import loader
+
+    original = loader.load_packs
+    missing = tmp_path_factory.mktemp("no-local") / "models.local.jsonc"
+
+    def team_only(path=loader.MODELS_FILE, local_path=None):
+        if local_path is None and path == loader.MODELS_FILE:
+            local_path = missing
+        return original(path, local_path)
+
+    monkeypatch.setattr(loader, "load_packs", team_only)
+    monkeypatch.setattr(llm_server, "load_packs", team_only)
 
 
 @pytest.fixture

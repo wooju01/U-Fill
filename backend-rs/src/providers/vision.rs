@@ -183,7 +183,7 @@ pub fn prepare_image(image: &[u8]) -> Result<(Vec<u8>, bool), AppError> {
 }
 
 /// 사진을 180도 돌린 JPEG (세운 알약의 글자가 거꾸로일 때).
-/// sips가 없으면(리눅스 등) 원본을 그대로 돌려준다 (한계로 기록).
+/// macOS는 sips, 바깥은 `image` 크레이트로 돌린다. 실패하면 원본을 그대로 돌려준다.
 pub fn flip_image(image: &[u8]) -> Vec<u8> {
     #[cfg(target_os = "macos")]
     {
@@ -191,9 +191,25 @@ pub fn flip_image(image: &[u8]) -> Vec<u8> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = image;
-        image.to_vec()
+        flip_via_image(image).unwrap_or_else(|| image.to_vec())
     }
+}
+
+/// `image` 크레이트로 180도 돌려 JPEG로 받는다. Python `flip_image`(회전 후 JPEG 95)와 같다.
+#[cfg(not(target_os = "macos"))]
+fn flip_via_image(image: &[u8]) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    let decoded = image::load_from_memory(image).ok()?;
+    let rgb = image::imageops::rotate180(&decoded.to_rgb8());
+    let (w, h) = (rgb.width(), rgb.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
+        .write_image(rgb.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+        .ok()?;
+    (!out.is_empty()).then_some(out)
 }
 
 /// sips로 180도 돌려 JPEG로 받아 온다. 실패하면 `None` (부른 쪽이 원본을 쓴다).
@@ -390,7 +406,12 @@ impl LlamaVision {
 
     /// ① 겉모습. 앞면·뒷면을 이어서 읽어 모델을 한 번만 올린다 (부른 쪽이 두 번 부른다).
     pub async fn read_look(&self, image: &[u8]) -> Result<(PillLook, bool), AppError> {
-        let (jpeg, brightened) = prepare_image(image)?;
+        // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지).
+        let owned = image.to_vec();
+        let (jpeg, brightened) =
+            tokio::task::spawn_blocking(move || prepare_image(&owned))
+                .await
+                .map_err(|_| AppError::internal())??;
         let data = self
             .ask(&jpeg, PILL_LOOK, pill_look_schema(), "겉모습")
             .await?;
@@ -399,7 +420,11 @@ impl LlamaVision {
 
     /// ② 각인. 한 번만 읽는다 — 세워 보낸 면의 뒤집어 다시 읽기는 서비스가 맡는다.
     pub async fn read_imprint(&self, image: &[u8], _turned: bool) -> Result<String, AppError> {
-        let (jpeg, _) = prepare_image(image)?;
+        // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지).
+        let owned = image.to_vec();
+        let (jpeg, _) = tokio::task::spawn_blocking(move || prepare_image(&owned))
+            .await
+            .map_err(|_| AppError::internal())??;
         let data = self
             .ask(&jpeg, PILL_IMPRINT, pill_imprint_schema(), "각인")
             .await?;

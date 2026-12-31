@@ -114,8 +114,10 @@ function UpMark({ s }) {
 // card: 알약·약봉투 검색 화면의 카드 모양 (제목 + 필수/선택 표, 끌어다 놓기 칸, 휴대폰은 '직접 촬영하기'). 채팅 창은 예전 모양 그대로
 const isImage = (f) => f && (f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name))
 
-function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null }) {
+// compact: 채팅 알약 창 — 사진을 고르기 전에는 빈 칸을 그리지 않고(창 위의 '사진 업로드' 버튼이 openRef로 고르는 창을 연다), 고른 뒤에만 사진·모양 고르기를 보여 준다
+function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null, compact = false, openRef = null }) {
   const input = useRef(null)
+  if (openRef) openRef.current = () => input.current?.click()
   const camera = useRef(null)
   const [over, setOver] = useState(false)
   const frame = useRef(null)
@@ -239,6 +241,16 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null 
     const f = e.target.files[0] ?? null
     e.target.value = ''
     pick(f)
+  }
+  // 채팅 알약 창: 사진을 고르기 전에는 고르는 창을 열 칸과 준비 안내만 둔다
+  if (compact && !url) {
+    return (
+      <>
+        <input ref={input} type="file" accept="image/*" className="hidden" onChange={onFile} />
+        {prep.busy && <p className="text-xs text-slate-500">사진 준비 중… (아이폰 사진을 JPG로 바꾸고 있어요)</p>}
+        {prep.error && <p className="text-xs text-red-600">{prep.error}</p>}
+      </>
+    )
   }
   return (
     <div
@@ -637,35 +649,42 @@ export default function PillPhoto({ inModal = false, embedded = false, onAsk = n
     }
   }
 
+  // 채팅 알약 창 (사용자 요청 2026-12-29): 약 봉투 창처럼 처음엔 버튼만 — 사진을 고르면 그 아래에 사진·모양 고르기가 나온다
+  const frontOpen = useRef(null)
+  const backOpen = useRef(null)
+  const outlineBtn = 'rounded border px-4 py-2 text-sm font-medium disabled:opacity-50'
   const photos = (
     <form onSubmit={analyze} className="space-y-3">
-      {inModal && <p className="text-sm font-semibold text-slate-700">{analyzed ? '분석한 사진' : '사진'}</p>}
-      <div className={`flex flex-col gap-3 ${inModal ? '' : 'sm:flex-row'}`}>
-        <PhotoPicker label="앞면 (필수)" {...front} {...side('front')} disabled={busy || analyzed} />
-        {/* 분석한 사진: 뒷면을 고르지 않았으면 빈 칸은 보여 주지 않는다 */}
-        {!(analyzed && !back.file) && <PhotoPicker label="뒷면 (선택)" {...back} {...side('back')} disabled={busy || analyzed} />}
+      <div className="flex flex-wrap gap-2">
+        {busy ? (
+          // '분석 취소': 분석을 멈추고 고른 사진까지 지워 사진을 넣기 전 화면으로 (약 봉투와 같음)
+          <button type="button" onClick={clearPillAnalysis} className={`${outlineBtn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
+            분석 취소
+          </button>
+        ) : analyzed ? (
+          <button type="button" onClick={restart} className={`${outlineBtn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
+            새로 분석하기
+          </button>
+        ) : (
+          <>
+            <button type="button" onClick={() => frontOpen.current?.()} className={`${outlineBtn} border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50`}>
+              {front.file ? '앞면 사진 바꾸기' : '앞면 사진 업로드'}
+            </button>
+            <button type="button" onClick={() => backOpen.current?.()} className={`${outlineBtn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
+              {back.file ? '뒷면 사진 바꾸기' : '뒷면 사진 업로드(선택)'}
+            </button>
+            <button className={buttonClass} disabled={!ready}>분석</button>
+          </>
+        )}
       </div>
-      {busy ? (
-        // '분석 취소': 분석을 멈추고 고른 사진까지 지워 사진을 넣기 전 화면으로 (약 봉투와 같음)
-        <button
-          type="button"
-          onClick={clearPillAnalysis}
-          className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          분석 취소
-        </button>
-      ) : analyzed ? (
-        <button
-          type="button"
-          onClick={restart}
-          className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          새로 분석하기
-        </button>
-      ) : (
-        <button className={buttonClass} disabled={!ready}>분석</button>
-      )}
+      {!busy && !analyzed && !front.file && <p className="text-sm text-slate-500">알약 앞면 사진을 골라 주세요.</p>}
       {!ready && front.file && !analyzed && <p className="text-xs text-amber-700">알약을 모양에 맞게 감싸야 분석할 수 있어요.</p>}
+      {analyzed && <p className="text-sm font-semibold text-slate-700">분석한 사진</p>}
+      {/* 앞면·뒷면은 나란히 (창이 좁으면 위아래) */}
+      <div className="grid gap-3 @xl:grid-cols-2">
+        <PhotoPicker label="앞면" {...front} {...side('front')} disabled={busy || analyzed} compact openRef={frontOpen} />
+        <PhotoPicker label="뒷면" {...back} {...side('back')} disabled={busy || analyzed} compact openRef={backOpen} />
+      </div>
     </form>
   )
 
@@ -681,9 +700,9 @@ export default function PillPhoto({ inModal = false, embedded = false, onAsk = n
       )}
       {stepText && <Elapsed text={stepText} since={state.stepSince} />}
       <ErrorMessage error={state.error} />
-      {inModal && !hasResult && !busy && !state.error && !state.interrupted && (
+      {inModal && front.file && !hasResult && !busy && !state.error && !state.interrupted && (
         <p className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
-          왼쪽에서 사진을 고르고 알약을 모양에 맞게 감싼 뒤 '분석'을 누르면 여기에 결과가 나와요.
+          알약을 모양에 맞게 감싼 뒤 '분석'을 누르면 여기에 결과가 나와요.
         </p>
       )}
       {(look || state.lookError) && (
@@ -782,12 +801,11 @@ export default function PillPhoto({ inModal = false, embedded = false, onAsk = n
       <div className="@container">
         <div className="space-y-3">
           <p className="text-sm text-slate-500">
-            알약 한 알을 밝은 곳에서 가까이, 글자(각인)가 보이게 찍어 주세요. 사진을 고른 뒤 알약을 모양에 맞게 감싸야 분석할 수 있어요.
+            알약 사진을 고르고 모양에 맞게 감싼 뒤 '분석'을 눌러 주세요. 같은 약을 골라 '이 약으로 질문하기'를 누를 수 있어요.
           </p>
-          <div className="flex flex-col gap-4 @3xl:flex-row @3xl:items-start">
-            <div className="w-full @3xl:w-[40%] @3xl:shrink-0">{photos}</div>
-            <div className="min-w-0 flex-1 space-y-4">{results}</div>
-          </div>
+          {/* 위에 사진, 아래에 결과 (사용자 요청 2026-12-29) */}
+          {photos}
+          <div className="space-y-4">{results}</div>
         </div>
       </div>
     )

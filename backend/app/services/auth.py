@@ -30,16 +30,17 @@ def signup(repo: UsersRepository, login_id: str, password: str, nickname: str | 
     if len(password.encode("utf-8")) > 72:
         # 스키마 검증을 우회해 직접 호출되는 경우를 위한 이중 방어 (bcrypt 72바이트 한계).
         raise AppError("PASSWORD_TOO_LONG", "비밀번호는 72바이트 이하로 입력하세요.", 422)
+    # 해싱(약 270ms)은 공유 상태를 안 건드리니 락 밖에서 먼저 돌려 동시 가입이 병렬로 간다.
+    # 성공·실패 경로 둘 다 정확히 한 번씩 돌아 타이밍 차이가 그대로 없다.
+    password_hash = hash_password(password)
     with _signup_lock:
         if repo.get_by_login_id(login_id) is not None:
             # 입력 아이디를 메시지에 되돌려주지 않는다 (계정 열거·반사 공격 방지).
-            # 신규 가입과 같은 비용의 해싱을 돌려 타이밍 차이를 없앤다.
-            hash_password(password)
             raise AppError("DUPLICATE_LOGIN_ID", "이미 사용 중인 아이디입니다.", 409)
         user = User(
             id=repo.next_id(),
             login_id=login_id,
-            password_hash=hash_password(password),
+            password_hash=password_hash,
             nickname=nickname,
             created_at=datetime.now(timezone.utc),
         )
