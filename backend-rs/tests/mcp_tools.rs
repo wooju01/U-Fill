@@ -221,6 +221,52 @@ fn encyclopedia_search_searxng_stub_server() {
     assert!(seen[0].contains("format=json"), "형식 파라미터");
 }
 
+// 위키백과 기본 경로도 실제 HTTP 전송(with_live)까지 스텁 서버로 탄다.
+// (회귀: with_live가 없어 기본 provider가 항상 빈 목록이었다.)
+#[test]
+fn encyclopedia_search_wikipedia_stub_server() {
+    let body = r#"{"query": {"pages": [
+        {"pageid": 1, "title": "타이레놀", "extract": "아세트아미노펜 성분의 해열 진통제이다.",
+         "fullurl": "https://ko.wikipedia.org/wiki/타이레놀"},
+        {"pageid": 2, "title": "없는문서", "missing": true}
+    ]}}"#;
+    let (url, seen) = stub_searxng("HTTP/1.1 200 OK", body.to_string());
+    let mut vars = searxng_vars(&url);
+    vars.insert("WEB_SEARCH_PROVIDER".to_string(), "wikipedia".to_string());
+    vars.insert("WIKI_API_URL".to_string(), url.clone());
+    vars.insert(
+        "WIKI_USER_AGENT".to_string(),
+        "U-Fill-Test/1.0 (test@example.com)".to_string(),
+    );
+    let settings = Settings::from_map(&vars, false).expect("테스트 설정이 있어야 한다");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("테스트 런타임");
+    let search = make_web_search(&settings, runtime.handle());
+    let actual = encyclopedia_call(
+        &search,
+        TOOL_SEARCH,
+        &json!({"query": "타이레놀", "max_results": 3}),
+    )
+    .expect("스텁 검색이 있어야 한다");
+    assert_eq!(
+        actual,
+        json!({"result": [{
+            "title": "타이레놀 - 위키백과",
+            "url": "https://ko.wikipedia.org/wiki/타이레놀",
+            "snippet": "아세트아미노펜 성분의 해열 진통제이다.",
+        }]})
+    );
+    let seen = seen.lock().expect("잠금");
+    assert_eq!(seen.len(), 1, "한 번만 부른다");
+    assert!(
+        seen[0].contains("action=query"),
+        "위키 파라미터: {}",
+        seen[0].lines().next().unwrap_or("")
+    );
+}
+
 // 302가 오면 따라가지 않고 빈 목록이다 (두 번째 요청이 없어야 한다).
 #[test]
 fn encyclopedia_search_searxng_redirect_empty() {

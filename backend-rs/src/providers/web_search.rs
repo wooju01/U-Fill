@@ -829,6 +829,32 @@ impl WikipediaSearch {
         self.fetch = fetch;
         self
     }
+
+    /// 실제 HTTP 전송으로 바꾸기. 동기 자리에서 부르므로 새 OS 스레드에서
+    /// `block_on`한다. 핸들은 멀티스레드 런타임 것이어야 한다.
+    /// 연락처가 비면 `search`에서 걸러 빈 목록이 된다 (Python과 같음).
+    pub fn with_live(mut self, handle: tokio::runtime::Handle) -> Self {
+        let timeout_secs = self.timeout_secs;
+        self.fetch = Arc::new(move |req: FetchRequest| {
+            let res = std::thread::scope(|s| {
+                s.spawn(|| {
+                    handle.block_on(super::http::get_json(
+                        &req.url,
+                        &req.params,
+                        &req.headers,
+                        timeout_secs,
+                    ))
+                })
+                .join()
+            });
+            match res {
+                Ok(Ok(data)) => Ok(data),
+                Ok(Err(err)) => Err(err.message),
+                Err(_) => Err("위키백과 검색 스레드 실패".to_string()),
+            }
+        });
+        self
+    }
 }
 
 impl WebSearchProvider for WikipediaSearch {
@@ -1144,9 +1170,12 @@ pub fn make_web_search(settings: &Settings, handle: &tokio::runtime::Handle) -> 
             .with_live(handle.clone()),
         );
     }
-    WebSearch::Wikipedia(WikipediaSearch::new(
-        settings.wiki_api_url.clone(),
-        settings.wiki_user_agent.clone(),
-        settings.request_timeout_seconds,
-    ))
+    WebSearch::Wikipedia(
+        WikipediaSearch::new(
+            settings.wiki_api_url.clone(),
+            settings.wiki_user_agent.clone(),
+            settings.request_timeout_seconds,
+        )
+        .with_live(handle.clone()),
+    )
 }

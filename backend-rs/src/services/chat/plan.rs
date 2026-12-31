@@ -83,15 +83,13 @@ pub fn is_overview(question: &str) -> bool {
 pub fn _answer_length(prompts: &ChatPrompts, question: &str, one_of_many: bool) -> String {
     if loose_rules() {
         // (실험 브랜치) 목록으로 쓸지 글로 쓸지 코드가 질문을 보고 정하지 않고 AI가 정한다
-        let listed = if one_of_many {
+        // Python과 같은 우선순위: length_whole_drug가 있으면 먼저, 없으면 overview 계열.
+        let listed = if !prompts.length_whole_drug.is_empty() {
+            prompts.length_whole_drug.clone()
+        } else if one_of_many {
             prompts.length_overview_one.clone()
         } else {
             prompts.length_overview.clone()
-        };
-        let listed = if listed.is_empty() {
-            prompts.length_whole_drug.clone()
-        } else {
-            listed
         };
         // (사용자 요청) 글 답도 markdown(굵은 글씨·'- ' 목록)으로, 쓸지는 AI가 정한다
         return format!(
@@ -305,8 +303,10 @@ fn _keyword_hint_res() -> Vec<(Regex, &'static str)> {
 }
 
 static _RECORD_FILLER: LazyLock<Regex> = LazyLock::new(|| {
+    // Python `fullmatch` 상당: 낱말 전체가 맞아야 한다 (`\A...\z`).
+    // 앵커 없이 `is_match`만 쓰면 전부 선택인 패턴이 빈 문자열에 맞아 모든 낱말이 true가 된다.
     Regex::new(
-        r"(?:최근|요즘|지금|현재|오늘|어제|무슨|어떤|이름|목록|날짜|언제|내|나|제|복용|처방|조제|정보|기록)?(?:무슨|어떤|먹은|먹는|받은)?약?(?:들|이름|목록)?",
+        r"\A(?:최근|요즘|지금|현재|오늘|어제|무슨|어떤|이름|목록|날짜|언제|내|나|제|복용|처방|조제|정보|기록)?(?:무슨|어떤|먹은|먹는|받은)?약?(?:들|이름|목록)?\z",
     )
     .unwrap()
 });
