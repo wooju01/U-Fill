@@ -73,6 +73,8 @@ pub struct Settings {
     pub wiki_api_url: String,
     pub wiki_user_agent: String,
     pub web_search_max_results: u32,
+    pub searxng_url: String,
+    pub searxng_timeout_seconds: f64,
 
     pub data_go_kr_api_key: String,
     pub e_drug_api_url: String,
@@ -318,7 +320,10 @@ impl Settings {
 
         let web_search_provider =
             parse_string(vars, &["WEB_SEARCH_PROVIDER"], "wikipedia").to_lowercase();
-        if web_search_provider != "naver" && web_search_provider != "wikipedia" {
+        if web_search_provider != "naver"
+            && web_search_provider != "wikipedia"
+            && web_search_provider != "searxng"
+        {
             return Err(ConfigError::Invalid {
                 name: "WEB_SEARCH_PROVIDER",
                 value: web_search_provider,
@@ -432,6 +437,13 @@ impl Settings {
                 &["WEB_SEARCH_MAX_RESULTS"],
                 "WEB_SEARCH_MAX_RESULTS",
                 3,
+            )?,
+            searxng_url: parse_string(vars, &["SEARXNG_URL"], "http://127.0.0.1:8888"),
+            searxng_timeout_seconds: parse_num(
+                vars,
+                &["SEARXNG_TIMEOUT_SECONDS"],
+                "SEARXNG_TIMEOUT_SECONDS",
+                10.0,
             )?,
 
             data_go_kr_api_key: parse_string(vars, &["DATA_GO_KR_API_KEY"], ""),

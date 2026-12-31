@@ -523,3 +523,7 @@
 
 ## 사진 동시 상한 (극단 테스트 후속, Rust 단독)
 - **2026-12-30** — 사진 50동시에서 tokio I/O 패닉(OS 1450)으로 프로세스 사망 (`docs/tech/flood-local-extreme.md` §3). 사진 5개 입구(`/chat/photo`·`/ocr/envelope`·`/ocr/envelope/stream`·`/pills/look`·`/pills/imprint`)가 전역 세마포어(`backend-rs/src/photo_gate.rs`)를 함께 지나감. 기본 실행 4·대기 32·대기 60초 (`PHOTO_MAX_CONCURRENT`·`PHOTO_QUEUE_MAX`·`PHOTO_QUEUE_TIMEOUT_SECONDS`, DB풀 5 감안). 초과는 429 `PHOTO_BUSY`, permit은 Drop 반납이라 성공·실패·취소 전 경로에서 돌아옴. 재측정: c100까지 무크래시, 200+429 합이 전건 응답, 방관자 평탄. Python에는 없는 Rust 단독 보호 장치라 패리티 원장 대상 아님.
+
+## 자체 SearXNG 검색 (네이버 지식백과 API 대체)
+- **2026-12-31** — 네이버 지식백과 실검색이 API 단에서 막혀(Rust 원장 제외 행) 채팅 웹 보충용으로 자체 SearXNG를 provider로 추가. mymac `127.0.0.1:8888` 네이티브 설치(키 없음, 엔진 naver·bing·duckduckgo·brave·wikipedia). 외부 MCP 패키지를 얹지 않고 우리 MCP 서버(`mcp_servers/encyclopedia.py`)의 provider 선택(`WEB_SEARCH_PROVIDER=searxng`, `SEARXNG_URL`, `SEARXNG_TIMEOUT_SECONDS`)에 넣음. Rust도 같은 provider를 직접 경로·MCP 바이너리 공용 모듈(`providers/web_search.rs`)에 구현.
+- **2026-12-31** — 의료 정보라 결과를 허용 도메인(`terms.naver.com`·`ko.wikipedia.org`·`health.kr`·`mfds.go.kr`·`nedrug.mfds.go.kr`·`kdca.go.kr`, https만, 점 경계 서브도메인)으로 거름. 블로그·카페·지식iN·쇼핑·뉴스·나무위키는 버리고, 허용 도메인 0건이면 빈 목록(블로그 폴백 금지). 실패·타임아웃·형식 오류는 예외가 아니라 빈 목록이라 채팅이 "찾지 못함"으로 넘어감. 도구 이름·입출력·planner 계약·"확인되지 않은 정보, 공식 설명서에 없을 때만" 조건 유지.

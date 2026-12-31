@@ -191,7 +191,7 @@ _PRODUCT_TITLE = re.compile(r"[가-힣A-Za-z\-]+?(?:정|캡슐|시럽|과립|액
 
 
 def search_encyclopedia(ctx: ToolContext) -> ToolResult:
-    """백과사전(네이버 지식백과·위키백과) 검색 — MCP 서버. 확인되지 않은 정보로 취급한다."""
+    """백과사전(네이버 지식백과·위키백과·자체 SearXNG) 검색 — MCP 서버. 확인되지 않은 정보로 취급한다."""
     results = [
         r for r in ctx.web.search(ctx.search_text, ctx.web_max_results)
         # 제품 글이면 질문한 약인지 본다 ('알비스' → '알비스톨정 5mg …' 글은 쓰지 않는다)
