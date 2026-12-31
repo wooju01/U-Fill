@@ -300,10 +300,30 @@ pub struct PhotoPermit<'a> {
 
 impl PhotoPermit<'_> {
     /// 처리가 끝났다. 자리를 돌려주기 전에 지연 표본을 남긴다.
-    pub fn complete(mut self, is_error: bool) {
+    pub fn complete(self, is_error: bool) {
         let elapsed_ms = self.start.elapsed().as_secs_f64() * 1000.0;
+        self.finish(Some((elapsed_ms, is_error)));
+    }
+
+    /// 응답 상태로 표본을 남긴다 (Python 미들웨어와 같음).
+    /// 5xx는 오류, 4xx(클라이언트 잘못)는 표본 없이 놓고, 그 밖은 성공 표본이다.
+    pub fn complete_status(self, status: u16) {
+        let elapsed_ms = self.start.elapsed().as_secs_f64() * 1000.0;
+        if status >= 500 {
+            self.finish(Some((elapsed_ms, true)));
+        } else if status >= 400 {
+            self.finish(None);
+        } else {
+            self.finish(Some((elapsed_ms, false)));
+        }
+    }
+
+    /// 자리를 돌려준다. 표본이 없으면(`None`) 셈에도 넣지 않는다.
+    fn finish(mut self, sample: Option<(f64, bool)>) {
         self.completed = true;
-        self.gate.record(elapsed_ms, is_error);
+        if let Some((elapsed_ms, is_error)) = sample {
+            self.gate.record(elapsed_ms, is_error);
+        }
         self.gate.reconcile();
         drop(self.permit.take());
         self.gate.inflight.fetch_sub(1, Ordering::SeqCst);
@@ -615,5 +635,34 @@ mod tests {
             feed(&gate, 100.0, false);
         }
         assert_eq!(gate.current_limit(), 3, "쿨다운 안에는 그대로");
+    }
+
+    /// 조절을 막는 조건(쿨다운·표본 수)을 푼다. 다음 `complete_status`가 바로 조절한다.
+    fn ready(gate: &PhotoGate) {
+        let mut adapt = gate.adapt.lock().expect("잠금 오류");
+        adapt.last_adjust = None;
+        adapt.since_adjust = MIN_SAMPLES + 8;
+        adapt.events = adapt.events.max(MIN_SAMPLES + 8);
+    }
+
+    #[tokio::test]
+    async fn status_mapping_matches_python() {
+        // 2xx 성공 표본·5xx 오류·4xx 표본 제외 (Python 미들웨어와 같음).
+        let gate = adaptive(4, 1, 8);
+        for _ in 0..MIN_SAMPLES {
+            gate.enter().await.expect("자리").complete_status(200);
+        }
+        assert_eq!(gate.current_limit(), 5, "성공에 오른다");
+        // 4xx 연타: 셈에도 안 넣는다. 바로 조절할 상태에서도 안 움직인다.
+        ready(&gate);
+        for _ in 0..8 {
+            gate.enter().await.expect("자리").complete_status(422);
+        }
+        assert_eq!(gate.current_limit(), 5, "4xx 연타에 안 내려간다");
+        assert_eq!(gate.inflight(), 0, "놓은 자리는 빠진다");
+        // 같은 조건에서 5xx는 오류로 내린다.
+        ready(&gate);
+        gate.enter().await.expect("자리").complete_status(500);
+        assert_eq!(gate.current_limit(), 2, "5xx에 절반으로 내린다");
     }
 }

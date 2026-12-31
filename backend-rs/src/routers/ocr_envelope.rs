@@ -135,11 +135,7 @@ async fn analyze_envelope(
     let data = receive_image(&mut multipart).await?;
     let (forms, consents, photos) = repos(&state);
     photo_store::require_photo_consent(&forms, &consents, auth.user.id).await?;
-    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
-    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
-    // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
-    let photo_gate = state.photo_gate.clone();
-    let permit = photo_gate.enter().await?;
+    // 사진 동시 상한은 미들웨어(`app::photo_gate_middleware`)가 인증 전에 잡는다.
     let handle = Handle::current();
     let save_data = data.clone();
     let (result, sql_error) = tokio::task::spawn_blocking(move || {
@@ -160,7 +156,6 @@ async fn analyze_envelope(
     }
     let out = result?;
     photo_store::save_photo(&photos, auth.user.id, "envelope", Some(&save_data)).await;
-    permit.complete(false);
     Ok(Json(out))
 }
 
@@ -175,11 +170,7 @@ async fn analyze_envelope_stream(
     let data = receive_image(&mut multipart).await?;
     let (forms, consents, photos) = repos(&state);
     photo_store::require_photo_consent(&forms, &consents, auth.user.id).await?;
-    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
-    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
-    // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
-    let photo_gate = state.photo_gate.clone();
-    let permit = photo_gate.enter().await?;
+    // 사진 동시 상한은 미들웨어(`app::photo_gate_middleware`)가 인증 전에 잡는다.
     let handle = Handle::current();
     let request_id = request_id.0.clone();
     let save_data = data.clone();
@@ -234,7 +225,6 @@ async fn analyze_envelope_stream(
         lines.push(line);
     }
     let stream = futures_util::stream::iter(lines.into_iter().map(Ok::<String, std::io::Error>));
-    permit.complete(false);
     Response::builder()
         .header(header::CONTENT_TYPE, "application/x-ndjson")
         // 프록시가 모아서 한꺼번에 보내지 않게 (Python과 같음).

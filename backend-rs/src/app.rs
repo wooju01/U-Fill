@@ -133,6 +133,50 @@ pub fn protect(router: Router<AppState>, state: &AppState) -> Router<AppState> {
     ))
 }
 
+/// 사진 파이프라인 입구 5곳. Python `middleware/photo_gate.py`의 `PHOTO_PATHS`와 같다.
+const PHOTO_PATHS: [&str; 5] = [
+    "/api/v1/chat/photo",
+    "/api/v1/ocr/envelope",
+    "/api/v1/ocr/envelope/stream",
+    "/api/v1/pills/look",
+    "/api/v1/pills/imprint",
+];
+
+/// 사진 동시 상한 문. 인증·DB 사용 전에 줄을 세운다 (Python 미들웨어와 같은 지점).
+/// 응답이 끝나면 상태로 표본을 남긴다 (5xx 오류·4xx 제외·그 밖 성공).
+/// 패닉·취소로 응답을 못 끝내면 자리가 떨구면서 오류로 친다.
+async fn photo_gate_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.method() != axum::http::Method::POST || !PHOTO_PATHS.contains(&req.uri().path()) {
+        return next.run(req).await;
+    }
+    let permit = match state.photo_gate.enter().await {
+        Ok(permit) => permit,
+        Err(err) => {
+            let request_id = req
+                .extensions()
+                .get::<RequestId>()
+                .map(|r| r.0.clone())
+                .unwrap_or_default();
+            return error_response(&err, &request_id);
+        }
+    };
+    let res = next.run(req).await;
+    permit.complete_status(res.status().as_u16());
+    res
+}
+
+/// 사진 라우터를 감싼다. 문이 바깥(인증보다 먼저), 토큰 검사가 안쪽이다.
+pub fn protect_photo(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    protect(router, state).route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        photo_gate_middleware,
+    ))
+}
+
 /// 없는 경로 404 (Starlette 기본 문구를 표준 형식에 담는다).
 pub async fn fallback_404(req: Request) -> Response {
     let request_id = req
@@ -167,9 +211,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(protect(search_stream_router::router(), &state))
         .merge(protect(pharmacies_router::router(), &state))
         .merge(protect(hospitals_router::router(), &state))
-        .merge(protect(ocr_envelope_router::router(), &state))
-        .merge(protect(pill_photo_router::router(), &state))
-        .merge(protect(chat_router::router(), &state))
+        .merge(protect_photo(ocr_envelope_router::router(), &state))
+        .merge(protect_photo(pill_photo_router::router(), &state))
+        .merge(protect_photo(chat_router::router(), &state))
         .merge(protect(chat_agent_router::router(), &state));
 
     let openapi_router: OpenApiRouter<AppState> = OpenApiRouter::with_openapi(ApiDoc::openapi())

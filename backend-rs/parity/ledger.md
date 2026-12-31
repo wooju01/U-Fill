@@ -133,6 +133,7 @@
 | `core/exceptions.py` | `errors.rs` | 일치 | `tests/errors.rs` 7개 + 오류 픽스처 6종 HTTP 대조 (422·로그인 실패·승인대기·거절 포함). `PENDING_APPROVAL`·`ACCOUNT_REJECTED`·`FORBIDDEN`·`CHAT_BUSY` 추가 | 1단계·승인제 |
 | `core/llm_server.py` | `llm_server.rs` | 일치 | tests/llm_server.rs 9개 + 실기동 1회 (macOS) |
 | `core/logging.py` | `main.rs`(tracing) | 일치 | tracing 배선 + `llm_server::ensure` 자동 실행 (5-2) | 5단계 |
+| `core/photo_gate.py` | `photo_gate.rs` | 일치 | 단위 16개 + HTTP 시뮬레이션 (4xx 제외·성공 상승·인증 전 거절). 초기값 계산식은 구조상 다름 (Python 풀÷7·상한 고정, Rust 코어÷4·상승 — 의도적, A15) | 묶음 3 |
 | `core/rate_limit.py` | `rate_limit.rs` | 일치 | auth signup·login + 채팅 사용자별(분당 6·동시 1, HTTP·WS 합산). tests/approval.rs 429 대조. `TRUSTED_PROXIES`·`ClientIp` 추가 (Python 대응 없음) | 4단계·승인제 |
 | `core/security.py` | `auth.rs` | 일치 | `tests/auth_spike.rs` 3개. Python→Rust 해시 3·토큰 8, Rust→Python 해시·토큰 각 1, 슬라이딩·절대수명·폐기(실DB) |
 | `core/uuid7.py` | `uuid7.rs` | 일치 | `tests/db_types.rs` 형식 1개 + 라이브 hex 배치 1개 |
@@ -140,6 +141,7 @@
 | `dependencies.py` | `state.rs` | 일치 | `state.rs`+`services/repos.rs` 조립 (provider mock-or-실물 조건 유지) | 5단계 |
 | `main.py` | `app.rs`·`main.rs` | 차이 있음 | 라우터 59종 + WS 등록, 재시작 `fail_pending` 정리, llm 자동 실행 (일치). 바인딩만 차이: Rust 0.0.0.0:8000 (12-28, LAN 프록시용) | 4·5·8단계 |
 | `mcp_servers/encyclopedia.py` | `bin/encyclopedia_server.rs` | 일치 | tests/mcp_tools.rs 입출력 대조 + Python 실기동 1회 + Rust 스모크 |
+| `middleware/photo_gate.py` | `app.rs` `photo_gate_middleware` | 일치 | tests/photo_gate_api.rs 5입구 429·인증 전 거절 (라우팅 뒤·인증 앞 — 인증·DB 전이라는 효과는 같음) | 묶음 3 |
 | `mcp_servers/pharmacy.py` | `bin/pharmacy_server.rs` | 일치 | tests/mcp_tools.rs 입출력 대조 (6개 도구) + Rust 스모크 |
 | `prompts/base.py` | `backend-rs/src/prompts/base.rs` | 일치 | 문자열 diff 0 + `tests/prompts.rs` 13개 |
 | `prompts/common.py` | `backend-rs/src/prompts/common.rs` | 일치 | 문자열 diff 0 |
@@ -280,9 +282,9 @@
 
 ## 집계
 
-전체 211개 중 일치 203개, 차이 2개, 제외 6개 (진행 0개, 미착수 0개).
+전체 213개 중 일치 205개, 차이 2개, 제외 6개 (진행 0개, 미착수 0개).
 
-내역: HTTP 라우터 60개(일치 58·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 140개(일치 138·차이 1·제외 1) + 제외 4개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 6개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 4개다.
+내역: HTTP 라우터 60개(일치 58·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 142개(일치 140·차이 1·제외 1) + 제외 4개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 6개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 4개다.
 
 ## 전환 전 검증 메모 (실환경)
 

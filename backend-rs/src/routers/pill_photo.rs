@@ -220,10 +220,7 @@ async fn read_look(
     let (front, back, full_front, full_back, _, _) = receive_photos(&mut multipart).await?;
     let (forms, consents, photos) = repos(&state);
     photo_store::require_photo_consent(&forms, &consents, auth.user.id).await?;
-    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
-    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
-    let photo_gate = state.photo_gate.clone();
-    let permit = photo_gate.enter().await?;
+    // 사진 동시 상한은 미들웨어(`app::photo_gate_middleware`)가 인증 전에 잡는다.
     let vision = make_vision(&state.settings);
     let out = services::pill_photo::read_look(&vision, &front, back.as_deref()).await?;
     let front_save = full_front.as_deref().unwrap_or(&front);
@@ -234,7 +231,6 @@ async fn read_look(
         None
     });
     photo_store::save_photo(&photos, auth.user.id, "pill_back", back_save).await;
-    permit.complete(false);
     Ok(Json(out))
 }
 
@@ -245,10 +241,7 @@ async fn read_imprint(
     mut multipart: Multipart,
 ) -> Result<Json<PillImprintResponse>, AppError> {
     let (front, back, _, _, front_turned, back_turned) = receive_photos(&mut multipart).await?;
-    // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
-    // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
-    let photo_gate = state.photo_gate.clone();
-    let permit = photo_gate.enter().await?;
+    // 사진 동시 상한은 미들웨어(`app::photo_gate_middleware`)가 인증 전에 잡는다.
     let vision = make_vision(&state.settings);
     let out = services::pill_photo::read_imprint(
         &vision,
@@ -258,7 +251,6 @@ async fn read_imprint(
         back_turned,
     )
     .await?;
-    permit.complete(false);
     Ok(Json(out))
 }
 

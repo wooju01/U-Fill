@@ -77,23 +77,20 @@ fn multipart_body(boundary: &str, file_name: &str, texts: &[(&str, &str)]) -> Ve
     out
 }
 
-async fn post_photo(
+async fn post_raw(
     app: &axum::Router,
     uri: &str,
-    auth: &str,
-    file_name: &str,
-    texts: &[(&str, &str)],
+    auth: Option<&str>,
+    content_type: &str,
+    body: Vec<u8>,
 ) -> (axum::http::StatusCode, serde_json::Value) {
-    let boundary = "gate-boundary";
-    let req = Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header("authorization", auth)
-        .header(
-            "content-type",
-            format!("multipart/form-data; boundary={boundary}"),
-        )
-        .body(Body::from(multipart_body(boundary, file_name, texts)))
+    let mut builder = Request::builder().method("POST").uri(uri);
+    if let Some(auth) = auth {
+        builder = builder.header("authorization", auth);
+    }
+    let req = builder
+        .header("content-type", content_type)
+        .body(Body::from(body))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
@@ -102,6 +99,24 @@ async fn post_photo(
         .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON이어야 한다");
     (status, body)
+}
+
+async fn post_photo(
+    app: &axum::Router,
+    uri: &str,
+    auth: &str,
+    file_name: &str,
+    texts: &[(&str, &str)],
+) -> (axum::http::StatusCode, serde_json::Value) {
+    let boundary = "gate-boundary";
+    post_raw(
+        app,
+        uri,
+        Some(auth),
+        &format!("multipart/form-data; boundary={boundary}"),
+        multipart_body(boundary, file_name, texts),
+    )
+    .await
 }
 
 /// 자리 1개를 쥐면 사진 5종이 전부 429 `PHOTO_BUSY`다.
@@ -163,6 +178,75 @@ async fn released_permit_serves_again() {
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert!(body.get("drugs").is_some(), "채팅 사진 응답 모양");
+}
+
+/// 문이 꽉 찼으면 로그인 전에도 429다 (인증·DB를 쓰기 전에 줄을 세운다).
+#[tokio::test]
+async fn gate_runs_before_auth() {
+    let state = gated_state();
+    let app = ufill::app::build_router(state.clone());
+    let _held = state.photo_gate.enter().await.expect("유일한 자리");
+    let boundary = "gate-boundary";
+    let (status, body) = post_raw(
+        &app,
+        "/api/v1/chat/photo",
+        None,
+        &format!("multipart/form-data; boundary={boundary}"),
+        multipart_body(boundary, "image", &[]),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "PHOTO_BUSY");
+}
+
+/// 적응 문 상태. 시작 2·최대 8, 4xx 연타·성공 상승을 본다.
+fn adaptive_state() -> ufill::state::AppState {
+    let mut vars = common::mock_vars();
+    vars.insert("PHOTO_INITIAL_CONCURRENT".to_string(), "2".to_string());
+    let settings = ufill::config::Settings::from_map(&vars, false).unwrap();
+    let state = ufill::state::AppState::new_mock(settings);
+    assert_eq!(state.photo_gate.current_limit(), 2);
+    state
+}
+
+/// 4xx 연타에 상한이 내려가지 않고, 성공에는 오른다 (게이트 시뮬레이션).
+#[tokio::test]
+async fn bad_requests_leave_limit_alone() {
+    let state = adaptive_state();
+    let app = ufill::app::build_router(state.clone());
+    let auth = agreed_header(&state, &app).await;
+    // 성공 4건에 +1 (표본이 들어간다).
+    for _ in 0..4 {
+        let (status, _) = post_photo(&app, "/api/v1/ocr/envelope", &auth, "image", &[]).await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+    }
+    assert_eq!(state.photo_gate.current_limit(), 3);
+    // 그림이 아닌 파일 8연타(400): 전부 400으로 돌아오고 상한은 그대로다.
+    let boundary = "gate-boundary";
+    let mut bad = Vec::new();
+    bad.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nnot-an-image\r\n--{boundary}--\r\n"
+        )
+        .as_bytes(),
+    );
+    for _ in 0..8 {
+        let (status, body) = post_raw(
+            &app,
+            "/api/v1/ocr/envelope",
+            Some(&auth),
+            &format!("multipart/form-data; boundary={boundary}"),
+            bad.clone(),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(
+        state.photo_gate.current_limit(),
+        3,
+        "4xx 연타에 상한이 내려가면 안 된다"
+    );
+    assert_eq!(state.photo_gate.inflight(), 0, "자리가 남으면 안 된다");
 }
 
 #[test]
