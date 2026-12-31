@@ -501,9 +501,10 @@ pub fn make_llm(settings: &Settings, model: Option<&str>) -> Llm {
     if settings.is_mock("llm") {
         return Llm::Mock;
     }
-    let name = model
-        .or_else(crate::prompts::default_chat_model)
-        .unwrap_or(DEFAULT_CHAT_MODEL);
+    let name: &str = match model {
+        Some(name) => name,
+        None => crate::prompts::default_chat_model().unwrap_or(DEFAULT_CHAT_MODEL),
+    };
     let (think, overview_think) = crate::prompts::think_budgets(name);
     Llm::Live(LlamaCppLlm::new(
         &settings.llm_base_url,
