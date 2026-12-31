@@ -13,16 +13,19 @@ const savable = async (file) => {
 
 // 알약 사진 분석 상태를 화면(컴포넌트) 밖에 둔다 — 약 봉투(hooks/envelopeAnalysis.js)와 같은 방식 (사용자 요청)
 // - 분석 중에 다른 화면에 갔다 와도 분석(겉모습 → 각인 → 약 찾기)은 계속되고, 돌아오면 진행 상황·결과가 그대로 보인다
-// - 끝난 결과(생김새·각인 칸·후보)는 sessionStorage에 남겨 새로고침해도 보인다. 탭을 닫으면 지워진다
-// - 사진과 고른 모양은 탭 메모리에만 둔다 (sessionStorage에 넣지 않아 새로고침하면 사라짐 — 약 봉투 사진과 같음)
-// - 새로고침하면 진행 중이던 분석 요청은 끊긴다. 그때는 '분석이 멈췄어요' 안내를 보여 준다
+// - 모두 탭 메모리에만 둔다. 새로고침하면 사진·고른 모양·결과가 함께 사라지고 처음 화면이 된다 (사용자 결정 2026-12-31)
 // - 로그인·로그아웃·탈퇴하면 지운다 (같은 탭에서 다른 사람이 보지 않게)
-const KEY = 'ufill.pill.v1'
+// 예전 버전이 탭 저장소에 남긴 분석 결과를 지운다 (지금은 저장하지 않음)
+try {
+  sessionStorage.removeItem('ufill.pill.v1')
+} catch {
+  // 저장소를 못 쓰는 브라우저면 지울 것도 없다
+}
 
 const NO_SIDE = { file: null, box: null }
 
 const EMPTY_RESULT = {
-  step: null, // 'look' | 'imprint' | 'search' | null
+  step: null, // 'prepare' | 'look' | 'imprint' | 'search' | null
   stepSince: null, // 지금 단계를 시작한 시각 (화면을 옮겨 와도 지난 초가 이어지게)
   look: null,
   lookError: null, // 오류(ApiError)는 저장하지 않는다
@@ -31,7 +34,6 @@ const EMPTY_RESULT = {
   read: null, // AI가 읽은 각인 (고쳤는지 견줄 때)
   found: null, // 약 찾기 결과
   error: null,
-  interrupted: false, // 분석 중에 새로고침해서 멈춤
 }
 
 const EMPTY = {
@@ -39,42 +41,19 @@ const EMPTY = {
   // 면마다 { file, box } — box는 고른 알약 모양 (꼭 골라야 분석함). 탭 메모리에만
   front: NO_SIDE,
   back: NO_SIDE,
-  // 새로고침 뒤 사진이 없어도 결과에 뒷면이 있었는지 알도록 따로 남긴다
+  // 뒷면 사진도 함께 분석했는지
   hadBack: false,
 }
 
-function load() {
-  try {
-    const s = JSON.parse(sessionStorage.getItem(KEY))
-    if (!s) return EMPTY
-    if (s.loading) return { ...EMPTY, interrupted: true }
-    return { ...EMPTY, look: s.look ?? null, imprint: s.imprint ?? null, read: s.read ?? null, found: s.found ?? null, hadBack: Boolean(s.hadBack) }
-  } catch {
-    return EMPTY
-  }
-}
-
-let state = load()
+let state = EMPTY
 // 분석을 새로 시작하거나 지우면 늘어난다. 끝난 단계의 번호가 다르면 결과를 버린다
 let run = 0
 // 진행 중인 요청을 끊을 때 쓴다 ('분석 취소')
 let controller = null
 const listeners = new Set()
 
-function persist() {
-  try {
-    const { step, look, imprint, read, found, hadBack } = state
-    if (step === 'look' || step === 'imprint') sessionStorage.setItem(KEY, JSON.stringify({ loading: true }))
-    else if (look || imprint || found) sessionStorage.setItem(KEY, JSON.stringify({ look, imprint, read, found, hadBack }))
-    else sessionStorage.removeItem(KEY)
-  } catch {
-    // 저장 공간이 꽉 차는 등 실패해도 화면은 그대로 동작한다 (새로고침하면 사라질 뿐)
-  }
-}
-
 function set(patch) {
   state = { ...state, ...patch }
-  persist()
   listeners.forEach((fn) => fn())
 }
 
@@ -130,7 +109,7 @@ export async function startPillAnalysis() {
   const { signal } = controller
   const { front, back } = state
   const hasBack = Boolean(back.file)
-  set({ ...EMPTY_RESULT, step: 'look', stepSince: Date.now(), hadBack: hasBack })
+  set({ ...EMPTY_RESULT, step: 'prepare', stepSince: Date.now(), hadBack: hasBack })
   const fail = (error) => mine === run && set({ ...EMPTY_RESULT, error, hadBack: hasBack })
   let f, b, fullFront, fullBack
   try {
@@ -144,6 +123,7 @@ export async function startPillAnalysis() {
     return fail(error)
   }
   if (mine !== run) return
+  set({ step: 'look', stepSince: Date.now() })
   // ① 겉모습 — 실패해도 각인은 읽어 본다. 너무 어두운 사진이면 각인도 못 읽으니 멈춘다
   let look = null
   try {

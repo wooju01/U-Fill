@@ -201,6 +201,31 @@
         }
       }
     },
+    "qwen35-envelope": {
+      // 약 봉투 사진용 Qwen3.5-4B + 약 봉투 LoRA 어댑터 (시험 중, 2026-12-31). 기본 모델·mmproj는 qwen35와 같은 파일.
+      // 어댑터 경로("lora")는 PC마다 달라 models.local.jsonc에 적는다 — 적지 않으면 어댑터 없는 기본 모델로 뜬다.
+      // 앱에서 쓰려면 backend/.env에 OCR_MODEL=qwen35-envelope (비우면 surya). 문맥은 큰 사진이 들어가게 surya와 같은 16384.
+      // 지시문은 어댑터가 학습한 문장을 보낸다 (providers/ocr/surya.py의 ENVELOPE_LORA_PROMPT, 사용자 결정 2026-12-31).
+      "chat": false,
+      "server": {
+        "note": [
+          "약 봉투 사진(시험 중): Qwen3.5-4B + mmproj Q8_0 + 약 봉투 LoRA (어댑터 경로는 models.local.jsonc)"
+        ],
+        "options": {
+          "hf-repo": "ggml-org/Qwen3.5-4B-GGUF:Q4_K_M",
+          "mmproj-url": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mmproj-Qwen3.5-4B-Q8_0.gguf",
+          "c": 16384,
+          "b": 1024,
+          "ub": 256,
+          "cache-ram": 0,
+          "jinja": true,
+          "parallel": 1,
+          "image-min-tokens": 64,
+          "reasoning": "off",
+          "gpu": true
+        }
+      }
+    },
     "qwen35-pill": {
       // 알약 사진용 Qwen3.5-4B에 알약 LoRA(700단계)를 합친 GGUF (시험 중, 사용자 결정 2026-12-28).
       // 이 PC에만 있는 파일이라 팀 기본값(VISION_MODEL=qwen35)은 그대로 두고, 쓰려면 backend/.env에 VISION_MODEL=qwen35-pill.

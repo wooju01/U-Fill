@@ -897,8 +897,21 @@ def _needs_retry(d: EnvelopeDrug, term: str) -> bool:
     return not d.verified and not any(k in _match_key(n) for k in keys for n in d.suggestions)
 
 
+# 지금 식약처에서 찾거나 다시 읽는 약들을 알리는 함수 (진행 상황 표시)
+TellDrugs = Callable[[list[EnvelopeDrug]], None]
+
+
+def searching_name(reading: OcrReading, name: str) -> str:
+    """진행 상황에 보여 줄 약 이름. 흐린 글자는 결과 화면처럼 '?'로 가린다 (점수가 없으면 읽은 그대로)."""
+    return masked_name(reading, name) or _PAREN.sub("", name).strip() or name
+
+
 def retry_with_variants(
-    drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository, lookup: Callable[[list[str]], None]
+    drugs: list[EnvelopeDrug],
+    reading: OcrReading,
+    catalog: DrugsRepository,
+    lookup: Callable[[list[str]], None],
+    tell: TellDrugs | None = None,
 ) -> list[EnvelopeDrug]:
     """읽은 이름으로 찾아 확인되지 않고 맞는 제안도 없는 약(_needs_retry)은 앞·뒤 한 글자를 뺀 검색어로 공공 API에서 한 번 더 찾는다 (사용자 결정).
 
@@ -917,6 +930,8 @@ def retry_with_variants(
                 variants[i] = found
     if not variants:
         return drugs
+    if tell:
+        tell([drugs[i] for i in variants])
     lookup(list(dict.fromkeys(v for vs in variants.values() for v in vs)))
     result = list(drugs)
     for i, terms in variants.items():
@@ -982,7 +997,11 @@ def clear_front(name: str) -> str | None:
 
 
 def retry_clear_front(
-    drugs: list[EnvelopeDrug], reading: OcrReading, catalog: DrugsRepository, lookup: Callable[..., None]
+    drugs: list[EnvelopeDrug],
+    reading: OcrReading,
+    catalog: DrugsRepository,
+    lookup: Callable[..., None],
+    tell: TellDrugs | None = None,
 ) -> list[EnvelopeDrug]:
     """또렷하게 읽었는데 약 데이터·공공 API 어디에도 없고 제안도 없는 약은 앞 두 글자로 한 번 더 찾는다 (사용자 결정).
 
@@ -998,6 +1017,8 @@ def retry_clear_front(
                 wanted[i] = front
     if not wanted:
         return drugs
+    if tell:
+        tell([drugs[i] for i in wanted])
     near: dict[str, list[str]] = {}
     for i, front in wanted.items():
         near.setdefault(front, []).append(drugs[i].name)
@@ -1105,6 +1126,14 @@ def _blank_matches(catalog: DrugsRepository, name: str, blank: tuple[str, re.Pat
 BLANK_SCAN = 1000
 
 
+def _maybe_blurry(reading: OcrReading | None, name: str) -> bool:
+    """이름에 흐린 글자(UNCLEAR_CONFIDENCE 미만)가 있으면 True. 점수가 없어 알 수 없으면 True(예전처럼 다시 읽음)."""
+    scored = _name_scores(reading, _base_name(name)) if reading else None
+    if scored is None:
+        return True
+    return any(p is not None and p < UNCLEAR_CONFIDENCE for _, p in scored)
+
+
 def reread_missing(
     drugs: list[EnvelopeDrug],
     ocr: OCRProvider,
@@ -1113,17 +1142,31 @@ def reread_missing(
     lookup: Callable[[list[str]], None] | None,
     progress: OcrProgress | None = None,
     other_names: Callable[[list[str]], list[str]] | None = None,
+    first: OcrReading | None = None,
+    tell: TellDrugs | None = None,
 ) -> list[EnvelopeDrug]:
-    """확인도 제안도 없는 약이 있으면 사진을 크게 키워 한 번 더 읽고, 그 이름을 DB → 공공 API에서 찾는다 (사용자 요청).
+    """확인도 제안도 없는 약 중 이름에 흐린 글자가 있는 약이 있으면 사진을 크게 키워 한 번 더 읽고, 그 이름을 DB → 공공 API에서 찾는다 (사용자 요청).
 
+    또렷하게 읽은 이름은 다시 읽어도 같은 글자라 다시 읽지 않는다 — 식약처까지 찾아 없으면 끝 (사용자 결정).
+    실측(사진 23장): 다시 읽은 약 7개 중 찾은 건 흐린 글자가 있던 '부팅정' → 푸링정 하나, 또렷한 이름 2개는 53.7초를 쓰고 0개.
+    first(처음 읽은 결과)에 점수가 없어 흐린지 알 수 없는 이름은 예전처럼 다시 읽는다.
     다시 읽은 이름도 틀릴 수 있어 이름은 바꾸지 않고, 실제로 있는 약만 '혹시 이 약인가요?'로 제안한다.
     다시 읽기가 실패하면 처음 결과를 그대로 쓴다.
     """
-    missing = [i for i, d in enumerate(drugs) if d.name and not d.verified and not d.suggestions]
+    missing = [
+        i for i, d in enumerate(drugs)
+        if d.name and not d.verified and not d.suggestions and _maybe_blurry(first, d.name)
+    ]
     if not missing:
         return drugs
+
+    def started() -> None:
+        progress("reread", None)
+        if tell:
+            tell([drugs[i] for i in missing])
+
     try:
-        reading = ocr.read_larger(image, (lambda: progress("reread", None)) if progress else None)
+        reading = ocr.read_larger(image, started if progress else None)
     except AppError:
         return drugs
     if reading is None:
@@ -1326,16 +1369,17 @@ def _suggest(
     lookup: Callable[[list[str]], None] | None,
     progress: OcrProgress | None,
     other_names: Callable[[list[str]], list[str]] | None = None,
+    tell: TellDrugs | None = None,
 ) -> list[EnvelopeDrug]:
     """확인되지 않은 약의 '혹시 이 약인가요?' 제안을 채운다 (잘 읽은 부분 → 다시 조회 → 잘린 이름 → 자음·모음 → 크게 다시 읽기)."""
     # 잘린 이름은 그 글자로 시작하는 약을 맨 앞에 (잘 읽은 부분 제안 뒤에 해서 순서가 밀리지 않게)
     drugs = add_part_matches(drugs, reading, catalog)
     if lookup:
-        drugs = retry_with_variants(drugs, reading, catalog, lookup)
-        drugs = retry_clear_front(drugs, reading, catalog, lookup)
+        drugs = retry_with_variants(drugs, reading, catalog, lookup, tell)
+        drugs = retry_clear_front(drugs, reading, catalog, lookup, tell)
     drugs = add_prefix_matches(drugs, catalog)
     drugs = drop_inserted(add_front_matches(add_letter_matches(drugs, catalog), reading, catalog))
-    return reread_missing(drugs, ocr, image, catalog, lookup, progress, other_names)
+    return reread_missing(drugs, ocr, image, catalog, lookup, progress, other_names, reading, tell)
 
 
 def _extract_any(
@@ -1359,6 +1403,7 @@ def analyze_envelope(
     lookup: Callable[[list[str]], None] | None = None,
     progress: OcrProgress | None = None,
     other_names: Callable[[list[str]], list[str]] | None = None,
+    on_search: Callable[[list[str], int], None] | None = None,
 ) -> OcrEnvelopeResponse:
     """사진 → 약 이름·복용방법. 우리 약 데이터에 없는 이름은 공공 API(lookup)에서 찾아 넣은 뒤 다시 견준다 (사용자 결정).
 
@@ -1366,6 +1411,7 @@ def analyze_envelope(
     other_names는 봉투가 아닌 사진(약 상자·처방전)에서 약 이름을 고르는 규칙 — 채팅 사진이 넘긴다. 고른 뒤 찾는 방식은 봉투와 같다.
     progress가 있으면 단계를 알린다 (사용자 결정: 진행 상황 표시): "prepare" 사진 준비 → "read" 글자 읽기 →
     "lines" 읽은 줄 수 → "match" 약 데이터 찾기 → ("reread" 못 찾은 약이 있으면 크게 다시 읽기) → "finish" 정리. 읽은 글자 내용은 알리지 않는다.
+    on_search(약 이름들, 전체 약 수)는 지금 식약처에서 찾거나 크게 다시 읽는 약을 알린다 (사용자 결정: 찾는 약 이름을 보여 줌).
     """
     # 원본 사진과 읽은 글자는 저장하지 않고, 찾은 약 이름만 기록한다
     if progress:
@@ -1375,11 +1421,18 @@ def analyze_envelope(
         progress("match", None)
     extracted = _extract_any(reading.lines, other_names)
     drugs = check_names([d for d, _ in extracted], catalog)
+    total = len({searching_name(reading, d.name) for d in drugs if d.name})
+
+    def tell(targets: list[EnvelopeDrug]) -> None:
+        if on_search and (shown_names := list(dict.fromkeys(searching_name(reading, d.name) for d in targets if d.name))):
+            on_search(shown_names, total)
+
     terms: dict[int, str] = {}
     if lookup:
         missing = [i for i, d in enumerate(drugs) if d.name and (not d.verified or d.truncated)]
         terms = {i: t for i in missing if (t := search_term(reading, drugs[i].name))}
         if terms:
+            tell([drugs[i] for i in terms])
             asked = list(dict.fromkeys(s for t in terms.values() for s in _search_terms(t)))
             # 앞의 또렷한 글자로도 찾는다. 흔한 말('동광')이라 많이 나오므로 읽은 이름과 닮은 약만 저장하게 한다
             near: dict[str, list[str]] = {}
@@ -1396,7 +1449,7 @@ def analyze_envelope(
     # 허가가 끝난 약으로 확인된 약은 여기서 끝 — 비슷한 이름도, 크게 다시 읽기도 필요 없다
     drugs = mark_cancelled(drugs, lookup)
     rest = [i for i, d in enumerate(drugs) if not d.cancelled]
-    for i, d in zip(rest, _suggest([drugs[i] for i in rest], ocr, image, reading, catalog, lookup, progress, other_names)):
+    for i, d in zip(rest, _suggest([drugs[i] for i in rest], ocr, image, reading, catalog, lookup, progress, other_names, tell)):
         drugs[i] = d
     drugs = mark_not_found(hide_unclear_names(mark_cancelled(drugs, lookup), reading))
     drugs = mark_lookup_failed(drugs, [terms.get(i) for i in range(len(drugs))], lookup)

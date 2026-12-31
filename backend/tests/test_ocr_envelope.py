@@ -8,6 +8,7 @@ from PIL import Image
 
 from app.core.exceptions import AppError
 from app.repositories.drugs import closest_by_letters
+from app.providers.ocr import surya
 from app.providers.ocr.surya import MIN_WIDTH, SuryaOCR, html_to_lines, prepare_image
 from app.schemas.ocr import EnvelopeDrug
 from app.providers.ocr.base import OcrReading
@@ -679,6 +680,44 @@ def test_envelope_stream_sends_steps_then_result(client, auth_headers):
     assert not any("홍길동" in json.dumps(e, ensure_ascii=False) for e in events[:-1])
 
 
+def test_envelope_stream_sends_names_being_searched(client, auth_headers):
+    # 식약처에서 찾는 동안 그 약 이름과 읽은 약의 수를 보낸다. 우리 약 데이터에 있는 약은 빼고, 흐린 글자는 '?'로 가린다 (사용자 결정)
+    from app.dependencies import envelope_lookup_dep, envelope_ocr_dep
+    from app.main import app
+    from app.providers.ocr.base import OcrReading
+
+    reading = OcrReading(
+        lines=["환자 홍길동", "약품명", "해열진통정500mg (예시)", "1정씩3회3일분", "없는약이름정", "1정씩3회3일분"],
+        tokens=(("환자 홍길동\n약품명\n해열진통정500mg (예시)\n1정씩3회3일분\n없는약이", 0.99), ("름", 0.3), ("정\n1정씩3회3일분", 0.99)),
+    )
+
+    class _Ocr(_ReadingOCR):
+        def read(self, image, on_progress=None):
+            return reading
+
+        def read_larger(self, image, on_start=None):
+            on_start()
+            return None
+
+    app.dependency_overrides[envelope_ocr_dep] = lambda: _Ocr(None)
+    app.dependency_overrides[envelope_lookup_dep] = lambda: lambda terms, near=None: None
+    try:
+        res = client.post("/api/v1/ocr/envelope/stream",
+                          files={"image": ("e.jpg", b"fake-image", "image/jpeg")}, headers=auth_headers)
+    finally:
+        app.dependency_overrides.pop(envelope_ocr_dep, None)
+        app.dependency_overrides.pop(envelope_lookup_dep, None)
+    events = _ndjson(res.text)
+    assert events[-1]["type"] == "done"
+    kinds = [e.get("step") or e["type"] for e in events]
+    assert kinds.index("match") < kinds.index("search") < kinds.index("reread")
+    assert kinds[kinds.index("reread") + 1] == "search"
+    for e in events:
+        if e["type"] == "search":
+            assert e["names"] == ["없는약이?정"] and e["count"] == 2
+    assert not any("홍길동" in json.dumps(e, ensure_ascii=False) for e in events[:-1])
+
+
 def test_envelope_stream_rejects_non_image_before_streaming(client, auth_headers):
     files = {"image": ("note.txt", b"hello", "text/plain")}
     res = client.post("/api/v1/ocr/envelope/stream", files=files, headers=auth_headers)
@@ -1016,16 +1055,33 @@ def test_missing_drug_is_read_again_larger_then_db_and_api():
         def read(self, image, on_progress=None):
             return self.reading
 
-    first = _reading("역사던캡슐150mg", "1캡슐씩2회7일분")
+    # 처음 읽은 이름에 흐린 글자('던')가 있어야 다시 읽는다 (사용자 결정)
+    lines = ["역사던캡슐150mg", "1캡슐씩2회7일분"]
+    first = OcrReading(lines=lines, tokens=tuple((ch, 0.4 if ch == "던" else 0.99) for ch in "\n".join(lines)))
     # 다시 읽은 글자는 맞아도 점수가 낮을 수 있다 (실측)
     larger = OcrReading(lines=["액사딘캡슐150mg"], tokens=(("액", 0.55), ("사딘", 0.9), ("캡", 0.19), ("슐150mg", 0.8)))
     ocr = Ocr(first, larger)
     drug = analyze_envelope(ocr, _Jobs(), catalog, b"", lookup, lambda kind, n: steps.append(kind)).drugs[0]
-    assert (drug.name, drug.suggestions, drug.not_found) == ("역사던캡슐150mg", [AXADIN], False)
+    # 흐린 글자가 있는 이름은 지금처럼 '읽을 수 없음'으로 가리고 제안만 보여 준다
+    assert (drug.name, drug.unclear, drug.suggestions, drug.not_found) == (None, True, [AXADIN], False)
     assert asked[-1] == ["액사딘캡슐", "액사딘"] and steps == ["prepare", "match", "reread", "finish"]
     # 다시 읽어도 없으면 처음 결과 그대로
     drug = analyze_envelope(Ocr(first, _reading("전혀다른시럽")), _Jobs(), _Catalog({}), b"", lambda terms, near=None: None).drugs[0]
-    assert drug.not_found and not drug.suggestions
+    assert drug.unclear and not drug.suggestions
+
+
+def test_clear_missing_name_is_not_read_again():
+    """또렷하게 읽은 이름은 DB·식약처에 없어도 크게 다시 읽지 않는다 — 다시 읽어도 같은 글자라서 (사용자 결정).
+
+    실측(사진 23장): 또렷한 이름 2개('에디약디에스장용잡벨' 1.0, '비누 아이포티어스플러스점안액' 0.99)를 다시 읽어 53.7초를 쓰고 찾은 약 0개.
+    """
+    ocr = _ReadingOCR(_reading("역사던캡슐150mg", "1캡슐씩2회7일분"), _reading("액사딘캡슐150mg"))
+    drug = analyze_envelope(ocr, _Jobs(), _Catalog({}), b"", lambda terms, near=None: None).drugs[0]
+    assert ocr.reread == 0 and drug.not_found
+    # 점수가 없어 흐린지 알 수 없으면 예전처럼 다시 읽는다
+    ocr = _ReadingOCR(OcrReading(lines=["역사던캡슐150mg", "1캡슐씩2회7일분"]), None)
+    analyze_envelope(ocr, _Jobs(), _Catalog({}), b"", lambda terms, near=None: None)
+    assert ocr.reread == 1
 
 
 def test_surya_rereads_only_when_image_can_grow():
@@ -1401,3 +1457,23 @@ def test_withdraw_consent_deletes_analysis_photos(client, auth_headers, health_c
     assert_ok(client.post("/api/v1/ocr/envelope", files=files, headers=auth_headers))
     body = assert_ok(client.delete("/api/v1/consents/health_info", headers=auth_headers))
     assert body["deleted_analysis_photos"] == 1 and health_consent._items == []
+
+
+@pytest.mark.parametrize(
+    ("model", "prompt"),
+    [("datalab-to/surya-ocr-2.5", surya.PROMPT), ("qwen35-envelope", surya.ENVELOPE_LORA_PROMPT)],
+)
+def test_prompt_follows_ocr_model(model, prompt):
+    """약 봉투 어댑터에는 어댑터가 학습한 지시문을, Surya에는 Surya 지시문을 보낸다 (사용자 결정 2026-12-31)."""
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["messages"][0]["content"][1]["text"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "타론정|1정|3회|5일|없음"}}]})
+
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(buf, format="PNG")
+    reading = surya.SuryaOCR("http://ocr/v1", model, 5, httpx.MockTransport(handler)).read(buf.getvalue())
+    assert sent == [prompt]
+    drug = extract_envelope_drugs(reading.lines)[0]
+    assert (drug.name, drug.amount, drug.times_per_day, drug.days) == ("타론정", "1", 3, 5)

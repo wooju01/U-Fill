@@ -9,6 +9,7 @@ import {
   startPillAnalysis,
   usePillAnalysis,
 } from '../hooks/pillAnalysis.js'
+import StepProgress from '../components/common/StepProgress.jsx'
 import Icon from '../components/common/Icon.jsx'
 import { buttonClass } from '../styles/classes.js'
 import { toJpegIfHeic } from '../utils/image.js'
@@ -76,10 +77,15 @@ function insideShape(s, p) {
 function fitKind(s, kind) {
   if (kind === 'round') {
     const r = Math.max(s.rx, s.ry)
-    return { ...s, kind, rx: r, ry: r, angle: 0 }
+    return { ...s, kind, rx: r, ry: r }
   }
   if (s.kind === 'round') return { ...s, kind, ry: s.rx * 0.6 }
   return { ...s, kind }
+}
+
+// ▲(글자 위쪽)만 90도 옮긴다: 축을 돌리고 가로·세로 반지름을 맞바꿔 테두리는 그대로 — 글자가 알약의 긴 방향과 직각이거나 거꾸로일 때
+function turnUpMark(s) {
+  return { ...s, rx: s.ry, ry: s.rx, angle: s.angle + Math.PI / 2 }
 }
 
 // 모양 그림 (사진 원본 좌표의 SVG 안)
@@ -97,13 +103,15 @@ function ShapeSvg({ s, ...props }) {
   )
 }
 
-// 원형 알약의 '글자 위쪽' 표시 (▲) — 각인 글자의 위쪽을 가리키게 돌려 맞추면 그만큼 세워 보낸다
+// '글자 위쪽' 표시 (▲, 세 모양 모두) — 각인 글자의 위쪽을 가리키게 돌려 맞추면 그만큼 세워 보낸다
 function UpMark({ s }) {
   const deg = (s.angle * 180) / Math.PI
-  const r = s.rx
+  const r = Math.sqrt(s.rx * s.ry) // 원형이면 반지름 그대로, 길쭉하면 그 사이 크기
+  // 정삼각형에 가까우면 60도 돌렸을 때 ▼로 보여서 뾰족한 화살촉으로 그린다
+  const top = -s.ry * 0.95
   return (
     <g transform={`translate(${s.cx} ${s.cy}) rotate(${deg})`}>
-      <polygon points={`0,${-r * 0.95} ${-r * 0.12},${-r * 0.75} ${r * 0.12},${-r * 0.75}`} fill="#34d399" stroke="white" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+      <polygon points={`0,${top} ${-r * 0.12},${top + r * 0.38} 0,${top + r * 0.3} ${r * 0.12},${top + r * 0.38}`} fill="#34d399" stroke="white" strokeWidth="1" vectorEffect="non-scaling-stroke" />
     </g>
   )
 }
@@ -233,7 +241,7 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null,
       ? [
           { key: 'x', ...toWorld(shown, shown.rx, 0), cls: 'bg-emerald-500 cursor-ew-resize' },
           ...(shown.kind === 'round' ? [] : [{ key: 'y', ...toWorld(shown, 0, shown.ry), cls: 'bg-emerald-500 cursor-ns-resize' }]),
-          // 원형은 모양으로 기울기를 알 수 없어 ↻로 '글자 위쪽'(▲)을 맞춘다
+          // ↻로 모양의 기울기와 '글자 위쪽'(▲)을 함께 맞춘다
           { key: 'rotate', ...rotateHandle(shown), cls: 'bg-sky-500 cursor-grab', text: '↻' },
         ]
       : []
@@ -336,7 +344,7 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null,
                   </defs>
                   <rect width={size.w} height={size.h} fill="rgba(15,23,42,0.55)" mask={`url(#${maskId})`} />
                   <ShapeSvg s={shown} fill="none" stroke="#34d399" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-                  {shown.kind === 'round' && <UpMark s={shown} />}
+                  <UpMark s={shown} />
                 </svg>
               )}
               {handles.map((h) => (
@@ -353,13 +361,18 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null,
           </div>
           <p className={`text-xs ${box ? 'text-emerald-700' : 'text-amber-700'}`}>
             {box
-              ? box.kind === 'round'
-                ? '✔ 고른 모양 안쪽만 보내요 (바깥은 지워요). 안을 끌면 옮기고, 초록 점으로 크기를 맞춰요. 각인 글자가 기울어져 있으면 ↻로 ▲가 글자의 위쪽을 가리키게 돌려 주세요.'
-                : '✔ 고른 모양 안쪽만 보내요 (바깥은 지워요). 안을 끌면 옮기고, 초록 점으로 크기를, ↻로 기울기를 알약에 맞춰요. 기울어진 알약은 똑바로 세워서 읽어요.'
+              ? `✔ 고른 모양 안쪽만 보내요 (바깥은 지워요). 안을 끌면 옮기고, 초록 점으로 크기를${
+                  box.kind === 'round' ? '' : ', ↻로 기울기를'
+                } 맞춰요. 각인 글자가 기울어졌거나 거꾸로면 ↻나 '▲ 90° 돌리기'로 ▲가 글자의 위쪽을 가리키게 해 주세요.`
               : '알약 모양(원형·타원형·캡슐형)을 고르고, 사진 위에서 끌어 알약 한 알을 감싸 주세요. 그다음 알약 테두리에 딱 맞게 크기와 기울기를 맞춰 주세요.'}
           </p>
           {!disabled && (
             <div className="flex gap-3 text-xs text-slate-500">
+              {box && (
+                <button type="button" onClick={() => onBox(turnUpMark(box))} className="underline">
+                  ▲ 90° 돌리기
+                </button>
+              )}
               {box && (
                 <button type="button" onClick={() => onBox(null)} className="underline">
                   고른 부분 지우기
@@ -444,21 +457,46 @@ function PhotoPicker({ label, file, box, onChange, onBox, disabled, card = null,
   )
 }
 
-// 지금 하는 단계와 지난 초 (처음엔 모델을 올리거나, 채팅 답이 끝나기를 기다리면 더 걸린다)
-// since: 그 단계를 시작한 시각 — 다른 화면에 갔다 와도 지난 초가 0부터 다시 세지 않게
-function Elapsed({ text, since }) {
-  const passed = () => Math.max(0, Math.floor((Date.now() - (since ?? Date.now())) / 1000))
-  const [sec, setSec] = useState(passed)
-  useEffect(() => {
-    setSec(passed())
-    const t = setInterval(() => setSec(passed()), 1000)
-    return () => clearInterval(t)
-  }, [text, since])
-  return (
-    <p className="rounded border border-slate-200 bg-white p-3 text-sm text-slate-600">
-      {text} {sec}초
-    </p>
-  )
+// 앞면·뒷면에서 읽은 값을 한 줄로 ('앞면 타원형·주황 / 뒷면 타원형·주황', 뒷면이 없으면 '타원형·주황')
+function sidesText(front, back, hasBack, blank = '읽지 못함') {
+  if (!hasBack) return front || blank
+  return `앞면 ${front || blank} / 뒷면 ${back || blank}`
+}
+const lookText = (look) => [look?.shape, look?.color].filter(Boolean).join('·')
+
+// 진행 상황 (사용자 요청 2026-12-31, 약 봉투와 같은 모양): 끝난 단계 옆에는 읽은 결과를, 약 찾기에는 무엇으로 찾는지를 보여 준다.
+// 알약은 다 찾기 전에는 약 이름을 모르므로 이름 대신 찾는 기준(각인·모양·색)을 적는다
+function PillProgress({ state, hasBack }) {
+  const { step, stepSince, look, lookError, imprint, imprintError, read } = state
+  const sides = hasBack ? '앞면·뒷면' : '앞면'
+  const doneLook = lookError ? '읽지 못했어요' : look && sidesText(lookText(look.front), lookText(look.back), hasBack)
+  const doneImprint = imprintError
+    ? '읽지 못했어요'
+    : read && sidesText(read.front, read.back, hasBack, '읽은 글자 없음')
+  const prints = [imprint?.front, hasBack && imprint?.back].filter(Boolean).map((t) => `'${t}'`).join(', ')
+  const basis = [prints && `각인 ${prints}`, lookText(look?.front)].filter(Boolean).join(' · ')
+  const steps = [
+    { key: 'prepare', label: '사진 준비' },
+    {
+      key: 'look',
+      label: '모양·색 읽기',
+      failed: Boolean(lookError),
+      detail: step === 'look' ? (sec) => `${sides} 사진을 살펴보는 중… ${sec}초` : doneLook,
+    },
+    {
+      key: 'imprint',
+      label: '각인 읽기',
+      failed: Boolean(imprintError),
+      detail: step === 'imprint' ? (sec) => `${sides}에 새겨진 글자를 읽는 중… ${sec}초` : doneImprint,
+    },
+    {
+      key: 'search',
+      label: '약 찾기',
+      detail: (sec) => `식약처 낱알식별 자료에서 찾는 중… ${sec}초`,
+      note: basis && `${basis} 알약 찾는 중`,
+    },
+  ]
+  return <StepProgress steps={steps} current={step} since={stepSince} />
 }
 
 function LookTable({ front, back }) {
@@ -592,7 +630,6 @@ export default function PillPhoto({ inModal = false, embedded = false, onAsk = n
   })
 
   const ready = front.file && front.box && (!back.file || back.box)
-  // 새로고침 뒤에는 사진이 없으므로 결과에 뒷면이 있었는지는 저장한 값으로 본다
   const hasBack = Boolean(back.file) || state.hadBack
 
   async function analyze(e) {
@@ -614,14 +651,8 @@ export default function PillPhoto({ inModal = false, embedded = false, onAsk = n
   const guessOnly = found && found.no_imprint && sameScores
   // AI가 읽은 각인이 비었는지 (사용자가 지운 것과 구분)
   const aiBlank = state.read && !state.read.front && !(hasBack && state.read.back)
-  const stepText = {
-    look: '모양·색을 읽는 중…',
-    imprint: '각인을 읽는 중…',
-    search: '약을 찾는 중…',
-  }[state.step]
   const hasResult = Boolean(look || imprint || found)
   // 채팅 창: 분석이 끝난 뒤에는 왼쪽 사진을 고칠 수 없게 '분석한 사진'으로만 보여 준다 (바꾸려면 '새로 분석하기').
-  // 새로고침해서 사진이 사라졌으면 다시 고를 수 있게 둔다
   const analyzed = inModal && hasResult && !busy && Boolean(front.file)
   const pickedCandidate = found?.candidates.find((c) => c.item_seq === picked) ?? null
 
@@ -690,17 +721,9 @@ export default function PillPhoto({ inModal = false, embedded = false, onAsk = n
 
   const results = (
     <>
-      {state.interrupted && (
-        <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          새로고침해서 분석이 멈췄어요. 사진을 다시 골라 분석해 주세요.
-        </p>
-      )}
-      {!front.file && hasResult && (
-        <p className="text-xs text-slate-500">새로고침하면 사진은 사라지고 결과만 남아요. 각인을 고쳐 다시 찾을 수는 있어요.</p>
-      )}
-      {stepText && <Elapsed text={stepText} since={state.stepSince} />}
+      {busy && <PillProgress state={state} hasBack={hasBack} />}
       <ErrorMessage error={state.error} />
-      {inModal && front.file && !hasResult && !busy && !state.error && !state.interrupted && (
+      {inModal && front.file && !hasResult && !busy && !state.error && (
         <p className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
           알약을 모양에 맞게 감싼 뒤 '분석'을 누르면 여기에 결과가 나와요.
         </p>

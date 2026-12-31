@@ -90,9 +90,9 @@ def analyze_envelope_stream(
     forms: ConsentFormsRepository = Depends(consent_forms_repo_dep),
     user: UserPublic = Depends(current_user_dep),
 ) -> StreamingResponse:
-    """위와 같은 분석을 하면서 단계와 읽은 줄 수를 한 줄씩 보낸다 (사용자 결정: 진행 상황 표시). 마지막 줄은 done 또는 error.
+    """위와 같은 분석을 하면서 단계·읽은 줄 수·찾는 약 이름을 한 줄씩 보낸다 (사용자 결정: 진행 상황 표시). 마지막 줄은 done 또는 error.
 
-    사진 검사·동의 오류는 보내기 전이라 일반 오류 응답으로 돌려준다. 읽은 글자 내용은 결과(done)에만 들어 있다.
+    사진 검사·동의 오류는 보내기 전이라 일반 오류 응답으로 돌려준다. 읽은 글자 전체는 결과(done)에만 들어 있다.
     사진은 분석이 끝까지 됐을 때만 저장한다 (취소한 사진은 남기지 않음).
     """
     photo_store.require_photo_consent(forms, consents, user.id)
@@ -114,6 +114,10 @@ def analyze_envelope_stream(
         else:
             events.put(OcrEnvelopeEvent(type="step", step=kind))
 
+    def on_search(names: list[str], total: int) -> None:
+        check()
+        events.put(OcrEnvelopeEvent(type="search", names=names, count=total))
+
     checked_lookup = None
     if lookup:
 
@@ -128,7 +132,7 @@ def analyze_envelope_stream(
     def work() -> None:
         # 분석은 진행 상황을 함수로 알리므로 따로 돌리고, 알린 것을 차례로 보낸다
         try:
-            result = service.analyze_envelope(ocr, repo, catalog, data, checked_lookup, progress)
+            result = service.analyze_envelope(ocr, repo, catalog, data, checked_lookup, progress, on_search=on_search)
             check()
             photo_store.save_photo(photos, user.id, "envelope", data)
             events.put(OcrEnvelopeEvent(type="done", result=result))

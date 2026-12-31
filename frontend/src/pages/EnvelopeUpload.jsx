@@ -1,3 +1,4 @@
+import StepProgress from '../components/common/StepProgress.jsx'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { ErrorMessage } from '../components/common/Status.jsx'
 import EnvelopePage from '../components/envelope/EnvelopePage.jsx'
@@ -83,40 +84,35 @@ const STEPS = [
   ['finish', '정리'],
 ]
 
+// 이름은 3개까지만 적고 나머지는 '외 N개'
+const nameList = (names) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` 외 ${names.length - 3}개` : '')
+
+// 단계 옆에 보여 줄 자세한 상황
+function stepDetail(key, { lines, search, seconds }) {
+  if (key === 'read') return lines ? `${lines}줄 읽었어요 · ${seconds}초` : `사진을 살펴보는 중… ${seconds}초`
+  if (key === 'match') {
+    if (!search) return `${seconds}초`
+    return `약 ${search.total}개 중 ${search.names.length}개를 식약처에서 찾는 중… ${seconds}초`
+  }
+  if (key === 'reread') return `1분쯤 더 걸려요 · ${seconds}초`
+  return null
+}
+
 // 진행 상황: 끝난 단계는 ✔, 지금 단계는 ⏳와 자세한 상황, 남은 단계는 흐리게.
-// 글자 읽기는 첫 줄이 나오기 전(사진을 살펴보는 20~30초)에는 지난 초를, 그다음은 읽은 줄 수를 보여 준다 (사용자 결정).
-// 읽은 글자 내용은 개인정보가 있어 다 끝나기 전에는 보여 주지 않는다
-// readSince: 글자 읽기를 시작한 시각. 다른 화면에 갔다 와도 초를 이어서 센다
-function Progress({ step, lines, readSince }) {
-  const elapsed = () => (readSince ? Math.floor((Date.now() - readSince) / 1000) : 0)
-  const [seconds, setSeconds] = useState(elapsed)
-  const looking = step === 'read' && !lines
-  useEffect(() => {
-    if (!looking) return
-    setSeconds(elapsed())
-    const timer = setInterval(() => setSeconds(elapsed()), 1000)
-    return () => clearInterval(timer)
-  }, [looking, readSince])
-  const current = STEPS.findIndex(([key]) => key === step)
-  return (
-    <ol className="space-y-1 rounded-lg border border-slate-200 bg-white p-4 text-sm" aria-live="polite">
-      {STEPS.map(([key, label], i) => {
-        const done = i < current
-        const now = i === current
-        if (key === 'reread' && !now) return null
-        let detail = null
-        if (now && key === 'read') detail = lines ? `${lines}줄 읽었어요` : `사진을 살펴보는 중… ${seconds}초`
-        if (now && key === 'reread') detail = '1분쯤 더 걸려요'
-        return (
-          <li key={key} className={done ? 'text-emerald-700' : now ? 'font-medium text-slate-800' : 'text-slate-400'}>
-            <span className="inline-block w-5">{done ? '✔' : now ? '⏳' : '·'}</span>
-            {label}
-            {detail && <span className="ml-2 text-slate-500">{detail}</span>}
-          </li>
-        )
-      })}
-    </ol>
-  )
+// 글자 읽기는 읽은 줄 수를, 약 데이터 찾기·크게 다시 읽기는 지금 찾는 약 이름을 지난 초와 함께 보여 준다 (사용자 결정).
+// 식약처에는 여러 약을 한꺼번에 물어봐서 이름도 함께 나온다. 흐린 글자는 서버가 '?'로 가려 보낸다.
+// 읽은 글자 전체는 개인정보가 있어 다 끝나기 전에는 보여 주지 않는다
+// since: 지금 단계를 시작한 시각. 다른 화면에 갔다 와도 초를 이어서 센다
+function Progress({ step, lines, since, search }) {
+  const steps = STEPS.filter(([key]) => key !== 'reread' || step === 'reread').map(([key, label]) => {
+    const active = key === step
+    let detail = null
+    if (active) detail = (seconds) => stepDetail(key, { lines, search, seconds })
+    else if (key === 'read' && lines) detail = `${lines}줄 읽었어요`
+    const note = active && search ? `${nameList(search.names)} ${key === 'reread' ? '다시 읽는 중' : '찾는 중'}` : null
+    return { key, label, detail, note }
+  })
+  return <StepProgress steps={steps} current={step} since={since} />
 }
 
 // AI 채팅의 약 봉투 모달(2026-12-28)도 이 화면을 그대로 쓴다 (사용자 결정): 분석 상태도 같은 hooks/envelopeAnalysis.
@@ -130,7 +126,7 @@ export default function EnvelopeUpload({ inModal = false, embedded = false, onAs
   // '사진 업로드' 버튼이 '파일 선택' 칸의 사진 고르는 창을 연다
   const fileInput = useRef(null)
   // 분석 결과·진행 상황·고른 이름·저장했는지는 화면 밖(hooks/envelopeAnalysis)에 둔다.
-  // 다른 화면에 갔다 와도 분석이 계속되고, 결과는 새로고침해도 탭을 닫기 전까지 남는다 (사용자 결정 B)
+  // 다른 화면에 갔다 와도 분석이 계속되고, 새로고침하면 사진·결과가 함께 사라진다 (사용자 결정 2026-12-31)
   const state = useEnvelopeAnalysis()
   const { chosen, progress } = state
   const [ask, dialog] = useDialog()
@@ -349,7 +345,7 @@ export default function EnvelopeUpload({ inModal = false, embedded = false, onAs
     const card = { drugs: confirmed.map(row), dispense_date: readDate || state.dispenseDate ? date : null }
     setAsking({ busy: true, error: null })
     try {
-      // 창을 닫았다 열면 고른 파일은 사라지지만 사진 주소(탭 메모리)는 남아 있어 거기서 다시 꺼낸다. 새로고침했으면 사진 없이
+      // 창을 닫았다 열면 고른 파일은 사라지지만 사진 주소(탭 메모리)는 남아 있어 거기서 다시 꺼낸다
       let photo = file
       if (!photo && state.photoUrl) photo = await fetch(state.photoUrl).then((r) => r.blob()).catch(() => null)
       await onAsk({ file: photo, card, names: [...new Set(picked.map((i) => askName(row(i).name)))] })
@@ -560,19 +556,14 @@ export default function EnvelopeUpload({ inModal = false, embedded = false, onAs
           </>
   )
 
-  // 진행 상황·오류·새로고침 안내
+  // 진행 상황·오류
   const statusBody = (
     <>
-      {state.loading && <Progress step={progress.step} lines={progress.lines} readSince={progress.readSince} />}
+      {state.loading && <Progress {...progress} />}
       <ErrorMessage error={state.error} />
       {/* OCR 서버가 보낸 오류 문장 (사용자 결정: 원인을 볼 수 있게 작은 회색 글씨로) */}
       {state.error?.details?.server_message && (
         <p className="-mt-1 px-3 text-xs text-slate-400">OCR 서버 내용: {state.error.details.server_message}</p>
-      )}
-      {state.interrupted && (
-        <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          분석하는 중에 새로고침해서 분석이 멈췄어요. 사진을 다시 골라 분석해 주세요.
-        </p>
       )}
     </>
   )
@@ -658,30 +649,23 @@ export default function EnvelopeUpload({ inModal = false, embedded = false, onAs
           {statusBody}
           {resultBody && <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{resultBody}</div>}
         </div>
-        {(state.data || state.photoUrl) && <AnalyzedPhoto url={state.photoUrl} className="order-1" />}
+        {state.photoUrl && <AnalyzedPhoto url={state.photoUrl} className="order-1" />}
       </div>
     </div>
   )
 }
 
 // 분석한 사진: 오른쪽 칸 너비에 맞추고, 누르면 이 화면 안의 창으로 크게 본다 (사용자 결정, 약 상세 정보 창과 같은 모양).
-// 사진은 탭 메모리에만 있어 새로고침하면 안내만 보인다 (사용자 결정 A)
 function AnalyzedPhoto({ url, className = '' }) {
   const [open, setOpen] = useState(false)
   return (
     <div className={`min-w-0 flex-1 space-y-2 rounded-lg border border-slate-200 bg-white p-4 lg:sticky lg:top-24 ${className}`}>
       <p className="font-semibold">분석한 사진</p>
-      {url ? (
-        <>
-          <button type="button" onClick={() => setOpen(true)} title="크게 보기" className="block w-full cursor-zoom-in">
-            <img src={url} alt="분석한 약 봉투 사진" className="max-h-[75vh] w-full rounded border border-slate-100 object-contain" />
-          </button>
-          <p className="text-xs text-slate-500">사진을 누르면 크게 볼 수 있어요.</p>
-          {open && <PhotoModal url={url} onClose={() => setOpen(false)} />}
-        </>
-      ) : (
-        <p className="text-sm text-slate-500">사진은 새로고침하면 사라져요. 다시 보려면 사진을 골라 다시 분석해 주세요.</p>
-      )}
+      <button type="button" onClick={() => setOpen(true)} title="크게 보기" className="block w-full cursor-zoom-in">
+        <img src={url} alt="분석한 약 봉투 사진" className="max-h-[75vh] w-full rounded border border-slate-100 object-contain" />
+      </button>
+      <p className="text-xs text-slate-500">사진을 누르면 크게 볼 수 있어요.</p>
+      {open && <PhotoModal url={url} onClose={() => setOpen(false)} />}
     </div>
   )
 }
