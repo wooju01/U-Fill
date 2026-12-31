@@ -22,9 +22,57 @@ pub use pill::{PILL_LOOK, pill_look_schema};
 pub use symptom_search::{REWRITE, REWRITE_FORMS, REWRITE_KINDS, rewrite_schema};
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::errors::AppError;
+
+/// `models.jsonc` 경로. 환경 변수 `MODELS_JSONC`가 있으면 그것을 쓰고,
+/// 없으면 작업 폴더에서 위로 찾는다 (서버는 저장소 맨 위, 테스트는 `backend-rs/`에서 돈다).
+pub fn models_path() -> PathBuf {
+    if let Ok(path) = std::env::var("MODELS_JSONC") {
+        return PathBuf::from(path);
+    }
+    for candidate in ["models.jsonc", "../models.jsonc", "../../models.jsonc"] {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return path;
+        }
+    }
+    PathBuf::from("models.jsonc")
+}
+
+/// 프로세스에서 한 번만 읽어 두는 묶음 + 기본 채팅 모델 이름 (AI 연결을 만들 때 생각 예산을 찾는 데 씀).
+/// 파일을 못 읽으면 `None` — 그때는 생각 예산 0(생각 끔)으로 둔다.
+fn cached() -> Option<&'static (PromptRegistry, String)> {
+    static CACHE: OnceLock<Option<(PromptRegistry, String)>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let path = models_path();
+            let registry = load_from_dir(&path).ok()?;
+            let (chat_default, _) = model_defaults(&path).ok()?;
+            Some((registry, chat_default))
+        })
+        .as_ref()
+}
+
+/// `models.jsonc`의 기본 채팅 모델 이름 (못 읽으면 `None`).
+pub fn default_chat_model() -> Option<&'static str> {
+    cached().map(|(_, name)| name.as_str())
+}
+
+/// 모델의 (답 쓰기 생각 예산, 항목별 정리 생각 예산). Python `factory.make_llm`이
+/// `think_budget_for`·`overview_think_budget_for`로 넘기는 값과 같다. 못 읽으면 (0, 0).
+pub fn think_budgets(model: &str) -> (u32, u32) {
+    let Some((registry, _)) = cached() else {
+        return (0, 0);
+    };
+    let clamp = |v: i64| u32::try_from(v.max(0)).unwrap_or(0);
+    (
+        clamp(registry.think_budget_for(model)),
+        clamp(registry.overview_think_budget_for(model)),
+    )
+}
 
 /// `models.jsonc`에서 읽은 프롬프트·생각 예산 묶음 한 벌.
 #[derive(Debug, Clone)]

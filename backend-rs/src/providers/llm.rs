@@ -494,21 +494,24 @@ impl Llm {
     }
 }
 
-/// 채팅 모델 연결. model을 비우면 기본 채팅 모델.
-/// Python `providers/factory.py make_llm`과 같음.
-///
-/// 생각 예산은 models.jsonc 로더가 없어 0으로 둔다 (생각 끔) — mock-only로 남긴 부분이다.
+/// 채팅 모델 연결. model을 비우면 기본 채팅 모델(models.jsonc의 default_chat).
+/// Python `providers/factory.py make_llm`과 같음 — 생각 예산도 models.jsonc 묶음의
+/// `think_budget`·`overview_think_budget`을 넘긴다 (없으면 0 = 생각 끔).
 pub fn make_llm(settings: &Settings, model: Option<&str>) -> Llm {
     if settings.is_mock("llm") {
         return Llm::Mock;
     }
+    let name = model
+        .or_else(crate::prompts::default_chat_model)
+        .unwrap_or(DEFAULT_CHAT_MODEL);
+    let (think, overview_think) = crate::prompts::think_budgets(name);
     Llm::Live(LlamaCppLlm::new(
         &settings.llm_base_url,
-        model.unwrap_or(DEFAULT_CHAT_MODEL),
+        name,
         settings.request_timeout_seconds,
         settings.chat_max_tokens,
-        0,
-        0,
+        think,
+        overview_think,
         settings.answer_temperature,
     ))
 }
