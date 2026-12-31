@@ -564,3 +564,26 @@ def test_stream_animal_class_and_ingredient_do_not_call_api():
     assert events[1]["message"] == ANIMAL_BY_CLASS
     assert run("항생제", top_k=2)[1]["message"].startswith("맞는 약이 많아 2개까지만")
     assert [e["type"] for e in run("멜록시캄")] == ["hits", "done"]
+
+
+def test_phrase_words():
+    from app.rules.search_phrases import phrase_words
+
+    found = {
+        "차만 타면 속이 울렁거려요": "멀미", "버스 타면 자꾸 토할 것 같아요": "멀미", "속이 메스꺼워요 배를 오래 탔더니": "멀미",
+        "이가 욱신거려서 못 참겠어요": "치통", "어금니가 쑤셔요": "치통", "생리할 때 배가 너무 아파요": "생리통",
+        "발가락 사이가 가렵고 껍질이 벗겨져요": "무좀", "허리를 삐끗해서 아파요": "염좌", "혈압이 높아서 먹는 약": "고혈압",
+    }
+    assert {q: (phrase_words(q) or [""])[0] for q in found} == found
+    others = [
+        "배가 타는 듯이 아프고 토할 것 같아요", "배 타는 듯이 아프고 토할 것 같아요", "차를 마시면 속이 쓰려요", "아이가 아파요",
+        "머리가 어지러워요", "혈압이 낮아서 어지러워요", "저혈압이 높은 편", "생리가 늦어져요", "생리식염수로 배 허리 아픈 곳",
+        "혈압이 높으면 먹으면 안 되는 약", "감기약 먹고 차 타도 되나요 어지러운데", "속이 쓰릴 때 먹는 약", "타이레놀",
+    ]
+    assert [q for q in others if phrase_words(q)] == []
+
+
+def test_stream_phrase_sentence_finds_written_drugs_first():
+    calls, events = _stream_with_empty_db("차만 타면 속이 울렁거려요", "human", efficacy_words=("멀미",))
+    assert [e["stage"] for e in events if e["type"] == "hits"][0] == "word"
+    assert calls == ["멀미", "semantic"]
