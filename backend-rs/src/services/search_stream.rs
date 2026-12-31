@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     errors::AppError,
     rag::retriever::mock_animal_words,
-    rules::{animal_query::parse_animal_query, symptoms::SYMPTOMS},
+    rules::{animal_query::parse_animal_query, search_phrases::phrase_words, symptoms::SYMPTOMS},
     schemas::search::SearchHit,
     services::{
         mock_clients::LlmClient,
@@ -362,11 +362,17 @@ pub fn unified_search_stream(
         out.push(done_event());
         return out;
     }
-    // 2) 저장된 정보에 없으면 공공 API를 부른다. 증상 낱말은 약 이름이 아니라서 부르지 않는다.
+    // 2) 저장된 정보에 없으면 공공 API를 부른다. 증상 낱말·돌려 말한 증상 문장은 약 이름이 아니라서 부르지 않는다.
     let mut hits: Vec<SearchHit> = Vec::new();
     let symptom = is_symptom_word(query);
+    let phrase = if symptom {
+        Vec::new()
+    } else {
+        phrase_words(query)
+    };
     if let Some(api_search) = deps.api_search
         && !symptom
+        && phrase.is_empty()
     {
         for (source, found) in api_search(query, kind, false) {
             match found {
@@ -383,7 +389,7 @@ pub fn unified_search_stream(
         // API에서 못 찾았거나 늦으면 저장된 정보에서 찾는다.
         // 제품명 검색(띄어쓰기 없는 짧은 단어)은 이름이 비슷한 약(오타 허용)만 — 의미 검색은 제품명에 엉뚱한 약을 낸다.
         // 문장과 증상 낱말만 의미 검색.
-        if looks_like_product_name(query) && !symptom {
+        if looks_like_product_name(query) && !symptom && phrase.is_empty() {
             match (deps.search_by_name)(query, kind, top_k) {
                 Ok(found) => {
                     hits = found;
@@ -396,11 +402,13 @@ pub fn unified_search_stream(
             }
             out.push(hits_event("semantic", &hits));
         } else {
-            // 증상 낱말이면 설명서의 말로 바꾼다 ('머리아파' → ['두통']). 질병 낱말 분리는 실DB 연결 때 붙인다.
+            // 증상 낱말이면 설명서의 말로 바꾼다 ('머리아파' → ['두통']).
+            // 돌려 말한 문장은 바꾼 낱말로 찾는다 ('차만 타면 속이 울렁거려요' → ['멀미']).
+            // 질병 낱말 분리는 실DB 연결 때 붙인다.
             let words = if symptom {
                 symptom_words(query)
             } else {
-                Vec::new()
+                phrase.clone()
             };
             let found = match (deps.search_semantic)(query, kind, top_k) {
                 Ok(found) => found,
@@ -1224,9 +1232,16 @@ where
             return out;
         }
     };
+    // 돌려 말한 증상 문장('차만 타면 속이 울렁거려요' → 멀미).
+    let phrase: Vec<String> = if !symptom && disease.is_none() {
+        phrase_words(query)
+    } else {
+        Vec::new()
+    };
     if let Some(api_search) = api_search.as_ref()
         && !symptom
         && disease.is_none()
+        && phrase.is_empty()
     {
         for (source, outcome) in
             api_search(query.to_string(), kind.map(str::to_string), false).await
@@ -1242,7 +1257,7 @@ where
         }
     }
     if hits.is_empty() {
-        if looks_like_product_name(query) && !symptom && disease.is_none() {
+        if looks_like_product_name(query) && !symptom && disease.is_none() && phrase.is_empty() {
             match retriever.search_by_name(query, kind, top_k).await {
                 Ok(found) => {
                     hits = found;
@@ -1258,7 +1273,7 @@ where
             let words: Vec<String> = match (&disease, symptom) {
                 (Some(d), _) => vec![d.clone()],
                 (None, true) => symptom_words(query),
-                (None, false) => Vec::new(),
+                (None, false) => phrase.clone(),
             };
             let written: Vec<SearchHit> = if words.is_empty() {
                 Vec::new()
@@ -1272,6 +1287,12 @@ where
                     }
                 }
             };
+            // 돌려 말한 문장은 남은 자리도 바꾼 낱말로 찾는다 (문장 그대로면 '속'이 든 감기약이 뒤에 붙는다).
+            let embed_text = if phrase.is_empty() {
+                query.to_string()
+            } else {
+                phrase.join(" ")
+            };
             if !written.is_empty() {
                 let shown: Vec<SearchHit> = written.iter().take(top_k).cloned().collect();
                 out.push(hits_event("word", &shown));
@@ -1279,7 +1300,8 @@ where
                     out.push(done_event());
                     return out;
                 }
-                let vector: Vec<f32> = match embedder.embed(&[query.to_string()]).await {
+                let vector: Vec<f32> = match embedder.embed(std::slice::from_ref(&embed_text)).await
+                {
                     Ok(mut vectors) => {
                         if vectors.is_empty() {
                             Vec::new()
@@ -1318,7 +1340,7 @@ where
                 log_semantic_scores(&merged, kind);
                 out.push(hits_event("semantic", &merged));
             } else {
-                let vector: Vec<f32> = match embedder.embed(&[query.to_string()]).await {
+                let vector: Vec<f32> = match embedder.embed(&[embed_text]).await {
                     Ok(mut vectors) => {
                         if vectors.is_empty() {
                             Vec::new()

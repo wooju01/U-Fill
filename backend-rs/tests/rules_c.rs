@@ -271,3 +271,76 @@ fn evidence_full_writes_names_only_without_closing() {
     assert!(!ev.contains("효능 원문:"), "{ev}"); // 원문은 근거 카드에서 본다
     assert!(!ev.contains(SYMPTOM_CONSULT), "{ev}"); // 끝 안내는 AI가 쓴다
 }
+
+// ---------- 묶음 5 A17: 돌려 말한 증상 문장 (dev test_search.py::test_phrase_words) ----------
+
+#[test]
+fn phrase_words_maps_sentences_to_label_words() {
+    use ufill::rules::search_phrases::phrase_words;
+    let found = [
+        ("차만 타면 속이 울렁거려요", "멀미"),
+        ("버스 타면 자꾸 토할 것 같아요", "멀미"),
+        ("속이 메스꺼워요 배를 오래 탔더니", "멀미"),
+        ("이가 욱신거려서 못 참겠어요", "치통"),
+        ("어금니가 쑤셔요", "치통"),
+        ("생리할 때 배가 너무 아파요", "생리통"),
+        ("발가락 사이가 가렵고 껍질이 벗겨져요", "무좀"),
+        ("허리를 삐끗해서 아파요", "염좌"),
+        ("혈압이 높아서 먹는 약", "고혈압"),
+    ];
+    for (query, want) in found {
+        let got = phrase_words(query);
+        assert_eq!(got.first().map(String::as_str), Some(want), "{query}");
+    }
+    // 여러 낱말 돌려줌도 원본과 같다.
+    assert_eq!(
+        phrase_words("생리할 때 배가 너무 아파요"),
+        vec!["생리통", "월경통", "월경곤란"]
+    );
+}
+
+#[test]
+fn phrase_words_rejects_lookalikes_and_non_searches() {
+    use ufill::rules::search_phrases::phrase_words;
+    // '타는 듯'·'생리식염'·'저혈압'은 전후방탐색 대신 직접 검사로 걸러낸다.
+    // 주의·같이 먹기·되나 문장은 약을 찾는 말이 아니라 바꾸지 않는다.
+    let others = [
+        "배가 타는 듯이 아프고 토할 것 같아요",
+        "배 타는 듯이 아프고 토할 것 같아요",
+        "차를 마시면 속이 쓰려요",
+        "아이가 아파요",
+        "머리가 어지러워요",
+        "혈압이 낮아서 어지러워요",
+        "저혈압이 높은 편",
+        "생리가 늦어져요",
+        "생리식염수로 배 허리 아픈 곳",
+        "혈압이 높으면 먹으면 안 되는 약",
+        "감기약 먹고 차 타도 되나요 어지러운데",
+        "속이 쓰릴 때 먹는 약",
+        "타이레놀",
+    ];
+    for query in others {
+        assert!(phrase_words(query).is_empty(), "{query}");
+    }
+}
+
+// ---------- 묶음 5 A16: 의미 검색 SQL이 HNSW 인덱스 식을 쓴다 ----------
+
+#[test]
+fn vector_sql_uses_halfvec_index_expression() {
+    use ufill::rag::retriever::{CANDIDATES, search_by_vector_sql};
+    assert_eq!(CANDIDATES, 400);
+    let sql = search_by_vector_sql(8, Some(CANDIDATES), false);
+    // 인덱스 ix_drug_chunks_embedding_hnsw의 식과 같은 ORDER BY여야 인덱스를 탄다.
+    assert!(
+        sql.contains("embedding::halfvec(8) <=> CAST($1 AS halfvec(8))"),
+        "{sql}"
+    );
+    assert!(sql.contains("LIMIT 400"), "{sql}");
+    assert!(!sql.contains("set_config"), "{sql}"); // ef_search는 트랜잭션에서 따로 건다
+    assert!(sql.contains("DISTINCT ON (drug_id)"), "{sql}");
+    let kind_sql = search_by_vector_sql(8, Some(CANDIDATES), true);
+    assert!(kind_sql.contains("WHERE d.kind = $4"), "{kind_sql}");
+    let full = search_by_vector_sql(8, None, false);
+    assert!(!full.contains("halfvec"), "{full}"); // 전부 견주기에는 인덱스 식이 없다
+}

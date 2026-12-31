@@ -105,7 +105,7 @@ pub fn int_opt(args: &[String], name: &str, default: i64) -> i64 {
 
 /// 실DB 풀을 만든다. 못 붙으면 바로 설명하고 끝낸다.
 pub async fn connect_pool(settings: &Settings) -> sqlx::PgPool {
-    crate::db::connect(&settings.database_url)
+    crate::db::connect(&settings.database_url, settings.db_max_connections)
         .await
         .unwrap_or_else(|err| {
             eprintln!("종료: DB에 붙지 못했습니다: {err}");

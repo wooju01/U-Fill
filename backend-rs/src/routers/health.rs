@@ -12,6 +12,8 @@ pub struct HealthResponse {
     pub disclaimer: String,
     pub api: String,
     pub db: String,
+    /// 지금 mock으로 도는 부분 (Python `mock_parts`와 같음). 비면 모두 실제.
+    pub mock_parts: Vec<String>,
 }
 
 #[utoipa::path(
@@ -39,6 +41,12 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         disclaimer: DISCLAIMER.to_string(),
         api: "up".to_string(),
         db: db.to_string(),
+        mock_parts: state
+            .settings
+            .mock_parts()
+            .iter()
+            .map(|p| p.to_string())
+            .collect(),
     })
 }
 

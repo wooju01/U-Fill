@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use ufill::config::Settings;
 use ufill::llm_server::{
-    TUNE_STEPS, TunePlan, is_limit_error, paths, port_of, read_local_file, ready_key, root_url,
-    running_pid, stop_server, tune_plan, wanted_models, write_local_file,
+    TUNE_STEPS, TunePlan, autostart, is_limit_error, paths, port_of, read_local_file, ready_key,
+    root_url, running_pid, stop_server, tune_plan, wanted_models, write_local_file,
 };
 
 /// 저장소 맨 위 `models.jsonc`를 찾는다.
@@ -344,4 +344,15 @@ fn smallest_cached_text_model() -> Option<String> {
     }
     found.sort_by_key(|(size, _)| *size);
     found.into_iter().next().map(|(_, path)| path)
+}
+
+// ---------- 묶음 5 A18: 시작 때 자동 실행 ----------
+
+#[tokio::test]
+async fn autostart_skips_when_all_mock() {
+    // AI를 전부 mock으로 쓰면 서버를 띄우지 않는다 (뒤에서 돌리기 모드도 같음).
+    let settings = test_settings(true, true);
+    let dir = temp_dir("autostart-mock");
+    let msg = autostart(&settings, &paths(&dir), false).await;
+    assert_eq!(msg, "mock이라 건너뜀");
 }

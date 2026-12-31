@@ -225,8 +225,10 @@ impl SuryaOcr {
     }
 
     fn client(&self, timeout_secs: f64) -> Result<reqwest::Client, AppError> {
+        // Python `httpx` 기본값처럼 리다이렉트를 따라가지 않는다 (OCR은 로컬 서버).
         reqwest::Client::builder()
             .timeout(Duration::from_secs_f64(timeout_secs.max(0.1)))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| AppError::internal())
     }

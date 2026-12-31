@@ -60,8 +60,11 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 }
 
 fn client(timeout_secs: f64) -> Result<reqwest::Client, AppError> {
+    // Python `httpx` 기본값처럼 리다이렉트를 따라가지 않는다 (호출자 중 리다이렉트가
+    // 필요한 곳은 없다: llama·임베딩·리랭커·OCR은 로컬 서버, 네이버·위키는 직접 주소).
     reqwest::Client::builder()
         .timeout(Duration::from_secs_f64(timeout_secs.max(0.1)))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| AppError::internal())
 }
@@ -498,11 +501,40 @@ pub fn content_len(event: &Value) -> usize {
         .unwrap_or(0)
 }
 
+/// data 줄 하나를 `StreamDelta`로 바꾼다. `[DONE]`이면 `None` (스트림 끝).
+/// Python `stream_events`의 줄 처리와 같음.
+fn parse_delta_line(line: &str) -> Option<Option<StreamDelta>> {
+    if !line.starts_with("data:") {
+        return Some(None);
+    }
+    let data = line[5..].trim();
+    if data == "[DONE]" {
+        return None;
+    }
+    let event: Value = serde_json::from_str(data).ok()?;
+    let delta = event
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("delta"));
+    let get = |key: &str| {
+        delta
+            .and_then(|d| d.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    Some(Some(StreamDelta {
+        reasoning: get("reasoning_content"),
+        content: get("content"),
+    }))
+}
+
 /// `stream=true` 요청을 보내고 SSE의 data 줄(JSON)을 `StreamDelta` 목록으로 돌려준다.
 /// 오류는 `post_json`과 같은 표준 오류로 바꾼다. Python `stream_events`와 같음.
 ///
-/// reqwest의 전체 타임아웃을 그대로 쓰므로, 첫 글자 전 시간 초과는 '읽는 데 오래 걸림',
-/// 글자를 받은 뒤 시간 초과는 '쓰다가 멈춤'으로 나눈다.
+/// 조각 사이마다 시간 제한을 걸어, 첫 글자 전 시간 초과는 '읽는 데 오래 걸림'
+/// (`LLM_SLOW_START`), 글자를 받은 뒤 시간 초과는 '쓰다가 멈춤'(`LLM_STALLED`)으로
+/// 나눈다. 받은 글자 수는 본문+생각 글 합계다 (Python `_content_len`과 같음).
 pub async fn stream_deltas(
     url: &str,
     payload: &Value,
@@ -510,69 +542,93 @@ pub async fn stream_deltas(
     model: Option<&str>,
 ) -> Result<Vec<StreamDelta>, AppError> {
     let started = Instant::now();
+    let chunk_timeout = Duration::from_secs_f64(timeout_secs.max(0.1));
     let mut with_stream = payload.clone();
     if let Value::Object(ref mut map) = with_stream {
         map.insert("stream".to_string(), Value::Bool(true));
     }
-    let client = client(timeout_secs)?;
-    let res = client.post(url).json(&with_stream).send().await;
-    let res = match res {
-        Ok(res) => res,
-        Err(err) if err.is_timeout() => {
+    // 전체 타임아웃이 아니라 조각 사이 제한이라 전체 제한 없는 클라이언트를 쓴다
+    // (Python `httpx` 읽기 제한 자리. 리다이렉트는 따라가지 않는다).
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| AppError::internal())?;
+    let sent =
+        tokio::time::timeout(chunk_timeout, client.post(url).json(&with_stream).send()).await;
+    let mut res = match sent {
+        Ok(Ok(res)) => res,
+        Ok(Err(err)) if err.is_timeout() => {
             return Err(timeout_error(url, model, timeout_secs, started, Some(0)).await);
         }
-        Err(err) => return Err(connection_error(url, model, &err, Some(0)).await),
+        Ok(Err(err)) => return Err(connection_error(url, model, &err, Some(0)).await),
+        Err(_) => return Err(timeout_error(url, model, timeout_secs, started, Some(0)).await),
     };
-
     let status = res.status().as_u16();
-    // 스트리밍 읽기는 전체 본문을 한 번에 받아 줄 단위로 나눈다
-    // (llama-server는 [DONE] 뒤에 스트림을 닫으므로 전체 읽기로도 같은 결과가 된다).
-    let text = res.text().await;
-    let text = match text {
-        Ok(text) => text,
-        Err(err) if err.is_timeout() => {
-            return Err(timeout_error(url, model, timeout_secs, started, Some(0)).await);
-        }
-        Err(err) => return Err(connection_error(url, model, &err, Some(0)).await),
-    };
     if status >= 400 {
+        let text = tokio::time::timeout(chunk_timeout, res.text())
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
         return Err(status_error(url, model, status, &text));
     }
-
-    // 전체 읽기로 받으므로 타임아웃 시점의 글자 수는 알 수 없다 — 타임아웃 오류는 받은 글자 0으로 분류한다.
-    // (Python은 조각 사이마다 시간 제한을 걸어 SLOW_START/STALLED를 가리지만, reqwest 전체 타임아웃은 그러지 못한다.)
+    let mut buf: Vec<u8> = Vec::new();
+    let mut received: usize = 0;
     let mut deltas = Vec::new();
-    for line in text.lines() {
-        if !line.starts_with("data:") {
-            continue;
+    // 줄바꿈 없는 꼬리까지 포함해 완성된 줄을 하나씩 꺼낸다.
+    let mut drain_lines = |buf: &mut Vec<u8>, tail: bool, deltas: &mut Vec<StreamDelta>| {
+        let mut done = false;
+        while !done {
+            let pos = buf.iter().position(|&b| b == b'\n');
+            let Some(end) = pos.or(if tail && !buf.is_empty() {
+                Some(buf.len().saturating_sub(1))
+            } else {
+                None
+            }) else {
+                break;
+            };
+            let raw: Vec<u8> = buf.drain(..end + 1).collect();
+            let line = String::from_utf8_lossy(&raw);
+            let line = line.trim_end_matches(['\r', '\n']);
+            match parse_delta_line(line) {
+                None => {
+                    done = true;
+                }
+                Some(Some(piece)) => {
+                    received += piece.reasoning.chars().count() + piece.content.chars().count();
+                    if !piece.reasoning.is_empty() || !piece.content.is_empty() {
+                        deltas.push(piece);
+                    }
+                }
+                Some(None) => {}
+            }
         }
-        let data = line[5..].trim();
-        if data == "[DONE]" {
-            break;
-        }
-        let Ok(event) = serde_json::from_str::<Value>(data) else {
-            continue;
-        };
-        let delta = event
-            .get("choices")
-            .and_then(|c| c.get(0))
-            .and_then(|c| c.get("delta"));
-        let get = |key: &str| {
-            delta
-                .and_then(|d| d.get(key))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
-        let piece = StreamDelta {
-            reasoning: get("reasoning_content"),
-            content: get("content"),
-        };
-        if !piece.reasoning.is_empty() || !piece.content.is_empty() {
-            deltas.push(piece);
+        done
+    };
+    loop {
+        let next = tokio::time::timeout(chunk_timeout, res.chunk()).await;
+        match next {
+            Ok(Ok(Some(chunk))) => {
+                buf.extend_from_slice(&chunk);
+                if drain_lines(&mut buf, false, &mut deltas) {
+                    return Ok(deltas);
+                }
+            }
+            Ok(Ok(None)) => {
+                drain_lines(&mut buf, true, &mut deltas);
+                return Ok(deltas);
+            }
+            Ok(Err(err)) if err.is_timeout() => {
+                return Err(timeout_error(url, model, timeout_secs, started, Some(received)).await);
+            }
+            Ok(Err(err)) => {
+                return Err(connection_error(url, model, &err, Some(received)).await);
+            }
+            Err(_) => {
+                return Err(timeout_error(url, model, timeout_secs, started, Some(received)).await);
+            }
         }
     }
-    Ok(deltas)
 }
 
 /// 오류가 난 곳(단계 이름)을 details와 메시지 끝 괄호에 붙인다.

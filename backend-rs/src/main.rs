@@ -26,7 +26,7 @@ async fn main() {
     let state = if settings.use_mock_db {
         AppState::new_mock(settings)
     } else {
-        let pool = ufill::db::connect(&settings.database_url)
+        let pool = ufill::db::connect(&settings.database_url, settings.db_max_connections)
             .await
             .unwrap_or_else(|err| {
                 eprintln!("종료: DB에 붙지 못했습니다: {err}");
@@ -56,18 +56,25 @@ async fn main() {
             tracing::warn!("서버가 다시 켜져 중단된 답변 {changed}건을 error로 바꿨습니다");
         }
     }
+    let repo_root = ufill::config::find_dotenv().and_then(|p| {
+        let dir = p.parent()?;
+        let root = if dir.ends_with("backend") {
+            dir.parent()?
+        } else {
+            dir
+        };
+        Some(root.to_path_buf())
+    });
+    // 시작 때 꺼져 있는 llama 서버를 띄우고 모델 조절·미리 올리기는 뒤에서
+    // (Python `lifespan`의 `autostart` 자리. 서빙은 모델 준비와 무관하게 바로 시작한다).
+    if let Some(root) = &repo_root {
+        let paths = ufill::llm_server::paths(root);
+        let msg = ufill::llm_server::autostart(&state.settings, &paths, false).await;
+        tracing::info!("llama 자동 실행: {msg}");
+    }
     // llama 서버 지켜보기: 꺼지거나 멈추면 다시 켠다 (Python `lifespan`의 `watch`와 같다).
     // mock이면 빈 손잡이. 서버가 끝날 때 손잡이가 떨어지며 감시를 멈춘다.
-    let _watch = ufill::config::find_dotenv()
-        .and_then(|p| {
-            let dir = p.parent()?;
-            let root = if dir.ends_with("backend") {
-                dir.parent()?
-            } else {
-                dir
-            };
-            Some(root.to_path_buf())
-        })
+    let _watch = repo_root
         .map(|root| ufill::llm_server::watch(&state.settings, &ufill::llm_server::paths(&root)));
     let app = build_router(state);
 

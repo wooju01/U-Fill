@@ -24,7 +24,7 @@ async fn connect() -> Option<sqlx::PgPool> {
             return None;
         }
     };
-    match ufill::db::connect(&url).await {
+    match ufill::db::connect(&url, 15).await {
         Ok(pool) => Some(pool),
         Err(err) => {
             eprintln!("건너뜀: DB에 닿지 않는다 ({err})");

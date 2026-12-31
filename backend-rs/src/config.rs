@@ -27,8 +27,11 @@ pub struct Settings {
     /// DB 접속 문자열 (필수). `postgresql+psycopg://` 형식은 sqlx가 못 받으므로
     /// `+psycopg`를 떼고 읽는다 (연결 동작은 바꾸지 않음).
     pub database_url: String,
+    /// DB 풀 최대 연결. Python pool 5 + overflow 10 = 15와 같게 기본 15.
+    /// `DB_MAX_CONNECTIONS`으로 바꾼다.
+    pub db_max_connections: u32,
     pub chat_max_tokens: u32,
-    /// 답 쓰기 temperature. 운영 기본값 0 (D 검증 조건).
+    /// 답 쓰기 temperature. 운영 기본값 0.2 (Python 답쓰기 고정값과 같음).
     /// `U_FILL_ANSWER_TEMPERATURE`로만 바꾼다.
     pub answer_temperature: f64,
     pub mock_llm: bool,
@@ -340,12 +343,13 @@ impl Settings {
 
         Ok(Self {
             database_url,
+            db_max_connections: parse_num(vars, &["DB_MAX_CONNECTIONS"], "DB_MAX_CONNECTIONS", 15)?,
             chat_max_tokens: parse_num(vars, &["CHAT_MAX_TOKENS"], "CHAT_MAX_TOKENS", 512)?,
             answer_temperature: parse_num(
                 vars,
                 &["U_FILL_ANSWER_TEMPERATURE"],
                 "U_FILL_ANSWER_TEMPERATURE",
-                0.0,
+                0.2,
             )?,
             mock_llm: parse_bool(
                 vars,

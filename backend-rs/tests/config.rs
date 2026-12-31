@@ -43,15 +43,27 @@ fn mock_parts_all_on() {
 }
 
 #[test]
-fn answer_temperature_defaults_to_zero() {
-    // 운영 기본값 0 (D 검증 조건). `U_FILL_ANSWER_TEMPERATURE`로만 바꾼다.
+fn db_max_connections_defaults_to_python_total() {
+    // 기본 15 = Python pool 5 + overflow 10 총량. `DB_MAX_CONNECTIONS`으로 바꾼다.
     let s = Settings::from_map(&mock_vars(), false).unwrap();
-    assert_eq!(s.answer_temperature, 0.0);
+    assert_eq!(s.db_max_connections, 15);
 
     let mut v = mock_vars();
-    v.insert("U_FILL_ANSWER_TEMPERATURE".into(), "0.2".into());
+    v.insert("DB_MAX_CONNECTIONS".into(), "5".into());
     let s = Settings::from_map(&v, false).unwrap();
+    assert_eq!(s.db_max_connections, 5);
+}
+
+#[test]
+fn answer_temperature_defaults_to_python_value() {
+    // 운영 기본값 0.2 (Python 답쓰기 고정값과 같음). `U_FILL_ANSWER_TEMPERATURE`로만 바꾼다.
+    let s = Settings::from_map(&mock_vars(), false).unwrap();
     assert_eq!(s.answer_temperature, 0.2);
+
+    let mut v = mock_vars();
+    v.insert("U_FILL_ANSWER_TEMPERATURE".into(), "0.0".into());
+    let s = Settings::from_map(&v, false).unwrap();
+    assert_eq!(s.answer_temperature, 0.0);
 }
 
 #[test]

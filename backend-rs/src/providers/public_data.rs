@@ -51,8 +51,10 @@ pub(crate) async fn http_get_json(
             "Request"
         }
     };
+    // Python `httpx` 기본값처럼 리다이렉트를 따라가지 않는다 (공공 API는 직접 주소).
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs_f64(timeout.max(1.0)))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| HttpFail {
             status: None,

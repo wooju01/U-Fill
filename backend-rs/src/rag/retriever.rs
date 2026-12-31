@@ -490,39 +490,47 @@ WHERE (d.product_name ILIKE $1 OR word_similarity($2, d.product_name) >= $4) AND
 ORDER BY name_score DESC, length(d.product_name), d.product_name \
 LIMIT $6";
 
-/// 의미 검색 SQL (전체). Python `_search_by_vector`와 같다.
-const SEARCH_BY_VECTOR_ALL: &str = "WITH ranked AS ( \
-    SELECT d.id AS drug_id, d.kind AS kind, d.product_name AS product_name, \
-        d.permit_status AS permit_status, s.section_type AS section_type, \
-        s.source AS source, c.body AS body, \
-        (c.embedding <=> $1)::float8 AS distance, \
-        ((c.embedding <=> $1) \
-            - CASE WHEN s.section_type = '효능' THEN $2 ELSE 0 END)::float8 AS rank_distance \
-    FROM drug_chunks c \
-    JOIN drug_sections s ON s.id = c.section_id \
-    JOIN drugs d ON d.id = s.drug_id \
-    WHERE c.embedding IS NOT NULL \
-), best AS ( \
-    SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, rank_distance \
-) \
-SELECT * FROM best ORDER BY rank_distance LIMIT $3";
+/// 벡터 인덱스(HNSW)로 먼저 뽑는 조각 수. 이 안에서 가산점과 약별 묶기를 한다.
+/// Python `CANDIDATES`와 같다.
+pub const CANDIDATES: i64 = 400;
 
-/// 의미 검색 SQL (종류 좁힘). Python `_search_by_vector`와 같다.
-const SEARCH_BY_VECTOR_KIND: &str = "WITH ranked AS ( \
-    SELECT d.id AS drug_id, d.kind AS kind, d.product_name AS product_name, \
-        d.permit_status AS permit_status, s.section_type AS section_type, \
-        s.source AS source, c.body AS body, \
-        (c.embedding <=> $1)::float8 AS distance, \
-        ((c.embedding <=> $1) \
-            - CASE WHEN s.section_type = '효능' THEN $2 ELSE 0 END)::float8 AS rank_distance \
-    FROM drug_chunks c \
-    JOIN drug_sections s ON s.id = c.section_id \
-    JOIN drugs d ON d.id = s.drug_id \
-    WHERE c.embedding IS NOT NULL AND d.kind = $4 \
-), best AS ( \
-    SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, rank_distance \
-) \
-SELECT * FROM best ORDER BY rank_distance LIMIT $3";
+/// 의미 검색 SQL을 만든다. Python `_nearest`와 같다.
+///
+/// `candidates`가 있으면 벡터 인덱스로 가까운 조각만 먼저 뽑고(`near`),
+/// 없으면(`None`) 전부 견준다. ORDER BY 식이 인덱스
+/// `ix_drug_chunks_embedding_hnsw`의 식(halfvec)과 같아야 인덱스를 쓴다.
+/// 차원·후보 수는 SQL 글자에 직접 넣는다 (형 변환 자릿수는 묶을 값으로 못 넣음).
+/// $1 질문 벡터(글자 `'[..]'`, halfvec·vector로 각각 변환), $2 효능 가산점,
+/// $3 개수, $4 종류(좁힐 때만).
+pub fn search_by_vector_sql(dim: usize, candidates: Option<i64>, narrow_kind: bool) -> String {
+    let near = if let Some(n) = candidates {
+        format!(
+            "SELECT id, section_id, body, embedding FROM drug_chunks WHERE embedding IS NOT NULL \
+             ORDER BY embedding::halfvec({dim}) <=> CAST($1 AS halfvec({dim})) LIMIT {n}"
+        )
+    } else {
+        "SELECT id, section_id, body, embedding FROM drug_chunks WHERE embedding IS NOT NULL"
+            .to_string()
+    };
+    let where_clause = if narrow_kind { "WHERE d.kind = $4" } else { "" };
+    format!(
+        "WITH near AS ({near}), ranked AS ( \
+            SELECT d.id AS drug_id, d.kind AS kind, d.product_name AS product_name, \
+                d.permit_status AS permit_status, s.section_type AS section_type, \
+                s.source AS source, c.body AS body, \
+                (c.embedding <=> CAST($1 AS vector))::float8 AS distance, \
+                ((c.embedding <=> CAST($1 AS vector)) \
+                    - CASE WHEN s.section_type = '효능' THEN $2 ELSE 0 END)::float8 AS rank_distance \
+            FROM near c \
+            JOIN drug_sections s ON s.id = c.section_id \
+            JOIN drugs d ON d.id = s.drug_id \
+            {where_clause} \
+        ), best AS ( \
+            SELECT DISTINCT ON (drug_id) * FROM ranked ORDER BY drug_id, rank_distance \
+        ) \
+        SELECT * FROM best ORDER BY rank_distance LIMIT $3"
+    )
+}
 
 impl SqlRetriever {
     /// 연결 풀을 받아 만든다.
@@ -545,6 +553,55 @@ impl SqlRetriever {
         }
     }
 
+    /// `candidates`개의 가까운 조각에서만 고른다 (`None`이면 모든 조각).
+    /// Python `_nearest`와 같다. `ef_search`는 같은 트랜잭션에서만 건다.
+    async fn nearest(
+        &self,
+        query_vector: &[f32],
+        kind: Option<&str>,
+        limit: i64,
+        candidates: Option<i64>,
+    ) -> Result<Vec<sqlx::postgres::PgRow>, AppError> {
+        let dim = query_vector.len();
+        if dim == 0 {
+            return Ok(Vec::new());
+        }
+        let qv = format!(
+            "[{}]",
+            query_vector
+                .iter()
+                .map(|v| format!("{v:.7}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let sql = search_by_vector_sql(dim, candidates, kind.is_some());
+        let mut tx = self.pool.begin().await.map_err(|_| AppError::internal())?;
+        if let Some(n) = candidates {
+            // 이 트랜잭션에서만. 기본값 40이면 후보가 40개쯤에서 끊긴다.
+            sqlx::query("SELECT set_config('hnsw.ef_search', $1, true)")
+                .bind(n.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| AppError::internal())?;
+        }
+        // 자리($1…)는 글자에 직접 있고 값만 묶는다. 글자에 들어가는 동적 부분은
+        // 차원·후보 수(정수)와 고정 조각뿐이라 주입 걱정이 없다 (`AssertSqlSafe` 감사).
+        // (`QueryBuilder`는 `push_bind`이 자리표시를 뒤에 덧붙이므로, 자리가 박힌 글자에는 못 쓴다.)
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(qv)
+            .bind(EFFICACY_BOOST)
+            .bind(limit);
+        if let Some(k) = kind {
+            q = q.bind(k);
+        }
+        let rows = q
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|_| AppError::internal())?;
+        tx.commit().await.map_err(|_| AppError::internal())?;
+        Ok(rows)
+    }
+
     /// 의미 검색. Python `_search_by_vector`와 같다.
     async fn search_by_vector(
         &self,
@@ -552,26 +609,14 @@ impl SqlRetriever {
         kind: Option<&str>,
         limit: i64,
     ) -> Result<Vec<SearchHit>, AppError> {
-        let embedding = pgvector::Vector::from(query_vector.to_vec());
         let limit = limit.max(0);
-        let rows = if let Some(k) = kind {
-            sqlx::query(SEARCH_BY_VECTOR_KIND)
-                .bind(embedding)
-                .bind(EFFICACY_BOOST)
-                .bind(limit)
-                .bind(k)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|_| AppError::internal())?
-        } else {
-            sqlx::query(SEARCH_BY_VECTOR_ALL)
-                .bind(embedding)
-                .bind(EFFICACY_BOOST)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|_| AppError::internal())?
-        };
+        let mut rows = self
+            .nearest(query_vector, kind, limit, Some(CANDIDATES))
+            .await?;
+        if rows.len() < limit as usize {
+            // 후보에 다른 종류(동물용 약)나 같은 약의 조각이 많아 모자라면 전부 견준다.
+            rows = self.nearest(query_vector, kind, limit, None).await?;
+        }
         let mut hits = Vec::with_capacity(rows.len());
         for r in rows {
             let distance: f64 = r.try_get("distance").map_err(|_| AppError::internal())?;
@@ -662,14 +707,13 @@ impl SqlRetriever {
     /// 효능 글에 나오는 말인지. Python `is_efficacy_word`와 같다.
     pub async fn is_efficacy_word(&self, word: &str) -> Result<bool, AppError> {
         // 성분 이름('비타민E')은 효능 글에 나와도 증상·병 이름이 아니다.
-        // SQL 글자는 고정 틀(자리 번호만 개수 따라 바뀜)이라 `QueryBuilder`로 묶는다.
-        let mut qb = sqlx::QueryBuilder::new(is_efficacy_word_sql());
-        qb.push_bind(_word_pattern(word));
-        qb.push_bind(word);
-        qb.push_bind(crate::repositories::drugs::DUR_SOURCE);
-        qb.push_bind(SNIPPET_CHARS);
-        let row = qb
-            .build()
+        // 자리($1…)는 글자에 직접 있고 값만 묶는다 (`QueryBuilder`는 자리표시를
+        // 뒤에 덧붙여 자리가 박힌 글자에는 못 쓴다 — 실DB에서 구문 오류로 확인).
+        let row = sqlx::query(sqlx::AssertSqlSafe(is_efficacy_word_sql()))
+            .bind(_word_pattern(word))
+            .bind(word)
+            .bind(crate::repositories::drugs::DUR_SOURCE)
+            .bind(SNIPPET_CHARS)
             .fetch_one(&self.pool)
             .await
             .map_err(|_| AppError::internal())?;
@@ -689,15 +733,16 @@ impl SqlRetriever {
             return Ok(vec![]);
         }
         let (sql, binds) = search_by_efficacy_words_query(words);
-        let mut qb = sqlx::QueryBuilder::new(sql);
+        // 자리($1…)는 글자에 직접 있고 값만 묶는다 (`QueryBuilder`는 자리표시를
+        // 뒤에 덧붙여 자리가 박힌 글자에는 못 쓴다 — 실DB에서 구문 오류로 확인).
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
         for b in &binds {
-            qb.push_bind(b);
+            q = q.bind(b);
         }
-        qb.push_bind(crate::repositories::drugs::DUR_SOURCE);
-        qb.push_bind(SNIPPET_CHARS);
-        qb.push_bind(limit as i64);
-        let rows = qb
-            .build()
+        let rows = q
+            .bind(crate::repositories::drugs::DUR_SOURCE)
+            .bind(SNIPPET_CHARS)
+            .bind(limit as i64)
             .fetch_all(&self.pool)
             .await
             .map_err(|_| AppError::internal())?;
@@ -802,18 +847,21 @@ impl Retriever for SqlRetriever {
         if written.is_empty() && query.classes.is_empty() {
             return Ok(vec![]);
         }
-        let mut qb =
-            sqlx::QueryBuilder::new(search_animal_words_sql(written.len(), query.classes.len()));
+        // 자리($1…)는 글자에 직접 있고 값만 묶는다 (`QueryBuilder`는 자리표시를
+        // 뒤에 덧붙여 자리가 박힌 글자에는 못 쓴다 — 실DB에서 구문 오류로 확인).
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(search_animal_words_sql(
+            written.len(),
+            query.classes.len(),
+        )));
         for word in &written {
-            qb.push_bind(*word);
+            q = q.bind(*word);
         }
         for class in &query.classes {
-            qb.push_bind(class);
+            q = q.bind(class);
         }
-        qb.push_bind(SNIPPET_CHARS);
-        qb.push_bind(limit as i64);
-        let rows = qb
-            .build()
+        let rows = q
+            .bind(SNIPPET_CHARS)
+            .bind(limit as i64)
             .fetch_all(&self.pool)
             .await
             .map_err(|_| AppError::internal())?;

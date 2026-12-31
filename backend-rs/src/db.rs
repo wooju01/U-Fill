@@ -47,10 +47,11 @@ fn normalize_url(url: &str) -> String {
 }
 
 /// 연결 풀을 만든다. DB가 꺼져 있을 때 오래 기다리지 않게 타임아웃을 둔다.
-pub async fn connect(url: &str) -> Result<PgPool, RepoError> {
+/// 최대 연결 수는 설정(`DB_MAX_CONNECTIONS`, 기본 15 = Python pool+overflow 총량)에서 받는다.
+pub async fn connect(url: &str, max_connections: u32) -> Result<PgPool, RepoError> {
     let url = normalize_url(url);
     let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(5)
+        .max_connections(max_connections.max(1))
         .acquire_timeout(Duration::from_secs(3))
         .connect(&url)
         .await?;

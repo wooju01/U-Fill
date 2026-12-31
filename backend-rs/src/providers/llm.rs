@@ -61,7 +61,7 @@ pub struct LlamaCppLlm {
     pub think_budget: u32,
     /// 항목별 정리(칸 채우기)에서 먼저 생각할 토큰 수 (0이면 지금처럼 생각 끔).
     pub overview_think_budget: u32,
-    /// 답 쓰기 temperature. 운영 기본값 0 (D 검증 조건).
+    /// 답 쓰기 temperature. 운영 기본값 0.2 (Python 답쓰기 고정값과 같음).
     pub temperature: f64,
 }
 

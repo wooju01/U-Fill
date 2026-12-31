@@ -534,3 +534,146 @@ async fn live_ocr_skips_reread_for_large_photo() {
     assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
     assert!(seen.lock().unwrap().is_empty());
 }
+
+// ---------- 묶음 5 A11: 공용 HTTP 클라이언트는 리다이렉트를 따라가지 않는다 ----------
+
+/// 302를 주는 스텁. 따라가면 닫힌 포트로 가서 연결 오류가 나고,
+/// 안 따라가면 본문 파싱 오류(BAD_RESPONSE)가 난다. 요청 횟수로도 확인한다.
+fn stub_redirect() -> (String, std::sync::Arc<std::sync::Mutex<usize>>) {
+    use std::io::{Read, Write};
+    let count: std::sync::Arc<std::sync::Mutex<usize>> = Default::default();
+    let count_in = count.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(4) {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = vec![0u8; 4096];
+            let Ok(n) = stream.read(&mut buf) else {
+                continue;
+            };
+            if n == 0 {
+                continue;
+            }
+            *count_in.lock().unwrap() += 1;
+            let body = "redirect";
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/unreachable\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body,
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (url, count)
+}
+
+#[tokio::test]
+async fn get_json_does_not_follow_redirect() {
+    // Python httpx 기본값(미추적)과 같다. SearXNG 전용이 아니라 공용 경로다.
+    let (url, count) = stub_redirect();
+    let err = http::get_json(&format!("{url}/x"), &[], &[], 5.0)
+        .await
+        .expect_err("302는 따라가지 않고 오류여야 한다");
+    assert_eq!(err.code, "BAD_RESPONSE", "{err:?}");
+    assert_eq!(*count.lock().unwrap(), 1, "요청은 한 번만 나가야 한다");
+}
+
+// ---------- 묶음 5 A12: 스트리밍은 조각 사이마다 시간 제한을 건다 ----------
+
+/// SSE 조각을 끊어 보내거나 멈추는 스텁. `script` 한 줄마다 (보낼 바이트, 그 뒤 쉴 시간).
+fn stub_stream(script: Vec<(Vec<u8>, std::time::Duration)>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = vec![0u8; 8192];
+        let Ok(n) = stream.read(&mut buf) else {
+            return;
+        };
+        if n == 0 {
+            return;
+        }
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        );
+        for (bytes, wait) in script {
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+            std::thread::sleep(wait);
+        }
+    });
+    url
+}
+
+fn sse_data(content: &str) -> Vec<u8> {
+    format!("data: {{\"choices\": [{{\"delta\": {{\"content\": \"{content}\"}}}}]}}\n").into_bytes()
+}
+
+#[tokio::test]
+async fn stream_deltas_parses_lines_split_across_chunks() {
+    // 줄이 조각 중간에 끊겨도 이어 붙여 읽는다.
+    let url = stub_stream(vec![
+        (sse_data("안")[..20].to_vec(), std::time::Duration::ZERO),
+        (
+            sse_data("안")[20..].to_vec(),
+            std::time::Duration::from_millis(50),
+        ),
+        (
+            b"data: [DONE]\n".to_vec(),
+            std::time::Duration::from_millis(50),
+        ),
+    ]);
+    let deltas = http::stream_deltas(&url, &json!({"model": "m"}), 5.0, None)
+        .await
+        .expect("스트림을 읽어야 한다");
+    assert_eq!(deltas.len(), 1);
+    assert_eq!(deltas[0].content, "안");
+}
+
+#[tokio::test]
+async fn stream_deltas_slow_start_before_first_chars() {
+    // 첫 글자 전 시간 초과는 '읽는 데 오래 걸림'.
+    let url = stub_stream(vec![(Vec::new(), std::time::Duration::from_secs(5))]);
+    let err = http::stream_deltas(&url, &json!({"model": "m"}), 0.5, None)
+        .await
+        .expect_err("첫 글자 없이 멈추면 오류여야 한다");
+    assert_eq!(err.code, "LLM_SLOW_START", "{err:?}");
+}
+
+#[tokio::test]
+async fn stream_deltas_stalled_after_chars() {
+    // 글자를 받다가 멈추면 '쓰다가 멈춤'. 받은 글자 수를 details에 남긴다.
+    let url = stub_stream(vec![
+        (sse_data("가나"), std::time::Duration::ZERO),
+        (Vec::new(), std::time::Duration::from_secs(5)),
+    ]);
+    let err = http::stream_deltas(&url, &json!({"model": "m"}), 0.5, None)
+        .await
+        .expect_err("받다가 멈추면 오류여야 한다");
+    assert_eq!(err.code, "LLM_STALLED", "{err:?}");
+    assert_eq!(err.details.as_ref().unwrap()["received_chars"], json!(2));
+}
+
+#[tokio::test]
+async fn stream_deltas_counts_reasoning_as_received() {
+    // 생각 글도 받은 글자로 센다 — 생각하는 동안 멈추면 '첫 글자 전'이 아니다.
+    let reasoning = "data: {\"choices\": [{\"delta\": {\"reasoning_content\": \"생각중\"}}]}\n"
+        .as_bytes()
+        .to_vec();
+    let url = stub_stream(vec![
+        (reasoning, std::time::Duration::ZERO),
+        (Vec::new(), std::time::Duration::from_secs(5)),
+    ]);
+    let err = http::stream_deltas(&url, &json!({"model": "m"}), 0.5, None)
+        .await
+        .expect_err("생각 글 뒤 멈춤은 오류여야 한다");
+    assert_eq!(err.code, "LLM_STALLED", "{err:?}");
+    assert_eq!(err.details.as_ref().unwrap()["received_chars"], json!(3));
+}
