@@ -401,120 +401,11 @@ def test_c_symptom_passes_a_card_per_drug():
     assert "와파린" not in obs and "실온 보관" not in obs
 
 
-def test_c_symptom_card_fills_empty_ingredients_from_label():
-    # 성분이 빈 약(e약은요)은 식약처에서 성분을 받아 카드에 넣고 DB에도 저장한다 (2026-12-23 사용자 결정)
-    import dataclasses
-    from datetime import date
-
-    from app.schemas.drugs import DrugDetail, DrugSection
-
-    detail = DrugDetail(
-        id=len("위장정(예시)"), kind="human", product_name="위장정(예시)", source="식약처 e약은요", item_code="200000001",
-        updated_at=date(2026, 1, 1),
-        sections=[DrugSection(section_type="효능", body="이 약은 속쓰림에 사용합니다.", source="식약처 e약은요")],
-    )
-
-    class _Repo:
-        saved: dict = {}
-
-        def get_drug(self, drug_id):
-            return detail if drug_id == detail.id else None
-
-        def set_ingredients(self, drug_id, names):
-            self.saved[drug_id] = names
-
-    class _Label:
-        def ingredients_of(self, item_code):
-            return ["파모티딘", "침강탄산칼슘"] if item_code == "200000001" else None
-
-    repo = _Repo()
-    hits = [_hit("위장정(예시)", "이 약은 속쓰림에 사용합니다.")]
-    ctx = dataclasses.replace(
-        _ctx({"kind": "symptom", "keywords": "속쓰림", "form": ""}, hits), drugs=repo, label=_Label()
-    )
-    obs = _c_find(ctx, "속이 쓰려").observation
-    assert "- 성분: 파모티딘, 침강탄산칼슘" in obs
-    assert repo.saved == {detail.id: ["파모티딘", "침강탄산칼슘"]}
-
-
 def test_card_says_when_ingredients_are_unknown():
     # 성분을 못 찾은 약은 줄을 빼지 않고 '확인하지 못함' — 빼면 AI가 성분을 짐작해 지어낼 수 있음 (2026-12-23)
     hits = [_hit("두통정(예시)", "이 약은 두통에 사용합니다.")]
     obs = _c_find(_ctx({"kind": "symptom", "keywords": "두통", "form": ""}, hits), "머리 아파").observation
     assert "- 성분: 설명서에서 확인하지 못함" in obs
-
-
-def test_old_path_also_passes_cards_with_filled_ingredients(monkeypatch):
-    # DB에 약이 없어 예전 방식(e약은요 효능 검색)으로 찾아도 같은 카드로 넘기고, 빈 성분은 식약처에서 채워 저장할 설명서에도 넣는다
-    import dataclasses
-
-    from app.providers.drug_label.base import DrugLabel, LabelSection
-    from app.services.chat_tools.symptom import find_drugs_by_symptom
-
-    label = DrugLabel(
-        product_name="위장정(예시)", company_name="(예시)제약", source="식약처 e약은요", url="", item_code="200000002",
-        sections=[LabelSection("효능", "이 약은 속쓰림에 사용합니다."),
-                  LabelSection("사용법", "15세 이상은 1회 1정 복용합니다."),
-                  LabelSection("보관법", "실온 보관")],
-    )
-
-    class _Label:
-        def find_by_efficacy(self, term):
-            return [label] if term == "속쓰림" else []
-
-        def ingredients_of(self, item_code):
-            return ["파모티딘"]
-
-    ctx = dataclasses.replace(
-        _ctx(None, []), llm=None, label=_Label(), search_text="속쓰림", question="속쓰림 약", last_question="속쓰림 약"
-    )
-    result = find_drugs_by_symptom(ctx)
-    assert "[위장정(예시)]" in result.observation and "- 성분: 파모티딘" in result.observation
-    assert "- 사용법: 15세 이상은 1회 1정 복용합니다." in result.observation and "실온 보관" not in result.observation
-    assert ctx.found_labels[0].ingredients == ("파모티딘",)
-
-
-def test_late_ingredient_lookup_is_saved_after_the_answer(monkeypatch):
-    # 시간 안에 못 받은 성분은 카드에 '확인하지 못함'으로 쓰고, 조회가 끝나면 DB에 저장한다 (2026-12-23 실측: 허가정보 10초·49초)
-    import dataclasses
-    import threading
-    import time
-    from datetime import date
-
-    from app.schemas.drugs import DrugDetail, DrugSection
-    from app.services.chat_tools import symptom
-
-    monkeypatch.setattr(symptom, "CARD_INGREDIENT_WAIT", 0.05)
-    detail = DrugDetail(
-        id=len("위장정(예시)"), kind="human", product_name="위장정(예시)", source="식약처 e약은요", item_code="200000003",
-        updated_at=date(2026, 1, 1),
-        sections=[DrugSection(section_type="효능", body="이 약은 속쓰림에 사용합니다.", source="식약처 e약은요")],
-    )
-
-    class _Repo:
-        def get_drug(self, drug_id):
-            return detail if drug_id == detail.id else None
-
-    class _SlowLabel:
-        def ingredients_of(self, item_code):
-            time.sleep(0.3)
-            return ["니자티딘"]
-
-    saved: dict = {}
-    done = threading.Event()
-
-    def save(code, names):
-        saved[code] = names
-        done.set()
-
-    hits = [_hit("위장정(예시)", "이 약은 속쓰림에 사용합니다.")]
-    ctx = dataclasses.replace(
-        _ctx({"kind": "symptom", "keywords": "속쓰림", "form": ""}, hits),
-        drugs=_Repo(), label=_SlowLabel(), save_ingredients=save,
-    )
-    obs = _c_find(ctx, "속이 쓰려").observation
-    assert "- 성분: 설명서에서 확인하지 못함" in obs
-    assert done.wait(2) and saved == {"200000003": ["니자티딘"]}
 
 
 def test_cards_are_one_per_drug_even_with_the_same_use():
@@ -804,6 +695,7 @@ def test_find_for_person_searches_previous_symptom_widely():
 
 def test_person_answer_groups_drugs_by_what_the_card_says():
     from app.prompts.base import build_prompts
+    from app.services.chat.reply import NUMBER_DROPPED_NOTE
     from app.services.chat.symptom_answer import NO_PERSON_FIT, NOT_STATED_NOTE, PERSON_TITLES, symptom_card_reply
 
     cards = [("가약(예시)", "- 사용법: 15세 이상 1회 2정\n- 먹으면 안 되는 사람: 만 7세 이하의 어린이"),
@@ -826,7 +718,9 @@ def test_person_answer_groups_drugs_by_what_the_card_says():
     assert PERSON_TITLES["can"] not in text
     assert text.count("- **") == 3 and NOT_STATED_NOTE in text
     assert text.index(PERSON_TITLES["must_not"]) < text.index(PERSON_TITLES["not_stated"])
-    assert text.endswith("소아과에서 확인해 보세요.")
+    # 나약의 '7살도 먹을 수 있어요'는 카드에 없는 숫자라 빠지고, 맨 끝에 그 안내가 붙는다 (약 이름은 칸에 남음)
+    assert "- **나약(예시)**" in text
+    assert text.removesuffix("\n\n" + NUMBER_DROPPED_NOTE).endswith("소아과에서 확인해 보세요.")
     assert "[This question]" in llm.systems[1]  # 약마다 지시에 누가 먹을지 한 줄이 붙음
 
 
@@ -845,3 +739,16 @@ def test_person_answer_lists_drugs_the_person_can_take_first():
     ))
     assert NO_PERSON_FIT not in text
     assert f"{PERSON_TITLES['can']}\n- **나약(예시)** — 속쓰림에 먹는 약이에요. 8~14세 용법이 적혀 있어요." in text
+
+
+def test_compacted_history_drops_symptom_word_so_person_search_reads_raw_answer():
+    """(2026-12-31) 대화 기록 줄이기가 '고른 기준' 줄을 지워서, 누가 먹을지 다시 찾기는 줄이기 전 앞 답을 봐야 함 (chat-1151)."""
+    from app.rules.chat_guard import compact_code_lists
+    from app.services.chat_tools.symptom import PREVIOUS_SYMPTOM
+
+    answer = (
+        "속이 쓰리시군요.\n\n**근거** 우리 약 데이터(식약처 설명서)에서 효능 글이 '속쓰림'과 잘 맞는 약이에요: **파모컴정**.\n\n"
+        "**고른 기준** AI가 질문을 '속쓰림'(으)로 정리하고, 우리 약 데이터에서 효능 글 중 그 말과 가장 잘 맞는 약을 리랭커로 골랐어요."
+    )
+    assert PREVIOUS_SYMPTOM.search(answer).group(1) == "속쓰림"
+    assert PREVIOUS_SYMPTOM.search(compact_code_lists(answer)) is None

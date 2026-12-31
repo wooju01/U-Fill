@@ -148,6 +148,8 @@ def chat_events(
     """
     # 앞 답의 약 이름 링크('[타론캡슐](drug:12)')는 AI에게 넘기지 않는다 (번호를 옮겨 적으면 숫자 검사에 걸림)
     messages = [m.model_copy(update={"content": strip_drug_links(m.content)}) for m in messages]
+    # 줄이기 전 바로 앞 답 — '고른 기준' 줄의 증상 낱말은 줄이면 사라져서, 누가 먹을지 다시 찾기(find_for_person)는 이것을 본다
+    raw_last_answer = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant" and m.content.strip()), "")
     # 코드가 붙인 목록(증상 근거·내 기록 날짜별 약)은 약 이름 한 줄로 줄인다 — AI가 목록 모양을 베끼지 않게 (2026-12-22)
     messages[:-1] = [
         m.model_copy(update={"content": compact_code_lists(m.content)}) if m.role == "assistant" else m
@@ -166,7 +168,7 @@ def chat_events(
     def _next_block(kind: Literal["tool", "answer", "reasoning"], step=None, text: str = "") -> None:
         blocks.append(ChatBlock(kind=kind, chat_id=chat_id, seq=len(blocks) + 1, step=step, text=text))
 
-    for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names)):
+    for event in _shock_as_shock(_chat_events(embedder, llm, prompts, ctx_factory, messages, drug_names, raw_last_answer)):
         if event.type == "delta" and by_question and event.text:
             event = event.model_copy(update={"text": to_vet_voice(event.text)})
         elif event.type == "done" and event.response is not None and not event.response.emergency:
@@ -230,6 +232,7 @@ def _chat_events(
     ctx_factory: Callable[[str, list[float]], ToolContext],
     messages: list[ChatMessage],
     drug_names: Sequence[str] = (),
+    raw_last_answer: str = "",
 ) -> Iterator[ChatEvent]:
     question = messages[-1].content
 
@@ -389,7 +392,7 @@ def _chat_events(
             thought = "누가 먹을지 말씀하셔서 같은 증상의 약을 다시 찾아 볼게요"
             step = AgentStep(thought=thought, tool=label, query=question, found=False, by_rule=True)
             yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
-            result = find_for_person(replace(base_ctx, search_text=question), last_answer)
+            result = find_for_person(replace(base_ctx, search_text=question), raw_last_answer or last_answer)
             found = bool(result and result.observation and result.symptom_cards)
             yield ChatEvent(
                 type="tool_done", message=f"{label}: {'찾음' if found else '결과 없음'}",

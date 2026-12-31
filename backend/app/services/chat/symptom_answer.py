@@ -190,9 +190,10 @@ def symptom_card_reply(
             pk = _person_kind(got, card, name)
             about = _checked(_clean(got.get("caution", ""), name), card, flags)
             text = " ".join(t for t in ((line if pk == "can" else ""), about) if t)
-            if text:
-                groups[pk].append(f"- **{name}** — {text}")
-                listed += 1
+            # 문장이 검사(근거 없는 숫자 등)로 다 빠져도 약은 그 칸에 이름만 남긴다 — 빼면 그 약을 본 사실이 사라짐
+            # (예: AI가 '7살도 먹을 수 있어요'라며 카드에 없는 문장을 대면 not_stated로 옮기고, 그 문장은 숫자 검사로 빠짐)
+            groups[pk].append(f"- **{name}** — {text}" if text else f"- **{name}**")
+            listed += 1
             continue
         if not line:
             continue
