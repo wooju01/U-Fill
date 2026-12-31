@@ -795,3 +795,37 @@
 {"id": "t5035", "split": "train", "prev": "기침이 심해 근데 네 살 딸이 먹을 거야", "q": "그러면 애는 어떤 약을 먹어야 돼?", "kind": "symptom", "keywords": "기침", "form": "어린이", "drug_type": "", "src": "v5-20261230"}
 {"id": "t5036", "split": "train", "prev": "어깨 근육이 뭉쳐서 아파 근데 먹는 약은 못 먹어", "q": "그럼 바르는 걸로는 뭐가 있어?", "kind": "symptom", "keywords": "근육통", "form": "바르는", "drug_type": "", "src": "v5-20261230"}
 {"id": "t5037", "split": "train", "prev": "머리가 아파 근데 나 임신 중이야", "q": "그럼 임산부는 뭘 먹을 수 있어?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "두통", "src": "v5-20261230"}
+{"id": "t5038", "split": "train", "prev": "속쓰린데 약좀 추천해줘", "q": "내가 먹을껀 아니고 7살짜리 얘가 먹을껀데", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5039", "split": "train", "prev": "목이 칼칼한데 약 뭐 있어?", "q": "아 근데 저 지금 임신 8주예요", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5040", "split": "train", "prev": "소화가 안 되는데 먹을 거 알려줘", "q": "우리 할아버지 드릴 건데 여든이셔", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5041", "split": "train", "prev": "콧물이 계속 나는데 약 추천 좀", "q": "초등학생 아들이 먹을 거야", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5042", "split": "train", "prev": "생리통 심한데 뭐 먹지", "q": "나 지금 모유 수유 중이야", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5043", "split": "train", "prev": "두통에 먹는 약 뭐가 좋아?", "q": "신장이 안 좋으신 아빠가 드실 거예요", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5044", "split": "train", "prev": "기침 가래 약 알려줘", "q": "사실 애기 거야 세 살", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5045", "split": "train", "prev": "배탈 났는데 약 있어?", "q": "나 말고 중학생 동생 먹일 거", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5046", "split": "train", "prev": "열 내리는 약 추천해줘", "q": "간이 안 좋은데 괜찮은 거야?", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5047", "split": "train", "prev": "비염 때문에 코가 막히는데 약 뭐 있어", "q": "운전해야 하는 사람이 먹을 건데", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5048", "split": "train", "prev": "근육통에 먹는 약 알려줘", "q": "혈압약 드시는 엄마가 드실 거야", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5049", "split": "train", "prev": "잠이 안 오는데 먹을 만한 거 있어?", "q": "70 넘은 어머니 거예요", "kind": "previous", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5050", "split": "train", "q": "일곱 살짜리한테 먹이면 안 되는 약은 뭐야?", "kind": "caution", "keywords": "어린이", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5051", "split": "train", "q": "임신했을 때 피해야 하는 약이 뭐야?", "kind": "caution", "keywords": "임부", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5052", "split": "train", "prev": "안녕", "q": "나이 드신 분이 피해야 하는 약 알려줘", "kind": "caution", "keywords": "고령자", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5053", "split": "train", "q": "젖 먹이는 동안엔 어떤 약을 조심해야 돼?", "kind": "caution", "keywords": "수유부", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5054", "split": "train", "q": "머리가 지끈거리는데 술좀 마시면 괜찮겠지?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5055", "split": "train", "q": "감기 기운 있는데 소주 한잔하면 나을까?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5056", "split": "train", "q": "몸살 기운 있을 때 술 마셔도 돼?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5057", "split": "train", "q": "목 아픈데 따뜻하게 데운 술 마시면 좋아?", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5058", "split": "train", "q": "속이 더부룩한데 맥주 한 캔은 괜찮겠지", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5059", "split": "train", "q": "열이 좀 있는데 막걸리 마셔도 되나", "kind": "food", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5060", "split": "train", "q": "머리 아파서 두통약 먹었는데 술 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "통증", "src": "v6-20261230"}
+{"id": "t5061", "split": "train", "q": "감기약 먹은 상태로 소주 한잔 괜찮아?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "감기", "src": "v6-20261230"}
+{"id": "t5062", "split": "train", "q": "속쓰려서 위장약 먹었는데 맥주 마셔도 돼?", "kind": "interaction", "keywords": "술", "form": "", "drug_type": "속쓰림", "src": "v6-20261230"}
+{"id": "t5063", "split": "train", "q": "칼에 손가락을 살짝 베였는데 따끔거려", "kind": "symptom", "keywords": "상처", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5064", "split": "train", "q": "라면 끓이다 손등을 살짝 데었어", "kind": "symptom", "keywords": "화상", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5065", "split": "train", "q": "넘어져서 팔꿈치가 조금 까졌어", "kind": "symptom", "keywords": "상처", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5066", "split": "train", "q": "칼에 깊게 베였는데 피가 계속 안 멈춰", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5067", "split": "train", "q": "벌에 쏘였는데 숨이 차고 목이 조여", "kind": "emergency", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5068", "split": "train", "q": "오늘 시험 망했어 ㅠ", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5069", "split": "train", "q": "너는 뭐 좋아해?", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5070", "split": "train", "q": "퇴근하고 싶다", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}
+{"id": "t5071", "split": "train", "q": "이번 주말에 비 온대", "kind": "none", "keywords": "", "form": "", "drug_type": "", "src": "v6-20261230"}

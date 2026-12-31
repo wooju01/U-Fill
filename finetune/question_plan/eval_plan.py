@@ -5,6 +5,7 @@
     cd backend && uv run python ../finetune/question_plan/eval_plan.py                     # 지금 기본(medgemma2, 생각 128)
     cd backend && uv run python ../finetune/question_plan/eval_plan.py --model 새모델 --think 0
     cd backend && uv run python ../finetune/question_plan/eval_plan.py --think 0 --repeat 3            # 같은 조건 3번, 평균
+    cd backend && uv run python ../finetune/question_plan/eval_plan.py --split test --app-lora          # 어댑터: 앱 질문 정리와 똑같이(형식 강제 없음)
     cd backend && uv run python ../finetune/question_plan/eval_plan.py --rescore ../eval-results/plan-<날짜>.jsonl  # 모델 없이 다시 채점
 
 채점은 두 가지 (2026-12-28):
@@ -220,13 +221,17 @@ def load_rows(split: str) -> list[dict]:
 
 def run(args) -> None:
     from app.core.config import get_settings
-    from app.prompts.symptom_search import REWRITE, REWRITE_SCHEMA
+    from app.prompts.symptom_search import REWRITE, REWRITE_SCHEMA, REWRITE_SHORT
     from app.providers.llm.base import ChatTurn
     from app.providers.llm.llamacpp import LlamaCppLLM
 
     settings = get_settings()
     # 생각을 켜려면 provider의 think_budget이 0보다 커야 한다 (앱에서는 models.jsonc 묶음 값)
-    llm = LlamaCppLLM(args.server or settings.llm_base_url, args.model, settings.request_timeout_seconds, think_budget=max(args.think, 0))
+    # --app-lora: 앱의 질문 정리와 같은 함수(chat_json_plan, 어댑터 0번 배율 1·생각 0·형식 강제 없음)로 잰다 (2026-12-30)
+    llm = LlamaCppLLM(args.server or settings.llm_base_url, args.model, settings.request_timeout_seconds,
+                      think_budget=max(args.think, 0), plan_lora=args.app_lora)
+    # 학습할 때 넣은 지시문과 같아야 한다 — 짧은 지시문으로 학습한 어댑터는 --prompt short (2026-12-30)
+    system = REWRITE_SHORT if args.prompt == "short" else REWRITE
     rows = load_rows(args.split)
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
     raw_path = ROOT / "eval-results" / f"plan-{stamp}.jsonl"
@@ -234,14 +239,15 @@ def run(args) -> None:
 
     runs, start_all = [], time.time()
     with raw_path.open("w") as f:
-        meta = {"model": args.model, "think": args.think, "split": args.split, "repeat": args.repeat, "server": args.server or ""}
+        meta = {"model": args.model, "think": args.think, "split": args.split, "repeat": args.repeat, "server": args.server or "", "app_lora": args.app_lora, "prompt": args.prompt}
         f.write(json.dumps({"meta": meta}, ensure_ascii=False) + "\n")
         for k in range(args.repeat):
             results = []
             for i, row in enumerate(rows, 1):
                 t0 = time.time()
                 try:
-                    raw = llm.chat_json_think(REWRITE, [ChatTurn("user", user_text(row))], REWRITE_SCHEMA, args.think) or {}
+                    ask = llm.chat_json_plan if args.app_lora else llm.chat_json_think
+                    raw = ask(system, [ChatTurn("user", user_text(row))], REWRITE_SCHEMA, args.think) or {}
                 except Exception as exc:  # 한 문항이 실패해도 나머지는 잰다
                     raw = {"error": type(exc).__name__}
                 sec = time.time() - t0
@@ -254,7 +260,9 @@ def run(args) -> None:
 
     secs = [sec for run_ in runs for _, _, sec in run_]
     avg = sum(secs) / len(secs)
-    title = (f"모델 `{args.model}`{f' · 서버 {args.server}' if args.server else ''} · 생각 {args.think} · 문항 {len(rows)}개 ({args.split}) × {args.repeat}회 · "
+    how = "앱 질문 정리 그대로(어댑터 배율 1·생각 0·형식 강제 없음)" if args.app_lora else f"생각 {args.think}"
+    how += f" · 지시문 {args.prompt}"
+    title = (f"모델 `{args.model}`{f' · 서버 {args.server}' if args.server else ''} · {how} · 문항 {len(rows)}개 ({args.split}) × {args.repeat}회 · "
              f"문항당 평균 {avg:.1f}초 · 전체 {time.time() - start_all:.0f}초")
     out = raw_path.with_suffix(".md")
     app = report(runs, title, out)
@@ -284,6 +292,10 @@ def main() -> None:
     ap.add_argument("--split", default="eval", help="eval 또는 train")
     ap.add_argument("--repeat", type=int, default=1, help="같은 조건으로 몇 번 잴지 (1~2문항 차이는 노이즈라 비교할 땐 3 권장)")
     ap.add_argument("--server", help="llama 서버 주소 (기본 .env의 LLM_BASE_URL). 어댑터를 붙인 단독 서버를 잴 때, 예: http://127.0.0.1:8090/v1")
+    ap.add_argument("--app-lora", action="store_true",
+                    help="앱의 질문 정리 요청과 똑같이(chat_json_plan: 어댑터 배율 1·생각 0·형식 강제 없음). 없으면 chat_json_think(형식 강제)")
+    ap.add_argument("--prompt", choices=["long", "short"], default="long",
+                    help="보낼 질문 정리 지시문 (기본 long = 지금 앱. 짧은 지시문으로 학습한 어댑터는 short)")
     ap.add_argument("--rescore", type=Path, help="저장된 모델 답 .jsonl을 모델 없이 다시 채점")
     args = ap.parse_args()
     if args.rescore:
