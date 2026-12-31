@@ -38,6 +38,13 @@ MIN_BASELINE_MS = 1.0  # 비교 기준선 하한
 PHOTO_BUSY_CODE = "PHOTO_BUSY"
 PHOTO_BUSY_MESSAGE = "지금 사진 분석이 몰려 있어요. 잠시 후 다시 시도하세요."
 
+# 사진 1건이 동시에 쥐는 DB 커넥션 수. 요청당 세션 8개 중 checkout하는 7개:
+# 인증 users·sessions 2개 + history + drugs + ocr_jobs + consents + forms.
+# 조회 저장용 lookup 세션(8번째)은 모르는 약을 저장할 때만 checkout이라 뺐다.
+# 그 경우는 적응형이 흡수한다. C25→C100 측정에서 2 와이드에 수렴한 것과 일치
+# (풀 15 ÷ 7 = 2). 체인이 바뀌면 `test_photo_chain_opens_eight_sessions`이 깨진다.
+SESSIONS_PER_PHOTO = 7
+
 
 def photo_busy() -> AppError:
     """사진 분석이 밀려 지금은 못 받음 (429)."""
@@ -57,10 +64,31 @@ class PhotoGateConfig:
 
     @classmethod
     def from_settings(cls, settings) -> "PhotoGateConfig":
-        """어긋난 값은 평탄화한다 (최소 1, 최소≤시작≤최대)."""
+        """어긋난 값은 평탄화한다 (최소 1, 최소≤시작≤최대).
+
+        시작 상한을 직접 적지 않았으면 풀 크기 ÷ 사진당 세션 수로 계산한다.
+        첫 폭주부터 수렴 상태로 시작하게 (초기값 4로 출발했다가 풀에 막혀
+        500을 내던 일을 막는다).
+        """
         min_limit = max(1, settings.photo_min_concurrent)
         max_limit = max(min_limit, settings.photo_max_concurrent)
-        initial = min(max(settings.photo_initial_concurrent, min_limit), max_limit)
+        pool = settings.db_pool_size + settings.db_max_overflow
+        computed = max(1, pool // SESSIONS_PER_PHOTO)
+        if settings.photo_initial_concurrent is None:
+            # 계산 모드: 풀 용량이 벽이라 위로 탐침해 봤자 500만 난다.
+            # 상한도 계산값으로 묶는다 (풀을 키우면 같이 올라간다).
+            max_limit = min(max_limit, max(computed, min_limit))
+            initial = min(max(computed, min_limit), max_limit)
+            logger.info(
+                "사진 초기 상한 계산: 풀 %d ÷ 사진당 세션 %d = %d (상한도 %d로 묶음)",
+                pool, SESSIONS_PER_PHOTO, computed, max_limit,
+            )
+        else:
+            initial = min(max(settings.photo_initial_concurrent, min_limit), max_limit)
+            logger.info(
+                "사진 초기 상한 직접 지정: %d (계산값 %d 무시, 풀 %d)",
+                initial, computed, pool,
+            )
         return cls(
             initial=initial,
             min_limit=min_limit,

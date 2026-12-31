@@ -53,8 +53,11 @@ class Settings(BaseSettings):
     # 사진 한 장 최대 대기 시간(초). M1 GPU에서 6~11초지만, 처음엔 모델을 받거나 채팅 답이 끝나기를 기다릴 수 있다
     vision_timeout_seconds: float = 300
 
-    # 사진 동시 처리 시작 상한 (DB풀 5보다 작게)
-    photo_initial_concurrent: int = 4
+    # DB 커넥션 풀 (SQLAlchemy 기본값과 같음). 사진 초기 상한 계산에도 쓴다.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    # 사진 동시 처리 시작 상한. 비우면 풀 크기 ÷ 사진당 세션 수로 계산한다.
+    photo_initial_concurrent: int | None = None
     # 사진 적응 하한
     photo_min_concurrent: int = 1
     # 사진 적응 상한

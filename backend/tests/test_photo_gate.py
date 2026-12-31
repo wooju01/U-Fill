@@ -10,8 +10,15 @@ import time
 
 import pytest
 
+from app.core.config import Settings
 from app.core.exceptions import AppError
-from app.core.photo_gate import PhotoGate, PhotoGateConfig, get_photo_gate, reset_photo_gate
+from app.core.photo_gate import (
+    SESSIONS_PER_PHOTO,
+    PhotoGate,
+    PhotoGateConfig,
+    get_photo_gate,
+    reset_photo_gate,
+)
 from app.dependencies import consents_repo_dep
 from app.main import app
 from app.repositories.consents import InMemoryConsentFormsRepository, InMemoryConsentsRepository
@@ -334,3 +341,108 @@ def test_released_permit_serves_again(client, agreed, tiny_gate):
         time.sleep(0.005)
     body = assert_ok(client.post("/api/v1/chat/photo", files=IMAGE, headers=agreed))
     assert "drugs" in body, "채팅 사진 응답 모양"
+
+
+# ─── 시작 상한 계산 ───
+
+def base_settings(**kwargs):
+    args = {"database_url": "postgresql://x", "llm_base_url": "http://x", "embedding_dim": 8}
+    args.update(kwargs)
+    return Settings(**args)
+
+
+def test_initial_computed_from_pool():
+    # 풀 15 ÷ 사진당 7 = 2. 측정에서 수렴한 값과 같다.
+    cfg = PhotoGateConfig.from_settings(base_settings())
+    assert cfg.initial == 2
+    assert cfg.max_limit == 2, "계산 모드에서는 상한도 계산값으로 묶는다"
+
+
+def test_computed_cap_follows_pool():
+    # 풀을 키우면 상한도 같이 올라간다 (최대 8).
+    cfg = PhotoGateConfig.from_settings(base_settings(db_pool_size=50, db_max_overflow=50))
+    assert cfg.max_limit == 8, "100 ÷ 7 = 14 → 8로 자른다"
+    cfg = PhotoGateConfig.from_settings(base_settings(db_pool_size=5, db_max_overflow=0))
+    assert cfg.max_limit == 1, "5 ÷ 7 = 0 → 1"
+
+
+def test_explicit_initial_keeps_range():
+    # 직접 지정하면 범위는 그대로 둔다 (책임은 지정한 사람).
+    cfg = PhotoGateConfig.from_settings(base_settings(photo_initial_concurrent=6))
+    assert cfg.initial == 6
+    assert cfg.max_limit == 8
+
+
+def test_initial_stays_in_range():
+    # 풀이 커도 최대 8, 작아도 최소 1이다.
+    cfg = PhotoGateConfig.from_settings(base_settings(db_pool_size=50, db_max_overflow=50))
+    assert cfg.initial == 8, "100 ÷ 7 = 14 → 8로 자른다"
+    cfg = PhotoGateConfig.from_settings(base_settings(db_pool_size=5, db_max_overflow=0))
+    assert cfg.initial == 1, "5 ÷ 7 = 0 → 1로 올린다"
+
+
+def test_photo_chain_opens_eight_sessions(monkeypatch):
+    """사진 경로 의존성이 여는 세션을 코드로 센다. 8개 중 checkout은 7개다.
+
+    체인(users·sessions·history·drugs·jobs·consents·forms·lookup)이 바뀌면
+    여기서 깨진다. 깨지면 SESSIONS_PER_PHOTO 근거를 다시 세어야 한다.
+    """
+    from unittest.mock import MagicMock
+
+    import app.dependencies as deps
+    from fastapi import BackgroundTasks
+
+    created = []
+
+    def fake_maker():
+        session = MagicMock()
+        created.append(session)
+        return session
+
+    monkeypatch.setattr(deps, "get_sessionmaker", lambda: fake_maker)
+    settings = base_settings(
+        use_mock_db=False,
+        mock_drug_db=False,
+        e_drug_api_url="http://fake",
+        data_go_kr_api_key="fake",
+    )
+    gens = [
+        deps.users_repo_dep(settings),
+        deps.sessions_repo_dep(settings),
+        deps.chat_history_repo_dep(settings),
+        deps.drugs_repo_dep(settings),
+        deps.ocr_jobs_repo_dep(settings),
+        deps.consents_repo_dep(settings),
+        deps.consent_forms_repo_dep(settings),
+        deps.envelope_lookup_dep(BackgroundTasks(), settings),
+    ]
+    try:
+        repos = [next(g) for g in gens]  # 요청처럼 전부 열어 둔다
+        assert len(repos) == 8
+        assert len(created) == 8, "사진 경로가 여는 세션 수"
+        assert SESSIONS_PER_PHOTO == 7, "그 중 lookup 1개는 게으름이라 뺀다"
+    finally:
+        for g in gens:
+            g.close()
+
+
+def test_engine_uses_pool_settings(monkeypatch):
+    """엔진이 풀 설정을 그대로 쓴다 (기본 5+10이면 전과 같다)."""
+    from unittest.mock import MagicMock
+
+    import app.db.database as db
+
+    calls = {}
+    monkeypatch.setattr(
+        db, "create_engine", lambda *args, **kwargs: (calls.update(kwargs), MagicMock())[1]
+    )
+    monkeypatch.setattr(
+        db, "get_settings", lambda: base_settings(db_pool_size=3, db_max_overflow=4)
+    )
+    db.get_engine.cache_clear()
+    try:
+        db.get_engine()
+    finally:
+        db.get_engine.cache_clear()
+    assert calls["pool_size"] == 3
+    assert calls["max_overflow"] == 4
