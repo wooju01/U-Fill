@@ -164,7 +164,7 @@ impl ChatLlm for LlmChat<'_> {
         turns: &[ChatTurn],
         schema: &Value,
     ) -> impl std::future::Future<Output = Result<Option<Value>, AppError>> + Send {
-        self.0.chat_json(system, turns, schema, None)
+        self.0.chat_json(system, turns, schema, None, false)
     }
 
     async fn chat_json_stream_parts(

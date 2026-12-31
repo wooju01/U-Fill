@@ -401,12 +401,7 @@ impl Settings {
                 8_usize,
             )?,
             photo_adaptive: parse_bool(vars, &["PHOTO_ADAPTIVE"], "PHOTO_ADAPTIVE", true)?,
-            photo_queue_max: parse_num(
-                vars,
-                &["PHOTO_QUEUE_MAX"],
-                "PHOTO_QUEUE_MAX",
-                32_usize,
-            )?,
+            photo_queue_max: parse_num(vars, &["PHOTO_QUEUE_MAX"], "PHOTO_QUEUE_MAX", 32_usize)?,
             photo_queue_timeout_seconds: parse_num(
                 vars,
                 &["PHOTO_QUEUE_TIMEOUT_SECONDS"],

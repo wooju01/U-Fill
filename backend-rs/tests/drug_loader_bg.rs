@@ -7,9 +7,7 @@
 
 use std::sync::Arc;
 
-use ufill::ingest::{
-    NameApiSearch, complete_and_embed, embed_labels, save_labels,
-};
+use ufill::ingest::{NameApiSearch, complete_and_embed, embed_labels, save_labels};
 use ufill::providers::drug_label::{DrugLabel, E_DRUG_SOURCE, LabelSection, PERMIT_SOURCE};
 use ufill::providers::embedding::Embedding;
 use ufill::repositories::drugs::{FetchedDrug, FetchedSection, InMemoryDrugsRepository};
@@ -54,9 +52,18 @@ async fn 전체글저장과같은항목합치기() {
             "1",
             E_DRUG_SOURCE,
             vec![
-                LabelSection { section_type: "주의사항".to_string(), body: "경고 문장.".to_string() },
-                LabelSection { section_type: "주의사항".to_string(), body: long_body.clone() },
-                LabelSection { section_type: "부작용".to_string(), body: "발진.".to_string() },
+                LabelSection {
+                    section_type: "주의사항".to_string(),
+                    body: "경고 문장.".to_string(),
+                },
+                LabelSection {
+                    section_type: "주의사항".to_string(),
+                    body: long_body.clone(),
+                },
+                LabelSection {
+                    section_type: "부작용".to_string(),
+                    body: "발진.".to_string(),
+                },
             ],
         )],
         &repo,
@@ -82,7 +89,10 @@ async fn 코드나항목없으면건너뜀() {
     let repo = InMemoryDrugsRepository::new();
     assert!(
         save_labels(
-            &[label("", E_DRUG_SOURCE, 효능섹션()), label("2", E_DRUG_SOURCE, vec![])],
+            &[
+                label("", E_DRUG_SOURCE, 효능섹션()),
+                label("2", E_DRUG_SOURCE, vec![])
+            ],
             &repo
         )
         .await
@@ -171,7 +181,10 @@ async fn 허가정보는e약은요있으면안넣음() {
     let saved = save_labels(&[label("7", PERMIT_SOURCE, 효능섹션())], &repo)
         .await
         .unwrap();
-    assert_eq!(saved.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(), [PERMIT_SOURCE]);
+    assert_eq!(
+        saved.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+        [PERMIT_SOURCE]
+    );
 }
 
 /// 저장한 약의 청크를 임베딩해 넣는다.

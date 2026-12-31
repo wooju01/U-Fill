@@ -306,6 +306,63 @@ impl ChatBlock {
     }
 }
 
+/// 지도 답장: 찾을 장소 이름(비면 내 위치)과 종류. 좌표는 남기지 않는다.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatPlaceMap {
+    pub place: String,
+    pub kinds: Vec<String>,
+}
+
+impl ChatPlaceMap {
+    /// 손 검사 자리. 고정 형식이라 항상 통과한다.
+    pub fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// 채팅의 약 봉투 모달에서 찾은 약 하나 (모달이 고른 이름·고친 복용방법을 덮어쓴 값).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvelopeRecordDrug {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times_per_day: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<String>,
+    /// 알약 모달에서 고른 후보의 식약처 각인 (앞/뒤). 약 봉투는 비움.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imprint: Option<String>,
+}
+
+/// 모달의 분석 결과 중 채팅 말풍선에 남길 요점 (찾은 약 목록·조제일자).
+/// `kind`: 'envelope'(약 봉투·처방전) / 'pill'(알약 사진 — 후보 중 사용자가 고른 약 하나만).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvelopeRecordCard {
+    #[serde(default = "default_envelope_kind")]
+    pub kind: String,
+    pub drugs: Vec<EnvelopeRecordDrug>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispense_date: Option<String>,
+}
+
+/// 모달의 분석 결과를 남긴 대화방·카드 메시지 번호 (대화방이 없었으면 새로 만듦).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvelopeRecorded {
+    #[serde(default = "default_disclaimer")]
+    pub disclaimer: String,
+    pub conversation_id: i64,
+    pub message_id: i64,
+}
+
+fn default_envelope_kind() -> String {
+    "envelope".to_string()
+}
+
 /// 채팅 답변 본문.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatResponse {
@@ -342,6 +399,9 @@ pub struct ChatResponse {
     pub links: Vec<ChatLink>,
     /// `true`면 규칙이 응급 표현을 감지해 AI 대신 고정 안내를 돌려준 것이다.
     pub emergency: bool,
+    /// 약국·병원 찾기 질문이면 지도 답장 (없으면 null — Python과 같은 모양).
+    #[serde(default)]
+    pub place_map: Option<ChatPlaceMap>,
 }
 
 impl ChatResponse {

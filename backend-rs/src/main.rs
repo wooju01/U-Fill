@@ -33,9 +33,7 @@ async fn main() {
                 std::process::exit(1);
             });
         AppState {
-            photo_gate: std::sync::Arc::new(ufill::photo_gate::PhotoGate::from_settings(
-                &settings,
-            )),
+            photo_gate: std::sync::Arc::new(ufill::photo_gate::PhotoGate::from_settings(&settings)),
             settings,
             pool: Some(pool),
             mem: std::sync::Arc::new(ufill::state::MemRepos::new()),

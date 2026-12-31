@@ -194,11 +194,13 @@ fn label_to_provider(label: &DrugLabel) -> ProviderDrug {
         updated_at: label.updated_at,
         sections: merged
             .into_iter()
-            .map(|(section_type, bodies)| crate::schemas::drugs::DrugSection {
-                section_type,
-                body: bodies.join("\n"),
-                source: label.source.clone(),
-            })
+            .map(
+                |(section_type, bodies)| crate::schemas::drugs::DrugSection {
+                    section_type,
+                    body: bodies.join("\n"),
+                    source: label.source.clone(),
+                },
+            )
             .collect(),
         ingredients: label.ingredients.clone(),
         efficacy_group: None,
@@ -214,11 +216,7 @@ fn label_to_provider(label: &DrugLabel) -> ProviderDrug {
 
 /// 받은 약 중 이 출처 정보가 아직 없는 것만 저장한다 (임베딩 없이, 제품명 검색에 곧장 나옴).
 /// Python `drug_loader.fetch_and_save_by_name`·`save_fetched`와 같은 규칙이다.
-async fn store_fetched(
-    repo: &SqlDrugsRepository,
-    found: Vec<ProviderDrug>,
-    source: &str,
-) -> usize {
+async fn store_fetched(repo: &SqlDrugsRepository, found: Vec<ProviderDrug>, source: &str) -> usize {
     let mut saved = 0usize;
     for d in found {
         if d.item_code.is_empty() {
@@ -243,7 +241,11 @@ async fn store_fetched(
             Ok(stored) => stored,
             Err(_) => continue,
         };
-        if repo.save_drug("human", stored, source, vec![]).await.is_ok() {
+        if repo
+            .save_drug("human", stored, source, vec![])
+            .await
+            .is_ok()
+        {
             saved += 1;
         }
     }
@@ -346,7 +348,12 @@ pub async fn resolve_drug(state: &AppState, name: &str) -> Result<DrugResolveRes
         )
         .await;
     }
-    resolve_with(name, &mut get_ids, Some(|terms| envelope_lookup(state, terms))).await
+    resolve_with(
+        name,
+        &mut get_ids,
+        Some(|terms| envelope_lookup(state, terms)),
+    )
+    .await
 }
 
 /// 약 상세. 없거나 종류가 다르면 404다.

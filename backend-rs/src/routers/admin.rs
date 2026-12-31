@@ -18,10 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     auth::AuthContext,
     errors::AppError,
-    schemas::{
-        auth::AdminUserItem,
-        common::default_disclaimer,
-    },
+    schemas::{auth::AdminUserItem, common::default_disclaimer},
     services::repos::Users,
     state::AppState,
 };
@@ -136,10 +133,7 @@ pub struct AdminUsersResponse {
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/v1/admin/users", get(list_users))
-        .route(
-            "/api/v1/admin/users/{id}/approve",
-            post(approve),
-        )
+        .route("/api/v1/admin/users/{id}/approve", post(approve))
         .route("/api/v1/admin/users/{id}/reject", post(reject))
 }
 

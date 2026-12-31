@@ -696,12 +696,7 @@ async fn store_live_fetched(
                 .has_source(&d.item_code, crate::repositories::drugs::PRIMARY_SOURCE)
                 .await
                 .unwrap_or(false);
-        if !skip
-            && !repo
-                .has_source(&d.item_code, source)
-                .await
-                .unwrap_or(true)
-        {
+        if !skip && !repo.has_source(&d.item_code, source).await.unwrap_or(true) {
             let repo_drug = crate::ingest::to_repo_drug(d.clone());
             let stored = match repo.sections_to_store(repo_drug, source).await {
                 Ok(stored) => stored,
@@ -710,11 +705,7 @@ async fn store_live_fetched(
                     continue;
                 }
             };
-            if repo
-                .save_drug(kind, stored, source, vec![])
-                .await
-                .is_err()
-            {
+            if repo.save_drug(kind, stored, source, vec![]).await.is_err() {
                 continue;
             }
         }
@@ -752,11 +743,8 @@ pub async fn real_api_search(
     let mut pending_sources: Vec<&str> = Vec::new();
     if permit_only {
         if targets.contains(&"human")
-            && let Some(cached) = fresh_hits(
-                crate::providers::drug_label::PERMIT_SOURCE,
-                name,
-                &mut seen,
-            )
+            && let Some(cached) =
+                fresh_hits(crate::providers::drug_label::PERMIT_SOURCE, name, &mut seen)
         {
             seen.extend(cached.iter().map(|h| h.drug_id));
             out.push((
@@ -1022,10 +1010,7 @@ async fn call_one_source(
 
 /// 저장된 병 이름에서 질병 꼬리를 뗀 낱말이 효능 글에 나오는지 실DB에서 확인한다.
 /// Python `_efficacy_word`와 같다. DB 실패는 오류로 돌려준다 (안내가 아니라 error 사건).
-async fn efficacy_word_live<R>(
-    retriever: &R,
-    query: &str,
-) -> Result<Option<String>, AppError>
+async fn efficacy_word_live<R>(retriever: &R, query: &str) -> Result<Option<String>, AppError>
 where
     R: crate::rag::retriever::Retriever + Sync,
 {
@@ -1077,7 +1062,10 @@ where
     let named_empty = named.is_empty();
     let seen: HashSet<i64> = named.iter().map(|h| h.drug_id).collect();
     let written: Vec<SearchHit> = match retriever.search_animal_words(&parsed, top_k).await {
-        Ok(found) => found.into_iter().filter(|h| !seen.contains(&h.drug_id)).collect(),
+        Ok(found) => found
+            .into_iter()
+            .filter(|h| !seen.contains(&h.drug_id))
+            .collect(),
         Err(error) => {
             out.push(error_event(&error));
             out.push(done_event());
@@ -1344,17 +1332,15 @@ where
                         return out;
                     }
                 };
-                let found: Vec<SearchHit> = match retriever
-                    .search(query, &vector, kind, top_k)
-                    .await
-                {
-                    Ok(found) => found,
-                    Err(error) => {
-                        out.push(error_event(&error));
-                        out.push(done_event());
-                        return out;
-                    }
-                };
+                let found: Vec<SearchHit> =
+                    match retriever.search(query, &vector, kind, top_k).await {
+                        Ok(found) => found,
+                        Err(error) => {
+                            out.push(error_event(&error));
+                            out.push(done_event());
+                            return out;
+                        }
+                    };
                 log_semantic_scores(&found, kind);
                 out.push(hits_event("semantic", &found));
             }

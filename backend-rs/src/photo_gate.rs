@@ -18,8 +18,8 @@
 //!   패닉·태스크 취소(클라이언트 연결 끊김) 어느 경로에서도 반납된다.
 //! - 지연 표본: `complete`가 잰다. 빼먹고 떨구면(패닉·취소) 오류로 친다.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -72,7 +72,9 @@ impl PhotoGateConfig {
     pub fn from_settings(settings: &crate::config::Settings) -> Self {
         let min_limit = settings.photo_min_concurrent.max(1);
         let max_limit = settings.photo_max_concurrent.max(min_limit);
-        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
         let computed = computed_initial(cores);
         let initial = match settings.photo_initial_concurrent {
             None => {
@@ -218,10 +220,7 @@ impl PhotoGate {
         if adapt.events < MIN_SAMPLES || adapt.since_adjust < MIN_SAMPLES {
             return;
         }
-        if adapt
-            .last_adjust
-            .is_some_and(|at| at.elapsed() < COOLDOWN)
-        {
+        if adapt.last_adjust.is_some_and(|at| at.elapsed() < COOLDOWN) {
             return;
         }
         let base = adapt.baseline_ms.max(MIN_BASELINE_MS);
@@ -231,10 +230,7 @@ impl PhotoGate {
             if adapt.errors_since_adjust >= 2 {
                 adapt.failed_at = adapt.failed_at.min(target as u64);
             }
-            (
-                target.saturating_div(2).max(self.config.min_limit),
-                "오류",
-            )
+            (target.saturating_div(2).max(self.config.min_limit), "오류")
         } else if adapt.recent_ms > base * DOWN_RATIO {
             (
                 target.saturating_div(2).max(self.config.min_limit),
@@ -418,7 +414,10 @@ mod tests {
         let start = std::time::Instant::now();
         let err = gate.enter().await.expect_err("20ms 기다리고 거절이다");
         assert_eq!(err.status, 429);
-        assert!(start.elapsed() < Duration::from_secs(5), "한도 안에 돌아온다");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "한도 안에 돌아온다"
+        );
         assert_eq!(err.code, "PHOTO_BUSY");
         assert_eq!(gate.inflight(), 1, "시간 다 된 건 빠진다");
         first.complete(false);

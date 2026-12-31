@@ -241,51 +241,27 @@ impl LlamaCppLlm {
 
     /// JSON 스키마에 맞는 답을 받는다 (에이전트의 도구 고르기, 칸 채우기).
     /// 지원하지 않거나 형식이 틀리면 None — 호출하는 쪽이 규칙 기반으로 대신 정한다.
+    /// `no_think`면 생각을 켜고 예산 0을 주어 바로 JSON을 쓰게 한다
+    /// (서버에서 생각을 꺼도 몰래 생각해 한도를 다 쓰는 모델용).
     pub async fn chat_json(
         &self,
         system: &str,
         turns: &[ChatTurn],
         schema: &Value,
         max_tokens: Option<u32>,
+        no_think: bool,
     ) -> Result<Option<Value>, AppError> {
         // 스트리밍이 아니라 다 만들어질 때까지 기다리므로, 출력을 길게 요청하면 그만큼 더 기다린다
         let tokens = max_tokens.unwrap_or(192);
         let timeout = self
             .timeout_secs
             .max(f64::from(tokens) / JSON_MIN_TOKENS_PER_SECOND);
-        let data = http::post_json(
-            &self.url(),
-            &self.json_payload_with_schema(system, turns, schema, tokens),
-            timeout,
-            self.model_opt(),
-        )
-        .await?;
-        let parsed = data
-            .get("choices")
-            .and_then(|c| c.get(0))
-            .and_then(|c| c.get("message"))
-            .and_then(|m| m.get("content"))
-            .and_then(Value::as_str)
-            .and_then(|s| serde_json::from_str::<Value>(s).ok());
-        Ok(parsed.filter(|v| v.is_object()))
-    }
-
-    /// `chat_json`과 같지만 생각을 켜고 예산 0을 주어 바로 JSON을 쓰게 한다
-    /// (생각 예산이 없는 모델도 이 호출만은 바로 쓰게). Python `chat_json(no_think=True)`와 같음.
-    async fn chat_json_no_think(
-        &self,
-        system: &str,
-        turns: &[ChatTurn],
-        schema: &Value,
-        max_tokens: Option<u32>,
-    ) -> Result<Option<Value>, AppError> {
-        let tokens = max_tokens.unwrap_or(192);
-        let timeout = self
-            .timeout_secs
-            .max(f64::from(tokens) / JSON_MIN_TOKENS_PER_SECOND);
         let mut payload = self.json_payload_with_schema(system, turns, schema, tokens);
-        payload["chat_template_kwargs"] = json!({"enable_thinking": true});
-        payload["thinking_budget_tokens"] = Value::from(0);
+        if no_think {
+            // 생각을 켜고 예산 0을 주면 바로 JSON을 쓴다 (생각 예산이 없는 모델도 이 호출만은 바로 쓰게).
+            payload["chat_template_kwargs"] = json!({"enable_thinking": true});
+            payload["thinking_budget_tokens"] = Value::from(0);
+        }
         let data = http::post_json(&self.url(), &payload, timeout, self.model_opt()).await?;
         let parsed = data
             .get("choices")
@@ -312,7 +288,7 @@ impl LlamaCppLlm {
         if self.think_budget == 0 || think_budget == 0 {
             // 생각을 켜고 예산 0을 주면 바로 JSON을 쓴다 (Python `chat_json(no_think=True)`와 같음).
             return self
-                .chat_json_no_think(system, turns, schema, max_tokens)
+                .chat_json(system, turns, schema, max_tokens, true)
                 .await;
         }
         let tokens = max_tokens.unwrap_or(192) + think_budget;
@@ -458,11 +434,53 @@ impl Llm {
         turns: &[ChatTurn],
         schema: &Value,
         max_tokens: Option<u32>,
+        no_think: bool,
     ) -> Result<Option<Value>, AppError> {
         match self {
             // mock은 JSON 강제 답이 없어 호출하는 쪽이 규칙 기반으로 대신 정한다.
             Self::Mock => Ok(None),
-            Self::Live(inner) => inner.chat_json(system, turns, schema, max_tokens).await,
+            Self::Live(inner) => {
+                inner
+                    .chat_json(system, turns, schema, max_tokens, no_think)
+                    .await
+            }
+        }
+    }
+
+    /// `chat_json`과 같지만 JSON 글을 만들어지는 대로 조각으로 돌려준다.
+    /// mock은 빈 조각 하나 (Python base: `chat_json`이 `None`이면 빈 조각).
+    pub async fn chat_json_stream(
+        &self,
+        system: &str,
+        turns: &[ChatTurn],
+        schema: &Value,
+        max_tokens: Option<u32>,
+    ) -> Result<Vec<String>, AppError> {
+        match self {
+            Self::Mock => Ok(vec![String::new()]),
+            Self::Live(inner) => {
+                inner
+                    .chat_json_stream(system, turns, schema, max_tokens)
+                    .await
+            }
+        }
+    }
+
+    /// `chat_json_stream`과 같지만 ('reasoning', 생각 조각) / ('answer', JSON 조각)으로 나눈다.
+    pub async fn chat_json_stream_parts(
+        &self,
+        system: &str,
+        turns: &[ChatTurn],
+        schema: &Value,
+        max_tokens: Option<u32>,
+    ) -> Result<Vec<(String, String)>, AppError> {
+        match self {
+            Self::Mock => Ok(vec![(PART_ANSWER.to_string(), String::new())]),
+            Self::Live(inner) => {
+                inner
+                    .chat_json_stream_parts(system, turns, schema, max_tokens)
+                    .await
+            }
         }
     }
 

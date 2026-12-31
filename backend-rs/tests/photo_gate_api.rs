@@ -47,7 +47,7 @@ async fn agreed_header(state: &ufill::state::AppState, app: &axum::Router) -> St
         .uri("/api/v1/consents/health_info")
         .header("authorization", &auth)
         .header("content-type", "application/json")
-        .body(Body::from(r#"{"version": "2026-12-16"}"#))
+        .body(Body::from(r#"{"version": "2026-12-29"}"#))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), axum::http::StatusCode::OK);
@@ -67,8 +67,10 @@ fn multipart_body(boundary: &str, file_name: &str, texts: &[(&str, &str)]) -> Ve
     out.extend_from_slice(b"\r\n");
     for (name, value) in texts {
         out.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
-                .as_bytes(),
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
         );
     }
     out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
@@ -111,7 +113,11 @@ async fn all_photo_entries_share_one_gate() {
     let _held = state.photo_gate.enter().await.expect("유일한 자리");
     assert_eq!(state.photo_gate.available(), 0);
     let calls = [
-        ("/api/v1/chat/photo", "image", vec![("question", "이 약 뭐야?")]),
+        (
+            "/api/v1/chat/photo",
+            "image",
+            vec![("question", "이 약 뭐야?")],
+        ),
         ("/api/v1/ocr/envelope", "image", vec![]),
         ("/api/v1/ocr/envelope/stream", "image", vec![]),
         ("/api/v1/pills/look", "front", vec![]),
@@ -136,16 +142,24 @@ async fn released_permit_serves_again() {
     let auth = agreed_header(&state, &app).await;
     {
         let _held = state.photo_gate.enter().await.expect("유일한 자리");
-        let (status, _) = post_photo(&app, "/api/v1/chat/photo", &auth, "image", &[
-            ("question", "이 약 뭐야?"),
-        ])
+        let (status, _) = post_photo(
+            &app,
+            "/api/v1/chat/photo",
+            &auth,
+            "image",
+            &[("question", "이 약 뭐야?")],
+        )
         .await;
         assert_eq!(status, axum::http::StatusCode::TOO_MANY_REQUESTS);
     }
     assert_eq!(state.photo_gate.available(), 1, "자리가 돌아온다");
-    let (status, body) = post_photo(&app, "/api/v1/chat/photo", &auth, "image", &[
-        ("question", "이 약 뭐야?"),
-    ])
+    let (status, body) = post_photo(
+        &app,
+        "/api/v1/chat/photo",
+        &auth,
+        "image",
+        &[("question", "이 약 뭐야?")],
+    )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert!(body.get("drugs").is_some(), "채팅 사진 응답 모양");
@@ -159,7 +173,10 @@ fn initial_computed_from_cores_when_unset() {
     assert_eq!(settings.photo_initial_concurrent, None);
     let gate = ufill::photo_gate::PhotoGate::from_settings(&settings);
     let cores = std::thread::available_parallelism().unwrap().get();
-    assert_eq!(gate.current_limit(), ufill::photo_gate::computed_initial(cores));
+    assert_eq!(
+        gate.current_limit(),
+        ufill::photo_gate::computed_initial(cores)
+    );
     assert!((1..=8).contains(&gate.current_limit()));
 }
 

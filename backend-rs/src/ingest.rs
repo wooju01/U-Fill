@@ -719,8 +719,7 @@ pub async fn save_labels<S: DrugLabelStore>(
     for label in labels {
         let code = label.item_code.trim();
         if code.is_empty()
-            || (label.source != E_DRUG_SOURCE
-                && label.source != drug_label::PERMIT_SOURCE)
+            || (label.source != E_DRUG_SOURCE && label.source != drug_label::PERMIT_SOURCE)
             || label.sections.is_empty()
         {
             continue;
@@ -733,8 +732,7 @@ pub async fn save_labels<S: DrugLabelStore>(
         if repo.has_source(code, &label.source).await? {
             continue;
         }
-        if label.source == drug_label::PERMIT_SOURCE
-            && repo.has_source(code, E_DRUG_SOURCE).await?
+        if label.source == drug_label::PERMIT_SOURCE && repo.has_source(code, E_DRUG_SOURCE).await?
         {
             continue;
         }
@@ -792,9 +790,10 @@ pub async fn complete_and_embed<S: DrugLabelStore>(
     // 같은 API는 한 번만 (`dict.fromkeys` 자리).
     let mut seen: Vec<&NameApiSearch> = Vec::new();
     for (_, na) in items {
-        if !seen.iter().any(|s| {
-            s.kind == na.kind && s.source == na.source && s.quick == na.quick
-        }) {
+        if !seen
+            .iter()
+            .any(|s| s.kind == na.kind && s.source == na.source && s.quick == na.quick)
+        {
             seen.push(na);
         }
     }
@@ -802,17 +801,13 @@ pub async fn complete_and_embed<S: DrugLabelStore>(
     for na in seen {
         let mine: Vec<&RepoDrug> = items
             .iter()
-            .filter(|(_, n)| {
-                n.kind == na.kind && n.source == na.source && n.quick == na.quick
-            })
+            .filter(|(_, n)| n.kind == na.kind && n.source == na.source && n.quick == na.quick)
             .map(|(d, _)| d)
             .collect();
         let mine = if na.quick {
             let found = (na.search_by_name)(name, limit);
-            let full: HashMap<&str, &RepoDrug> = found
-                .iter()
-                .map(|d| (d.item_code.as_str(), d))
-                .collect();
+            let full: HashMap<&str, &RepoDrug> =
+                found.iter().map(|d| (d.item_code.as_str(), d)).collect();
             // 전체를 다시 받되 허가 상태는 화면에 보여 준 빠른 쪽을 둔다.
             let mut swapped = Vec::new();
             for d in mine {

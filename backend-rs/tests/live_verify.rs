@@ -15,8 +15,7 @@ use tower::ServiceExt;
 /// 실서버용 설정: LLM·임베딩·비전만 실제로, 나머지는 예시(mock).
 /// `LIVE_LLM_URL`이 있으면 그 주소를 쓴다 (기본 `http://localhost:8080/v1`).
 fn live_vars() -> HashMap<String, String> {
-    let base =
-        std::env::var("LIVE_LLM_URL").unwrap_or("http://localhost:8080/v1".to_string());
+    let base = std::env::var("LIVE_LLM_URL").unwrap_or("http://localhost:8080/v1".to_string());
     let vision = std::env::var("LIVE_VISION_MODEL").unwrap_or("qwen-vl".to_string());
     [
         (
@@ -42,19 +41,23 @@ fn live_vars() -> HashMap<String, String> {
 }
 
 fn live_state() -> ufill::state::AppState {
-    ufill::state::AppState::new_mock(
-        ufill::config::Settings::from_map(&live_vars(), true).unwrap(),
-    )
+    ufill::state::AppState::new_mock(ufill::config::Settings::from_map(&live_vars(), true).unwrap())
 }
 
-async fn body_json(app: &axum::Router, req: Request) -> (axum::http::StatusCode, serde_json::Value) {
+async fn body_json(
+    app: &axum::Router,
+    req: Request,
+) -> (axum::http::StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = axum::body::to_bytes(res.into_body(), 16 * 1024 * 1024)
         .await
         .unwrap();
     let text = String::from_utf8(bytes.to_vec()).unwrap();
-    (status, serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+    )
 }
 
 /// C방식 증상 질문 1건: 실모델 답이 200과 빈 답이 아닌지로만 본다.
@@ -81,30 +84,19 @@ async fn live_채팅_증상질문() {
 
 /// 흰 100x100 PNG (합성 입력, 7단계 방침: OCR·비전 입력 동등성 검증용).
 const PNG: [u8; 287] = [
-    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
-    73, 72, 68, 82, 0, 0, 0, 100, 0, 0, 0, 100,
-    8, 2, 0, 0, 0, 255, 128, 2, 3, 0, 0, 0,
-    230, 73, 68, 65, 84, 120, 156, 237, 210, 177, 17, 0,
-    32, 12, 3, 49, 96, 255, 157, 195, 10, 249, 94, 170,
-    93, 253, 249, 206, 204, 97, 231, 45, 119, 136, 213, 120,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
-    214, 217, 251, 207, 241, 3, 197, 177, 156, 151, 206, 0,
-    0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 100, 0, 0, 0, 100, 8, 2,
+    0, 0, 0, 255, 128, 2, 3, 0, 0, 0, 230, 73, 68, 65, 84, 120, 156, 237, 210, 177, 17, 0, 32, 12,
+    3, 49, 96, 255, 157, 195, 10, 249, 94, 170, 93, 253, 249, 206, 204, 97, 231, 45, 119, 136, 213,
+    120, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32, 86, 32,
+    86, 32, 214, 217, 251, 207, 241, 3, 197, 177, 156, 151, 206, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+    66, 96, 130,
 ];
 
 fn multipart_file(boundary: &str, filename: &str) -> Vec<u8> {
@@ -134,7 +126,7 @@ async fn live_알약_3단계() {
         .uri("/api/v1/consents/health_info")
         .header("authorization", &auth)
         .header("content-type", "application/json")
-        .body(Body::from(r#"{"version": "2026-12-16"}"#))
+        .body(Body::from(r#"{"version": "2026-12-29"}"#))
         .unwrap();
     let (status, body) = body_json(&app, consent).await;
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");

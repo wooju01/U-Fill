@@ -222,6 +222,8 @@ pub struct WithdrawAccountResponse {
     pub deleted_consents: i64,
     #[serde(default)]
     pub deleted_conversations: i64,
+    #[serde(default)]
+    pub deleted_analysis_photos: i64,
 }
 
 impl WithdrawAccountResponse {

@@ -5,8 +5,9 @@
 라우터 파일 19개(`routers/*.py`)는 라우트 행으로만 세고 파일 행을 따로 두지 않는다 (중복 계산 방지).
 기준 커밋 `9f30521`, 6단계 종료 시점 (2026-12-22).
 승인제 반영 후: 라우터 59개 중 일치 57·차이 있음 1(`POST /api/v1/auth/signup`, 의도적)·제외 1(`POST /api/v1/pills/identify`, dev 삭제로 대체. 아래 승인제 절 신규 7부품은 59개 집계 밖).
+묶음 2 반영 후: 라우터 60개 중 일치 58·차이 있음 1·제외 1 (`POST /api/v1/chat/envelope-record` 추가).
 
-## 라우터 59개 (`parity/routes.txt`·`openapi.json` 기준)
+## 라우터 60개 (`parity/routes.txt`·`openapi.json` 기준)
 
 | # | 부품 (메서드 경로) | 상태 | 검증 방법 | 비고 |
 |---|---|---|---|---|
@@ -69,6 +70,7 @@
 | 57 | `GET /api/v1/supplements` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
 | 58 | `GET /api/v1/supplements/{drug_id}` | 일치 | tests/drugs.rs 픽스처 대조 | 4단계 |
 | 59 | `GET /health` | 일치 | `tests/health.rs` 픽스처 정합 (B묶음: `mock_parts` 제거, `db` 실측. `schemas/health.rs`는 Python 거울로 유지) | 1단계·B |
+| 60 | `POST /api/v1/chat/envelope-record` | 일치 | tests/photo_api.rs: 동의 403·카드+사진+질문 저장·읽기 되돌림(source·조제일자·제목)·카드 오류 7종(`{"errors": [...]}` 입력 없음, pydantic 실측 대조) | 묶음 2 |
 
 ## B 묶음 (Rust 신규·변경, Python 대응 없음 — 의도적. 59개 집계 밖)
 
@@ -141,10 +143,10 @@
 | `mcp_servers/pharmacy.py` | `bin/pharmacy_server.rs` | 일치 | tests/mcp_tools.rs 입출력 대조 (6개 도구) + Rust 스모크 |
 | `prompts/base.py` | `backend-rs/src/prompts/base.rs` | 일치 | 문자열 diff 0 + `tests/prompts.rs` 13개 |
 | `prompts/common.py` | `backend-rs/src/prompts/common.rs` | 일치 | 문자열 diff 0 |
-| `prompts/loader.py` | `backend-rs/src/prompts/loader.rs` | 일치 | 문자열 diff 0 + `tests/prompts.rs` 13개 |
+| `prompts/loader.py` | `backend-rs/src/prompts/loader.rs` | 일치 | 문자열 diff 0 + `tests/prompts.rs` 13개 + local preload 덮어쓰기 1개 (묶음 2) |
 | `prompts/pill.py` | `backend-rs/src/prompts/pill.rs` | 일치 | 문자열 diff 0 |
 | `providers/drug_label/base.py` | `providers/drug_label.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
-| `providers/drug_label/mfds.py` | `providers/drug_label.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
+| `providers/drug_label/mfds.py` | `providers/drug_label.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) + `etc_otc_of` 스텁 2개 (묶음 2) |
 | `providers/drug_label/mock.py` | `providers/drug_label.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/drug_safety/base.py` | `providers/drug_safety.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/drug_safety/mfds.py` | `providers/drug_safety.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
@@ -155,7 +157,7 @@
 | `providers/factory.py` | make_* 분산 | 일치 | 각 providers 파일 (mock-or-실물 조건 유지). 2026-12-31: `make_llm`이 생각 예산을 0으로 박아 두던 것을 models.jsonc `think_budget`·`overview_think_budget`(+ 기본 모델 `default_chat`)으로 고침 — 실서버 답에 생각이 안 보였음 |
 | `providers/llamacpp_http.py` | `providers/http.rs` | 일치 | 오류 분류·스트리밍·error_stage |
 | `providers/llm/base.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) |
-| `providers/llm/llamacpp.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) |
+| `providers/llm/llamacpp.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) + `no_think` 공개·stream enum 노출 2개 (묶음 2, plan_lora 제외) |
 | `providers/llm/mock.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) |
 | `providers/ocr/base.py` | `providers/ocr.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 Surya 미호출) |
 | `providers/ocr/mock.py` | `providers/ocr.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 Surya 미호출) |
@@ -167,7 +169,7 @@
 | `providers/public_data/animal_api.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/public_data/animal_csv.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/public_data/base.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
-| `providers/public_data/dur.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
+| `providers/public_data/dur.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) + `fetch_etc_otc`·빈 SEQ 일치 2개 (묶음 2) |
 | `providers/public_data/e_drug.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/public_data/mock.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/public_data/pill_id.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
@@ -184,6 +186,7 @@
 | `rag/chunker.py` | `rag/chunker.rs` | 일치 | 청커 단위 테스트 (Python 출력 대조) |
 | `rag/indexer.py` | `rag/indexer.rs` | 일치 | 임베딩 입력 형식 단위 테스트 |
 | `rag/retriever.py` | `rag/retriever.rs` | 일치 | tests/search_rank.rs 12개 + 실DB 랭킹 1회 |
+| `repositories/analysis_photos.py` | `repositories/analysis_photos.rs` | 일치 | tests/repositories1.rs 넣고세기지우기 + tests/photo_api.rs 봉투 저장·철회/탈퇴 연쇄삭제 응답 수 | 묶음 2 |
 | `repositories/care_visits.py` | `repositories/care_visits.rs` | 일치 | `tests/repositories1.rs` + 실DB 쓰기→읽기→삭제(`repositories_live`) |
 | `repositories/chat_history.py` | `repositories/chat_history.rs` | 일치 | `tests/repositories2.rs` InMemory + 실DB CRUD·CASCADE(`repositories_live`) |
 | `repositories/consents.py` | `repositories/consents.rs` | 일치 | `tests/repositories1.rs` + 실DB 쓰기→읽기→삭제(`repositories_live`) |
@@ -211,6 +214,7 @@
 | `rules/interaction_rules.py` | `backend-rs/src/rules/interaction_rules.rs` | 일치 | 포팅 + 예시 테스트 + 4단계 mock 판정·8단계 채팅 병용 확인 | 4·8단계 |
 | `rules/pharmacy_hours.py` | `backend-rs/src/rules/pharmacy_hours.rs` | 일치 | 포팅 + 예시 테스트 + 5-1 약국/병원 픽스처 대조 | 5단계 |
 | `rules/pill_match.py` | `backend-rs/src/rules/pill_match.rs` | 일치 | 포팅 + tests/pill_chat_photo.rs 23개 (분할선·NFKC·한 글자 기호) |
+| `rules/place_request.py` | `backend-rs/src/rules/place_request.rs` | 일치 | tests/place_map.rs 68문항 + 1589 퍼즈 대조 0불일치. flow 지도 답장·place_map null 직렬화 + chat_agent AI 미호출 | 묶음 2 |
 | `rules/symptoms.py` | `backend-rs/src/rules/symptoms.rs` | 일치 | 4·7·8단계 사용 + 오타 교정 증상 차단(운영본 D diff) | 4·7·8·10단계 |
 | `schemas/auth.py` | `backend-rs/src/schemas/auth.rs` | 일치 | `tests/schemas.rs`. `SignupResponse`→`{disclaimer, message}` 변경 + `AdminUserItem`·`status`·`is_admin` 추가 (Python 대응 없음) | 승인제 |
 | `schemas/care_visits.py` | `backend-rs/src/schemas/care_visits.rs` | 일치 | `tests/schemas.rs` |
@@ -231,6 +235,7 @@
 | `schemas/schedule.py` | `backend-rs/src/schemas/schedule.rs` | 일치 | `tests/schemas.rs` |
 | `schemas/search.py` | `backend-rs/src/schemas/search.rs` | 일치 | `tests/schemas.rs` |
 | `schemas/summary.py` | `backend-rs/src/schemas/summary.rs` | 일치 | `tests/schemas.rs` |
+| `services/analysis_photos.py` | `services/analysis_photos.rs` | 일치 | tests/photo_api.rs 봉투·알약 동의 403·줄인 저장·철회/탈퇴 수 | 묶음 2 |
 | `services/auth.py` | `services/auth.rs` | 일치 | tests/auth_api.rs 5종+spike. 승인 게이트(pending·rejected 차단, 가입 일반 응답+더미 해싱)는 Python 대응 없음 | 4단계·승인제 |
 | `services/care_visits.py` | `services/care_visits.rs` | 일치 | tests/medications.rs visits 4종 |
 | `services/chat/correct.py` | `services/chat/correct.rs` | 일치 | tests/chat_agent.rs 106개 (8-1 해당 케이스) |
@@ -271,12 +276,13 @@
 | `scripts/chat_eval.py`의 Rust 포팅 | 제외 | HTTP 클라이언트라 Python 그대로 두고 Rust 백엔드 대상으로 돌림 (계획 9단계) |
 | `db/models.py` (SQLAlchemy 테이블 정의) | 제외 | Rust는 마이그레이션 SQL이 DDL 단일 원천이고 `repositories/*.rs`가 매핑을 담당. 대응 파일 없음 (3·9단계) |
 | `db/vector.py` (pgvector 타입 래퍼) | 제외 | Rust는 `pgvector` 크레이트를 쿼리에 직접 바인딩. 대응 파일 없음 (3·9단계) |
+| `plan_lora`·`chat_json_plan`(질문 정리용 학습 어댑터 경로) | 제외 | 실험 기능·기본 off. Python이 꺼져 있을 때 타는 `chat_json_think` 폴백은 Rust에 있음. 어댑터 켜는 경로는 이식하지 않음 (묶음 2) |
 
 ## 집계
 
-전체 206개 중 일치 199개, 차이 2개, 제외 5개 (진행 0개, 미착수 0개).
+전체 211개 중 일치 203개, 차이 2개, 제외 6개 (진행 0개, 미착수 0개).
 
-내역: HTTP 라우터 59개(일치 57·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 137개(일치 135·차이 1·제외 1) + 제외 3개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 5개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 3개다.
+내역: HTTP 라우터 60개(일치 58·차이 1·제외 1) + WS 1개(일치) + 스크립트 6개(일치 6) + 모듈 파일 140개(일치 138·차이 1·제외 1) + 제외 4개. 차이 2개는 승인제 signup(의도적)·0.0.0.0 바인딩(의도적), 제외 6개는 라우터 identify 1개 + naver 실검색(API 차단, 스텁 유지) 1개 + 별도 4개다.
 
 ## 전환 전 검증 메모 (실환경)
 

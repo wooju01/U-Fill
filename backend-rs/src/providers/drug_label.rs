@@ -902,6 +902,41 @@ impl MfdsDrugLabel {
         if names.is_empty() { None } else { Some(names) }
     }
 
+    /// 품목기준코드로 전문/일반 구분: 허가정보(ETC_OTC_CODE) → 없으면 DUR 품목정보.
+    /// 못 찾았거나 실패하면 `None`. 둘 다에 없으면 짐작해 넣지 않는다.
+    pub async fn etc_otc_of(&self, item_code: &str) -> Option<String> {
+        if self.api_key.is_empty() || item_code.is_empty() {
+            return None;
+        }
+        let params = vec![
+            ("serviceKey", self.api_key.clone()),
+            ("type", "json".to_string()),
+            ("item_seq", item_code.to_string()),
+            ("numOfRows", "1".to_string()),
+        ];
+        let data = super::public_data::http_get_json(&self.permit_url, &params, self.timeout)
+            .await
+            .ok()?;
+        let item = items_of(&data).into_iter().find(|i| {
+            i.get("ITEM_SEQ")
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.as_str() == item_code,
+                    _ => false,
+                })
+                .unwrap_or(false)
+        });
+        let mut value = match item {
+            Some(item) => clean_text(item.get("ETC_OTC_CODE").and_then(|v| v.as_str())),
+            None => String::new(),
+        };
+        if value.is_empty()
+            && let Some(dur) = self.dur.as_ref()
+        {
+            value = dur.fetch_etc_otc(item_code).await.unwrap_or_default();
+        }
+        if value.is_empty() { None } else { Some(value) }
+    }
+
     /// 허가정보에서 제품명에 이 글자가 들어간 약: 살아 있는 약의 설명서 + 끝난 약의 이름.
     /// 실패하면 `None` — '없는 약'과 '확인 못 함'을 나눠 알리려고.
     pub async fn search_permit(&self, name: &str, limit: i64) -> Option<PermitSearch> {

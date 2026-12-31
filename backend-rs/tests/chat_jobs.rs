@@ -104,6 +104,7 @@ fn done_event(reply: &str) -> ChatEvent {
             steps: vec![],
             links: vec![],
             emergency: false,
+            place_map: None,
         }),
         error: None,
     }

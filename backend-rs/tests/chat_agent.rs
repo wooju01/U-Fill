@@ -1683,7 +1683,8 @@ async fn loose_mode_drops_number_sentence_and_continues() {
     .await;
     let got = deltas(&events);
     assert!(
-        got.iter().any(|d| d.contains("항응고정은 출혈 위험이 있어요.")),
+        got.iter()
+            .any(|d| d.contains("항응고정은 출혈 위험이 있어요.")),
         "{got:?}"
     );
     assert!(
@@ -2635,9 +2636,10 @@ async fn loose_follows_ai_answer_without_forcing_search() {
         .lock()
         .unwrap()
         .push_back("주말에도 여는 약국은 응급의료포털에서 찾아보세요.".to_string());
+    // '주말에 여는 약국 있어?'는 지도 질문이라 AI 답을 타지 않는다 (Python 규칙도 같음).
     let (_, body) = run_chat(
         &llm,
-        &user_messages(&["주말에 여는 약국 있어?"]),
+        &user_messages(&["약은 보통 언제 먹는 게 좋아?"]),
         &[],
         test_ctx(),
     )
@@ -2645,6 +2647,28 @@ async fn loose_follows_ai_answer_without_forcing_search() {
     assert!(body.tools_used.is_empty());
     assert!(body.reply.contains("응급의료포털"));
     assert_eq!(llm.plan_systems.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn place_question_answers_with_map_without_ai() {
+    // 약국·병원 찾기는 AI 없이 지도로 답한다 (Python test_chat_place_map.py와 같음).
+    let llm = ScriptMock::planning(vec![PlanSpec::Action("answer".to_string())]);
+    let (_, body) = run_chat(
+        &llm,
+        &user_messages(&["강남역 근처 약국 알려줘"]),
+        &[],
+        test_ctx(),
+    )
+    .await;
+    let map = body.place_map.expect("지도 답장이 있어야 한다");
+    assert_eq!(map.place, "강남역");
+    assert_eq!(map.kinds, vec!["pharmacy".to_string()]);
+    assert!(body.reply.contains("지도"), "{}", body.reply);
+    assert!(!body.emergency);
+    assert!(
+        llm.plan_systems.lock().unwrap().is_empty(),
+        "AI를 부르면 안 된다"
+    );
 }
 
 #[tokio::test]

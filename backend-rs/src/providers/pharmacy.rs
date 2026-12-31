@@ -825,12 +825,11 @@ impl McpPharmacyFinder {
         {
             return Ok(found);
         }
-        // 좌표를 소수 셋째 자리(약 100m)로 줄여 기억한다: 가까운 위치끼리 결과를 같이 쓴다.
-        let key = format!(
-            "nearby:{:.3}:{:.3}:{limit}",
-            (lat * 1000.0).round() / 1000.0,
-            (lng * 1000.0).round() / 1000.0
-        );
+        // 좌표를 소수 셋째 자리(약 100m)로 줄여 보내고 기억한다: 가까운 위치끼리
+        // 결과를 같이 쓰고, 정확한 위치를 밖에 보내지 않는다 (Python과 같음).
+        let lat = (lat * 1000.0).round() / 1000.0;
+        let lng = (lng * 1000.0).round() / 1000.0;
+        let key = format!("nearby:{lat:.3}:{lng:.3}:{limit}");
         if let Some(saved) = self.cache.get(&key) {
             return Ok(saved);
         }

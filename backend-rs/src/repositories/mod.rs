@@ -6,6 +6,7 @@
 //! `users`·`sessions`·`consents`·`date_memos`·`medications`·`care_visits`는
 //! 다른 작업자가 만든다 (선언만 하고 내용은 건드리지 않는다).
 
+pub mod analysis_photos;
 pub mod care_visits;
 pub mod chat_history;
 pub mod consents;

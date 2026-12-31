@@ -181,8 +181,25 @@ fn consents_삭제는_키단위_탈퇴는_사용자단위() {
 fn consent_forms_키는_최신버전() {
     let repo = InMemoryConsentFormsRepository::new();
     let form = repo.get("health_info").unwrap();
-    assert_eq!(form.version, "2026-12-16");
+    assert_eq!(form.version, "2026-12-29");
     assert!(repo.get("없는키").is_none());
+}
+
+#[test]
+fn analysis_photos_넣고세고지우기() {
+    use ufill::repositories::analysis_photos::{
+        AnalysisPhotosRepository, InMemoryAnalysisPhotosRepository,
+    };
+    let repo = InMemoryAnalysisPhotosRepository::new();
+    repo.add(1, "envelope", vec![1, 2, 3], "image/jpeg");
+    repo.add(1, "pill_front", vec![4, 5], "image/jpeg");
+    repo.add(2, "envelope", vec![6], "image/jpeg");
+    assert_eq!(repo.count_user(1), 2);
+    assert_eq!(repo.count_user(2), 1);
+    assert_eq!(repo.count_user(9), 0);
+    assert_eq!(repo.delete_user(1), 2);
+    assert_eq!(repo.count_user(1), 0);
+    assert_eq!(repo.count_user(2), 1);
 }
 
 #[test]

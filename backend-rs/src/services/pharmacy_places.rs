@@ -11,7 +11,7 @@ use chrono::{Datelike, FixedOffset, NaiveDateTime, TimeZone, Utc};
 
 use crate::{
     errors::AppError,
-    providers::pharmacy::{PlaceKind, Pharmacy, make_pharmacy_finder},
+    providers::pharmacy::{Pharmacy, PlaceKind, make_pharmacy_finder},
     rules::pharmacy_hours::{self, KST},
     schemas::{
         common::default_disclaimer,
@@ -177,9 +177,7 @@ fn today_hours(sample: &Sample, weekday: u32) -> (String, String) {
 /// 테스트 고정 시각. `Settings.mock_now`(`MOCK_NOW`, `YYYY-MM-DDTHH:MM`, KST 기준)를
 /// 읽어 영업 판정의 `now`로 쓴다. 없으면 `None` (호출 쪽이 지금 시각을 쓴다).
 /// 형식이 틀리면 내부 오류로 알린다 (테스트 전용 값이라 운영에는 닿지 않는다).
-fn mock_now(
-    state: &AppState,
-) -> Option<Result<chrono::DateTime<FixedOffset>, AppError>> {
+fn mock_now(state: &AppState) -> Option<Result<chrono::DateTime<FixedOffset>, AppError>> {
     let raw = state.settings.mock_now.as_ref()?;
     let parsed = NaiveDateTime::parse_from_str(raw.trim(), "%Y-%m-%dT%H:%M");
     Some(match parsed {
@@ -209,7 +207,13 @@ fn live_today_hours(place: &Pharmacy, weekday: u32) -> (String, String) {
 }
 
 /// Python `services/pharmacies._item` 자리. 거리는 실제 위치에서 다시 잰다.
-fn live_item(place: &Pharmacy, lat: f64, lng: f64, now: &NaiveDateTime, weekday: u32) -> PharmacyItem {
+fn live_item(
+    place: &Pharmacy,
+    lat: f64,
+    lng: f64,
+    now: &NaiveDateTime,
+    weekday: u32,
+) -> PharmacyItem {
     let (open_time, close_time) = live_today_hours(place, weekday);
     PharmacyItem {
         id: place.id.clone(),

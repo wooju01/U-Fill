@@ -112,7 +112,6 @@ impl Fact {
             strength_unknown: fact.strength_unknown,
         }
     }
-
 }
 
 /// 제품 찾기 한 건의 읽기 결과 (Python `_look_up`의 저장·`_PENDING`·실패 구분).
@@ -695,12 +694,8 @@ pub async fn check_medications_with<S: SafetySource>(
                     )
                 })
                 .collect();
-            let (periods, has_period) = crate::rules::intake_limits::find_long_use(
-                &everything_uses,
-                limits,
-                &first,
-                &last,
-            );
+            let (periods, has_period) =
+                crate::rules::intake_limits::find_long_use(&everything_uses, limits, &first, &last);
             for hit in &periods {
                 cautions.push(Caution {
                     caution_type: "long_use".to_string(),
@@ -722,19 +717,13 @@ pub async fn check_medications_with<S: SafetySource>(
                         .dose
                         .as_ref()
                         .map(|dose| {
-                            crate::rules::intake_limits::daily_strengths(
-                                &use_.strengths,
-                                dose,
-                            )
-                            .is_empty()
+                            crate::rules::intake_limits::daily_strengths(&use_.strengths, dose)
+                                .is_empty()
                         })
                         .unwrap_or(true)
                 {
                     // 함량을 하나로 정하지 못한 약도 함량을 모르는 것으로 알린다.
-                    let unknown = taken
-                        .fact
-                        .as_ref()
-                        .is_some_and(|f| f.strength_unknown)
+                    let unknown = taken.fact.as_ref().is_some_and(|f| f.strength_unknown)
                         || use_.dose.is_some();
                     let reason = if unknown { NO_STRENGTH } else { NO_DOSE };
                     push_unchecked(
@@ -1002,8 +991,7 @@ pub async fn check_combinations_with<S: SafetySource>(
         groups
             .iter()
             .flat_map(|(begin, end, members)| {
-                let group_items: Vec<MedItem> =
-                    members.iter().map(|i| items[*i].clone()).collect();
+                let group_items: Vec<MedItem> = members.iter().map(|i| items[*i].clone()).collect();
                 let group_names: Vec<Option<Vec<String>>> = members
                     .iter()
                     .map(|i| efficacy.get(&known[*i].use_.key).cloned())
@@ -1036,8 +1024,7 @@ pub async fn check_combinations_with<S: SafetySource>(
         if waiting.contains(&taken.use_.key) {
             pending.push(taken.use_.name.clone());
         } else if codes.contains(&taken.use_.key)
-            && (!taboos.contains_key(&taken.use_.key)
-                || !efficacy.contains_key(&taken.use_.key))
+            && (!taboos.contains_key(&taken.use_.key) || !efficacy.contains_key(&taken.use_.key))
         {
             push_unchecked(
                 &mut unchecked,

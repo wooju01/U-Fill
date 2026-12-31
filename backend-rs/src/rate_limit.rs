@@ -234,7 +234,8 @@ fn trust_match(rule: &str, peer: &std::net::IpAddr) -> bool {
     if let Ok(net) = rule.parse::<ipnet::IpNet>() {
         return net.contains(peer);
     }
-    rule.parse::<std::net::IpAddr>().is_ok_and(|addr| &addr == peer)
+    rule.parse::<std::net::IpAddr>()
+        .is_ok_and(|addr| &addr == peer)
 }
 
 /// 요청 IP. TCP 정보가 없으면(테스트) `"unknown"`이다 (Python `request.client.host or "unknown"`과 동일).

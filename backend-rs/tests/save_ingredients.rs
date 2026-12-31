@@ -49,29 +49,37 @@ async fn live_쓰기읽기삭제() {
     .unwrap();
 
     // 1) 없는 약은 false.
-    assert!(!repo.set_ingredients_by_code("TEST-ING-없음", &["a".to_string()]).await.unwrap());
+    assert!(
+        !repo
+            .set_ingredients_by_code("TEST-ING-없음", &["a".to_string()])
+            .await
+            .unwrap()
+    );
 
     // 2) saver(동기 Fn) 호출로 빈 성분을 채운다.
     let save = make_ingredient_saver(Some(pool.clone()), &tokio::runtime::Handle::current())
         .expect("실DB면 saver가 있어야 한다");
     save(code.to_string(), vec!["아세트아미노펜".to_string()]);
-    let names: Vec<String> = sqlx::query_scalar("SELECT ingredients FROM drugs WHERE item_code = $1")
-        .bind(code)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT ingredients FROM drugs WHERE item_code = $1")
+            .bind(code)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(names, vec!["아세트아미노펜".to_string()]);
 
     // 3) 이미 있으면 그대로 둔다.
-    assert!(repo
-        .set_ingredients_by_code(code, &["바뀌면안됨".to_string()])
-        .await
-        .unwrap());
-    let names: Vec<String> = sqlx::query_scalar("SELECT ingredients FROM drugs WHERE item_code = $1")
-        .bind(code)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    assert!(
+        repo.set_ingredients_by_code(code, &["바뀌면안됨".to_string()])
+            .await
+            .unwrap()
+    );
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT ingredients FROM drugs WHERE item_code = $1")
+            .bind(code)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(names, vec!["아세트아미노펜".to_string()]);
 
     // 4) 200자 자름: 지우고 긴 이름으로.
@@ -81,12 +89,17 @@ async fn live_쓰기읽기삭제() {
         .await
         .unwrap();
     let long = "가".repeat(250);
-    assert!(repo.set_ingredients_by_code(code, &[long.clone()]).await.unwrap());
-    let names: Vec<String> = sqlx::query_scalar("SELECT ingredients FROM drugs WHERE item_code = $1")
-        .bind(code)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    assert!(
+        repo.set_ingredients_by_code(code, &[long.clone()])
+            .await
+            .unwrap()
+    );
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT ingredients FROM drugs WHERE item_code = $1")
+            .bind(code)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(names, vec!["가".repeat(200)]);
 
     sqlx::query("DELETE FROM drugs WHERE item_code = $1")

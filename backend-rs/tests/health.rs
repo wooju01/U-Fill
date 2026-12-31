@@ -53,10 +53,7 @@ async fn security_headers_present() {
         .await
         .unwrap();
     let headers = res.headers();
-    assert_eq!(
-        headers.get("x-content-type-options").unwrap(),
-        "nosniff"
-    );
+    assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
     assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
     assert_eq!(headers.get("referrer-policy").unwrap(), "no-referrer");
     // HSTS는 HTTPS 종단(Caddy) 몫이라 넣지 않는다.

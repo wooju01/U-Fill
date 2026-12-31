@@ -592,9 +592,7 @@ pub async fn run_session(session: &mut impl WsSession, answerer: &Answerer) {
                 };
                 // HTTP와 합산되는 사용자별 제한 (분당 6건·동시 1건).
                 let uid = auth.user.id.to_string();
-                if let Err(err) =
-                    answerer.state.rate_limiter.check_user("chat", &uid, 6)
-                {
+                if let Err(err) = answerer.state.rate_limiter.check_user("chat", &uid, 6) {
                     session.send_text(out_error(&err)).await;
                     continue;
                 }

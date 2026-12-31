@@ -1,3 +1,4 @@
+pub mod analysis_photos;
 pub mod auth;
 pub mod care_visits;
 pub mod chat;

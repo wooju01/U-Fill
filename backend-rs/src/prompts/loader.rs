@@ -156,20 +156,28 @@ pub fn load_packs(path: &Path) -> Result<Map<String, Value>, AppError> {
         _ => return Ok(models),
     };
     for (name, pack) in &local_models {
-        let options = pack
-            .get("server")
+        let pack_object = pack.as_object();
+        let options = pack_object
+            .and_then(|pack| pack.get("server"))
             .and_then(|server| server.get("options"))
             .and_then(|options| options.as_object());
-        let Some(options) = options else { continue };
-        if options.is_empty() {
-            continue;
-        }
         let Some(base) = models.get_mut(name) else {
             continue;
         };
         let Some(base_object) = base.as_object_mut() else {
             continue;
         };
+        // 기계별로 미리 받기를 끄거나 켠다 (쓰지 않는 모델을 백엔드가 켜질 때 받지 않게).
+        if let Some(preload) = pack_object
+            .and_then(|pack| pack.get("preload"))
+            .and_then(Value::as_bool)
+        {
+            base_object.insert("preload".to_string(), Value::Bool(preload));
+        }
+        let Some(options) = options else { continue };
+        if options.is_empty() {
+            continue;
+        }
         let server = base_object
             .entry("server".to_string())
             .or_insert(Value::Object(Map::new()));

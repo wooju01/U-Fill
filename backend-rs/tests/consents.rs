@@ -29,7 +29,7 @@ async fn consents_flow_matches_fixtures() {
         "POST",
         "/api/v1/consents/health_info",
         Some(&token),
-        Some(serde_json::json!({"version": "2026-12-16"})),
+        Some(serde_json::json!({"version": "2026-12-29"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

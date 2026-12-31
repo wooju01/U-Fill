@@ -44,25 +44,37 @@ fn med(
 
 /// 오늘 날짜를 조제일자(YYYYMMDD)로 돌려준다.
 fn today_code() -> String {
-    chrono::Local::now().date_naive().format("%Y%m%d").to_string()
+    chrono::Local::now()
+        .date_naive()
+        .format("%Y%m%d")
+        .to_string()
 }
 
 #[test]
 fn 복용중_판정_조제일자없으면_먹는중() {
     let m = med(1, "u", None, "약", &[], "", "");
-    assert!(summary::is_current(&m, chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()));
+    assert!(summary::is_current(
+        &m,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()
+    ));
 }
 
 #[test]
 fn 복용중_판정_오래된처방은_제외() {
     let m = med(1, "u", None, "약", &[], "20200101", "30일");
-    assert!(!summary::is_current(&m, chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()));
+    assert!(!summary::is_current(
+        &m,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()
+    ));
 }
 
 #[test]
 fn 복용중_판정_깨진날짜는_거짓() {
     let m = med(1, "u", None, "약", &[], "날짜모름", "30일");
-    assert!(!summary::is_current(&m, chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()));
+    assert!(!summary::is_current(
+        &m,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()
+    ));
 }
 
 #[tokio::test]
@@ -79,15 +91,38 @@ async fn 요약_두개면_규칙줄과_mock한줄() {
     let today = today_code();
     {
         let mut meds = state.mem.medications.lock().expect("잠금 오류");
-        meds.add(med(1, "u1", Some(1), "해열진통정 500mg (예시)", &["아침"], &today, "30일"));
-        meds.add(med(2, "u1", Some(2), "종합감기시럽 (예시)", &["저녁"], &today, "30일"));
+        meds.add(med(
+            1,
+            "u1",
+            Some(1),
+            "해열진통정 500mg (예시)",
+            &["아침"],
+            &today,
+            "30일",
+        ));
+        meds.add(med(
+            2,
+            "u1",
+            Some(2),
+            "종합감기시럽 (예시)",
+            &["저녁"],
+            &today,
+            "30일",
+        ));
     }
     let res = summary::summarize(&state, "u1").await.unwrap();
     assert_eq!(res.med_count, 2);
     assert_eq!(res.lines.len(), 3);
-    assert_eq!(res.lines[0], "등록된 약 2개를 아침, 저녁에 복용하고 있습니다.");
+    assert_eq!(
+        res.lines[0],
+        "등록된 약 2개를 아침, 저녁에 복용하고 있습니다."
+    );
     // mock 예시 규칙: 효능군 중복 1 + 같은 성분 중복 1 = 경고 2건.
-    assert!(res.lines[1].contains("경고 2건"), "둘째 줄: {}", res.lines[1]);
+    assert!(
+        res.lines[1].contains("경고 2건"),
+        "둘째 줄: {}",
+        res.lines[1]
+    );
     assert_eq!(res.lines[2], format!("[mock 설명] {}", res.lines[0]));
 }
 
@@ -97,18 +132,31 @@ async fn 요약_한개면_조합경고건너뜀() {
     let today = today_code();
     {
         let mut meds = state.mem.medications.lock().expect("잠금 오류");
-        meds.add(med(1, "u1", Some(1), "해열진통정 500mg (예시)", &["아침"], &today, "30일"));
+        meds.add(med(
+            1,
+            "u1",
+            Some(1),
+            "해열진통정 500mg (예시)",
+            &["아침"],
+            &today,
+            "30일",
+        ));
     }
     let res = summary::summarize(&state, "u1").await.unwrap();
     assert_eq!(res.lines.len(), 3);
-    assert_eq!(res.lines[1], "지금 먹는 약이 2개보다 적어 조합 경고는 확인하지 않았습니다.");
+    assert_eq!(
+        res.lines[1],
+        "지금 먹는 약이 2개보다 적어 조합 경고는 확인하지 않았습니다."
+    );
     assert!(res.lines[2].starts_with("[mock 설명] "));
 }
 
 #[tokio::test]
 async fn 판정_모름번호는_확인못함으로() {
     let state = common::mock_state();
-    let j = interactions::judge_interactions(&state, &[1, 999999], true).await.unwrap();
+    let j = interactions::judge_interactions(&state, &[1, 999999], true)
+        .await
+        .unwrap();
     assert!(j.contraindications.is_empty());
     assert!(j.duplicates.is_empty());
     assert!(j.same_ingredients.is_empty());
@@ -131,7 +179,12 @@ async fn 조합경고_병용금기면_mock설명() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["contraindications"].as_array().unwrap().len(), 1);
     assert_eq!(body["contraindications"][0]["drug_a"], "항응고정 (예시)");
-    assert!(body["explanation"].as_str().unwrap().starts_with("[mock 설명] 병용금기: "));
+    assert!(
+        body["explanation"]
+            .as_str()
+            .unwrap()
+            .starts_with("[mock 설명] 병용금기: ")
+    );
 }
 
 #[tokio::test]
@@ -173,7 +226,12 @@ async fn 조합경고_없으면_안내문() {
     assert!(body["duplicates"].as_array().unwrap().is_empty());
     assert!(body["same_ingredients"].as_array().unwrap().is_empty());
     assert!(body["unchecked"].as_array().unwrap().is_empty());
-    assert!(body["explanation"].as_str().unwrap().contains("안전하다는 뜻은 아니니"));
+    assert!(
+        body["explanation"]
+            .as_str()
+            .unwrap()
+            .contains("안전하다는 뜻은 아니니")
+    );
 }
 
 #[tokio::test]

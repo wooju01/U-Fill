@@ -18,7 +18,10 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     auth::AuthContext,
     errors::AppError,
-    schemas::chat::{ChatPhotoResponse, PhotoCardMark, PhotoCardMarked},
+    schemas::chat::{
+        ChatPhotoResponse, EnvelopeRecordCard, EnvelopeRecordDrug, EnvelopeRecorded, PhotoCardMark,
+        PhotoCardMarked,
+    },
     services::{
         self, chat_jobs,
         chat_photo::{drug_name_candidates, find_photo_drugs},
@@ -289,10 +292,442 @@ async fn get_photo(
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/v1/chat/photo", post(chat_photo_drugs))
+        .route("/api/v1/chat/envelope-record", post(envelope_record))
         .route("/api/v1/chat/photo-cards/{message_id}", patch(mark_photo))
         .route("/api/v1/chat/photos/{message_id}", get(get_photo))
         // axum 기본 2MB 제한을 끄고 사진 한도(10MB+1)는 직접 잰다.
         .layer(DefaultBodyLimit::disable())
+}
+
+/// 카드 JSON 검증 한 줄 (Python `exc.errors(include_input=False)`와 같아 입력을 담지 않음).
+fn record_detail(kind: &str, loc: Value, msg: String, ctx: Option<Value>) -> Value {
+    let mut out = serde_json::json!({"type": kind, "loc": loc, "msg": msg});
+    if let Some(ctx) = ctx {
+        out["ctx"] = ctx;
+    }
+    out
+}
+
+/// 카드의 필수 문자열 하나 (없음·형식·길이 순서로 본다).
+fn record_required_text(
+    obj: &Value,
+    field: &str,
+    loc: Value,
+    max: usize,
+    details: &mut Vec<Value>,
+) -> Option<String> {
+    match obj.get(field).unwrap_or(&Value::Null) {
+        Value::Null => {
+            details.push(record_detail(
+                "missing",
+                loc,
+                "Field required".to_string(),
+                None,
+            ));
+            None
+        }
+        Value::String(raw) => {
+            let len = raw.chars().count();
+            if len < 1 {
+                details.push(record_detail(
+                    "string_too_short",
+                    loc,
+                    "String should have at least 1 character".to_string(),
+                    Some(serde_json::json!({"min_length": 1})),
+                ));
+                None
+            } else if len > max {
+                details.push(record_detail(
+                    "string_too_long",
+                    loc,
+                    format!("String should have at most {max} characters"),
+                    Some(serde_json::json!({"max_length": max})),
+                ));
+                None
+            } else {
+                Some(raw.clone())
+            }
+        }
+        _ => {
+            details.push(record_detail(
+                "string_type",
+                loc,
+                "Input should be a valid string".to_string(),
+                None,
+            ));
+            None
+        }
+    }
+}
+
+/// 카드의 선택 문자열 하나 (null이면 없음, 길이는 잰다).
+fn record_optional_text(
+    obj: &Value,
+    field: &str,
+    loc: Value,
+    max: usize,
+    details: &mut Vec<Value>,
+) -> Option<Option<String>> {
+    match obj.get(field).unwrap_or(&Value::Null) {
+        Value::Null => Some(None),
+        Value::String(raw) => {
+            if raw.chars().count() > max {
+                details.push(record_detail(
+                    "string_too_long",
+                    loc,
+                    format!("String should have at most {max} characters"),
+                    Some(serde_json::json!({"max_length": max})),
+                ));
+                None
+            } else {
+                Some(Some(raw.clone()))
+            }
+        }
+        _ => {
+            details.push(record_detail(
+                "string_type",
+                loc,
+                "Input should be a valid string".to_string(),
+                None,
+            ));
+            None
+        }
+    }
+}
+
+/// 카드의 선택 정수 하나 (null이면 없음, 범위는 잰다).
+fn record_optional_int(
+    obj: &Value,
+    field: &str,
+    loc: Value,
+    min: i64,
+    max: i64,
+    details: &mut Vec<Value>,
+) -> Option<Option<i64>> {
+    match obj.get(field).unwrap_or(&Value::Null) {
+        Value::Null => Some(None),
+        Value::Number(n) => match n.as_i64() {
+            None => {
+                // 소수점 있는 수는 전용 문구 (pydantic 실측).
+                let (kind, msg) = if n.is_f64() {
+                    (
+                        "int_from_float",
+                        "Input should be a valid integer, got a number with a fractional part",
+                    )
+                } else {
+                    ("int_type", "Input should be a valid integer")
+                };
+                details.push(record_detail(kind, loc, msg.to_string(), None));
+                None
+            }
+            Some(v) => {
+                if v < min {
+                    details.push(record_detail(
+                        "greater_than_equal",
+                        loc,
+                        format!("Input should be greater than or equal to {min}"),
+                        Some(serde_json::json!({"ge": min})),
+                    ));
+                    None
+                } else if v > max {
+                    details.push(record_detail(
+                        "less_than_equal",
+                        loc,
+                        format!("Input should be less than or equal to {max}"),
+                        Some(serde_json::json!({"le": max})),
+                    ));
+                    None
+                } else {
+                    Some(Some(v))
+                }
+            }
+        },
+        _ => {
+            details.push(record_detail(
+                "int_type",
+                loc,
+                "Input should be a valid integer".to_string(),
+                None,
+            ));
+            None
+        }
+    }
+}
+
+/// 모달 약 하나를 검사한다 (파이썬 `EnvelopeRecordDrug`과 같은 순서).
+fn check_record_drug(
+    item: &Value,
+    index: usize,
+    details: &mut Vec<Value>,
+) -> Option<EnvelopeRecordDrug> {
+    if !item.is_object() {
+        details.push(record_detail(
+            "model_type",
+            serde_json::json!(["drugs", index]),
+            "Input should be an object".to_string(),
+            Some(serde_json::json!({"class_name": "EnvelopeRecordDrug"})),
+        ));
+        return None;
+    }
+    let at = |field: &str| serde_json::json!(["drugs", index, field]);
+    let name = record_required_text(item, "name", at("name"), 200, details);
+    let amount = record_optional_text(item, "amount", at("amount"), 20, details);
+    let unit = record_optional_text(item, "unit", at("unit"), 20, details);
+    let times_per_day =
+        record_optional_int(item, "times_per_day", at("times_per_day"), 1, 24, details);
+    let days = record_optional_int(item, "days", at("days"), 1, 3650, details);
+    let timing = record_optional_text(item, "timing", at("timing"), 50, details);
+    let imprint = record_optional_text(item, "imprint", at("imprint"), 80, details);
+    Some(EnvelopeRecordDrug {
+        name: name?,
+        amount: amount?,
+        unit: unit?,
+        times_per_day: times_per_day?,
+        days: days?,
+        timing: timing?,
+        imprint: imprint?,
+    })
+}
+
+/// 카드 JSON 글 하나를 검사한다 (파이썬 `EnvelopeRecordCard.model_validate_json`과 같음).
+fn parse_record_card(raw: &str) -> Result<EnvelopeRecordCard, AppError> {
+    let mut details = Vec::new();
+    let value: Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(exc) => {
+            details.push(record_detail(
+                "json_invalid",
+                serde_json::json!([]),
+                format!("Invalid JSON: {exc}"),
+                Some(serde_json::json!({"error": exc.to_string()})),
+            ));
+            return Err(
+                AppError::new("VALIDATION_ERROR", "찾은 약 목록이 올바르지 않아요.", 422)
+                    .with_details(serde_json::json!({"errors": details})),
+            );
+        }
+    };
+    if !value.is_object() {
+        details.push(record_detail(
+            "model_type",
+            serde_json::json!([]),
+            "Input should be an object".to_string(),
+            Some(serde_json::json!({"class_name": "EnvelopeRecordCard"})),
+        ));
+        return Err(record_card_error(details));
+    }
+    let mut kind = "envelope".to_string();
+    let mut drugs = Vec::new();
+    let mut dispense_date = None;
+    match value.get("kind").unwrap_or(&Value::Null) {
+        Value::Null => {}
+        Value::String(k) if k == "envelope" || k == "pill" => kind = k.clone(),
+        _ => details.push(record_detail(
+            "literal_error",
+            serde_json::json!(["kind"]),
+            "Input should be 'envelope' or 'pill'".to_string(),
+            Some(serde_json::json!({"expected": "'envelope' or 'pill'"})),
+        )),
+    }
+    match value.get("drugs").unwrap_or(&Value::Null) {
+        Value::Array(items) => {
+            if items.is_empty() {
+                details.push(record_detail(
+                    "too_short",
+                    serde_json::json!(["drugs"]),
+                    "List should have at least 1 item after validation, not 0".to_string(),
+                    Some(serde_json::json!({"field_type": "List", "min_length": 1, "actual_length": 0})),
+                ));
+            } else if items.len() > 30 {
+                details.push(record_detail(
+                    "too_long",
+                    serde_json::json!(["drugs"]),
+                    format!(
+                        "List should have at most 30 items after validation, not {}",
+                        items.len()
+                    ),
+                    Some(serde_json::json!({"field_type": "List", "max_length": 30, "actual_length": items.len()})),
+                ));
+            } else {
+                for (i, item) in items.iter().enumerate() {
+                    if let Some(d) = check_record_drug(item, i, &mut details) {
+                        drugs.push(d);
+                    }
+                }
+            }
+        }
+        Value::Null => details.push(record_detail(
+            "missing",
+            serde_json::json!(["drugs"]),
+            "Field required".to_string(),
+            None,
+        )),
+        _ => details.push(record_detail(
+            "list_type",
+            serde_json::json!(["drugs"]),
+            "Input should be a valid array".to_string(),
+            None,
+        )),
+    }
+    match value.get("dispense_date").unwrap_or(&Value::Null) {
+        Value::Null => {}
+        Value::String(d) => {
+            if d.len() != 8 || !d.bytes().all(|b| b.is_ascii_digit()) {
+                details.push(record_detail(
+                    "string_pattern_mismatch",
+                    serde_json::json!(["dispense_date"]),
+                    "String should match pattern '^\\d{8}$'".to_string(),
+                    Some(serde_json::json!({"pattern": "^\\d{8}$"})),
+                ));
+            } else {
+                dispense_date = Some(d.clone());
+            }
+        }
+        _ => details.push(record_detail(
+            "string_type",
+            serde_json::json!(["dispense_date"]),
+            "Input should be a valid string".to_string(),
+            None,
+        )),
+    }
+    if !details.is_empty() {
+        return Err(record_card_error(details));
+    }
+    Ok(EnvelopeRecordCard {
+        kind,
+        drugs,
+        dispense_date,
+    })
+}
+
+fn record_card_error(details: Vec<Value>) -> AppError {
+    AppError::new("VALIDATION_ERROR", "찾은 약 목록이 올바르지 않아요.", 422)
+        .with_details(serde_json::json!({"errors": details}))
+}
+
+/// 모달의 분석 결과를 그대로 대화에 남긴다 (모달이 이미 물어봐서 규칙을 태우지 않음).
+/// 분석한 사진(보기용으로 줄인 것)과 찾은 약 목록만 남긴다 — 사용자 말(사진) + 카드.
+async fn envelope_record(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+    mut multipart: Multipart,
+) -> Result<Json<EnvelopeRecorded>, AppError> {
+    use crate::validate as v;
+    let mut card_raw: Option<String> = None;
+    let mut image: Option<(Option<String>, Vec<u8>)> = None;
+    let mut question = String::new();
+    let mut conversation_id: Option<i64> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| AppError::new("VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "card" && card_raw.is_none() {
+            card_raw = Some(field.text().await.map_err(|_| {
+                AppError::new("VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422)
+            })?);
+        } else if name == IMAGE_FIELD && image.is_none() {
+            image = Some(read_capped(field).await?);
+        } else if name == "question" {
+            question = field.text().await.map_err(|_| {
+                AppError::new("VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422)
+            })?;
+        } else if name == "conversation_id" {
+            let raw = field.text().await.map_err(|_| {
+                AppError::new("VALIDATION_ERROR", "요청 값이 올바르지 않습니다.", 422)
+            })?;
+            conversation_id = Some(raw.parse::<i64>().map_err(|_| {
+                AppError::validation(Value::Array(vec![serde_json::json!({
+                    "type": "int_parsing",
+                    "loc": ["body", "conversation_id"],
+                    "msg": "Input should be a valid integer, unable to parse string as an integer",
+                    "input": raw,
+                })]))
+            })?);
+        }
+    }
+    // 글자 수 한도 (Python `Form(max_length=...)`와 같음).
+    if question.chars().count() > 2000 {
+        return Err(AppError::validation(Value::Array(vec![
+            v::string_too_long(v::bloc("question"), Value::String(question.clone()), 2000),
+        ])));
+    }
+    let Some(card_raw) = card_raw else {
+        return Err(AppError::validation(Value::Array(vec![v::missing(
+            v::bloc("card"),
+            v::redact_input("card", Value::Null),
+        )])));
+    };
+    if card_raw.chars().count() > 20000 {
+        return Err(AppError::validation(Value::Array(vec![
+            v::string_too_long(v::bloc("card"), Value::String(card_raw.clone()), 20000),
+        ])));
+    }
+    let (forms, consents, history) = repos(&state);
+    // 사진에서 읽은 약 정보를 남기므로 건강정보 동의가 있어야 한다.
+    if !services::consents::has_consent(
+        &forms,
+        &consents,
+        &auth.user.id.to_string(),
+        HEALTH_INFO_KEY,
+    )
+    .await?
+    {
+        return Err(AppError::new(
+            "CONSENT_REQUIRED",
+            "사진을 분석하려면 민감정보(건강정보) 수집·이용에 동의해야 해요.",
+            403,
+        ));
+    }
+    let parsed = parse_record_card(&card_raw)?;
+    if parsed.kind == "pill" && parsed.drugs.len() != 1 {
+        return Err(AppError::new(
+            "VALIDATION_ERROR",
+            "알약 사진은 후보 중 약 하나만 골라 남길 수 있어요.",
+            422,
+        ));
+    }
+    let mut photo = None;
+    if let Some((content_type, data)) = image {
+        images::check_image(content_type.as_deref(), data.len())?;
+        photo = tokio::task::spawn_blocking(move || images::shrink_photo(&data))
+            .await
+            .map_err(|_| AppError::internal())?;
+    }
+    let source = if parsed.kind == "pill" {
+        "pill_modal"
+    } else {
+        "envelope_modal"
+    };
+    let mut saved: std::collections::HashMap<String, Value> = serde_json::to_value(&parsed)
+        .map_err(|_| AppError::internal())?
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    saved.insert(
+        "question".to_string(),
+        Value::String(question.trim().to_string()),
+    );
+    saved.insert("source".to_string(), Value::String(source.to_string()));
+    let jobs = state.chat_jobs.clone();
+    let started = chat_jobs::save_photo_card(
+        &history,
+        &jobs,
+        auth.user.id,
+        conversation_id,
+        &question,
+        saved,
+        photo,
+    )
+    .await?;
+    Ok(Json(EnvelopeRecorded {
+        disclaimer: crate::schemas::common::default_disclaimer(),
+        conversation_id: started.conversation.id,
+        message_id: started.answer.id,
+    }))
 }
 
 pub fn openapi_router() -> OpenApiRouter<AppState> {

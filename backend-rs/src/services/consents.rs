@@ -5,7 +5,9 @@ use chrono::Utc;
 use crate::{
     errors::AppError,
     schemas::consents::{ConsentForm, PrivacyConsent},
-    services::repos::{CareVisits, ChatHistory, ConsentForms, Consents, Medications},
+    services::repos::{
+        AnalysisPhotos, CareVisits, ChatHistory, ConsentForms, Consents, Medications,
+    },
 };
 
 /// 건강정보 저장 동의 하나로 심평원 PDF 가져오기·약 봉투 사진을 함께 받는다.
@@ -58,8 +60,9 @@ pub async fn require_consent(
     .await
 }
 
-/// 동의 철회: 약속대로 저장된 진료·투약 정보와 채팅에 올린 사진을 함께 지운다.
+/// 동의 철회: 약속대로 저장된 진료·투약 정보와 채팅·알약·약봉투 검색에 올린 사진을 함께 지운다.
 /// 없으면 0건으로 성공한다. 대화(글)는 남기고 사진만 지운다.
+#[allow(clippy::too_many_arguments)]
 pub async fn withdraw_consent(
     forms: &ConsentForms,
     repo: &Consents,
@@ -68,12 +71,19 @@ pub async fn withdraw_consent(
     user_id: &str,
     key: &str,
     chat: &ChatHistory,
-) -> Result<(i64, i64, i64), AppError> {
+    analysis_photos: &AnalysisPhotos,
+) -> Result<(i64, i64, i64, i64), AppError> {
     get_form(forms, key).await?; // 없는 동의서면 404
     let deleted_meds = meds.delete_all(user_id).await?;
     let deleted_visits = visits.delete_all(user_id).await?;
     let uid: i64 = user_id.parse().unwrap_or(0);
     let deleted_photos = chat.delete_user_photos(uid).await?;
+    let deleted_analysis = analysis_photos.delete_user(uid).await?;
     repo.delete(user_id, key).await?;
-    Ok((deleted_meds, deleted_visits, deleted_photos))
+    Ok((
+        deleted_meds,
+        deleted_visits,
+        deleted_photos,
+        deleted_analysis,
+    ))
 }

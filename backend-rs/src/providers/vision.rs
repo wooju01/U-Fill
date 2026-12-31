@@ -408,10 +408,9 @@ impl LlamaVision {
     pub async fn read_look(&self, image: &[u8]) -> Result<(PillLook, bool), AppError> {
         // 디코드·리사이즈 CPU 작업을 별 스레드로 (워커 점유 방지).
         let owned = image.to_vec();
-        let (jpeg, brightened) =
-            tokio::task::spawn_blocking(move || prepare_image(&owned))
-                .await
-                .map_err(|_| AppError::internal())??;
+        let (jpeg, brightened) = tokio::task::spawn_blocking(move || prepare_image(&owned))
+            .await
+            .map_err(|_| AppError::internal())??;
         let data = self
             .ask(&jpeg, PILL_LOOK, pill_look_schema(), "겉모습")
             .await?;

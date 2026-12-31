@@ -475,3 +475,122 @@ fn pharmacy_cache_ttl_and_limit() {
     assert_eq!(pharmacy::AREA_TTL_SECONDS, 6.0 * 3600.0);
     assert_eq!(pharmacy::AREA_CACHE_MAX_ITEMS, 40);
 }
+
+// 스텁 공공 API: 받는 요청을 세고 정해진 본문을 돌려준다 (loopback만, 외부망 없음).
+fn stub_api(body: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_in = calls.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버를 열어야 한다");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("주소가 있어야 한다")
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(8) {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = vec![0u8; 4096];
+            if stream.read(&mut buf).is_err() {
+                continue;
+            }
+            calls_in.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body,
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (url, calls)
+}
+
+fn dur_client(url: &str) -> public_data::dur::DurApiClient {
+    public_data::dur::DurApiClient::new(url, "k", 5.0, 1).expect("DUR 클라이언트")
+}
+
+#[tokio::test]
+async fn etc_otc_prefers_permit_then_dur() {
+    // Python test_etc_otc_fill.py와 같은 계약: 허가정보 → 없으면 DUR, 둘 다 없으면 None.
+    let (permit_url, permit_calls) = stub_api(
+        r#"{"body": {"items": [{"ITEM_SEQ": "1", "ETC_OTC_CODE": "일반의약품"}]}}"#.to_string(),
+    );
+    let (dur_url, dur_calls) = stub_api(
+        r#"{"header": {"resultCode": "00"}, "body": {"totalCount": 1, "items": [{"ITEM_SEQ": "1", "ETC_OTC_CODE": "전문의약품"}]}}"#
+            .to_string(),
+    );
+    let label = drug_label::MfdsDrugLabel::new(
+        "http://e",
+        &permit_url,
+        "key",
+        5.0,
+        Some(dur_client(&dur_url)),
+    );
+    // 허가정보에서 찾으면 DUR은 부르지 않는다.
+    assert_eq!(label.etc_otc_of("1").await.as_deref(), Some("일반의약품"));
+    assert_eq!(dur_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // 허가정보에 없으면 DUR에서 찾는다.
+    let (empty_url, _) = stub_api(r#"{"body": {"items": []}}"#.to_string());
+    let label = drug_label::MfdsDrugLabel::new(
+        "http://e",
+        &empty_url,
+        "key",
+        5.0,
+        Some(dur_client(&dur_url)),
+    );
+    assert_eq!(label.etc_otc_of("1").await.as_deref(), Some("전문의약품"));
+
+    // 다른 품목번호 행은 무시하고 DUR로 넘어간다.
+    let (other_url, _) = stub_api(
+        r#"{"body": {"items": [{"ITEM_SEQ": "2", "ETC_OTC_CODE": "전문의약품"}]}}"#.to_string(),
+    );
+    let label = drug_label::MfdsDrugLabel::new(
+        "http://e",
+        &other_url,
+        "key",
+        5.0,
+        Some(dur_client(&dur_url)),
+    );
+    assert_eq!(label.etc_otc_of("1").await.as_deref(), Some("전문의약품"));
+
+    // 둘 다 없으면 None (짐작하지 않음).
+    let (dur_empty_url, _) = stub_api(
+        r#"{"header": {"resultCode": "00"}, "body": {"totalCount": 0, "items": []}}"#.to_string(),
+    );
+    let label = drug_label::MfdsDrugLabel::new(
+        "http://e",
+        &empty_url,
+        "key",
+        5.0,
+        Some(dur_client(&dur_empty_url)),
+    );
+    assert_eq!(label.etc_otc_of("1").await, None);
+    // DUR 없이도 None.
+    let label = drug_label::MfdsDrugLabel::new("http://e", &empty_url, "key", 5.0, None);
+    assert_eq!(label.etc_otc_of("1").await, None);
+    // 키·번호 없으면 호출 없이 None.
+    let label = drug_label::MfdsDrugLabel::new("http://e", &permit_url, "", 5.0, None);
+    assert_eq!(label.etc_otc_of("1").await, None);
+    assert_eq!(label.etc_otc_of("").await, None);
+    assert!(
+        permit_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+        "허가정보를 실제로 불렀어야 한다"
+    );
+}
+
+#[tokio::test]
+async fn dur_fetch_etc_otc_matches_empty_seq_rule() {
+    // 품목번호가 비어 있는 행도 일치로 본다 (Python과 같음).
+    let (url, _) = stub_api(
+        r#"{"header": {"resultCode": "00"}, "body": {"totalCount": 1, "items": [{"ITEM_SEQ": "", "ETC_OTC_CODE": "일반의약품"}]}}"#
+            .to_string(),
+    );
+    assert_eq!(
+        dur_client(&url).fetch_etc_otc("9").await.unwrap(),
+        "일반의약품"
+    );
+}

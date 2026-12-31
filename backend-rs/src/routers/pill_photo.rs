@@ -1,6 +1,7 @@
 //! 알약 사진으로 약 찾기. Python `routers/pill_photo.py`의 대응이다.
 //!
-//! ① 겉모습·② 각인은 multipart 사진, ③ 약 찾기는 JSON(각인 고침)이다. 사진은 저장하지 않는다.
+//! ① 겉모습·② 각인은 multipart 사진, ③ 약 찾기는 JSON(각인 고침)이다.
+//! ①이 끝나면 앞·뒷면 사진을 줄여 남긴다 (건강정보 동의 필요, Python과 같음).
 //! multipart 수신·10MB+1 본문 한도·413은 여기서, 분석(`crate::services::pill_photo`)은
 //! ③만 실서비스 어댑터로 붙여 `spawn_blocking` 없이 바로 기다린다
 //! (저장소 특성이 비동기라 블록하지 않는다). 앞면은 필수, 뒷면은 선택이다 (파일 이름이 없으면 없는 걸로 본다).
@@ -20,13 +21,43 @@ use crate::{
     schemas::pill::{
         PillCandidatesRequest, PillCandidatesResponse, PillImprintResponse, PillLookResponse,
     },
-    services::{self, images},
+    services::{
+        self, analysis_photos as photo_store, images,
+        repos::{AnalysisPhotos, ConsentForms, Consents},
+    },
     state::AppState,
 };
+
+/// 동의·분석 사진 저장소 묶음. mock이면 메모리, 아니면 SQL이다.
+fn repos(state: &AppState) -> (ConsentForms, Consents, AnalysisPhotos) {
+    if state.use_mock_db() {
+        (
+            ConsentForms::Mock(state.mem.consent_forms.clone()),
+            Consents::Mock(state.mem.consents.clone()),
+            AnalysisPhotos::Mock(state.mem.analysis_photos.clone()),
+        )
+    } else {
+        let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
+        (
+            ConsentForms::Sql(
+                crate::repositories::consents::SqlConsentFormsRepository::new(pool.clone()),
+            ),
+            Consents::Sql(crate::repositories::consents::SqlConsentsRepository::new(
+                pool.clone(),
+            )),
+            AnalysisPhotos::Sql(
+                crate::repositories::analysis_photos::SqlAnalysisPhotosRepository::new(pool),
+            ),
+        )
+    }
+}
 
 /// 앞면·뒷면 사진 필드 이름. Python `read_look(front, back)`·`read_imprint(front, back, ...)`와 같다.
 const FRONT_FIELD: &str = "front";
 const BACK_FIELD: &str = "back";
+/// 저장용 원래 사진 필드 이름. Python `front_photo`·`back_photo`와 같다.
+const FRONT_PHOTO_FIELD: &str = "front_photo";
+const BACK_PHOTO_FIELD: &str = "back_photo";
 /// 세워 보낸 여부 필드 이름. Python `front_turned`·`back_turned`와 같다.
 const FRONT_TURNED_FIELD: &str = "front_turned";
 const BACK_TURNED_FIELD: &str = "back_turned";
@@ -91,12 +122,24 @@ fn parse_turned(text: &str) -> Result<bool, AppError> {
     }
 }
 
-/// 앞면(필수)·뒷면(선택) 사진과 세워 보낸 여부를 꺼내 검사한다.
+/// 앞면(필수)·뒷면(선택) 사진과 세워 보낸 여부, 저장용 원래 사진을 꺼내 검사한다.
 async fn receive_photos(
     multipart: &mut Multipart,
-) -> Result<(Vec<u8>, Option<Vec<u8>>, bool, bool), AppError> {
+) -> Result<
+    (
+        Vec<u8>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        bool,
+        bool,
+    ),
+    AppError,
+> {
     let mut front: Option<(Option<String>, Vec<u8>)> = None;
     let mut back: Option<(Option<String>, Vec<u8>)> = None;
+    let mut front_photo: Option<(Option<String>, Vec<u8>)> = None;
+    let mut back_photo: Option<(Option<String>, Vec<u8>)> = None;
     let mut front_turned = false;
     let mut back_turned = false;
     while let Some(field) = multipart
@@ -115,6 +158,10 @@ async fn receive_photos(
             front = Some(read_capped(field).await?);
         } else if name == BACK_FIELD && has_name && back.is_none() {
             back = Some(read_capped(field).await?);
+        } else if name == FRONT_PHOTO_FIELD && has_name && front_photo.is_none() {
+            front_photo = Some(read_capped(field).await?);
+        } else if name == BACK_PHOTO_FIELD && has_name && back_photo.is_none() {
+            back_photo = Some(read_capped(field).await?);
         } else {
             // 모르는 칸은 버린다.
             let _ = field.bytes().await;
@@ -135,25 +182,58 @@ async fn receive_photos(
         }
         None => None,
     };
-    Ok((data, back_data, front_turned, back_turned))
+    // 저장용 원래 사진은 앞면 것이 있을 때만 쓴다 (Python과 같음).
+    let (full_front, full_back) = match front_photo {
+        Some((content_type, data)) => {
+            images::check_image(content_type.as_deref(), data.len())?;
+            let back_full = match back_photo {
+                Some((content_type, data)) => {
+                    images::check_image(content_type.as_deref(), data.len())?;
+                    Some(data)
+                }
+                None => None,
+            };
+            (Some(data), back_full)
+        }
+        None => (None, None),
+    };
+    Ok((
+        data,
+        back_data,
+        full_front,
+        full_back,
+        front_turned,
+        back_turned,
+    ))
 }
 
 /// 전체 받기 중복 실행 방지. Python `_pill_refresh_lock`과 같다.
 static REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// ① 겉모습(모양·색·분할선·제형, Qwen3.5-4B). 앞면 필수·뒷면 선택.
+/// 끝나면 앞·뒷면 사진을 줄여 저장한다 (Python과 같음).
 async fn read_look(
     State(state): State<AppState>,
-    axum::Extension(_auth): axum::Extension<AuthContext>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     mut multipart: Multipart,
 ) -> Result<Json<PillLookResponse>, AppError> {
-    let (front, back, _, _) = receive_photos(&mut multipart).await?;
+    let (front, back, full_front, full_back, _, _) = receive_photos(&mut multipart).await?;
+    let (forms, consents, photos) = repos(&state);
+    photo_store::require_photo_consent(&forms, &consents, auth.user.id).await?;
     // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
     // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
     let photo_gate = state.photo_gate.clone();
     let permit = photo_gate.enter().await?;
     let vision = make_vision(&state.settings);
     let out = services::pill_photo::read_look(&vision, &front, back.as_deref()).await?;
+    let front_save = full_front.as_deref().unwrap_or(&front);
+    photo_store::save_photo(&photos, auth.user.id, "pill_front", Some(front_save)).await;
+    let back_save = full_back.as_deref().or(if full_front.is_none() {
+        back.as_deref()
+    } else {
+        None
+    });
+    photo_store::save_photo(&photos, auth.user.id, "pill_back", back_save).await;
     permit.complete(false);
     Ok(Json(out))
 }
@@ -164,7 +244,7 @@ async fn read_imprint(
     axum::Extension(_auth): axum::Extension<AuthContext>,
     mut multipart: Multipart,
 ) -> Result<Json<PillImprintResponse>, AppError> {
-    let (front, back, front_turned, back_turned) = receive_photos(&mut multipart).await?;
+    let (front, back, _, _, front_turned, back_turned) = receive_photos(&mut multipart).await?;
     // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
     // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
     let photo_gate = state.photo_gate.clone();

@@ -17,9 +17,7 @@ use ufill::{
     services::{
         mock_data,
         search::{has_public_api, load_targets, looks_like_product_name},
-        search_stream::{
-            ApiOutcome, RealApiResult, unified_search_stream_live,
-        },
+        search_stream::{ApiOutcome, RealApiResult, unified_search_stream_live},
     },
 };
 
@@ -48,17 +46,13 @@ fn types(events: &[serde_json::Value]) -> Vec<&str> {
 
 /// mock 임베딩 (네트워크 없이 고정 벡터).
 fn mock_embedder() -> ufill::providers::embedding::Embedding {
-    let settings = ufill::config::Settings::from_map(&common::mock_vars(), false)
-        .expect("mock 설정");
+    let settings =
+        ufill::config::Settings::from_map(&common::mock_vars(), false).expect("mock 설정");
     ufill::providers::embedding::make_embedding(&settings)
 }
 
 /// 빈 API (키 없을 때처럼 아무 것도 안 돌려준다).
-async fn empty_api(
-    _name: String,
-    _kind: Option<String>,
-    _permit_only: bool,
-) -> Vec<RealApiResult> {
+async fn empty_api(_name: String, _kind: Option<String>, _permit_only: bool) -> Vec<RealApiResult> {
     Vec::new()
 }
 
@@ -143,10 +137,7 @@ async fn 실DB_늦은_API는_늦음안내_뒤에_의미검색으로_간다() {
         _kind: Option<String>,
         _permit_only: bool,
     ) -> Vec<RealApiResult> {
-        vec![(
-            "식약처 e약은요".to_string(),
-            ApiOutcome::Late,
-        )]
+        vec![("식약처 e약은요".to_string(), ApiOutcome::Late)]
     }
     // 띄어쓰기가 있어야 의미 검색으로 간다.
     let events = unified_search_stream_live(
@@ -178,10 +169,7 @@ async fn 실DB_실패한_API는_실패안내_뒤에_의미검색으로_간다() 
         _kind: Option<String>,
         _permit_only: bool,
     ) -> Vec<RealApiResult> {
-        vec![(
-            "식약처 e약은요".to_string(),
-            ApiOutcome::Failed,
-        )]
+        vec![("식약처 e약은요".to_string(), ApiOutcome::Failed)]
     }
     let events = unified_search_stream_live(
         "머리 아플 때 먹는 약",
@@ -227,7 +215,11 @@ async fn 실DB_증상낱말은_API없이_word뒤에_semantic으로_간다() {
         Some(counting_api),
     )
     .await;
-    assert_eq!(CALLS.load(Ordering::SeqCst), 0, "증상은 API를 부르면 안 된다");
+    assert_eq!(
+        CALLS.load(Ordering::SeqCst),
+        0,
+        "증상은 API를 부르면 안 된다"
+    );
     assert_eq!(types(&events), vec!["hits", "done"]);
     assert_eq!(events[0]["stage"], "semantic");
 }
@@ -297,7 +289,11 @@ async fn 실DB_질병낱말은_API없이_word먼저_낸다() {
         Some(counting_api),
     )
     .await;
-    assert_eq!(CALLS.load(Ordering::SeqCst), 0, "질병 낱말은 API를 부르면 안 된다");
+    assert_eq!(
+        CALLS.load(Ordering::SeqCst),
+        0,
+        "질병 낱말은 API를 부르면 안 된다"
+    );
     assert_eq!(types(&events), vec!["hits", "hits", "done"]);
     assert_eq!(events[0]["stage"], "word");
     assert_eq!(events[1]["stage"], "semantic");
@@ -365,8 +361,8 @@ fn 로드대상이_종류별로_갈린다() {
 /// 키가 없으면 공공 API가 없는 것으로 본다 (오류가 아니라 안내로 떨어지게).
 #[test]
 fn 키없으면_공개API없음으로_본다() {
-    let settings = ufill::config::Settings::from_map(&common::mock_vars(), false)
-        .expect("mock 설정");
+    let settings =
+        ufill::config::Settings::from_map(&common::mock_vars(), false).expect("mock 설정");
     assert!(!has_public_api(&settings, Some("human")));
     assert!(!has_public_api(&settings, Some("animal")));
     assert!(!has_public_api(&settings, None));
@@ -379,8 +375,8 @@ async fn 키없으면_실시간조회가_빈목록으로_떨어진다() {
         .max_connections(1)
         .connect_lazy("postgresql://localhost/ufill_test")
         .expect("lazy 풀");
-    let settings = ufill::config::Settings::from_map(&common::mock_vars(), false)
-        .expect("mock 설정");
+    let settings =
+        ufill::config::Settings::from_map(&common::mock_vars(), false).expect("mock 설정");
     // 제품명처럼 보여도 키가 없어 부르지 않는다.
     let out = ufill::services::search_stream::real_api_search(
         &pool,
@@ -424,8 +420,7 @@ async fn 라우터_DB모드는_501이_아니다() {
     // DB 모드인데 풀이 없으면 501이 아니라 500이다 (501 제거 확인, DB·네트워크 없음).
     let mut vars = common::mock_vars();
     vars.insert("MOCK_DRUG_DB".to_string(), "false".to_string());
-    let settings =
-        ufill::config::Settings::from_map(&vars, false).expect("DB 모드 설정");
+    let settings = ufill::config::Settings::from_map(&vars, false).expect("DB 모드 설정");
     let state = ufill::state::AppState::new_mock(settings);
     assert!(state.pool.is_none());
     let db_app = ufill::routers::search_stream::router()

@@ -234,6 +234,83 @@ async fn live_embedding_once() {
     assert_eq!(vectors[0].len(), 1024);
 }
 
+#[tokio::test]
+async fn mock_chat_json_stream_matches_base_fallback() {
+    // enum 노출: mock은 chat_json(None) → 빈 조각 하나 (Python base와 같음).
+    let provider = llm::make_llm(&mock_settings(), None);
+    let turns = [llm::ChatTurn::user("계획")];
+    let schema = json!({"type": "object"});
+    assert_eq!(
+        provider
+            .chat_json("s", &turns, &schema, None, false)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        provider
+            .chat_json_stream("s", &turns, &schema, None)
+            .await
+            .unwrap(),
+        vec![String::new()]
+    );
+    assert_eq!(
+        provider
+            .chat_json_stream_parts("s", &turns, &schema, None)
+            .await
+            .unwrap(),
+        vec![("answer".to_string(), String::new())]
+    );
+}
+
+#[tokio::test]
+async fn live_chat_json_no_think_sends_zero_budget() {
+    // no_think 공개 인자: 생각을 켜고 예산 0을 붙여 보낸다. 스텁이 받은 본문으로 확인한다.
+    use std::io::{Read, Write};
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen_in = seen.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버");
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = vec![0u8; 8192];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+            if let Some(pos) = raw.find("\r\n\r\n") {
+                *seen_in.lock().unwrap() = raw[pos + 4..].to_string();
+            }
+            let body = r#"{"choices": [{"message": {"content": "{\"a\": 1}"}}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body,
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let live = llm::LlamaCppLlm::new(&url, "", 5.0, 192, 0, 0, 0.0);
+    let turns = [llm::ChatTurn::user("계획")];
+    let schema = json!({"type": "object"});
+    let got = live
+        .chat_json("s", &turns, &schema, None, true)
+        .await
+        .unwrap();
+    assert_eq!(got, Some(json!({"a": 1})));
+    let sent: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()).unwrap();
+    assert_eq!(sent["thinking_budget_tokens"], json!(0));
+    assert_eq!(sent["chat_template_kwargs"]["enable_thinking"], json!(true));
+    // no_think 없으면 예산 키를 붙이지 않는다.
+    live.chat_json("s", &turns, &schema, None, false)
+        .await
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()).unwrap();
+    assert!(sent.get("thinking_budget_tokens").is_none(), "{sent}");
+}
+
 /// B 묶음: 업스트림 오류 본문은 클라이언트에 내보내지 않고 상태만 남긴다.
 #[test]
 fn status_error_hides_body_keeps_status() {

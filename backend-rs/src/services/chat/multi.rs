@@ -560,6 +560,7 @@ pub async fn _multi_drug_events(
             suggestions,
             links: vec![],
             emergency: false,
+            place_map: None,
         };
         return Ok((events, response));
     }
@@ -591,6 +592,7 @@ pub async fn _multi_drug_events(
         suggestions: unsure_suggestions(&unsure),
         links: vec![],
         emergency: false,
+        place_map: None,
     };
     Ok((events, response))
 }

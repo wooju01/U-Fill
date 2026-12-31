@@ -66,11 +66,7 @@ pub fn test_app() -> axum::Router {
 /// 가입·승인·로그인해서 Bearer 헤더를 만든다. 매번 새 앱 상태라 id는 1부터다.
 /// 가입은 `pending`이라 테스트에서 승인한 뒤 로그인한다.
 #[allow(dead_code)]
-pub async fn login_header(
-    state: &AppState,
-    app: &axum::Router,
-    login_id: &str,
-) -> String {
+pub async fn login_header(state: &AppState, app: &axum::Router, login_id: &str) -> String {
     use axum::{
         body::{Body, to_bytes},
         extract::Request,

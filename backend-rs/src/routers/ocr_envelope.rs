@@ -32,11 +32,36 @@ use crate::{
     repositories::drugs::{SqlDrugsRepository, compact_name},
     schemas::ocr::{OcrEnvelopeEvent, OcrEnvelopeResponse},
     services::{
-        self, images,
+        self, analysis_photos as photo_store, images,
         ocr::{Lookup, NearQuery, is_front_match},
+        repos::{AnalysisPhotos, ConsentForms, Consents},
     },
     state::AppState,
 };
+
+/// 동의·분석 사진 저장소 묶음. mock이면 메모리, 아니면 SQL이다.
+fn repos(state: &AppState) -> (ConsentForms, Consents, AnalysisPhotos) {
+    if state.use_mock_db() {
+        (
+            ConsentForms::Mock(state.mem.consent_forms.clone()),
+            Consents::Mock(state.mem.consents.clone()),
+            AnalysisPhotos::Mock(state.mem.analysis_photos.clone()),
+        )
+    } else {
+        let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
+        (
+            ConsentForms::Sql(
+                crate::repositories::consents::SqlConsentFormsRepository::new(pool.clone()),
+            ),
+            Consents::Sql(crate::repositories::consents::SqlConsentsRepository::new(
+                pool.clone(),
+            )),
+            AnalysisPhotos::Sql(
+                crate::repositories::analysis_photos::SqlAnalysisPhotosRepository::new(pool),
+            ),
+        )
+    }
+}
 
 use super::deps::{RequestCatalog, RequestJobs, RequestOcr};
 
@@ -101,18 +126,22 @@ async fn receive_image(multipart: &mut Multipart) -> Result<Vec<u8>, AppError> {
 }
 
 /// 약 봉투 사진 분석. 사진 검사가 끝나면 동기 분석을 별 스레드에서 돌린다.
+/// 끝나면 보기용으로 줄인 사진을 남긴다 (Python과 같음).
 async fn analyze_envelope(
     State(state): State<AppState>,
-    axum::Extension(_auth): axum::Extension<AuthContext>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     mut multipart: Multipart,
 ) -> Result<Json<OcrEnvelopeResponse>, AppError> {
     let data = receive_image(&mut multipart).await?;
+    let (forms, consents, photos) = repos(&state);
+    photo_store::require_photo_consent(&forms, &consents, auth.user.id).await?;
     // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
     // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
     // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
     let photo_gate = state.photo_gate.clone();
     let permit = photo_gate.enter().await?;
     let handle = Handle::current();
+    let save_data = data.clone();
     let (result, sql_error) = tokio::task::spawn_blocking(move || {
         let catalog = RequestCatalog::of(&state, handle.clone());
         let jobs = RequestJobs::of(&state, handle.clone());
@@ -130,6 +159,7 @@ async fn analyze_envelope(
         return Err(err);
     }
     let out = result?;
+    photo_store::save_photo(&photos, auth.user.id, "envelope", Some(&save_data)).await;
     permit.complete(false);
     Ok(Json(out))
 }
@@ -138,11 +168,13 @@ async fn analyze_envelope(
 /// NDJSON 한 줄씩 보낸다 (줄 순서·형식이 게이트다).
 async fn analyze_envelope_stream(
     State(state): State<AppState>,
-    axum::Extension(_auth): axum::Extension<AuthContext>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     axum::Extension(request_id): axum::Extension<RequestId>,
     mut multipart: Multipart,
 ) -> Result<Response, AppError> {
     let data = receive_image(&mut multipart).await?;
+    let (forms, consents, photos) = repos(&state);
+    photo_store::require_photo_consent(&forms, &consents, auth.user.id).await?;
     // 사진 동시 상한: 줄이 꽉 찼거나 오래 기다리면 429. 성공 지점에서만
     // `complete`를 부르고, 그 밖(`?`·실패 반환·패닉·취소)은 떨굴 때 오류로 친다.
     // `Arc`를 떼어 잡는다: 아래 `spawn_blocking`이 `state`를 옮기기 때문이다.
@@ -150,7 +182,8 @@ async fn analyze_envelope_stream(
     let permit = photo_gate.enter().await?;
     let handle = Handle::current();
     let request_id = request_id.0.clone();
-    let (events, sql_error) = tokio::task::spawn_blocking(move || {
+    let save_data = data.clone();
+    let (events, succeeded, sql_error) = tokio::task::spawn_blocking(move || {
         let catalog = RequestCatalog::of(&state, handle.clone());
         let jobs = RequestJobs::of(&state, handle.clone());
         let mut lookup = EnvelopeLookup::for_request(&state, handle.clone());
@@ -166,18 +199,23 @@ async fn analyze_envelope_stream(
             None,
             &mut |event: OcrEnvelopeEvent| events.push(event),
         );
+        let succeeded = result.is_ok();
         if let Err(err) = result
             && events.last().is_none_or(|last| last.event_type != "error")
         {
             events.push(services::ocr::error_event(&err, ""));
         }
         let sql_error = catalog.take_error().or_else(|| jobs.take_error());
-        (events, sql_error)
+        (events, succeeded, sql_error)
     })
     .await
     .map_err(|_| AppError::internal())?;
     if let Some(err) = sql_error {
         return Err(err);
+    }
+    // 분석에 성공했을 때만 보기용으로 줄인 사진을 남긴다 (Python과 같음).
+    if succeeded {
+        photo_store::save_photo(&photos, auth.user.id, "envelope", Some(&save_data)).await;
     }
     // 오류 줄의 빈 `request_id`를 채운다 (Python이 서버에서 채우는 것과 같음).
     let mut lines = Vec::with_capacity(events.len());
@@ -397,11 +435,13 @@ fn label_to_fetched(label: &drug_label::DrugLabel) -> ProviderDrug {
         updated_at: label.updated_at,
         sections: merged
             .into_iter()
-            .map(|(section_type, bodies)| crate::schemas::drugs::DrugSection {
-                section_type,
-                body: bodies.join("\n"),
-                source: label.source.clone(),
-            })
+            .map(
+                |(section_type, bodies)| crate::schemas::drugs::DrugSection {
+                    section_type,
+                    body: bodies.join("\n"),
+                    source: label.source.clone(),
+                },
+            )
             .collect(),
         ingredients: label.ingredients.clone(),
         efficacy_group: None,
@@ -504,8 +544,7 @@ async fn lookup_one_term(
     if !settings.dur_api_url.is_empty() && !settings.dur_api_key.is_empty() {
         let fetched = match dur::make_dur_client(&settings) {
             Ok(client) => {
-                match tokio::time::timeout_at(deadline, client.search_by_name(&term, limit)).await
-                {
+                match tokio::time::timeout_at(deadline, client.search_by_name(&term, limit)).await {
                     Ok(Ok(found)) => Some(found),
                     _ => None,
                 }
@@ -528,8 +567,7 @@ async fn lookup_one_term(
     if !settings.e_drug_api_url.is_empty() && !settings.data_go_kr_api_key.is_empty() {
         let fetched = match e_drug::make_e_drug_client(&settings) {
             Ok(client) => {
-                match tokio::time::timeout_at(deadline, client.search_by_name(&term, limit)).await
-                {
+                match tokio::time::timeout_at(deadline, client.search_by_name(&term, limit)).await {
                     Ok(Ok(found)) => Some(found),
                     _ => None,
                 }
@@ -638,7 +676,9 @@ impl Lookup for EnvelopeLookup {
         // 사진을 크게 다시 읽고 온 조회(그 사이 오래 지남)는 마감을 새로 잰다.
         let now = Instant::now();
         if self.deadline.is_none()
-            || self.last_end.is_some_and(|e| now.duration_since(e) > ENVELOPE_WAIT_RESET)
+            || self
+                .last_end
+                .is_some_and(|e| now.duration_since(e) > ENVELOPE_WAIT_RESET)
         {
             self.deadline = Some(now + ENVELOPE_API_WAIT);
         }

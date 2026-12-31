@@ -132,10 +132,7 @@ pub async fn load_by_name_real(
         return 0;
     }
     // 같은 검색을 짧은 시간에 되풀이하면 API를 부르지 않는다.
-    let key = (
-        kind.unwrap_or("all").to_string(),
-        name.to_lowercase(),
-    );
+    let key = (kind.unwrap_or("all").to_string(), name.to_lowercase());
     {
         let mut seen = LOOKED_UP.lock().expect("잠금 오류");
         if let Some(at) = seen.get(&key)
@@ -172,7 +169,11 @@ async fn load_human_by_name(
                     saved += store_fetched(repo, found, "human", e_drug::SOURCE).await;
                 }
                 Err(error) => {
-                    tracing::warn!("공공 API 실시간 조회 실패: {} ({})", e_drug::SOURCE, error.message);
+                    tracing::warn!(
+                        "공공 API 실시간 조회 실패: {} ({})",
+                        e_drug::SOURCE,
+                        error.message
+                    );
                 }
             },
             Err(_) => {}
@@ -185,7 +186,11 @@ async fn load_human_by_name(
                     saved += store_fetched(repo, found, "human", dur::SOURCE).await;
                 }
                 Err(error) => {
-                    tracing::warn!("공공 API 실시간 조회 실패: {} ({})", dur::SOURCE, error.message);
+                    tracing::warn!(
+                        "공공 API 실시간 조회 실패: {} ({})",
+                        dur::SOURCE,
+                        error.message
+                    );
                 }
             },
             Err(_) => {}
@@ -218,7 +223,12 @@ async fn load_animal_by_name(
                     continue;
                 }
                 let has = repo.has_drug(&d.item_code).await.unwrap_or(true);
-                if has && repo.has_source(&d.item_code, animal::SOURCE).await.unwrap_or(true) {
+                if has
+                    && repo
+                        .has_source(&d.item_code, animal::SOURCE)
+                        .await
+                        .unwrap_or(true)
+                {
                     continue;
                 }
                 if !has && d.permit_status.is_none() {
@@ -229,14 +239,22 @@ async fn load_animal_by_name(
                     Ok(stored) => stored,
                     Err(_) => continue,
                 };
-                if repo.save_drug("animal", stored, animal::SOURCE, vec![]).await.is_ok() {
+                if repo
+                    .save_drug("animal", stored, animal::SOURCE, vec![])
+                    .await
+                    .is_ok()
+                {
                     saved += 1;
                 }
             }
             saved
         }
         Err(error) => {
-            tracing::warn!("공공 API 실시간 조회 실패: {} ({})", animal::SOURCE, error.message);
+            tracing::warn!(
+                "공공 API 실시간 조회 실패: {} ({})",
+                animal::SOURCE,
+                error.message
+            );
             0
         }
     }

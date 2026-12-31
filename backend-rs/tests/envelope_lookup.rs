@@ -208,12 +208,14 @@ async fn with_api_keys_builds_lookup_without_network() {
 #[test]
 fn availability_needs_one_human_source() {
     assert!(!envelope_lookup_available(&settings_with(&[])));
-    assert!(envelope_lookup_available(
-        &settings_with(&[("DATA_GO_KR_API_KEY", "k")]),
-    ));
-    assert!(envelope_lookup_available(
-        &settings_with(&[("DUR_API_URL", "http://x"), ("DUR_API_KEY", "k")]),
-    ));
+    assert!(envelope_lookup_available(&settings_with(&[(
+        "DATA_GO_KR_API_KEY",
+        "k"
+    )]),));
+    assert!(envelope_lookup_available(&settings_with(&[
+        ("DUR_API_URL", "http://x"),
+        ("DUR_API_KEY", "k")
+    ]),));
 }
 
 #[test]
@@ -249,7 +251,10 @@ fn near_filter_keeps_matching_products_only() {
         vec![fetched("동광록시트로마이신정"), fetched("게보린정")],
     );
     assert_eq!(
-        found.iter().map(|d| d.product_name.clone()).collect::<Vec<_>>(),
+        found
+            .iter()
+            .map(|d| d.product_name.clone())
+            .collect::<Vec<_>>(),
         vec!["동광록시트로마이신정".to_string()]
     );
     let blank: HashMap<String, NearQuery> = HashMap::from([(
@@ -265,7 +270,10 @@ fn near_filter_keeps_matching_products_only() {
         vec![fetched("푸링정"), fetched("푸푸링정"), fetched("게보린정")],
     );
     assert_eq!(
-        found.iter().map(|d| d.product_name.clone()).collect::<Vec<_>>(),
+        found
+            .iter()
+            .map(|d| d.product_name.clone())
+            .collect::<Vec<_>>(),
         vec!["푸링정".to_string()]
     );
     // 조건 없는 검색어는 그대로 둔다.
@@ -288,16 +296,21 @@ fn analyze_envelope_calls_lookup_and_verifies() {
         },
     };
     // 조회가 없으면 확인되지 않는다 (기존 동작 유지).
-    let before = analyze_envelope(&ocr, &jobs, &catalog, &PNG, None::<&mut FakeLookup<'_>>, None, None)
-        .expect("조회 없는 분석은 성공");
+    let before = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        None::<&mut FakeLookup<'_>>,
+        None,
+        None,
+    )
+    .expect("조회 없는 분석은 성공");
     assert!(!before.drugs[0].verified);
     // 조회가 약을 넣으면 같은 사진이 확인된다.
     let mut lookup = FakeLookup {
         asked: RefCell::new(Vec::new()),
-        add_on: HashMap::from([(
-            "타이레".to_string(),
-            vec!["타이레놀정".to_string()],
-        )]),
+        add_on: HashMap::from([("타이레".to_string(), vec!["타이레놀정".to_string()])]),
         catalog: &catalog,
     };
     let after = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
@@ -313,10 +326,7 @@ fn check_edited_name_calls_lookup() {
         asked: RefCell::new(Vec::new()),
         // 첫 조회 뒤 제안이 비어 있어야 앞·뒤 한 글자를 뺀 검색어로 한 번 더 묻고
         // 그때 약을 넣어 확인된다 (포트 기존 흐름 그대로).
-        add_on: HashMap::from([(
-            "이레놀정".to_string(),
-            vec!["타이레놀정".to_string()],
-        )]),
+        add_on: HashMap::from([("이레놀정".to_string(), vec!["타이레놀정".to_string()])]),
         catalog: &catalog,
     };
     let response = check_edited_name(&catalog, "타이레놀정", Some(&mut lookup));

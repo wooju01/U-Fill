@@ -679,7 +679,8 @@ fn previous_drugs_result_splits_caution_and_keeps_usage() {
         "{obs}"
     );
     assert!(
-        obs.contains("- 주의사항(먹기 전에 상의할 사람):") && obs.contains("임부는 의사와 상의하십시오."),
+        obs.contains("- 주의사항(먹기 전에 상의할 사람):")
+            && obs.contains("임부는 의사와 상의하십시오."),
         "{obs}"
     );
 }

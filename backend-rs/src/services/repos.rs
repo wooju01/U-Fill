@@ -15,6 +15,9 @@ use crate::{
     db::RepoError,
     errors::AppError,
     repositories::{
+        analysis_photos::{
+            AnalysisPhotosRepository, InMemoryAnalysisPhotosRepository, SqlAnalysisPhotosRepository,
+        },
         care_visits::{
             CareVisitsRepository, InMemoryCareVisitsRepository, SqlCareVisitsRepository,
         },
@@ -565,6 +568,46 @@ impl ChatHistory {
         match self {
             Self::Mock(repo) => Ok(repo.lock().expect("잠금 오류").delete_user_photos(user_id)),
             Self::Sql(repo) => repo.delete_user_photos(user_id).await.map_err(internal),
+        }
+    }
+}
+
+/// 분석 사진 저장소.
+pub enum AnalysisPhotos {
+    Mock(Arc<Mutex<InMemoryAnalysisPhotosRepository>>),
+    Sql(SqlAnalysisPhotosRepository),
+}
+
+impl AnalysisPhotos {
+    pub async fn add(
+        &self,
+        user_id: i64,
+        kind: &str,
+        data: Vec<u8>,
+        mime: &str,
+    ) -> Result<(), AppError> {
+        match self {
+            Self::Mock(repo) => {
+                repo.lock()
+                    .expect("잠금 오류")
+                    .add(user_id, kind, data, mime);
+                Ok(())
+            }
+            Self::Sql(repo) => repo.add(user_id, kind, &data, mime).await.map_err(internal),
+        }
+    }
+
+    pub async fn delete_user(&self, user_id: i64) -> Result<i64, AppError> {
+        match self {
+            Self::Mock(repo) => Ok(repo.lock().expect("잠금 오류").delete_user(user_id)),
+            Self::Sql(repo) => repo.delete_user(user_id).await.map_err(internal),
+        }
+    }
+
+    pub async fn count_user(&self, user_id: i64) -> Result<i64, AppError> {
+        match self {
+            Self::Mock(repo) => Ok(repo.lock().expect("잠금 오류").count_user(user_id)),
+            Self::Sql(repo) => repo.count_user(user_id).await.map_err(internal),
         }
     }
 }

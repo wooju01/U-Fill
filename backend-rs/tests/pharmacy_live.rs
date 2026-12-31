@@ -9,10 +9,7 @@ mod common;
 use std::collections::HashMap;
 
 use ufill::{
-    config::Settings,
-    providers::pharmacy as provider,
-    services::pharmacy_places,
-    state::AppState,
+    config::Settings, providers::pharmacy as provider, services::pharmacy_places, state::AppState,
 };
 
 /// 실조회 설정 + 키 없음. 키 검사에서 걸려 네트워크에 닿지 않는다.
@@ -199,4 +196,84 @@ fn 기본정보_진료과목을_가른다() {
         ("dutyTime2c", "1800"),
     ]));
     assert_eq!(detail.departments, vec!["내과", "외과"]);
+}
+
+// 스텁 약국 API: 받은 요청을 기록하고 정해진 본문을 돌려준다 (loopback만, 외부망 없음).
+fn stub_nmc(body: String) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let seen_in = seen.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버를 열어야 한다");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("주소가 있어야 한다")
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(4) {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = vec![0u8; 4096];
+            let Ok(n) = stream.read(&mut buf) else {
+                continue;
+            };
+            seen_in
+                .lock()
+                .expect("잠금")
+                .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body,
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn 실조회_좌표는_셋째자리로_줄여_보낸다() {
+    // Python test_pharmacies.py::test_real_source_through_mcp_rounds_location_and_caches와 같은 계약.
+    let body = "<response><header><resultCode>00</resultCode></header><body><items>\
+        <item><distance>0.29</distance><dutyAddr>서울특별시 강남구</dutyAddr><dutyName>희망약국</dutyName>\
+        <dutyTel1>02-000-0000</dutyTel1><endTime>1930</endTime><hpid>A0031802</hpid>\
+        <latitude>37.4858</latitude><longitude>127.0836</longitude><startTime>0830</startTime></item>\
+        </items></body></response>";
+    let (url, seen) = stub_nmc(body.to_string());
+    let finder = provider::McpPharmacyFinder::new(
+        Some(provider::NmcPharmacySource::new(
+            &url,
+            "k",
+            5.0,
+            provider::PlaceKind::Pharmacy,
+        )),
+        provider::MockPharmacySource::new(2, provider::PlaceKind::Pharmacy),
+        provider::PharmacyCache::new(300.0, 40),
+        provider::PharmacyCache::new(21600.0, 40),
+        provider::PlaceKind::Pharmacy,
+    );
+    let found = finder
+        .nearby(37.485912, 127.083312, 10, &[])
+        .await
+        .expect("스텁 조회가 있어야 한다");
+    assert!(!found.is_sample);
+    assert_eq!(found.items.len(), 1);
+    assert_eq!(found.items[0].id, "A0031802");
+    let guard = seen.lock().expect("잠금");
+    assert_eq!(guard.len(), 1, "한 번만 부른다");
+    assert!(
+        guard[0].contains("WGS84_LAT=37.486"),
+        "정확한 위도를 밖에 보내면 안 된다: {}",
+        guard[0].lines().next().unwrap_or("")
+    );
+    assert!(guard[0].contains("WGS84_LON=127.083"), "경도도 줄인다");
+    drop(guard);
+    // 줄인 좌표가 같으면 다시 부르지 않는다 (캐시).
+    finder
+        .nearby(37.4861, 127.0831, 10, &[])
+        .await
+        .expect("캐시 조회");
+    assert_eq!(seen.lock().expect("잠금").len(), 1, "캐시가 먹어야 한다");
 }

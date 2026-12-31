@@ -198,11 +198,14 @@ impl SqlUsersRepository {
         user_id: i64,
         status: &str,
     ) -> Result<bool, crate::db::RepoError> {
-        let done =
-            sqlx::query!(r#"UPDATE users SET status = $2 WHERE id = $1"#, user_id as i32, status)
-                .execute(&self.pool)
-                .await
-                .map_err(crate::db::RepoError::from)?;
+        let done = sqlx::query!(
+            r#"UPDATE users SET status = $2 WHERE id = $1"#,
+            user_id as i32,
+            status
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(crate::db::RepoError::from)?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -212,18 +215,19 @@ impl SqlUsersRepository {
         user_id: i64,
         is_admin: bool,
     ) -> Result<bool, crate::db::RepoError> {
-        let done = sqlx::query!(r#"UPDATE users SET is_admin = $2 WHERE id = $1"#, user_id as i32, is_admin)
-            .execute(&self.pool)
-            .await
-            .map_err(crate::db::RepoError::from)?;
+        let done = sqlx::query!(
+            r#"UPDATE users SET is_admin = $2 WHERE id = $1"#,
+            user_id as i32,
+            is_admin
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(crate::db::RepoError::from)?;
         Ok(done.rows_affected() > 0)
     }
 
     /// 상태별 목록 (관리자 대기 목록용).
-    pub async fn list_by_status(
-        &self,
-        status: &str,
-    ) -> Result<Vec<User>, crate::db::RepoError> {
+    pub async fn list_by_status(&self, status: &str) -> Result<Vec<User>, crate::db::RepoError> {
         let rows = sqlx::query_as!(
             UserRow,
             r#"SELECT id, login_id, password_hash, nickname, created_at, status, is_admin AS "is_admin: bool" FROM users WHERE status = $1 ORDER BY id"#,

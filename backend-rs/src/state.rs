@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use crate::{
     config::Settings,
     repositories::{
+        analysis_photos::InMemoryAnalysisPhotosRepository,
         care_visits::InMemoryCareVisitsRepository,
         chat_history::InMemoryChatHistoryRepository,
         consents::{InMemoryConsentFormsRepository, InMemoryConsentsRepository},
@@ -39,6 +40,7 @@ pub struct MemRepos {
     pub drug_safety: std::sync::Arc<Mutex<InMemoryDrugSafetyLookups>>,
     pub pill_identities: std::sync::Arc<Mutex<InMemoryPillIdentitiesRepository>>,
     pub ocr_jobs: std::sync::Arc<Mutex<InMemoryOcrJobsRepository>>,
+    pub analysis_photos: std::sync::Arc<Mutex<InMemoryAnalysisPhotosRepository>>,
 }
 
 /// mock 예시 알약 4개. Python `MockPillIdClient.fetch_page(1, ...)`와 같은 목록이다.
@@ -65,6 +67,9 @@ impl MemRepos {
             drug_safety: std::sync::Arc::new(Mutex::new(InMemoryDrugSafetyLookups::new())),
             pill_identities: std::sync::Arc::new(Mutex::new(pills)),
             ocr_jobs: std::sync::Arc::new(Mutex::new(InMemoryOcrJobsRepository::new())),
+            analysis_photos: std::sync::Arc::new(Mutex::new(
+                InMemoryAnalysisPhotosRepository::new(),
+            )),
         }
     }
 }

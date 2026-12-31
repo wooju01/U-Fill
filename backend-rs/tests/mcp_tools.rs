@@ -74,7 +74,6 @@ fn tool_names_match_python() {
     );
 }
 
-
 fn test_handle() -> (tokio::runtime::Runtime, tokio::runtime::Handle) {
     // mock 설정이라 실제 전송은 안 일어나고, 시그니처에 핸들만 채운다.
     let runtime = tokio::runtime::Builder::new_current_thread()

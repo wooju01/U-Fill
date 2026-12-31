@@ -600,6 +600,22 @@ pub fn fresh_card(card: HashMap<String, Value>) -> HashMap<String, Value> {
     card
 }
 
+/// 분석이 이미 끝난 카드를 한 번에 남긴다 (`start_photo_card` + `finish_photo_card`).
+pub async fn save_photo_card(
+    history: &ChatHistory,
+    jobs: &ChatJobs,
+    user_id: i64,
+    conversation_id: Option<i64>,
+    question: &str,
+    card: HashMap<String, Value>,
+    photo: Option<Vec<u8>>,
+) -> Result<StartedAnswer, AppError> {
+    let started =
+        start_photo_card(history, jobs, user_id, conversation_id, question, photo).await?;
+    finish_photo_card(history, jobs, &started, fresh_card(card)).await?;
+    Ok(started)
+}
+
 /// 질문과 빈 답(pending)을 대화 기록에 넣는다. 대화방이 없으면 첫 질문으로 만든다.
 ///
 /// `model`은 답의 extra에 남긴다 (대화마다 마지막으로 쓴 모델을 화면이 다시 고른다).

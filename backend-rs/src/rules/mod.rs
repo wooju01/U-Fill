@@ -10,4 +10,5 @@ pub mod intake_limits;
 pub mod interaction_rules;
 pub mod pharmacy_hours;
 pub mod pill_match;
+pub mod place_request;
 pub mod symptoms;

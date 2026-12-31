@@ -230,6 +230,33 @@ fn local_file_overrides_server_options() {
 }
 
 #[test]
+fn local_file_overrides_preload() {
+    // 기계별로 미리 받기를 끄거나 켠다 (Python loader.load_packs와 같음).
+    let dir = fresh_tmp_dir("local-preload");
+    let base = dir.join("models.jsonc");
+    std::fs::write(
+        &base,
+        r#"{"default_chat": "m", "default_embedding": "m", "models": {"m": {"preload": true, "server": {"options": {"c": 1}}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("models.local.jsonc"),
+        r#"{"models": {"m": {"preload": false}}}"#,
+    )
+    .unwrap();
+    let packs = load_packs(&base).unwrap();
+    assert_eq!(packs["m"]["preload"], json!(false));
+    // bool이 아니면 덮지 않는다.
+    std::fs::write(
+        dir.join("models.local.jsonc"),
+        r#"{"models": {"m": {"preload": "yes"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(load_packs(&base).unwrap()["m"]["preload"], json!(true));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn local_null_deletes_key_for_file_path_swap() {
     let dir = fresh_tmp_dir("local-null");
     let base = dir.join("models.jsonc");

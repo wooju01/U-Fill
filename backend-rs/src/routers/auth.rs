@@ -24,7 +24,10 @@ use crate::{
     },
     services::{
         self,
-        repos::{CareVisits, ChatHistory, Consents, DateMemos, Medications, Sessions, Users},
+        repos::{
+            AnalysisPhotos, CareVisits, ChatHistory, Consents, DateMemos, Medications, Sessions,
+            Users,
+        },
     },
     state::AppState,
     validate as v,
@@ -182,6 +185,7 @@ fn repos(
     DateMemos,
     Consents,
     ChatHistory,
+    AnalysisPhotos,
 ) {
     if state.use_mock_db() {
         (
@@ -192,6 +196,7 @@ fn repos(
             DateMemos::Mock(state.mem.date_memos.clone()),
             Consents::Mock(state.mem.consents.clone()),
             ChatHistory::Mock(state.mem.chat_history.clone()),
+            AnalysisPhotos::Mock(state.mem.analysis_photos.clone()),
         )
     } else {
         let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
@@ -215,7 +220,10 @@ fn repos(
                 pool.clone(),
             )),
             ChatHistory::Sql(
-                crate::repositories::chat_history::SqlChatHistoryRepository::new(pool),
+                crate::repositories::chat_history::SqlChatHistoryRepository::new(pool.clone()),
+            ),
+            AnalysisPhotos::Sql(
+                crate::repositories::analysis_photos::SqlAnalysisPhotosRepository::new(pool),
             ),
         )
     }
@@ -260,7 +268,7 @@ async fn signup(
     state.rate_limiter.check("signup", &ip)?;
     let value: &Value = &body;
     let (login_id, password, nickname) = validate_signup(value)?;
-    let (users, _, _, _, _, _, _) = repos(&state);
+    let (users, _, _, _, _, _, _, _) = repos(&state);
     services::auth::signup(&users, &login_id, &password, nickname).await?;
     Ok((
         StatusCode::CREATED,
@@ -280,7 +288,7 @@ async fn login(
     state.rate_limiter.check("login", &ip)?;
     let value: &Value = &body;
     let (login_id, password) = validate_login(value)?;
-    let (users, _, _, _, _, _, _) = repos(&state);
+    let (users, _, _, _, _, _, _, _) = repos(&state);
     let (user, token) = services::auth::login(
         &users,
         &login_id,
@@ -321,7 +329,7 @@ async fn logout(
 ) -> Result<(StatusCode, HeaderMap, Json<LogoutResponse>), AppError> {
     state.rate_limiter.check("logout", &ip)?;
     let (ctx, refresh) = authed(&state, &headers).await?;
-    let (_, sessions, _, _, _, _, _) = repos(&state);
+    let (_, sessions, _, _, _, _, _, _) = repos(&state);
     services::auth::logout(&sessions, &ctx.sid).await?;
     Ok((
         StatusCode::OK,
@@ -339,7 +347,7 @@ async fn withdraw(
     headers: HeaderMap,
 ) -> Result<(StatusCode, HeaderMap, Json<WithdrawAccountResponse>), AppError> {
     let (ctx, refresh) = authed(&state, &headers).await?;
-    let (users, sessions, meds, visits, memos, consents, chat) = repos(&state);
+    let (users, sessions, meds, visits, memos, consents, chat, photos) = repos(&state);
     let counts = services::auth::withdraw_account(
         &users,
         &meds,
@@ -350,6 +358,7 @@ async fn withdraw(
         &sessions,
         ctx.user.id,
         &ctx.sid,
+        &photos,
     )
     .await?;
     Ok((StatusCode::OK, refresh, Json(counts)))

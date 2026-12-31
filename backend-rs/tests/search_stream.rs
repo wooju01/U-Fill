@@ -198,10 +198,7 @@ async fn 스트림_첫줄은_start_뒤에_db_답_끝() {
     let bytes = to_bytes(res.into_body(), 1024 * 256).await.expect("본문");
     let text = String::from_utf8(bytes.to_vec()).expect("한글 본문");
     let lines: Vec<&str> = text.lines().collect();
-    assert!(
-        lines.len() >= 3,
-        "start·hits·done이 있어야 한다: {text}"
-    );
+    assert!(lines.len() >= 3, "start·hits·done이 있어야 한다: {text}");
     for line in &lines {
         serde_json::from_str::<serde_json::Value>(line).expect("한 줄에 사건 하나");
     }

@@ -29,6 +29,7 @@ use crate::{
             tone::{flatten_markdown, paragraphize, soften_endings},
         },
         drug_classes::ensure_interaction_caution,
+        place_request::{find_place_request, place_reply},
         symptoms::{
             CAPABILITY_REPLY, CLARIFY_REPLY, OFF_TOPIC_REPLY, RECORD_IMPORT_REPLY,
             capability_question, drop_unlisted_drugs, general_health_question, symptom_request,
@@ -36,7 +37,8 @@ use crate::{
         },
     },
     schemas::chat::{
-        AgentStep, ChatBlock, ChatEvent, ChatLink, ChatMessage, ChatResponse, NameSuggestion,
+        AgentStep, ChatBlock, ChatEvent, ChatLink, ChatMessage, ChatPlaceMap, ChatResponse,
+        NameSuggestion,
     },
     services::chat::{
         ChatEmbedder, ChatLlm,
@@ -351,6 +353,7 @@ async fn _chat_events(
             suggestions: vec![],
             links: vec![],
             emergency: true,
+            place_map: None,
         }));
         return Ok(events);
     }
@@ -389,6 +392,48 @@ async fn _chat_events(
                 },
             ],
             emergency: false,
+            place_map: None,
+        }));
+        return Ok(events);
+    }
+
+    // 약국·병원을 찾는 질문은 AI 없이 지도로 답한다. 응급 표현이 있으면 지도 대신 아래 응급 흐름을 탄다.
+    // 위치·찾은 목록은 화면이 직접 불러오고 대화 기록에는 장소 이름과 종류만 남는다.
+    if drug_names.is_empty()
+        && !check_message(&question).emergency
+        && let Some(place) = find_place_request(&question)
+    {
+        let step = AgentStep {
+            thought: "약국·병원을 지도에서 찾아요".to_string(),
+            tool: "약국/병원 찾기".to_string(),
+            query: if place.place.is_empty() {
+                "내 주변".to_string()
+            } else {
+                place.place.clone()
+            },
+            found: true,
+            by_rule: true,
+            failed: false,
+            anchor: None,
+        };
+        events.push(_done(ChatResponse {
+            disclaimer: crate::schemas::common::default_disclaimer(),
+            reply: place_reply(&place),
+            blocks: vec![],
+            chat_id: String::new(),
+            sources: vec![],
+            label_sources: vec![],
+            web_sources: vec![],
+            record_sources: vec![],
+            tools_used: vec![],
+            steps: vec![step],
+            suggestions: vec![],
+            links: vec![],
+            emergency: false,
+            place_map: Some(ChatPlaceMap {
+                place: place.place.clone(),
+                kinds: place.kinds.clone(),
+            }),
         }));
         return Ok(events);
     }
@@ -472,6 +517,7 @@ async fn _chat_events(
             suggestions: vec![],
             links: vec![],
             emergency: false,
+            place_map: None,
         }));
         return Ok(events);
     }
@@ -499,6 +545,7 @@ async fn _chat_events(
             suggestions: vec![],
             links: vec![],
             emergency: false,
+            place_map: None,
         }));
         return Ok(events);
     }
@@ -900,6 +947,7 @@ async fn _chat_events(
                 suggestions: vec![],
                 links: vec![],
                 emergency: false,
+                place_map: None,
             }));
             return Ok(events);
         }
@@ -1124,6 +1172,7 @@ async fn _chat_events(
             suggestions: vec![],
             links: vec![],
             emergency: false,
+            place_map: None,
         }));
         return Ok(events);
     }
@@ -1211,6 +1260,7 @@ async fn _chat_events(
             suggestions,
             links: vec![],
             emergency: false,
+            place_map: None,
         }));
         return Ok(events);
     }
@@ -1273,6 +1323,7 @@ async fn _chat_events(
             suggestions: vec![],
             links: vec![],
             emergency: false,
+            place_map: None,
             blocks: vec![],
             chat_id: String::new(),
         }));
@@ -1581,6 +1632,7 @@ async fn _chat_events(
         suggestions: vec![],
         links: vec![],
         emergency: false,
+        place_map: None,
     }));
     Ok(events)
 }
@@ -1750,6 +1802,7 @@ async fn _small_talk(
             suggestions: vec![],
             links,
             emergency: false,
+            place_map: None,
         },
     ))
 }
@@ -1815,6 +1868,7 @@ async fn _capability_talk(
             suggestions: vec![],
             links: links.unwrap_or_default(),
             emergency: false,
+            place_map: None,
         },
     ))
 }
@@ -1902,6 +1956,7 @@ async fn _rewrite(
             suggestions: vec![],
             links: vec![],
             emergency: false,
+            place_map: None,
         },
     ))
 }

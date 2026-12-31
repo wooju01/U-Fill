@@ -236,13 +236,20 @@ async fn 품목코드가_없으면_조회없이_빈_목록이다() {
 
 #[tokio::test]
 async fn 없는_약은_404다() {
-    let err = get_combo_taboos_with(
-        7,
-        |_| async { Ok(None) },
-        None::<fn(i64, String) -> std::future::Ready<Result<(Vec<ComboTaboo>, i64, bool), AppError>>>,
-    )
-    .await
-    .unwrap_err();
+    let err =
+        get_combo_taboos_with(
+            7,
+            |_| async { Ok(None) },
+            None::<
+                fn(
+                    i64,
+                    String,
+                )
+                    -> std::future::Ready<Result<(Vec<ComboTaboo>, i64, bool), AppError>>,
+            >,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "NOT_FOUND");
     assert_eq!(err.message, "약을 찾을 수 없습니다: 7");
 }
@@ -251,13 +258,20 @@ async fn 없는_약은_404다() {
 async fn 다른_종류는_404다() {
     let mut drug = human_drug(3, Some("999"));
     drug.kind = "animal".to_string();
-    let err = get_combo_taboos_with(
-        3,
-        |_| async { Ok(Some(drug.clone())) },
-        None::<fn(i64, String) -> std::future::Ready<Result<(Vec<ComboTaboo>, i64, bool), AppError>>>,
-    )
-    .await
-    .unwrap_err();
+    let err =
+        get_combo_taboos_with(
+            3,
+            |_| async { Ok(Some(drug.clone())) },
+            None::<
+                fn(
+                    i64,
+                    String,
+                )
+                    -> std::future::Ready<Result<(Vec<ComboTaboo>, i64, bool), AppError>>,
+            >,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "NOT_FOUND");
 }
 

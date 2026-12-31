@@ -3,12 +3,13 @@
 //! `backend/tests/test_chat_guard.py`에서 4개 모듈이 cover하는 케이스만 옮겼다.
 
 use ufill::rules::chat_guard::{
-    _shorten_list, BODY_EMERGENCY_REPLY, EMERGENCY_PATTERNS, EMERGENCY_REPLY, NO_SOURCE_REPLY, SUGGEST_REPLY,
-    SUMMARY_LIST_ITEMS, UNGROUNDED_REPLY, WEB_NUMBER_REPLY, check_message, claims_no_side_effects,
-    cut_fabricated_turns, drop_contradicting_no_info, drop_overconfident, emergency_pre_check,
-    emergency_reply, flatten_markdown, has_overconfident_claim, is_dose_advice, is_fabricated_turn,
-    is_instruction_echo, mentions_name, no_info_note, paragraphize, shorten_answer_list,
-    shorten_answer_lists, soften_endings, strip_tool_echo, summarize, ungrounded_numbers,
+    _shorten_list, BODY_EMERGENCY_REPLY, EMERGENCY_PATTERNS, EMERGENCY_REPLY, NO_SOURCE_REPLY,
+    SUGGEST_REPLY, SUMMARY_LIST_ITEMS, UNGROUNDED_REPLY, WEB_NUMBER_REPLY, check_message,
+    claims_no_side_effects, cut_fabricated_turns, drop_contradicting_no_info, drop_overconfident,
+    emergency_pre_check, emergency_reply, flatten_markdown, has_overconfident_claim,
+    is_dose_advice, is_fabricated_turn, is_instruction_echo, mentions_name, no_info_note,
+    paragraphize, shorten_answer_list, shorten_answer_lists, soften_endings, strip_tool_echo,
+    summarize, ungrounded_numbers,
 };
 
 #[test]

@@ -114,6 +114,8 @@ pub struct ConsentWithdrawResponse {
     pub deleted_visits: i64,
     #[serde(default)]
     pub deleted_chat_photos: i64,
+    #[serde(default)]
+    pub deleted_analysis_photos: i64,
 }
 
 impl ConsentWithdrawResponse {

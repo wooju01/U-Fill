@@ -683,14 +683,28 @@ pub mod dur {
         }
 
         /// 품목기준코드 하나의 성분 이름들. 같은 성분 중복 판정용. 없으면 빈 목록.
+        /// 품목번호가 비어 있는 행도 일치로 본다 (Python과 같음).
         pub async fn fetch_ingredients(&self, item_seq: &str) -> Result<Vec<String>, AppError> {
             let page = self.fetch(LIST_OP, 1, 5, None, Some(item_seq)).await?;
             for item in &page.items {
-                if get(item, "ITEM_SEQ") == item_seq {
+                let seq = get(item, "ITEM_SEQ");
+                if seq.is_empty() || seq == item_seq {
                     return Ok(parse_ingredients(&get(item, "MATERIAL_NAME")));
                 }
             }
             Ok(Vec::new())
+        }
+
+        /// 품목기준코드 하나의 전문/일반 구분 ('전문의약품'·'일반의약품'). 없으면 빈 글.
+        pub async fn fetch_etc_otc(&self, item_seq: &str) -> Result<String, AppError> {
+            let page = self.fetch(LIST_OP, 1, 5, None, Some(item_seq)).await?;
+            for item in &page.items {
+                let seq = get(item, "ITEM_SEQ");
+                if seq.is_empty() || seq == item_seq {
+                    return Ok(get(item, "ETC_OTC_CODE"));
+                }
+            }
+            Ok(String::new())
         }
 
         /// 품목기준코드 하나의 DUR 효능군 이름들. 효능군중복 대상이 아니면 빈 목록.

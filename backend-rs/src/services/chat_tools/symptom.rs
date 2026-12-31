@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use crate::prompts::symptom_search::REWRITE;
 use crate::providers::drug_label::DrugLabel;
 use crate::rules::symptoms::{
-    ALCOHOL_TALK, CONSULT_ONLY, SYMPTOM_PICK, SymptomDrug, _found_what, _quoted_subject,
+    _found_what, _quoted_subject, ALCOHOL_TALK, CONSULT_ONLY, SYMPTOM_PICK, SymptomDrug,
     alcohol_quote, efficacy_quote, keyword_excerpts, pick_drugs, symptom_evidence_full,
     symptom_observation, symptom_phrase, symptom_query_terms,
 };

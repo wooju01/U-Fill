@@ -23,8 +23,7 @@ use crate::{
     errors::{AppError, ErrorBody, RequestId, error_response},
     routers::{
         admin as admin_router, auth as auth_router, chat as chat_router,
-        chat_agent as chat_agent_router,
-        chat_ws as chat_ws_router, consents as consents_router,
+        chat_agent as chat_agent_router, chat_ws as chat_ws_router, consents as consents_router,
         drugs_animal as drugs_animal_router, drugs_human as drugs_human_router,
         drugs_plant as drugs_plant_router, foods as foods_router,
         health::{self, HealthResponse},
@@ -71,8 +70,7 @@ pub async fn request_id_middleware(
         forwarded.as_deref(),
         &state.settings.trusted_proxies,
     ) {
-        req.extensions_mut()
-            .insert(crate::rate_limit::ClientIp(ip));
+        req.extensions_mut().insert(crate::rate_limit::ClientIp(ip));
     }
     let mut res = next.run(req).await;
     if let Ok(value) = HeaderValue::from_str(&request_id) {

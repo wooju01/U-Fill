@@ -6,7 +6,9 @@ use crate::{
     auth as auth_core,
     errors::AppError,
     schemas::auth::{User, UserPublic, WithdrawAccountResponse},
-    services::repos::{CareVisits, ChatHistory, Consents, DateMemos, Medications, Sessions, Users},
+    services::repos::{
+        AnalysisPhotos, CareVisits, ChatHistory, Consents, DateMemos, Medications, Sessions, Users,
+    },
 };
 
 /// 저장한 사용자를 바깥 모양으로 바꾼다.
@@ -129,6 +131,7 @@ pub async fn withdraw_account(
     sessions: &Sessions,
     user_id: i64,
     sid: &str,
+    analysis_photos: &AnalysisPhotos,
 ) -> Result<WithdrawAccountResponse, AppError> {
     if users.get_by_id(user_id).await?.is_none() {
         return Err(AppError::not_found_msg("없는 계정이에요."));
@@ -139,6 +142,7 @@ pub async fn withdraw_account(
     let deleted_memos = memos.delete_all(&uid).await?;
     let deleted_consents = consents.delete_user(&uid).await?;
     let deleted_conversations = chat.delete_all_user(user_id).await?;
+    let deleted_analysis = analysis_photos.delete_user(user_id).await?;
     sessions.revoke(sid).await?;
     users.delete(user_id).await?;
     Ok(WithdrawAccountResponse {
@@ -148,5 +152,6 @@ pub async fn withdraw_account(
         deleted_memos,
         deleted_consents,
         deleted_conversations,
+        deleted_analysis_photos: deleted_analysis,
     })
 }

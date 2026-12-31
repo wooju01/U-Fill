@@ -20,13 +20,22 @@ use crate::{
     },
     services::{
         self,
-        repos::{CareVisits, ChatHistory, ConsentForms, Consents, Medications},
+        repos::{AnalysisPhotos, CareVisits, ChatHistory, ConsentForms, Consents, Medications},
     },
     state::AppState,
     validate as v,
 };
 
-fn repos(state: &AppState) -> (ConsentForms, Consents, Medications, CareVisits, ChatHistory) {
+fn repos(
+    state: &AppState,
+) -> (
+    ConsentForms,
+    Consents,
+    Medications,
+    CareVisits,
+    ChatHistory,
+    AnalysisPhotos,
+) {
     if state.use_mock_db() {
         (
             ConsentForms::Mock(state.mem.consent_forms.clone()),
@@ -34,6 +43,7 @@ fn repos(state: &AppState) -> (ConsentForms, Consents, Medications, CareVisits, 
             Medications::Mock(state.mem.medications.clone()),
             CareVisits::Mock(state.mem.care_visits.clone()),
             ChatHistory::Mock(state.mem.chat_history.clone()),
+            AnalysisPhotos::Mock(state.mem.analysis_photos.clone()),
         )
     } else {
         let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
@@ -51,7 +61,10 @@ fn repos(state: &AppState) -> (ConsentForms, Consents, Medications, CareVisits, 
                 crate::repositories::care_visits::SqlCareVisitsRepository::new(pool.clone()),
             ),
             ChatHistory::Sql(
-                crate::repositories::chat_history::SqlChatHistoryRepository::new(pool),
+                crate::repositories::chat_history::SqlChatHistoryRepository::new(pool.clone()),
+            ),
+            AnalysisPhotos::Sql(
+                crate::repositories::analysis_photos::SqlAnalysisPhotosRepository::new(pool),
             ),
         )
     }
@@ -84,7 +97,7 @@ async fn consent_status(
     Extension(ctx): Extension<AuthContext>,
     Path(key): Path<String>,
 ) -> Result<Json<ConsentStatus>, AppError> {
-    let (forms, repo, _, _, _) = repos(&state);
+    let (forms, repo, _, _, _, _) = repos(&state);
     Ok(Json(
         status_of(&forms, &repo, &ctx.user.id.to_string(), &key).await?,
     ))
@@ -121,7 +134,7 @@ async fn agree(
     if let Some(err) = v::invalid_if_any(details) {
         return Err(err);
     }
-    let (forms, repo, _, _, _) = repos(&state);
+    let (forms, repo, _, _, _, _) = repos(&state);
     services::consents::require_consent(&forms, &repo, &ctx.user.id.to_string(), &key, &version)
         .await?;
     Ok(Json(
@@ -135,11 +148,13 @@ async fn withdraw(
     Extension(ctx): Extension<AuthContext>,
     Path(key): Path<String>,
 ) -> Result<Json<ConsentWithdrawResponse>, AppError> {
-    let (forms, repo, meds, visits, chat) = repos(&state);
+    let (forms, repo, meds, visits, chat, photos) = repos(&state);
     let uid = ctx.user.id.to_string();
-    let (deleted_meds, deleted_visits, deleted_photos) =
-        services::consents::withdraw_consent(&forms, &repo, &meds, &visits, &uid, &key, &chat)
-            .await?;
+    let (deleted_meds, deleted_visits, deleted_photos, deleted_analysis) =
+        services::consents::withdraw_consent(
+            &forms, &repo, &meds, &visits, &uid, &key, &chat, &photos,
+        )
+        .await?;
     Ok(Json(ConsentWithdrawResponse {
         disclaimer: default_disclaimer(),
         key,
@@ -147,6 +162,7 @@ async fn withdraw(
         deleted_medications: deleted_meds,
         deleted_visits,
         deleted_chat_photos: deleted_photos,
+        deleted_analysis_photos: deleted_analysis,
     }))
 }
 

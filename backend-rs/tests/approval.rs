@@ -200,10 +200,7 @@ async fn signup_duplicate_same_status_and_body() {
 /// 채팅은 사용자당 분당 6건까지다. 7번째는 429다.
 #[tokio::test]
 async fn chat_rate_limit_six_per_minute() {
-    use axum::{
-        body::Body,
-        extract::Request,
-    };
+    use axum::{body::Body, extract::Request};
     use tower::ServiceExt;
     let state = common::mock_state();
     let app = ufill::app::build_router(state.clone());
@@ -227,7 +224,9 @@ async fn chat_rate_limit_six_per_minute() {
             assert_eq!(res.status(), StatusCode::OK, "{i}번째는 통과해야 한다");
         } else {
             assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
-            let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+            let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024)
+                .await
+                .unwrap();
             let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(body["code"], serde_json::json!("TOO_MANY_REQUESTS"));
         }
@@ -253,7 +252,11 @@ fn xff_only_from_trusted_proxy() {
     );
     // 목록에 없는 프록시 뒤도 무시한다.
     assert_eq!(
-        resolve_client_ip(Some(peer), Some("203.0.113.7"), &["192.168.0.0/16".to_string()]),
+        resolve_client_ip(
+            Some(peer),
+            Some("203.0.113.7"),
+            &["192.168.0.0/16".to_string()]
+        ),
         Some("10.0.0.9".to_string())
     );
     // 헤더가 없으면 연결 주소다.

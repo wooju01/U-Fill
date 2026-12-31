@@ -101,7 +101,11 @@ async fn 네가지주의가_파이썬과_같은_메시지() {
         ),
     ]);
     let body = check_medications(&repo, &catalog, "1").await.unwrap();
-    let found: HashMap<_, _> = body.cautions.iter().map(|c| (c.caution_type.as_str(), c)).collect();
+    let found: HashMap<_, _> = body
+        .cautions
+        .iter()
+        .map(|c| (c.caution_type.as_str(), c))
+        .collect();
     assert_eq!(
         found.keys().cloned().collect::<HashSet<_>>(),
         HashSet::from(["over_dose", "long_use", "narcotic", "same_ingredient"])
@@ -120,7 +124,11 @@ async fn 네가지주의가_파이썬과_같은_메시지() {
         found["same_ingredient"].source,
         "성분 비교 (식약처 허가정보)"
     );
-    assert!(found["same_ingredient"].message.contains("약사와 확인해 보세요."));
+    assert!(
+        found["same_ingredient"]
+            .message
+            .contains("약사와 확인해 보세요.")
+    );
     assert_eq!(body.med_count, 3);
     assert!(body.pending.is_empty());
 }
@@ -180,7 +188,10 @@ async fn 사람약아니면_건너뜀() {
     let body = check_medications(&repo, &catalog, "1").await.unwrap();
     assert!(body.cautions.is_empty());
     assert_eq!(body.unchecked.len(), 1);
-    assert_eq!(body.unchecked[0].reason, "사람 약이 아니라 확인하지 않았어요.");
+    assert_eq!(
+        body.unchecked[0].reason,
+        "사람 약이 아니라 확인하지 않았어요."
+    );
 }
 
 /// 전부 받는 중: 죽지 않고 pending으로 알린다.
@@ -286,7 +297,11 @@ async fn 병용금기는_같은날만() {
     let body = check_combinations(&repo, &catalog, "1").await.unwrap();
     assert_eq!(body.cautions.len(), 1);
     assert_eq!(body.cautions[0].caution_type, "taboo");
-    assert!(body.cautions[0].message.ends_with("의사나 약사에게 꼭 확인하세요."));
+    assert!(
+        body.cautions[0]
+            .message
+            .ends_with("의사나 약사에게 꼭 확인하세요.")
+    );
 
     let apart = vec![
         med(

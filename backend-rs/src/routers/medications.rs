@@ -858,9 +858,9 @@ async fn medication_cautions(
         };
         let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
         let lookups = crate::repositories::drug_safety::SqlDrugSafetyLookups::new(pool);
-        stored = std::sync::Arc::new(
-            services::drug_safety_store::StoredDrugSafety::new(inner, lookups),
-        );
+        stored = std::sync::Arc::new(services::drug_safety_store::StoredDrugSafety::new(
+            inner, lookups,
+        ));
         services::medication_cautions::Safety::Stored(&stored)
     };
     Ok(Json(
@@ -890,9 +890,9 @@ async fn medication_caution_combinations(
         };
         let pool = state.pool.clone().expect("SQL 풀이 있어야 한다");
         let lookups = crate::repositories::drug_safety::SqlDrugSafetyLookups::new(pool);
-        stored = std::sync::Arc::new(
-            services::drug_safety_store::StoredDrugSafety::new(inner, lookups),
-        );
+        stored = std::sync::Arc::new(services::drug_safety_store::StoredDrugSafety::new(
+            inner, lookups,
+        ));
         services::medication_cautions::Safety::Stored(&stored)
     };
     Ok(Json(
