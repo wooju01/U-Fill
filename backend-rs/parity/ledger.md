@@ -152,7 +152,7 @@
 | `providers/embedding/base.py` | `providers/embedding.rs` | 일치 | tests/providers_llm.rs mock + 실호출 1개(임베딩) |
 | `providers/embedding/llamacpp.py` | `providers/embedding.rs` | 일치 | tests/providers_llm.rs mock + 실호출 1개(임베딩) |
 | `providers/embedding/mock.py` | `providers/embedding.rs` | 일치 | tests/providers_llm.rs mock + 실호출 1개(임베딩) |
-| `providers/factory.py` | make_* 분산 | 일치 | 각 providers 파일 (mock-or-실물 조건 유지) |
+| `providers/factory.py` | make_* 분산 | 일치 | 각 providers 파일 (mock-or-실물 조건 유지). 2026-12-31: `make_llm`이 생각 예산을 0으로 박아 두던 것을 models.jsonc `think_budget`·`overview_think_budget`(+ 기본 모델 `default_chat`)으로 고침 — 실서버 답에 생각이 안 보였음 |
 | `providers/llamacpp_http.py` | `providers/http.rs` | 일치 | 오류 분류·스트리밍·error_stage |
 | `providers/llm/base.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) |
 | `providers/llm/llamacpp.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) |
