@@ -7,27 +7,21 @@ from collections.abc import Generator, Iterator, Sequence
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.rules.chat_guard import (
     LOOKUP_FAILED_NOTE,
-    cut_fabricated_turns,
     drop_leading_join,
-    is_fabricated_turn,
     is_fact_echo,
     is_thought_leak,
     SAFETY_NOTE,
-    soften_endings,
     DOSE_NOTE,
     has_overconfident_claim,
     CLINICIAN_NOTE,
-    ParagraphBreaker,
     paragraphize,
-    no_self_stop,
     to_patient_voice,
     ungrounded_numbers,
     UNVERIFIED_NOTE,
-    trim_ungrounded_list,
 )
 from app.schemas.chat import ChatEvent, ChatResponse, NameSuggestion
 from app.services.chat_tools import TOOLS
-from app.services.chat.plan import loose_rules, _Step, _staged
+from app.services.chat.plan import _Step, _staged
 
 def _deltas(text: str) -> Iterator[ChatEvent]:
     """완성된 답변을 문단마다 delta로 보낸다 (화면은 받은 글을 타자 효과로 보여 줌)."""
@@ -61,8 +55,6 @@ def with_notice(notice: str, reply: str) -> str:
 _SENTENCE_END = re.compile(r"(?<=[.!?。])[ \t]+|\n+")
 # 목록 기호만 남은 조각 ('1.', '*')
 _BARE_MARK = re.compile(r"^\s*(?:[*\-•]|\d+[.)])?\s*$")
-# AI가 같은 문장을 이만큼 되풀이하면 출력을 그만 받는다 (실측: MedGemma가 같은 문장을 출력 한도까지 반복)
-_REPEAT_STOP = 2
 # 끝맺은 문장 끝 ('…요.', '…다.', '…요?' 또는 마침표·물음표·느낌표)
 _FINISHED = re.compile(r"[.!?。)）\"'”’]\s*$|[요다]\s*$")
 # 목록 항목('- 두통', '1. 출혈')은 마침표 없이 끝나도 잘린 조각이 아니다
@@ -72,10 +64,6 @@ _LIST_ITEM = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s")
 # 약 이름 없이 프롬프트 문구만 베낀 문장 — 어느 약 이야기인지 없고 앞의 경고와 모순된다
 # (실측: '…강력한 저해제와 함께 복용하면 안 돼요. 확인된 경고가 없어요.')
 _BARE_NO_WARNING = re.compile(r"^확인된\s*경고가\s*없(?:다|어요|습니다)[.!]?$")
-
-
-def _plain_keys(names: Sequence[str]) -> list[str]:
-    return [re.sub(r"\s+", "", n) for n in names if len(re.sub(r"\s+", "", n)) >= 2]
 
 
 def _own_note(part: str) -> bool:
@@ -109,7 +97,7 @@ def _unfinished(part: str) -> bool:
 
 def tidy_reply(raw: str) -> str:
     """AI 답 원문에서 지어낸 사용자 말 이후, 되풀이된 문장, 출력 한도에서 잘린 마지막 조각을 뺀다 (최종 답 검사 전에)."""
-    parts = [x.strip() for x in _SENTENCE_END.split(raw if loose_rules() else cut_fabricated_turns(raw)) if x and x.strip()]
+    parts = [x.strip() for x in _SENTENCE_END.split(raw) if x and x.strip()]
     out: list[str] = []
     seen: set[str] = set()
     for i, part in enumerate(parts):
@@ -121,17 +109,6 @@ def tidy_reply(raw: str) -> str:
         seen.add(key)
         out.append(part)
     return "\n".join(out)
-
-
-def _efficacy_keys(efficacies: Sequence[str]) -> list[str]:
-    """내 약 목록 효능에서 옮겨 적었는지 볼 조각 (쉼표·쌍점으로 나눈 4글자 이상 조각의 앞 6글자, 띄어쓰기 무시)."""
-    keys = []
-    for eff in efficacies:
-        for part in re.split(r"[,:·ㆍ\-]|및", eff):
-            part = re.sub(r"\s+|…", "", part)
-            if len(part) >= 4:
-                keys.append(part[:6])
-    return list(dict.fromkeys(keys))
 
 
 # 근거 없는 숫자가 든 문장을 뺐을 때 답 끝에 붙이는 안내 (정식 방식)
@@ -161,19 +138,15 @@ def _stream_reply(
     (실측: 목록 줄은 하나씩 통과했는데 끝에서 한 문장으로 붙어 나열 검사에 통째로 빠짐 — '말하다가 잘림').
     숫자 검사에 막히면 첫 값은 AI 원문이다. check_numbers=False면 숫자 검사를 하지 않는다(잡담 답, 2026-12-16).
     """
-    efficacy_keys = _efficacy_keys(record_efficacies)
     raw = buffer = ""
     # 화면에 보낸 글(사이 글자 포함) — 이것이 그대로 최종 답이 된다 (보인 문장이 끝에서 사라지지 않게)
     sent: list[str] = []
     # 보내지 않은 문장의 이유 — 최종 답 아래 안내 문장을 정한다 (safety·dose·list·clinician)
     flags: set[str] = set()
     seen: set[str] = set()
-    repeats = 0
     pending_item = prev_item = False  # 번호만 따로 온 목록 항목 / 바로 앞에 보낸 것이 목록 항목인지
     skipped = False  # 바로 앞 문장을 보내지 않았는지 (그러면 이번 문장 앞의 '다만·하지만'을 뗀다)
     in_fact = False  # 도구 사실 줄('[질문 분류: …] …')을 옮겨 적는 중인지 — 그 줄이 끝날 때까지 보내지 않는다
-    # 문단은 AI의 줄바꿈 대신 규칙이 나눈다 (최종 답변의 paragraphize와 같은 규칙이라 화면이 튀지 않는다)
-    breaker = ParagraphBreaker(names)
 
     new_line = True  # 다음 문장 앞에 줄바꿈이 있었는지 (같은 줄이면 목록 항목에 이어 붙인다)
 
@@ -199,9 +172,6 @@ def _stream_reply(
                 raw += piece
                 buffer += piece
             for sentence, on_new_line in sentences(final=piece is None):
-                if not loose_rules() and is_fabricated_turn(sentence):
-                    # AI가 사용자 말을 지어내거나 설명서 원문을 붙여 넣기 시작함 — 그 뒤는 받지 않는다
-                    return "".join(sent), False, flags
                 if sent and is_thought_leak(sentence):
                     # 한국어 답 뒤에 영어 생각이 새어 나옴 — 그 뒤는 받지 않는다 (안전망, 두 모드 모두)
                     return "".join(sent), False, flags
@@ -213,33 +183,21 @@ def _stream_reply(
                 in_fact = False
                 key = re.sub(r"\s+", "", sentence)
                 # (실험 브랜치) 겉모양은 AI에게 맡긴다 — 되풀이 문장도 빼지 않는다 (출력 한도가 끝을 정한다)
-                if key in seen and not loose_rules():
-                    # 되풀이된 문장은 보내지 않고, 계속 되풀이하면 그만 받는다
-                    repeats += 1
-                    if repeats >= _REPEAT_STOP:
-                        return "".join(sent), False, flags
-                    continue
                 seen.add(key)
                 # 내 약 목록(이름·효능)은 답 아래에 규칙이 붙이므로 AI가 약 이름을 옮겨 적은 문장은 보내지 않는다 (목록이 두 번 보임)
                 # (실측 4B: '옮겨 적지 않는다'를 어기고 '타론캡슐: 급성 경련성 동통.'처럼 약마다 한 문장씩 다시 씀)
                 # (실험 브랜치, 2026-12-17) 지우지 않는다 — 이름·효능을 지우면 '[날짜] 위궤양'·'특히,'처럼 깨진 조각이 남아 오히려 틀린 정보가 됨
-                if not loose_rules() and record_names and any(n in re.sub(r"\s+", "", sentence) for n in _plain_keys(record_names)):
-                    continue
                 # 효능을 옮겨 적은 문장도 같은 이유로 보내지 않는다
                 # (실측: 4B·E4B·LFM3 모두 '6월 13일에는 급성 경련성 동통, 위궤양 … 약을 드셨어요'처럼 목록의 효능을 그대로 나열)
-                if not loose_rules() and efficacy_keys and any(k in re.sub(r"\s+", "", sentence) for k in efficacy_keys):
-                    continue
                 if not sentence or _filler(sentence) or (piece is None and len(seen) > 1 and _unfinished(sentence)):
                     skipped = True
                     continue  # 출력 한도에서 잘린 마지막 조각
                 # (2026-12-16 규칙 줄이기) 목록·굵은 글씨는 그대로 두고(화면이 그려 줌), 나열을 5개로 자르지 않고,
                 # 의사용 말은 바꿀 수 있으면 바꾸되 못 바꿔도 문장을 지우지 않는다
                 # (실험 브랜치) 말투(해요체)도 AI가 쓴 그대로 둔다
-                plain, item = _list_item(sentence.strip() if loose_rules() else soften_endings(sentence.strip()))
+                plain, item = _list_item(sentence.strip())
                 text = to_patient_voice(plain) or plain
                 # (2026-12-18) 실험 모드는 지시문(answer_head 9번)에 맡긴다 — 조건이 붙은 중단 문장이 어색하게 바뀌었음
-                if prescription and not loose_rules():
-                    text = no_self_stop(text)
                 # 의사용 문장(바꿀 수 없는 것), 목록 기호만 남은 조각, '괜찮다·먹어도 된다' 단정 문장, 복용량·횟수를 권하는 문장은 보내지 않는다
                 # (최종 답 아래에 안내 문장이 붙는다)
                 if not text or _BARE_MARK.match(text):
@@ -252,8 +210,6 @@ def _stream_reply(
                 # (2026-12-22, 정식 방식) 답 전체를 막지 않고 그 문장만 빼고 이어 간다 — 끝에 안내 한 줄
                 # (실측: '팔에 빨간 게 올라왔어'의 답이 숫자 한 문장 때문에 통째로 사라졌음)
                 if check_numbers and ungrounded_numbers(text, context):
-                    if not loose_rules():
-                        return raw, True, flags
                     flags.add("number")
                     skipped = True
                     continue
@@ -264,31 +220,21 @@ def _stream_reply(
                     skipped = True
                     continue
                 # 근거에 없는 항목은 나열에서 떼고, 떼기 어려우면 문장을 보내지 않는다 (안내 문장이 붙는다)
-                if context and not loose_rules():
-                    trimmed = trim_ungrounded_list(text, context)
-                    if trimmed != text:
-                        flags.add("list")
-                    text = trimmed
-                    if not text:
-                        skipped = True
-                        continue
                 if skipped:
                     text, skipped = drop_leading_join(text), False
                 # 목록 항목은 줄을 바꿔 '- '로, 제목('## ')과 목록 다음 문장은 문단을 띄운다 (그 밖은 문단 나누기 규칙)
                 joined = False
                 if item:
                     delta = ("\n- " if sent else "- ") + text
-                elif loose_rules() and sent and prev_item and not on_new_line:
+                elif sent and prev_item and not on_new_line:
                     # (실험 브랜치) 목록 항목과 같은 줄에 이어 쓴 문장은 그 항목 끝에 붙인다
                     # (실측 4B: '- **용법**: …복용해요. 1일 최대 8정…'의 둘째 문장이 문단으로 떨어져 목록이 끊김)
                     delta, joined = " " + text, True
                 elif sent and (prev_item or text.startswith("#")):
                     delta = "\n\n" + text
-                elif loose_rules():
+                else:
                     # (실험 브랜치) 문단은 규칙이 나누지 않고 AI가 줄을 바꾼 자리에서만 나눈다
                     delta = (("\n\n" if on_new_line else " ") if sent else "") + text
-                else:
-                    delta = breaker.gap_before(text) + text
                 prev_item = item or joined
                 sent.append(delta)
                 yield ChatEvent(type="delta", text=delta)
@@ -321,8 +267,7 @@ def _guard_reply(
     """
     if blocked:
         return paragraphize(number_reply)
-    if loose_rules():
-        return text.strip()  # (실험) ※ 고정 안내는 붙이지 않는다
+    return text.strip()  # (실험) ※ 고정 안내는 붙이지 않는다
     notes: list[str] = []
     if "safety" in flags:
         notes.append(SAFETY_NOTE)

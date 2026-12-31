@@ -44,7 +44,6 @@ def test_unified_search_stream(client, auth_headers):
 
 def test_stream_sends_each_api_result_without_db_search():
     from app.providers.embedding.mock import MockEmbedding
-    from app.providers.llm.mock import MockLLM
     from app.schemas.search import SearchHit
     from app.services.search import LATE, unified_search_stream
 
@@ -76,7 +75,6 @@ def test_stream_sends_each_api_result_without_db_search():
 
 def test_stream_uses_saved_drugs_first():
     from app.providers.embedding.mock import MockEmbedding
-    from app.providers.llm.mock import MockLLM
     from app.schemas.search import SearchHit
     from app.services.search import unified_search_stream
 
@@ -97,7 +95,6 @@ def test_stream_uses_saved_drugs_first():
 def _stream_saved(sources, permit_result):
     """저장된 약(출처 순서대로 검색할 때마다 하나씩)을 스트리밍 검색한 이벤트와, API를 부른 방식."""
     from app.providers.embedding.mock import MockEmbedding
-    from app.providers.llm.mock import MockLLM
     from app.schemas.search import SearchHit
     from app.services.search import unified_search_stream
 
@@ -387,7 +384,6 @@ def test_stream_retries_failed_api_only_once(monkeypatch, caplog):
 
 def test_stream_late_api_is_retried_and_saved_in_background(monkeypatch, caplog):
     import threading
-    from types import SimpleNamespace
 
     from fastapi import BackgroundTasks
 

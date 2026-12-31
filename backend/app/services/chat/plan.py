@@ -11,20 +11,15 @@ from app.core.exceptions import error_stage
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import soften_endings
-from app.rules.symptoms import capability_question, usage_question
 from app.providers.web_search.text import clean_query, keywords
-from app.schemas.chat import ChatEvent, ChatMessage
-from app.services.chat_tools.base import loose_rules
-from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
+from app.schemas.chat import ChatEvent
+from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult
 from app.services.chat_tools.records import _parse_dates
 
 # 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
 OFF_TOPIC = "off_topic"
 
-# 실험 스위치(LOOSE_RULES)는 chat_tools/base.py — 도구도 같이 읽는다
 
-# 한 질문에 부를 수 있는 도구 수
-MAX_STEPS = 4
 # (실험 모드, 2026-12-18) 여러 약을 글로 물어도 코드가 약마다 나누지 않고 AI가 한 흐름에서 찾는다 — 약마다 찾을 자리를 둔다
 MAX_STEPS_LOOSE = 6
 
@@ -43,34 +38,15 @@ _PLAN_SCHEMA = {
     "required": ["thought", "action", "query"],
 }
 
-# '뭐야·알려줘'처럼 약 전체를 묻는 말
-_OVERVIEW_WORDS = re.compile(r"뭐야|뭔가요|뭐예요|뭐에요|무슨\s*약|어떤\s*약|알려|설명|정보")
-
-
-def is_overview(question: str) -> bool:
-    """약 이름만 묻거나 약 전체·효능을 묻는 질문인지 (부작용 등 다른 항목을 콕 집어 물으면 아님)."""
-    asked = asked_topics(question)
-    if asked == ["효능"]:
-        # 효능(효과)만 물어도 효능·부작용 등을 항목별로 (labels.whole_drug_question과 같은 기준)
-        return True
-    if asked:
-        return False
-    return len(question.split()) == 1 or bool(_OVERVIEW_WORDS.search(question))
-
 
 def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = False) -> str:
-    if loose_rules():
-        # (실험 브랜치) 목록으로 쓸지 글로 쓸지 코드가 질문을 보고 정하지 않고 AI가 정한다
-        # (실측: '머리가 너무 아파 무슨 약 먹어?'의 '무슨 약'을 통째로 묻는 말로 보고 증상 질문에 목록을 시킴)
-        listed = prompts.length_whole_drug or (prompts.length_overview_one if one_of_many else prompts.length_overview)
-        # (2026-12-17 사용자 요청) 글 답도 markdown(굵은 글씨·'- ' 목록)으로, 쓸지는 AI가 정한다
-        return (
-            f"{prompts.length_markdown or prompts.length_short}. But if the user asked about one specific drug as a whole "
-            f"(only its name, what it is, or what it is for — not a symptom or a single topic), write instead {listed}"
-        )
-    if not is_overview(question):
-        return prompts.length_short
-    return prompts.length_overview_one if one_of_many else prompts.length_overview
+    # 목록으로 쓸지 글로 쓸지 코드가 질문을 보고 정하지 않고 AI가 정한다
+    # (실측: '머리가 너무 아파 무슨 약 먹어?'의 '무슨 약'을 통째로 묻는 말로 보고 증상 질문에 목록을 시킴)
+    # (2026-12-17 사용자 요청) 글 답도 markdown(굵은 글씨·'- ' 목록)으로, 쓸지는 AI가 정한다
+    return (
+        f"{prompts.length_markdown or prompts.length_short}. But if the user asked about one specific drug as a whole "
+        f"(only its name, what it is, or what it is for — not a symptom or a single topic), write instead {prompts.length_whole_drug}"
+    )
 
 
 # 계획 프롬프트의 {tools} 자리: 도구 목록 + answer·none
@@ -86,45 +62,9 @@ _REWRITE_LINE = (
     "and needs no new information (first step only)\n"
 )
 
-# '요약해 줘·짧게 말해 줘'처럼 앞 답변을 다시 정리해 달라는 요청. 도구는 부르지 않는다.
-# AI는 정해진 칸(대표 부작용·조심할 사람)만 고르고, 규칙이 앞 답변의 같은 주제 문장에 있는 항목인지 확인한 뒤 문장을 만든다.
-# 못 고르면 규칙이 앞 답변을 줄인다.
-_SUMMARY_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "side_effects": {"type": "array", "items": {"type": "string", "maxLength": 20}, "maxItems": 3},
-        "avoid": {"type": "array", "items": {"type": "string", "maxLength": 30}, "maxItems": 2},
-    },
-    "required": ["side_effects", "avoid"],
-}
 # '쉽게·다시 알려줘'는 요약이 아니라 다시 묻는 말일 수 있어 넣지 않는다 (요약·간략하게처럼 줄여 달라는 말만)
 _REWRITE_REQUEST = re.compile(r"요약|간략|짧게|간단(?:히|하게)|한\s*줄로|줄여|핵심만|다시\s*정리|정리해")
-# 요청 낱말을 뺀 뒤 남는 동사 조각 ('해서', '해줘')은 약 이름이 아니다
-_VERB_PIECE = re.compile(r"(?:해|줘|요|서|게|고)$")
 REWRITE_TOOL = "앞 답변 요약"
-# 요약 요청에 같이 쓰는 말 — 약 이름이 아니다 ('대신 요약해줘'·'이거 요약해줘'·'위에 내용 요약해줘')
-# (실측: '대신'을 앞 답변에 없는 새 약 이름으로 보고 처음부터 다시 찾아 답함)
-_REWRITE_FILLER = {
-    "대신", "그럼", "그냥", "다시", "한번", "한번만", "좀", "조금", "방금", "아까", "지금",
-    "이거", "이것", "그거", "그것", "저거", "저것", "위", "위에", "앞", "앞에", "내용", "답변", "대답", "설명", "정보", "말",
-    "각각", "둘다", "셋다", "모두", "전부", "다들", "약들", "이것들", "그것들", "모든", "전체",
-}
-
-
-def rewrite_target(messages: list[ChatMessage]) -> str | None:
-    """마지막 질문이 앞 답변을 다시 정리해 달라는 요청이면 그 앞 답변, 아니면 None.
-
-    '타이레놀 요약해 줘'처럼 앞 답변에 없는 약 이름이 있으면 새 질문으로 보고 찾는다.
-    """
-    question = messages[-1].content
-    previous = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant"), None)
-    if not previous or not _REWRITE_REQUEST.search(question):
-        return None
-    rest = [
-        w for w in keywords(_REWRITE_REQUEST.sub(" ", question), limit=5)
-        if not _VERB_PIECE.search(w) and w not in _REWRITE_FILLER
-    ]
-    return previous if all(w in previous for w in rest) else None
 
 
 # 약 이름이 아닌 사람·음식 낱말 ('임산부도 먹어도 돼?'·'커피는?'은 앞 질문의 약을 이어서 묻는 질문이다)
@@ -215,27 +155,6 @@ class _Step:
 
 def _search_key(query: str) -> frozenset[str] | str:
     return frozenset(keywords(query, limit=5)) or query
-
-
-def _invented_query(query: str, turns: list[ChatTurn]) -> bool:
-    """AI가 적은 검색어의 낱말이 대화 어디에도 없는지 (앞 3글자로 본다: '타이레놀정' ↔ '타이레놀', '타이레놀 정 500mg').
-
-    실측: '파이썬으로 정렬 코드 짜줘'에 MedGemma 4B가 계획 프롬프트의 예시 '타이레놀'을 검색어로 적어 타이레놀 설명을 답함.
-    """
-    words = keywords(query, limit=5)
-    said = re.sub(r"\s+", "", " ".join(t.content for t in turns))
-    return bool(words) and not any(re.sub(r"\s+", "", w)[:3] in said for w in words)
-
-
-# 약이 무엇인지 묻는 말 ('졸피뎀은 어떤 약이야?') — 증상에 쓸 약을 찾는 말('기운이 없어서 먹을 약 추천해줘')과 다르다
-_WHAT_DRUG = re.compile(r"(?:어떤|무슨)\s*약\s*(?:이야|이에요|예요|인가|이니|이지|일까|이죠)|뭐(?:야|예요|에요|임)\s*[?？]?\s*$")
-
-
-def _in_question(query: str, turns: list[ChatTurn]) -> bool:
-    """AI가 적은 검색어 낱말이 마지막 질문에 그대로 있는지 ('눈이 침침' → '침침'은 있음, '졸피뎀' → '졸음'은 없음)."""
-    asked = re.sub(r"\s+", "", turns[-1].content) if turns else ""
-    words = [re.sub(r"\s+", "", w) for w in keywords(query, limit=5)]
-    return bool(words) and any(w in asked for w in words)
 
 
 def _has_result(done: list[_Step]) -> bool:
@@ -379,11 +298,6 @@ def _repair_suffix() -> str:
     )
 
 
-def _tool_hints(hints: list[str]) -> bool:
-    """규칙 힌트 중 도구 힌트(증상·내 정보·병용·음식 등)가 있는지 (잡담 힌트는 뺌)."""
-    return any(h != NO_TOOL for h in hints)
-
-
 def decide(
     llm: LLMProvider,
     prompts: ChatPrompts,
@@ -403,31 +317,11 @@ def decide(
 
     계획을 받는 동안 AI의 생각을 'thought' 이벤트로 흘려 보낸다(받은 데까지의 전체 글, 바뀔 때만).
     """
-    # 안전망: 도구는 AI가 고르고, 규칙은 AI가 고른 길이 막혔을 때만 나선다 (규칙이 먼저 정하지 않는다).
-    # 증상 질문인데 약 이름으로 찾는 도구가 결과 없이 끝나면 다음은 증상으로 약 찾기
-    # (실측: '기침이 안멈춰'에 우리 약 검색을 두 번 부르고 식약처·백과사전까지 갔다가 '찾지 못했어요')
-    last = done[-1] if done else None
-    if (
-        not loose_rules()
-        and last is not None
-        and last.action in _NAME_TOOLS
-        and not last.result.observation
-        and SYMPTOM_ACTION in hints
-        and not any(s.action == SYMPTOM_ACTION for s in done)
-    ):
-        return SYMPTOM_ACTION, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 증상으로 약 찾기", True
-    # 내 약·내 기록 질문인데 약 이름 도구가 결과 없이 끝나면 힌트의 내 정보 도구로
-    # (실측: '지금 먹는 약은 뭐야?'에 '지금'으로 우리 약·식약처·백과사전을 찾고 백과사전 '지금' 글로 답하다 숫자 검사에 막힘)
-    if not loose_rules() and last is not None and last.action in _NAME_TOOLS and not last.result.observation:
-        used = {s.action for s in done}
-        record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
-        if record is not None:
-            return record, _rule_query(done, default_query), "(규칙) 약 이름으로 못 찾아 내 정보에서 찾기", True
-
+    # 도구는 AI가 고르고, 규칙은 AI 형식 오류·같은 검색 반복일 때만 나선다
     system = (
         # (실험 브랜치, 2026-12-17) 오늘 날짜를 알려 줘야 AI가 '작년·3년치'를 기간(2025-01-01~2025-12-31)으로 바꿔 적는다
         prompts.plan.replace(
-            "{tools}", _TOOL_LINES + (_REWRITE_LINE + f"(Today is {datetime.now():%Y-%m-%d}.)\n" if loose_rules() else "")
+            "{tools}", _TOOL_LINES + ((_REWRITE_LINE + f"(Today is {datetime.now():%Y-%m-%d}.)\n"))
         )
         .replace("{hint}", _hint_text(prompts, hints))
         .replace("{done}", _done_text(done, prompts.plan_observation_limit, facts))
@@ -467,44 +361,18 @@ def decide(
         query = raw_query[:_QUERY_LIMIT]
     # 내 정보 질문인데 AI가 '최근에'처럼 약 이름이 아닌 말로 약 이름 도구를 고르면 힌트의 내 정보 도구로
     # (실측 LFM3: '최근에 내가 먹은 약은 뭐야?'에 '최근에'로 우리 약 검색부터 부름)
-    if not loose_rules() and action in _NAME_TOOLS and _record_filler_only(query):
-        used = {s.action for s in done}
-        record = next((t for t in hints if t in _RECORD_TOOLS and t not in used), None)
-        if record is not None:
-            return record, _rule_query(done, default_query), "(규칙) 약 이름이 없는 내 정보 질문이라 내 정보에서 찾기", True
-    if not loose_rules() and action in _NAME_TOOLS and _invented_query(query, turns):
-        # 질문에 없는 약 이름을 지어냈으면 그 이름으로 찾지 않는다. 약 이름·힌트가 없는 질문이면 잡담으로, 아니면 원래 질문으로 찾음
-        if not done and not _tool_hints(hints) and off_topic is not None and off_topic():
-            return NO_TOOL, "", "(규칙) 질문에 약 이름이 없어 찾지 않고 잡담으로 답함", True
-        query = default_query
     # 같은 검색인지는 검색어에서 뽑은 약 이름으로 본다 ('와파린' = '와파린 주의사항')
     previous = {(s.action, _search_key(q)) for s in done for q in (s.query, s.ai_query)}
 
     reason = None
-    if action == REWRITE_ACTION and not loose_rules():
-        reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"  # 예전 규칙 모드는 요약 요청을 낱말로 따로 처리한다
-    elif action not in TOOLS and action not in (ANSWER, NO_TOOL, REWRITE_ACTION):
+    if action not in TOOLS and action not in (ANSWER, NO_TOOL, REWRITE_ACTION):
         reason = "AI 응답 형식이 맞지 않아 규칙으로 진행"
     elif action in (NO_TOOL, REWRITE_ACTION) and done:
         action = ANSWER  # 잡담은 첫 단계에서만 — 이미 도구를 썼으면 답하기로 본다
-    elif loose_rules() and action == ANSWER and not done:
+    elif action == ANSWER and not done:
         # (실험 브랜치, 2026-12-17) 도구 없이 바로 답하기를 고르면 AI가 자유롭게 답한다(잡담 답)
         # 실측: '현재시간 몇시야?'에 answer를 골라 자료 없음 → '약 정보를 찾지 못했어요' 고정 안내
         action = NO_TOOL
-    elif (
-        not loose_rules()
-        and action == NO_TOOL
-        and NO_TOOL not in hints
-        # 질문에 약 이름이나 규칙 힌트가 있을 때만 되돌린다 — 없으면 AI의 잡담 판단을 그대로 따른다 ('애니 추천해줘'·'저녁 뭐 먹지?')
-        and (_tool_hints(hints) or off_topic is None or not off_topic())
-        and not capability_question(turns[-1].content if turns else "")
-        and not usage_question(turns[-1].content if turns else "")
-    ):
-        # 인사·감사 표현이 없는데 잡담으로 보면 근거 없이 답하게 된다 (실측: '타이레놀 하루에 몇 개?'를 잡담으로 봄)
-        # 할 수 있는 일·사용법을 묻는 말('뭘 할수있다고?'·'어떻게 등록해?')은 잡담으로 두어 약 검색으로 가지 않게 한다
-        reason = "인사·감사 표현이 없어 잡담 대신 약 정보를 찾음"
-    elif not loose_rules() and action == ANSWER and not _has_result(done):
-        reason = "아직 찾은 자료가 없어 다음 자료를 찾음"
     elif action in TOOLS and (action, _search_key(query)) in previous:
         reason = "같은 검색을 반복해서 규칙으로 진행"
     elif action in _ONCE_TOOLS and any(s.action == action for s in done):
@@ -514,50 +382,18 @@ def decide(
 
     # 증상 표현이 없는 질문에 AI가 증상으로 약 찾기를 고르고 질문에 없는 낱말로 찾으면 막는다
     # (실측 LFM3: '졸피뎀은 어떤 약이야?'에 '졸음'으로 찾아 카페인 졸음약을 소개함 — 수면제를 물었는데)
-    if (
-        not loose_rules()
-        and reason is None
-        and action == SYMPTOM_ACTION
-        and SYMPTOM_ACTION not in hints
-        and turns
-        and _WHAT_DRUG.search(turns[-1].content)
-        and not _in_question(query, turns)
-    ):
-        reason = "질문에 증상 표현이 없어 약 이름으로 찾음"
     # 내 정보를 이미 찾았고 약 효능·부작용 같은 항목을 묻지 않았으면 약 이름으로 더 찾지 않는다
     # (실측 LFM3: '4월 8일에 받은약은 뭐가있어?'에 내 기록을 찾은 뒤 우리 약 검색을 두 번 더 불러 섞인 자료로 답하다 약 목록이 빠짐)
-    if (
-        not loose_rules()
-        and reason is None
-        and action in _NAME_TOOLS
-        and any(s.action in _RECORD_TOOLS and s.result.observation for s in done)
-        and not asked_topics(turns[-1].content if turns else "")
-    ):
-        return ANSWER, "", "(규칙) 내 정보에서 찾아서 답함", True
     # 내 정보 질문은 백과사전으로 가지 않는다: 식약처에도 없으면 내 정보에서 가져온 것만으로 답한다
     # (백과사전 요약은 확인되지 않은 정보이고, 실측: '지금 먹는 약'에 백과사전 '지금' 글을 근거로 씀)
-    if not loose_rules() and reason is None and action == ENCYCLOPEDIA and _record_question(done, hints):
-        reason = "내 정보 질문이라 백과사전은 찾지 않음"
     if reason is None:
         return action, query, _clean_thought(thought, action), False
     nxt = rule_next(done, hints)
-    if not loose_rules() and nxt == ENCYCLOPEDIA and _record_question(done, hints):
-        nxt = ANSWER
     return nxt, _rule_query(done, default_query), f"(규칙) {reason}", True
-
-
-ENCYCLOPEDIA = "search_encyclopedia"
-
-
-def _record_question(done: list[_Step], hints: list[str]) -> bool:
-    """내 약·내 기록을 묻는 질문인지 (내 정보 도구를 이미 썼거나 힌트에 있음)."""
-    return any(s.action in _RECORD_TOOLS for s in done) or any(t in _RECORD_TOOLS for t in hints)
 
 
 # 검색어와 상관없이 질문 전체로 동작하는 도구 — 한 질문에 한 번만 부른다
 _ONCE_TOOLS = frozenset({"check_interactions", RECORDS_BY_DATE, "find_drugs_by_symptom"})
 SYMPTOM_ACTION = "find_drugs_by_symptom"
-# 약 이름으로 찾는 도구
-_NAME_TOOLS = frozenset({"search_our_drugs", "lookup_drug_label", "search_encyclopedia"})
 # 약 정보 순서(SEARCH_CHAIN) 바깥의 특별 도구 — 힌트에만 있을 때 폴백 끝에서 태운다
 _SPECIAL_TOOLS = ("check_interactions", RECORDS_BY_DATE, SYMPTOM_ACTION)

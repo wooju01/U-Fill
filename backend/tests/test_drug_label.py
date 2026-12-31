@@ -145,16 +145,6 @@ def test_lookup_without_key_skips_request():
     assert _provider(handler, key="").lookup("타이레놀") == []
 
 
-def test_label_result_shows_asked_sections_only():
-    label = DrugLabel("해열정", "나제약", "식약처 e약은요", "https://x", [LabelSection("효능", "해열"), LabelSection("부작용", "발진")])
-    result = _label_result([label], "해열정 부작용 알려줘")
-    assert "- 부작용: 발진" in result.observation and "효능" not in result.observation
-    assert [s.section_type for s in result.label_sources] == ["부작용"]
-
-    missing = _label_result([label], "해열정 보관 어떻게 해?")
-    assert "보관법 항목이 없습니다" in missing.observation and missing.label_sources == []
-
-
 def test_shorten_cuts_at_sentence_end():
     text = "가나다라마바사입니다. " * 100
     short = shorten(text, 100)

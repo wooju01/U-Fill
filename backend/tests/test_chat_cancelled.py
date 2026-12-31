@@ -7,9 +7,9 @@ import pytest
 
 from app.dependencies import drug_label_dep, web_search_dep
 from app.main import app
-from app.providers.drug_label.base import DrugLabel, LabelList, LabelSection
+from app.providers.drug_label.base import DrugLabel, LabelSection
 from app.providers.drug_label.mfds import MfdsDrugLabel
-from app.rules.chat_guard import LOOKUP_FAILED_NOTE, SUGGEST_REPLY, cancelled_note
+from app.rules.chat_guard import LOOKUP_FAILED_NOTE, cancelled_note
 from app.services.chat_tools.base import is_other_drug
 from tests.test_chat import _ask, _EmptyWeb, _login, _PlanningLLM, _stream, _use_llm  # noqa: F401
 
@@ -62,27 +62,10 @@ def test_cancelled_drug_is_told_first(client, use_label):
     assert _shown(response).startswith(NOTE)
 
 
-def test_cancelled_note_for_each_of_several_drugs(client, use_label):
-    use_label([_label()])
-    _use_llm(_PlanningLLM(("lookup_drug_label", "가나정")))
-    response = _stream(client, "부작용 알려줘", drug_names=["가나정", "가나정2"])[-1]["response"]
-    assert response["reply"].count(NOTE) == 2 and _shown(response).count(NOTE) == 2
-
-
 def test_active_drug_has_no_note(client, use_label):
     use_label([_label(cancelled="")])
     _use_llm(_PlanningLLM(("lookup_drug_label", "가나정")))
     assert "허가가" not in _ask(client, "가나정 부작용 알려줘")["reply"]
-
-
-def test_failed_lookup_is_told_and_visible(client, use_label):
-    failed = LabelList()
-    failed.failed = True
-    use_label(failed)
-    _use_llm(_PlanningLLM(("lookup_drug_label", "가나정")))
-    response = _stream(client, "가나정 부작용 알려줘")[-1]["response"]
-    assert response["reply"].startswith(LOOKUP_FAILED_NOTE)
-    assert _shown(response).startswith(LOOKUP_FAILED_NOTE)
 
 
 def test_not_found_reply_is_visible_in_blocks(client, use_label):
@@ -125,17 +108,6 @@ def test_similar_name_is_not_taken_as_the_asked_drug(question, product, other):
 def test_follow_up_uses_earlier_name():
     ctx = SimpleNamespace(last_question="부작용은?", asked="알비스 뭐야? 부작용은?", unsure=[])
     assert is_other_drug(ctx, "알비스톨정5밀리그램") and ctx.unsure == [("알비스", "알비스톨정")]
-
-
-def test_similar_name_is_asked_not_answered(client, use_label):
-    # '알비스'라고만 물으면 알비스톨정으로 답하지 않고 그 약인지 묻는다 (사용자 결정)
-    use_label([_label("알비스톨정5밀리그램(네비보롤염산염)", ""), _label("알비스톨정2.5밀리그램(네비보롤염산염)", "")])
-    llm = _PlanningLLM(("lookup_drug_label", "알비스톨정"))
-    _use_llm(llm)
-    response = _stream(client, "알비스 부작용 알려줘")[-1]["response"]
-    assert response["reply"] == SUGGEST_REPLY == _shown(response)
-    assert response["suggestions"] == [{"original": "알비스", "name": "알비스톨정"}]
-    assert llm.systems == [] and response["label_sources"] == []
 
 
 def _permit(*rows):

@@ -2,8 +2,7 @@
 
 import pytest
 
-from app.rules.symptoms import ALCOHOL_PAINKILLER_NOTE, CLARIFY_REPLY, SYMPTOM_TOOL, SymptomDrug, drop_unlisted_drugs, pick_drugs, symptom_evidence, symptom_request
-from app.rules.chat_guard import GENERAL_HEALTH_NOTE
+from app.rules.symptoms import ALCOHOL_PAINKILLER_NOTE, SymptomDrug, drop_unlisted_drugs, pick_drugs, symptom_evidence, symptom_request
 from tests.conftest import assert_ok
 from tests.test_chat import _PlanningLLM, _use_llm
 
@@ -95,60 +94,6 @@ class _SymptomLLM(_PlanningLLM):
         return self.reply
 
 
-def test_agent_finds_drugs_for_symptom_and_rules_add_evidence(client):
-    # AI가 도구를 고르고 검색어에 증상 낱말을 적는다. 답은 AI가 쓰고, 근거(효능 원문)는 규칙이 붙인다
-    llm = _SymptomLLM("졸음방지정은 졸음에 쓰는 약이에요. 타이레놀정도 좋아요. 약사와 상의하세요.", ("find_drugs_by_symptom", "졸음"))
-    _use_llm(llm)
-    body = _ask(client, "술마시고 잠깨는약 뭐잇어?")
-    assert body["tools_used"] == [SYMPTOM_TOOL]
-    assert "[증상으로 약 찾기]" in llm.systems[0] and "12. The [증상으로 약 찾기]" in llm.systems[0]
-    reply = body["reply"]
-    assert reply.startswith("졸음방지정은 졸음에 쓰는 약이에요.")
-    assert "타이레놀정" not in reply  # 찾은 목록에 없는 약
-    assert "효능 원문: “이 약은 졸음, 피로회복에 사용합니다.”" in reply
-    assert "**설명서의 술(음주) 주의**" in reply
-    # 술 이야기는 근거 목록보다 먼저
-    assert reply.index("술을 마신 상태라면") < reply.index("**근거**")
-    cards = [(c["product_name"], c["section_type"], c["quote"]) for c in body["label_sources"]]
-    assert cards == [
-        ("졸음방지정 (예시)", "효능", "이 약은 졸음, 피로회복에 사용합니다."),
-        ("졸음방지정 (예시)", "주의사항", "음주 후에는 복용 전에 약사와 상의하라는 예시 문장입니다."),
-    ]
-
-
-def test_agent_follows_symptom_hint_when_plan_is_broken(client):
-    # AI 형식이 틀리면 규칙이 힌트(증상으로 약 찾기)를 따르고, 검색어는 질문을 사전으로 본다
-    _use_llm(_SymptomLLM("두통진통정은 두통에 써요.", "잘못된행동"))
-    body = _ask(client, "머리 아픈데 약 뭐 있어?")
-    assert body["tools_used"] == [SYMPTOM_TOOL] and "두통진통정 (예시)" in body["reply"]
-
-
-def test_agent_symptom_phrase_from_ai(client):
-    # 사전에 없는 표현은 AI가 해석해 적은 구절로 찾는다 ('피로회복')
-    _use_llm(_SymptomLLM("졸음방지정이 있어요.", ("find_drugs_by_symptom", "피로회복")))
-    body = _ask(client, "기운이 없어서 먹을 약 추천해줘")
-    assert "효능에 '피로회복'이 적힌 약" in body["reply"]
-
-
-def test_chat_clarifies_vague_symptom_then_finds(client):
-    body = _ask(client, "아픈데 무슨 약 먹어?")
-    assert body["reply"] == CLARIFY_REPLY
-    _use_llm(_SymptomLLM("두통진통정이 있어요.", ("find_drugs_by_symptom", "두통")))
-    body = _ask(client, "아픈데 무슨 약 먹어?", CLARIFY_REPLY, "머리가 지끈거려서 일을 못하겠어요")
-    assert "두통진통정 (예시)" in body["reply"]
-
-
-def test_symptom_without_results_does_not_name_made_up_drugs(client):
-    # 증상으로 약을 못 찾으면 AI가 다른 자료를 고른다. 어느 자료로 답하든 자료에 없는 제품명 문장은 뺀다
-    _use_llm(_SymptomLLM("변비정을 드세요. 약사와 상의하세요.", ("find_drugs_by_symptom", "변비")))
-    body = _ask(client, "변비약 추천해줘")
-    assert "변비정" not in body["reply"]
-    # 자료가 하나도 없으면 일반 건강 정보로 답하려다 남는 문장이 없어 '찾지 못했어요'
-    _no_web()
-    body = _ask(client, "변비약 추천해줘")
-    assert "변비정" not in body["reply"] and "찾지 못했어요" in body["reply"]
-
-
 def test_dizziness_gets_consult_not_drugs(client):
     # 어지러움은 원인이 여러 가지라 약을 찾지 않고 상담을 안내한다 (e약은요의 어지러움은 거의 '멀미에 의한 어지러움')
     _use_llm(_SymptomLLM("어지러울 때는 쉬세요.", ("find_drugs_by_symptom", "어지러움")))
@@ -183,16 +128,6 @@ def test_symptom_evidence_groups_same_alcohol_quotes_and_warns_painkillers():
     assert ALCOHOL_PAINKILLER_NOTE not in symptom_evidence(["두통"], drugs, "머리 아플때 먹는 약", [])
 
 
-def test_symptom_safety_net_after_name_tool_finds_nothing(client):
-    # 도구는 AI가 고른다. AI가 약 이름 도구를 골라 못 찾으면 그때 규칙이 증상으로 약 찾기를 한다 (안전망)
-    llm = _SymptomLLM("두통진통정은 두통에 써요.", ("lookup_drug_label", "두통"))
-    _use_llm(llm)
-    body = _ask(client, "술마시고 머리 아플때 먹는 약")
-    assert body["tools_used"] == ["식약처 약 설명서", SYMPTOM_TOOL]
-    assert not body["steps"][0]["by_rule"] and body["steps"][1]["by_rule"]
-    assert "두통진통정 (예시)" in body["reply"]
-
-
 def _no_web():
     # 백과사전 mock은 늘 결과를 준다 — 자료가 하나도 없는 경우를 만들려고 비운다
     from app.dependencies import web_search_dep
@@ -212,59 +147,3 @@ class _GeneralLLM(_PlanningLLM):
         )
 
 
-def test_general_health_answer_when_no_source(client):
-    # 약 이름 없이 증상을 물었는데 자료가 없으면 MedGemma가 일반 건강 정보로 답한다.
-    # 숫자·약 이름이 든 문장은 규칙이 빼고, AI 일반 정보라는 표시를 붙인다
-    _no_web()
-    llm = _GeneralLLM()
-    _use_llm(llm)
-    body = _ask(client, "기침이 안멈춰")
-    reply = body["reply"]
-    assert "물을 자주 마시고" in reply and "피가 섞여 나오면" in reply
-    assert "3주" not in reply and "기침약정" not in reply
-    assert reply.endswith(GENERAL_HEALTH_NOTE)
-    assert any("general health information" in x for x in llm.systems)
-
-
-def test_drug_question_without_source_still_does_not_use_ai_knowledge(client):
-    # 약 이름일 수 있는 낱말이 있으면 근거 없이 답하지 않는다 (지금처럼 '찾지 못했어요'·이름 제안)
-    _no_web()
-    llm = _GeneralLLM()
-    _use_llm(llm)
-    body = _ask(client, "프리네어캡슐 먹었는데 기침이 안 멈춰")
-    assert GENERAL_HEALTH_NOTE not in body["reply"] and llm.systems == []
-
-
-def test_symptom_answer_introduces_without_recommending():
-    # 증상으로 찾은 약은 소개만 한다 (사용자 요청). 실측: '…자모 등을 복용해 보세요.'
-    from app.rules.symptoms import to_introduction
-
-    assert to_introduction("기침에는 가나시럽, 다라정, 마바정 등을 복용해 보세요.") == "기침에는 가나시럽, 다라정, 마바정 등이 있어요."
-    assert to_introduction("가나정, 다라정 중 하나를 드셔 보세요.") == "가나정, 다라정 등이 있어요."
-    # 상담·설명서를 권하는 말은 그대로
-    assert to_introduction("약사와 상담해 보세요. 설명서를 읽어 보세요.") == "약사와 상담해 보세요. 설명서를 읽어 보세요."
-
-
-def test_to_introduction_drops_urging_without_names():
-    # 실측(질문 세트): '기침이 안멈춰' → '약사와 상담 후 복용해 보세요.', 술+두통 → '…상의 후 복용하는 것이 좋습니다.'
-    from app.rules.symptoms import to_introduction
-
-    reply = "프리비투스현탁액, 기가렉스연질캡슐이 있어요.\n\n약사와 상담 후 복용해 보세요."
-    assert to_introduction(reply) == "프리비투스현탁액, 기가렉스연질캡슐이 있어요."
-    assert to_introduction("두통약으로 크로낙정이 있어요. 의사 또는 약사와 상의 후 복용하는 것이 좋아요.") == (
-        "두통약으로 크로낙정이 있어요."
-    )
-    # 권하지 않는 안내는 남긴다
-    kept = "크로낙정 등이 있어요. 술을 마셨다면 약사에게 꼭 말하세요."
-    assert to_introduction("크로낙정 등을 복용해 보세요. 술을 마셨다면 약사에게 꼭 말하세요.") == kept
-
-
-def test_to_introduction_drops_picking_one_drug():
-    """찾은 약 중 하나를 골라 주는 문장은 뺀다. 약사에게 고르라고 넘기는 문장은 그대로 (실측: LFM3)."""
-    from app.rules.symptoms import to_introduction
-
-    reply = "목이 아플 때 쓰는 약으로 크로낙정, 아나리바정이 있어요. 이 중 열이 있으면 크로낙정이나 아나리바정이 좋을 것 같아요."
-    assert to_introduction(reply) == "목이 아플 때 쓰는 약으로 크로낙정, 아나리바정이 있어요."
-    assert to_introduction("두통에는 크로낙정, 아나리바정 등이 적합해 보예요.") == ""
-    keep = "사리돈에이정, 스파맥정 중 어떤 약이 적합한지 약사와 상담해 보세요."
-    assert to_introduction(keep) == keep

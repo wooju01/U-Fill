@@ -11,7 +11,7 @@ from app.prompts.loader import load_prompts, loads_jsonc, model_defaults, pack_t
 def test_detail_prompt_overrides_only_what_it_sets():
     detail = build_prompts("new-model", "새 모델", 800, answer_head="새 모델용 답변 지시\n")
     assert detail.answer_head == "새 모델용 답변 지시\n"
-    assert detail.plan == COMMON["plan"] and detail.overview == COMMON["overview"]
+    assert detail.plan == COMMON["plan"] and detail.symptom_drug == COMMON["symptom_drug"]
     assert detail.plan_observation_limit == 800 and detail.label == "새 모델"
     # (2026-12-16) 끝 지시는 공통 한 줄을 쓴다 — 세부에서 정하지 않으면 공통 그대로
     assert detail.answer_tail == COMMON["answer_tail"]

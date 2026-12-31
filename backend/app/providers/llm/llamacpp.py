@@ -14,6 +14,22 @@ from app.providers.llm.base import ChatTurn, LLMProvider
 JSON_MIN_TOKENS_PER_SECOND = 10
 
 
+def json_object(text) -> dict | None:
+    """형식 강제 없이 받은 글에서 첫 JSON 객체를 읽는다. 앞뒤에 다른 글(생각 표시·```json 등)이 붙어도 되고, 못 읽으면 None."""
+    if not isinstance(text, str):
+        return None
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
+        try:
+            parsed, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            start = text.find("{", start + 1)
+            continue
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
 class LlamaCppLLM(LLMProvider):
     def __init__(
         self,
@@ -186,15 +202,19 @@ class LlamaCppLLM(LLMProvider):
         # 실측(2026-12-29, 시험 문항 42개): 어댑터 + 생각 0이 100%·2.6초, 어댑터 없이 생각 128은 68%·8.5초
         tokens = 192
         payload = self._json_payload(system, turns, schema, tokens)
+        # (2026-12-30) 어댑터를 켤 때는 JSON 형식 강제(response_format)를 빼고 받은 글에서 JSON을 읽는다.
+        # 실측: 새로 학습한 어댑터가 형식 강제 + 배율 1에서만 첫머리를 건너뛰고 '{"kind":"none","keywords":"<unused2128>…'로
+        # 무너졌고(형식 강제 없이는 배율 1에서도 학습한 모양 그대로), 1922 어댑터는 첫 자리 '{' 확률이 낮아 걸리지 않았을 뿐임.
+        # 형식은 학습으로 맞추고, 칸 값은 부르는 쪽(symptom._ask_plan)이 검사한다
+        payload.pop("response_format", None)
         payload |= {"chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 0,
                     "lora": [{"id": 0, "scale": 1.0}]}
         data = post_json(f"{self.base_url}/chat/completions", payload, max(self.timeout, tokens / JSON_MIN_TOKENS_PER_SECOND),
                          self.transport)
         try:
-            parsed = json.loads(data["choices"][0]["message"]["content"])
-        except (KeyError, IndexError, TypeError, ValueError):
+            return json_object(data["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError):
             return None
-        return parsed if isinstance(parsed, dict) else None
 
     def chat_json(
         self, system: str, turns: list[ChatTurn], schema: dict, max_tokens: int | None = None, no_think: bool = False

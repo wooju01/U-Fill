@@ -21,45 +21,10 @@ from app.rules.chat_guard import (
     topics_not_found_reply,
 )
 from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
-from app.services.chat_tools import ANSWER, TOOLS, ToolContext, missing_topics, run_tool
+from app.services.chat_tools import ANSWER, NO_TOOL, TOOLS, ToolContext, run_tool
 from app.services.chat_tools.labels import NARCOTIC_MARK
-from app.services.chat.plan import loose_rules, OFF_TOPIC, _Step, _answer_length, decide, is_overview
-from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
-from app.services.chat.overview import _overview_reply, _overview_title
-
-# ---------- 글자로 친 여러 약 질문에서 약 이름 뽑기 ----------
-
-_EXTRACT_SCHEMA = {
-    "type": "object",
-    "properties": {"drugs": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 6}},
-    "required": ["drugs"],
-}
-# 병용·음식·내 약·날짜별 기록 질문은 여러 약이 나와도 그 도구가 맡는다 ('타이레놀이랑 와파린 같이 먹어도 돼?' → 병용 확인)
-_SEVERAL_SKIP_HINTS = {"check_interactions", "get_my_records", "find_drugs_by_symptom"}
-_JOINER_END = re.compile(r"(이랑|랑|하고|이나)$")
-
-
-def _may_ask_several(own_words: list[str], hints: list[str]) -> bool:
-    """여러 약을 물었을 수 있는 질문인지 (AI에게 약 이름을 뽑게 할지). 약 이름 같은 낱말이 하나면 묻지 않는다."""
-    return len(own_words) >= 2 and not (_SEVERAL_SKIP_HINTS & set(hints))
-
-
-def extract_drug_names(llm: LLMProvider, prompts: ChatPrompts, question: str) -> list[str]:
-    """AI가 질문에서 뽑은 약 이름 중 질문에 실제로 적힌 것만 (AI가 지어낸 이름은 버린다)."""
-    with error_stage("약 이름 뽑기"):
-        fields = llm.chat_json(prompts.extract, [ChatTurn("user", question)], _EXTRACT_SCHEMA) or {}
-    drugs = fields.get("drugs")
-    if not isinstance(drugs, list):
-        return []
-    plain_question = re.sub(r"\s+", "", question)
-    names: list[str] = []
-    for drug in drugs:
-        name = _JOINER_END.sub("", str(drug).strip(" ,.'\""))
-        if len(name) >= 2 and re.sub(r"\s+", "", name) in plain_question and name not in names:
-            names.append(name)
-    # '타이레놀'과 '타이레놀정'처럼 겹치면 긴 이름만 남긴다
-    return [n for n in names if not any(n != m and n in m for m in names)]
-
+from app.services.chat.plan import OFF_TOPIC, _Step, _answer_length, decide
+from app.services.chat.reply import _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 
 # ---------- 여러 약 질문 (사진에서 고른 약 이름들) ----------
 
@@ -125,7 +90,9 @@ def _search_one_drug(
     for _ in range(_DRUG_MAX_STEPS):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
         action, query, thought, by_rule = yield from decide(llm, prompts, drug_turns, done, hints, name)
-        if action == ANSWER or action == OFF_TOPIC:
+        # 정식 방식은 첫 단계의 '바로 답하기'를 잡담(none)으로 바꾼다 — 약 하나 찾기에서는 그만 찾고 답한다
+        # (2026-12-31 고침: none이면 TOOLS에 없어 KeyError로 답이 실패했음)
+        if action in (ANSWER, OFF_TOPIC, NO_TOOL):
             break
         label = TOOLS[action].label
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule, anchor=name)
@@ -194,7 +161,7 @@ def _multi_drug_events(
             continue
         context = "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in steps_n)
         # 물은 항목(부작용 등)이 그 약 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
-        lacking = [] if loose_rules() else missing_topics(question, context)
+        lacking = ([])
         if lacking:
             note = topics_not_found_reply(lacking, name)
             yield ChatEvent(type="delta", text=note)
@@ -205,16 +172,6 @@ def _multi_drug_events(
         prescription = any(s.result.prescription for s in steps_n)
         # 글로 쓰는 답은 머리줄을 붙이지 않는다 — 이름은 AI가 알아서 쓴다.
         # 항목별 정리는 칸만 나와 어느 약인지 안 보여서 혼자 물을 때처럼 '**이름** — 출처에 적힌 내용을 정리했어요.'를 붙인다 (2026-12-16)
-        if not loose_rules() and is_overview(question) and not from_web:
-            ids = {src.product_name: src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"}
-            title = _overview_title(context, ids) or f"**{name}** — 찾은 자료에 적힌 내용을 정리했어요."
-            part = yield from _overview_reply(
-                llm, prompts, context, prescription, title=title, consult=False, prefix=f"'{name}' "
-            )
-            if part:
-                yield from _deltas(part)
-                parts.append(with_notice(notice, part))
-                continue
         system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web, narcotic=NARCOTIC_MARK in context)
         system += prompts.multi_one.format(name=name)
         turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")

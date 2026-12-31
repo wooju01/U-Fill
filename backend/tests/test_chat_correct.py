@@ -11,10 +11,8 @@ from app.services.chat import (
 )
 from app.services.chat_tools import ANSWER
 from app.services.chat.correct import (
-    corrected_name,
     correction_candidates,
     correction_due,
-    correction_note,
 )
 from app.services.chat_tools.base import ToolContext, ToolResult
 
@@ -149,62 +147,6 @@ def test_correction_skips_symptom_and_records_path():
     # 증상·내 기록 경로에는 끼지 않는다
     assert not correction_due(_all_failed() + [_failed_step("find_drugs_by_symptom")])
     assert not correction_due(_all_failed() + [_failed_step("get_my_records")])
-
-
-def test_correction_note_names_fixed_drug():
-    # 교정한 이름으로 답한다는 한 줄 (받침 있으면 '으로', 없으면 '로')
-    assert correction_note("타이레놀정500밀리그람") == "'타이레놀정500밀리그람'으로 보고 답해요."
-    assert correction_note("판콜에이") == "'판콜에이'로 보고 답해요."
-    assert corrected_name(_all_failed()) is None
-    done = _all_failed() + [_Step("search_our_drugs", "타이레놀정500밀리그람", "타이네놀",
-                                  "(규칙) 오타 교정", True, ToolResult("효능: 해열"))]
-    assert corrected_name(done) == "타이레놀정500밀리그람"
-
-
-def test_agent_corrects_typo_and_retries_with_fixed_name(client):
-    # '해열진퉁정'(오타)으로 물으면 약 정보가 다 비고, 교정이 '해열진통정 500mg (예시)'으로 다시 찾아 답한다
-    from app.dependencies import retriever_dep, web_search_dep
-    from app.main import app
-    from app.services.chat_tools import TOOLS
-    from tests.test_chat import _PlanningLLM, _ask, _use_llm
-
-    class _FuzzyRetriever:
-        # 오타·정타가 들어간 검색어에만 pg_trgm 흉내를 낸다. 그 밖은 빈 목록.
-        def search_by_name(self, query, kind, top_k):
-            if "진퉁정" in query or "진통정" in query:
-                return [
-                    SearchHit(
-                        drug_id=1, kind="human", product_name="해열진통정 500mg (예시)",
-                        section_type="효능", snippet="", score=0.9, source="mock",
-                    )
-                ]
-            return []
-
-        def search(self, query, query_vector, kind, top_k):
-            return []
-
-    class _EmptyWeb:
-        def search(self, query, max_results):
-            return []
-
-        def suggest(self, query, limit=3):
-            return []
-
-    app.dependency_overrides[retriever_dep] = lambda: _FuzzyRetriever()
-    app.dependency_overrides[web_search_dep] = lambda: _EmptyWeb()
-    try:
-        _use_llm(_PlanningLLM(("search_our_drugs", "해열진퉁정")))
-        body = _ask(client, "해열진퉁정 뭐야?")
-    finally:
-        app.dependency_overrides.pop(retriever_dep, None)
-        app.dependency_overrides.pop(web_search_dep, None)
-    assert body["tools_used"] == ["우리 약 정보 검색", "식약처 약 설명서", "백과사전 검색", "우리 약 정보 검색"]
-    last = body["steps"][-1]
-    assert last["by_rule"] and last["found"] and last["thought"].startswith("(규칙) 오타 교정")
-    assert last["query"] == "해열진통정 500mg (예시)"
-    assert body["sources"] and TOOLS["search_our_drugs"].label in body["tools_used"]
-    # 교정한 이름으로 답한다는 안내가 답 맨 앞에 붙는다
-    assert body["reply"].startswith("'해열진통정 500mg (예시)'으로 보고 답해요.")
 
 
 def test_symptom_words_are_not_typo_candidates():

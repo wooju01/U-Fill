@@ -48,14 +48,6 @@ def correction_due(done) -> bool:
 _NON_NAME_PATHS = frozenset({SYMPTOM_ACTION, RECORDS_BY_DATE})
 
 
-def corrected_name(done) -> str | None:
-    """교정으로 찾은 약 이름 (결과가 있는 교정 단계의 마지막). 없으면 None."""
-    for s in reversed(done):
-        if s.by_rule and s.thought.startswith(_CORRECTED_MARK) and s.result.observation:
-            return s.query
-    return None
-
-
 def correction_fact(done) -> str:
     """(실험) 오타 교정을 AI에게 사실로 알리는 한 줄. 교정이 없으면 빈 글.
 

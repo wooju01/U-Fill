@@ -138,6 +138,15 @@ def test_c_interaction_without_medicine_word_becomes_food():
         assert _c_plan(ctx).kind == "interaction"
 
 
+def test_c_plan_cleans_values_without_schema():
+    # (2026-12-30) 어댑터 요청은 형식 강제 없이 받으므로 칸 값을 코드가 거른다: 목록 밖 제형은 빈칸, 목록 찾을 말은 쉼표로
+    plan = {"kind": "symptom", "keywords": ["두통", "발열"], "form": "먹는", "drug_type": None}
+    got = _c_plan(_ctx(plan, []))
+    assert (got.kind, got.keywords, got.form, got.drug_type) == ("symptom", "두통, 발열", "", "")
+    assert _c_plan(_ctx({"kind": "symptom", "keywords": "기침", "form": "어린이"}, [])).form == "어린이"
+    assert _c_plan(_ctx({"kind": "모름", "keywords": "기침"}, [])) is None  # 목록 밖 종류는 질문 정리 실패
+
+
 def test_mentions_medicine():
     from app.rules.symptoms import mentions_medicine
     assert mentions_medicine("감기약 먹고 소주") and mentions_medicine("약 먹고 술") and mentions_medicine("수면제랑 술")
@@ -440,10 +449,8 @@ def test_old_path_also_passes_cards_with_filled_ingredients(monkeypatch):
     import dataclasses
 
     from app.providers.drug_label.base import DrugLabel, LabelSection
-    from app.services.chat_tools import base as switch
     from app.services.chat_tools.symptom import find_drugs_by_symptom
 
-    monkeypatch.setattr(switch, "LOOSE_RULES", True)
     label = DrugLabel(
         product_name="위장정(예시)", company_name="(예시)제약", source="식약처 e약은요", url="", item_code="200000002",
         sections=[LabelSection("효능", "이 약은 속쓰림에 사용합니다."),
@@ -510,21 +517,6 @@ def test_late_ingredient_lookup_is_saved_after_the_answer(monkeypatch):
     assert done.wait(2) and saved == {"200000003": ["니자티딘"]}
 
 
-def test_card_splits_caution_into_do_not_take_and_ask_first():
-    # '복용하지 마십시오' 문장과 '상의하십시오' 문장을 나눠 담는다 — 한 덩어리면 AI가 '15세 이하 상의'를 '복용하지 마세요'로
-    # 바꿔 말했음 (2026-12-23 실측 chat-1651·1706)
-    from app.services.chat_tools.symptom import _caution_lines
-
-    body = ("임부 및 수유부는 이 약을 복용하지 마십시오.\n"
-            "이 약을 복용하기 전에 15세 이하의 소아, 신장질환 환자는 의사 또는 약사와 상의하십시오.\n"
-            "정해진 용법과 용량을 잘 지키십시오.")
-    lines = _caution_lines(body)
-    assert lines[0] == "- 주의사항(먹으면 안 되는 사람): 임부 및 수유부는 이 약을 복용하지 마십시오."
-    assert lines[1].startswith("- 주의사항(먹기 전에 상의할 사람): 이 약을 복용하기 전에 15세 이하의 소아")
-    # 그 밖의 주의는 넣지 않음 (2026-12-24, 증상 답은 쓰는 칸만)
-    assert len(lines) == 2 and "정해진 용법" not in "".join(lines)
-
-
 def test_cards_are_one_per_drug_even_with_the_same_use():
     # 효능이 같은 약도 묶지 않고 약마다 카드 한 장 (2026-12-24 — 묶은 줄에서 약마다 다른 '상의'·'금지'를 섞어 말했음)
     from app.services.chat_tools.symptom import _CardDrug, _cards
@@ -547,15 +539,6 @@ def test_c_symptom_passes_only_top_three_cards():
     hits = [_hit("위" * (i + 1) + "정(예시)", "이 약은 속쓰림에 사용합니다.") for i in range(5)]  # 이름 길이가 약 번호
     result = _c_find(_ctx({"kind": "symptom", "keywords": "속쓰림", "form": ""}, hits), "속이 쓰려")
     assert result is not None and len(result.drug_names) == 3
-
-
-def test_caution_split_handles_missing_space_after_period():
-    # 마침표 뒤에 띄어쓰기가 없는 설명서도 문장을 나눈다 (싸이베린정 '…마십시오.이 약을 복용하기 전에…상의하십시오.')
-    from app.services.chat_tools.symptom import _caution_lines
-
-    lines = _caution_lines("만 7세 이하의 어린이는 복용하지 마십시오.이 약을 복용하기 전에 고령자는 상의하십시오.")
-    assert lines == ["- 주의사항(먹으면 안 되는 사람): 만 7세 이하의 어린이는 복용하지 마십시오.",
-                     "- 주의사항(먹기 전에 상의할 사람): 이 약을 복용하기 전에 고령자는 상의하십시오."]
 
 
 def test_symptom_answer_gets_a_short_reminder_at_the_end():
@@ -698,7 +681,6 @@ def test_symptom_answer_asks_again_when_the_line_mentions_pregnancy():
     assert "나약(예시)" not in text  # 다시 물어도 목록 줄에 임신·수유 → 뺌
 
 
-
 def test_drug_type_question_keeps_only_drugs_whose_efficacy_fits_the_type():
     # '감기약 먹고 운전해도 돼?' — 효능에 '감기로 인한 발열'만 적힌 진통제는 1등의 30% 밑이면 뺀다 (2026-12-24 시험)
     from types import SimpleNamespace
@@ -792,3 +774,74 @@ def test_my_drugs_list_is_shared_across_step_copies():
     ctx = _ctx({"kind": "side_effect", "keywords": "졸음", "form": ""}, [])
     replace(ctx, search_text="내 약").my_drugs["items"] = [("수면정(예시)", 1)]
     assert replace(ctx, search_text="졸음").my_drugs["items"] == [("수면정(예시)", 1)]
+
+
+def test_mentions_person():
+    # (2026-12-31) 증상 답 뒤에 누가 먹을지만 말한 질문 — 사람만 (병은 넣지 않음, 사용자 결정)
+    from app.rules.symptoms import mentions_person
+
+    for text in ("내가 먹을껀 아니고 7살짜리 얘가 먹을껀데", "우리 5살 아들이 먹을 거야", "임신 8주차인데 괜찮을까?",
+                 "70대 엄마가 드실 거예요", "일곱 살 아이", "모유 수유 중이에요"):
+        assert mentions_person(text), text
+    for text in ("그중에 위에 부담 덜한 건?", "제일 빨리 듣는 거는?", "애매하네", "하루 세 번 먹어도 돼?", "당뇨 환자가 먹을 건데"):
+        assert not mentions_person(text), text
+
+
+def test_find_for_person_searches_previous_symptom_widely():
+    # 앞 증상 답의 '고른 기준' 줄에서 증상 낱말을 읽어 질문 정리 없이 다시 찾고, 1등과 점수 차이로 거르지 않는다
+    from app.services.chat_tools.symptom import C_PERSON_PICK, find_for_person
+
+    hits = [_hit(f"속쓰림{i}정(예시)", "속쓰림에 사용") for i in range(8)]
+    reranker = _KwReranker("", scores=[0.9, 0.8, 0.7, 0.3, 0.2, 0.1, 0.05, 0.001])
+    ctx = _ctx(None, hits, reranker)  # 질문 정리를 부르면 None(실패) — 부르지 않아야 함
+    previous = "…\n\n**고른 기준** AI가 질문을 '속쓰림'(으)로 정리하고, 우리 약 데이터에서 효능 글 중 …"
+    result = find_for_person(ctx, previous)
+    assert reranker.queries == ["속쓰림에 쓰는 약"] and ctx.retriever.otc_only
+    assert len(result.drug_names) == C_PERSON_PICK and len(result.symptom_cards) == C_PERSON_PICK
+    assert result.symptom_focus == "person:속쓰림"
+    assert find_for_person(ctx, "증상 답이 아닌 앞 답") is None  # 고른 기준 줄이 없으면 앞 답 약 비교로
+
+
+def test_person_answer_groups_drugs_by_what_the_card_says():
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import NO_PERSON_FIT, NOT_STATED_NOTE, PERSON_TITLES, symptom_card_reply
+
+    cards = [("가약(예시)", "- 사용법: 15세 이상 1회 2정\n- 먹으면 안 되는 사람: 만 7세 이하의 어린이"),
+             ("나약(예시)", "- 사용법: 8~14세는 1회 1/2포"),
+             ("다약(예시)", "- 사용법: 성인 1회 1정")]
+    llm = _JsonLLM([
+        {"opening": "7살 아이가 먹을 수 있는지 봤어요.", "closing": "소아과에서 확인해 보세요."},
+        {"fits": True, "line": "속쓰림에 먹는 약이에요.", "person": "must_not", "quote": "만 7세 이하의 어린이",
+         "caution": "만 7세 이하는 먹으면 안 돼요."},
+        # 카드에 없는 문장을 근거로 'can'이라 하면 믿지 않는다
+        {"fits": True, "line": "속쓰림에 먹는 약이에요.", "person": "can", "quote": "7세는 1회 1포",
+         "caution": "7살도 먹을 수 있어요."},
+        {"fits": True, "line": "속쓰림에 먹는 약이에요.", "person": "not_stated", "quote": "", "caution": "아이 이야기는 없어요."},
+    ])
+    _, text = _run(symptom_card_reply(
+        llm, build_prompts("test", "테스트", 400), "7살 아이가 먹을 건데", [], cards, "person:속쓰림"
+    ))
+    assert NO_PERSON_FIT in text  # 먹을 수 있다고 적힌 약이 없음
+    assert PERSON_TITLES["must_not"] in text and "- **가약(예시)** — 만 7세 이하는 먹으면 안 돼요." in text
+    assert PERSON_TITLES["can"] not in text
+    assert text.count("- **") == 3 and NOT_STATED_NOTE in text
+    assert text.index(PERSON_TITLES["must_not"]) < text.index(PERSON_TITLES["not_stated"])
+    assert text.endswith("소아과에서 확인해 보세요.")
+    assert "[This question]" in llm.systems[1]  # 약마다 지시에 누가 먹을지 한 줄이 붙음
+
+
+def test_person_answer_lists_drugs_the_person_can_take_first():
+    from app.prompts.base import build_prompts
+    from app.services.chat.symptom_answer import NO_PERSON_FIT, PERSON_TITLES, symptom_card_reply
+
+    llm = _JsonLLM([
+        {"opening": "10살 아이가 먹을 수 있는지 봤어요.", "closing": "약사에게 확인해 보세요."},
+        {"fits": True, "line": "속쓰림에 먹는 약이에요.", "person": "can", "quote": "8~14세는 1회 1/2포",
+         "caution": "8~14세 용법이 적혀 있어요."},
+    ])
+    _, text = _run(symptom_card_reply(
+        llm, build_prompts("test", "테스트", 400), "10살 아이가 먹을 건데", [],
+        [("나약(예시)", "- 사용법: 만 15세 이상 1회 1포, 8~14세는 1회 1/2포")], "person:속쓰림",
+    ))
+    assert NO_PERSON_FIT not in text
+    assert f"{PERSON_TITLES['can']}\n- **나약(예시)** — 속쓰림에 먹는 약이에요. 8~14세 용법이 적혀 있어요." in text

@@ -36,6 +36,25 @@ DRUG_SCHEMA = {
     "required": ["fits", "line", "caution"],
 }
 CAUTION_TITLE = "**주의사항 및 부작용**"
+# (2026-12-31) 누가 먹을지 질문('7살 아이가 먹을 건데'): 약마다 AI가 카드를 보고 그 사람이 먹을 수 있는지 칸을 고르고,
+# 코드는 칸별로 나눠 붙인다. 'can'은 AI가 옮긴 카드 문장이 카드에 실제로 있을 때만 (없으면 not_stated로)
+PERSON_KINDS = ("can", "ask_first", "must_not", "not_stated")
+PERSON_DRUG_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "fits": {"type": "boolean"}, "line": {"type": "string"}, "caution": {"type": "string"},
+        "person": {"type": "string", "enum": list(PERSON_KINDS)}, "quote": {"type": "string"},
+    },
+    "required": ["fits", "line", "person", "quote", "caution"],
+}
+PERSON_TITLES = {
+    "can": "**말씀하신 분이 먹을 수 있다고 적힌 약**",
+    "ask_first": "**먹기 전에 의사·약사와 상의하라고 적힌 약**",
+    "must_not": "**먹으면 안 된다고 적힌 약**",
+    "not_stated": "**설명서에 말씀하신 분 이야기가 없는 약**",
+}
+NO_PERSON_FIT = "찾은 약 중에는 말씀하신 분이 먹을 수 있다고 설명서에 적힌 약이 없어요."
+NOT_STATED_NOTE = "설명서에 적혀 있지 않다고 먹어도 된다는 뜻은 아니에요. 약사나 의사에게 꼭 확인하세요."
 # (2026-12-24) 목록 줄('언제 먹는 약')에 임신·수유를 쓰면 임부에게 권하는 말이 된다 — 비타민 효능의 '임신·수유기 비타민 보급'을
 # 옮겨 '육체 피로가 느껴지거나 임신·수유 중일 때 복용하는 약이에요'라고 했음(chat-1226, 주의 줄에는 '임신 중이면 상의').
 # 이 낱말이 있으면 그 약만 한 번 다시 묻고, 그래도 있으면 그 약은 뺀다 (사람은 주의 줄에서만)
@@ -86,6 +105,20 @@ def _checked(text: str, context: str, flags: set[str]) -> str:
     return text
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"[\s.,·]+", "", str(text or ""))
+
+
+def _person_kind(got: dict, card: str, name: str) -> str:
+    """AI가 고른 칸. 'can'인데 옮긴 문장이 카드에 없으면(4글자 미만 포함) 믿지 않고 not_stated로 본다."""
+    kind = got.get("person") if got.get("person") in PERSON_KINDS else "not_stated"
+    quote = _squash(got.get("quote", ""))
+    if kind == "can" and (len(quote) < 4 or quote not in _squash(card)):
+        logger.info("누가 먹을지: '%s' can인데 카드에 없는 문장 → not_stated", name)
+        return "not_stated"
+    return kind
+
+
 def symptom_card_reply(
     llm: LLMProvider,
     prompts: ChatPrompts,
@@ -101,7 +134,9 @@ def symptom_card_reply(
     # 약 종류의 부작용·주의 질문이면 두 지시에 같은 한 줄을 붙인다 (증상 질문용 첫머리·끝맺음이 맞지 않음)
     # focus는 '종류:낱말' (side_effect:감기 · caution:통증) — 질문 종류마다 붙일 한 줄이 다르다
     kind, _, word = focus.partition(":")
-    template = prompts.symptom_caution_note if kind == "caution" else prompts.symptom_type_note
+    person = kind == "person"
+    template = {"caution": prompts.symptom_caution_note, "person": prompts.symptom_person_note}.get(kind, prompts.symptom_type_note)
+    schema = PERSON_DRUG_SCHEMA if person else DRUG_SCHEMA
     note = template.format(drug_type=word) if focus and template else ""
     drug_prompt = prompts.symptom_drug.replace("\n[Label card]", note + "\n[Label card]") if note else prompts.symptom_drug
     context = "\n".join(card for _, card in cards)
@@ -123,6 +158,7 @@ def symptom_card_reply(
 
     cautions: list[str] = []
     listed = 0
+    groups: dict[str, list[str]] = {k: [] for k in PERSON_KINDS}  # 누가 먹을지 질문: 칸별 줄 (다 모은 뒤 붙인다)
     for i, (name, card) in enumerate(cards, 1):
         yield ChatEvent(type="answering", message=f"'{name}' 정리하는 중 ({i}/{len(cards)})")
         got = None
@@ -132,7 +168,7 @@ def symptom_card_reply(
                 for attempt in range(2):
                     got = llm.chat_json_think(
                         drug_prompt.format(card=card) + extra,
-                        [ChatTurn("user", question)], DRUG_SCHEMA, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS,
+                        [ChatTurn("user", question)], schema, SYMPTOM_ANSWER_THINK, SYMPTOM_ANSWER_TOKENS,
                     )
                     if not got:
                         break
@@ -150,6 +186,14 @@ def symptom_card_reply(
         if not got or got.get("fits") is False:
             continue  # 형식 오류, AI가 질문에 맞지 않는 약이라고 봄, 다시 물어도 목록 줄에 임신·수유
         line = _checked(_clean(got.get("line", ""), name), card, flags)
+        if person:
+            pk = _person_kind(got, card, name)
+            about = _checked(_clean(got.get("caution", ""), name), card, flags)
+            text = " ".join(t for t in ((line if pk == "can" else ""), about) if t)
+            if text:
+                groups[pk].append(f"- **{name}** — {text}")
+                listed += 1
+            continue
         if not line:
             continue
         delta = ("\n\n" if not listed else "\n") + f"- **{name}** — {line}"
@@ -162,6 +206,13 @@ def symptom_card_reply(
             cautions.append(f"- **{name}** — {caution}")
 
     tail: list[str] = []
+    if person and listed:
+        if not groups["can"]:
+            tail.append(NO_PERSON_FIT)
+        for pk in PERSON_KINDS:
+            if groups[pk]:
+                note = "\n" + NOT_STATED_NOTE if pk == "not_stated" else ""
+                tail.append(PERSON_TITLES[pk] + "\n" + "\n".join(groups[pk]) + note)
     if not listed:
         tail.append(NO_DRUG_LINES)
     if cautions:

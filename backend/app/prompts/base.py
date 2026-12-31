@@ -3,12 +3,6 @@
 from dataclasses import dataclass, fields
 
 
-def _wa(word: str) -> str:
-    """'우유와', '자몽과'처럼 받침에 맞는 조사."""
-    last = word[-1]
-    return "과" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "와"
-
-
 @dataclass(frozen=True)
 class ChatPrompts:
     # backend/.env의 CHAT_MODEL (= scripts/llm-models.ini의 섹션 이름)
@@ -29,27 +23,17 @@ class ChatPrompts:
     symptom_rule: str
     # 내 약·내 기록 결과로 답할 때 맨 끝에 붙이는 지시 (작은 모델은 끝 지시를 잘 따른다)
     record_rule: str
-    # 질문한 음식(우유 등)이 찾은 자료에 없을 때 맨 끝에 붙이는 지시 ({foods}, 자료에 술 주의가 있으면 {alcohol})
-    missing_food_rule: str
-    missing_food_alcohol: str
-    # 답변 길이: 특정 항목을 콕 집어 물을 때 / 약을 통째로 물을 때 / 여러 약 중 하나를 쓸 때
+    # 답변 길이: 짧은 글 답
     length_short: str
-    length_overview: str
-    length_overview_one: str
     # 여러 약 중 하나만 쓰게 할 때 덧붙이는 지시 ({name})
     multi_one: str
 
-    # 약을 통째로 물을 때 항목별 정리의 칸 채우기 ({context})
-    overview: str
-
-    # 인사·잡담, 앞 답변 요약(칸 채우기), 질문에서 약 이름 뽑기
+    # 인사·잡담
     small_talk: str
     # 할 수 있는 일을 물을 때 AI가 기능 소개로 답한다 (답이 비거나 막히면 정해진 안내로 대신)
     capability: str
     # 자료를 못 찾은 몸 상태·증상 질문: 모델 자신의 의학 지식으로 일반 건강 정보 (약 이름·숫자 없이)
     general_health: str
-    summary: str
-    extract: str
 
     # 화면에 보일 모델 이름 (나중에 사용자가 시험을 마친 모델 중에서 고를 때 쓴다)
     label: str = ""
@@ -67,6 +51,7 @@ class ChatPrompts:
     symptom_drug: str = ""
     symptom_caution_note: str = ""  # 약 종류의 주의 질문일 때 ({drug_type})
     symptom_type_note: str = ""  # 약 종류의 부작용 질문일 때 symptom_intro·symptom_drug 뒤에 붙임 ({drug_type})
+    symptom_person_note: str = ""  # (2026-12-31) 증상 답 뒤 누가 먹을지만 말했을 때 ({drug_type} = 앞 답의 증상)
     # (실험 브랜치) 글로 답할 때 markdown 쓰기: 화면이 그리는 것(굵은 글씨·'- ' 목록)만, 쓸지는 AI가 정함
     length_markdown: str = ""
     length_whole_drug: str = ""  # 실험 모드: 약을 통째로 물을 때 (칸을 정하지 않음)
@@ -77,8 +62,6 @@ class ChatPrompts:
         length: str,
         from_web: bool = False,
         symptom: bool = False,
-        missing_foods: tuple[str, ...] | list[str] = (),
-        label_alcohol: bool = False,
         records: bool = False,
         narcotic: bool = False,
         symptom_section: str = "",
@@ -92,11 +75,6 @@ class ChatPrompts:
         text = (head + "[도구 결과]\n{context}" + self.answer_tail).format(context=context, length=length)
         if symptom and not symptom_section and self.symptom_tail:
             text += self.symptom_tail
-        if missing_foods:
-            foods = "·".join(missing_foods)
-            fill = {"foods": foods, "foods_wa": foods + _wa(foods)}
-            alcohol = self.missing_food_alcohol.format(**fill) if label_alcohol else ""
-            text += self.missing_food_rule.format(alcohol=alcohol, **fill)
         if records:
             text += self.record_rule
         if narcotic:

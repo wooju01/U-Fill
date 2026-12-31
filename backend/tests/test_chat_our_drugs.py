@@ -87,14 +87,6 @@ def test_prefers_basic_product_that_starts_with_the_name():
     assert [d.id for d in _find_drugs(_ctx("타이레놀"))] == [103, 101]
 
 
-def test_passes_asked_section_with_label_style_header():
-    result = search_our_drugs(_ctx("타이레놀 부작용 알려줘"))
-    assert result.observation.splitlines()[0] == f"[{E}] 타이레놀정500밀리그람(아세트아미노펜) (예시제약)"
-    assert "- 부작용: 타이레놀정 부작용 내용입니다." in result.observation
-    assert "효능" not in result.observation.split("\n- 같은 이름")[0]
-    assert [(s.drug_id, s.section_type) for s in result.sources] == [(103, "부작용")]
-
-
 def test_typo_match_is_not_used_as_evidence():
     # 오타 허용으로 걸린 다른 약으로 답하지 않는다 → 다음 자료(식약처 → 백과사전·이름 제안)로
     assert _find_drugs(_ctx("타이레롤 뭐야")) == []
@@ -120,7 +112,6 @@ def test_animal_drugs_only_when_asked_or_named():
     result = search_our_drugs(_ctx("하트가드플러스", "강아지 하트가드플러스 부작용"))
     assert "허가정보" in result.observation and "효능·용법·부작용 항목이 없습니다" in result.observation
     assert [s.section_type for s in result.sources] == ["허가정보"]
-
 
 
 def test_db_tools_run_one_at_a_time_when_drugs_are_searched_together():

@@ -104,26 +104,6 @@ def test_ws_answer_continues_after_disconnect_and_can_be_resumed(client, auth_he
     assert events[-1]["response"]["reply"] == detail["messages"][-1]["content"]
 
 
-def test_ws_follow_up_uses_saved_history(client, auth_headers, token):
-    # 같은 대화방에 이어서 묻는다 (대화 기록은 화면이 아니라 서버가 DB에서 읽는다)
-    ws, conn = _connect(client, token)
-    try:
-        conn.send_json({"type": "ask", "content": "해열진통정 뭐야?"})
-        started = conn.receive_json()
-        _until_done(conn)
-        _wait_answer(client, auth_headers, started["conversation_id"])
-        conn.send_json({"type": "ask", "conversation_id": started["conversation_id"], "content": "요약해줘"})
-        again = conn.receive_json()
-        events = _until_done(conn)
-    finally:
-        ws.__exit__(None, None, None)
-    assert again["conversation_id"] == started["conversation_id"]
-    # 앞 답변을 대화 기록에서 읽어 요약했다 (도구 없이)
-    assert events[-1]["response"]["tools_used"] == ["앞 답변 요약"]
-    detail = _wait_answer(client, auth_headers, started["conversation_id"])
-    assert [m["role"] for m in detail["messages"]] == ["user", "assistant", "user", "assistant"]
-
-
 def test_ws_rejects_bad_requests_but_stays_open(client, token):
     ws, conn = _connect(client, token)
     try:

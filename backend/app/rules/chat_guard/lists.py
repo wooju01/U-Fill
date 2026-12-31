@@ -116,64 +116,6 @@ def summarize(reply: str) -> str:
     return PARAGRAPH_GAP.join([*chosen, _shorten_list(consult) if consult else SUMMARY_CONSULT])
 
 
-# 앞 답변 요약: 첫 문장(무슨 약인지)은 앞 답변 그대로, 부작용·조심할 사람은 AI가 고른 항목 중 앞 답변의
-# 같은 주제 문장에 실제로 있는 것만 쓴다 (실측: AI가 부작용 '출혈'을 조심할 사람 칸에 넣음, 약 이름만 적어 '프라네어캡슐이에요.').
-SUMMARY_SIDE_EFFECTS = 3
-SUMMARY_AVOID = 2
 _NO_SPACE = re.compile(r"\s+")
 
 
-def _sentences(reply: str) -> list[str]:
-    return [x.strip() for x in _SENTENCE_GAP.split(reply)[::2] if x.strip()]
-
-
-def _clean_items(items: object, text: str, limit: int) -> list[str]:
-    """AI가 고른 항목 중 text에 실제로 있는 것만 (띄어쓰기는 무시)."""
-    if not isinstance(items, list):
-        return []
-    plain = _NO_SPACE.sub("", text)
-    kept: list[str] = []
-    for item in items:
-        item = str(item).strip(" .,'\"")
-        if len(item) >= 2 and _NO_SPACE.sub("", item) in plain and item not in kept:
-            kept.append(item)
-    return kept[:limit]
-
-
-def compose_summary(fields: dict | None, previous: str) -> str | None:
-    """AI가 고른 항목(side_effects, avoid)과 앞 답변의 첫 문장으로 요약을 만든다. 고른 항목이 하나도 없으면 None."""
-    if not fields:
-        return None
-    sentences = _sentences(previous)
-    by_topic = lambda *topics: " ".join(x for x in sentences if sentence_topic(x) in topics)  # noqa: E731
-    side_effects = _clean_items(fields.get("side_effects"), by_topic("부작용"), SUMMARY_SIDE_EFFECTS)
-    avoid = _clean_items(fields.get("avoid"), by_topic("주의", "상담"), SUMMARY_AVOID)
-    if not side_effects and not avoid:
-        return None
-    first = next((x for x in sentences if sentence_topic(x) == "효능"), None)
-    out = [_shorten_list(first)] if first else []
-    if side_effects:
-        out.append(f"대표적인 부작용은 {', '.join(side_effects)} 등이에요.")
-    if avoid:
-        out.append(f"{', '.join(avoid)}에 해당하는 분은 먹기 전에 꼭 의사나 약사와 상의하세요.")
-    # 앞 답변의 상호작용 문장도 하나 남긴다
-    interaction = next((x for x in sentences if sentence_topic(x) == "상호작용"), None)
-    if interaction:
-        out.append(_shorten_list(interaction))
-    if not avoid:
-        out.append(SUMMARY_CONSULT)
-    # 주제마다 문단을 나눈다 (한 덩어리로 보내면 읽기 힘듦)
-    return PARAGRAPH_GAP.join(out)
-
-
-# 답변의 나열은 5개까지 (4B가 '중요한 것 3~5개' 지시를 어기고 설명서의 부작용 29개를 한 문장에 옮김 — 실측)
-ANSWER_LIST_ITEMS = 5
-
-
-def shorten_answer_list(sentence: str) -> str:
-    return _shorten_list(sentence, ANSWER_LIST_ITEMS)
-
-
-def shorten_answer_lists(reply: str) -> str:
-    parts = _SENTENCE_GAP.split(reply)
-    return "".join(shorten_answer_list(p) if i % 2 == 0 else p for i, p in enumerate(parts))

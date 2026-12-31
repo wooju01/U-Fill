@@ -364,6 +364,8 @@ def test_llm_json_plan_turns_on_adapter_only_when_asked():
     tuned = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=256, plan_lora=True)
     assert tuned.chat_json_plan("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128) == {"kind": "symptom"}
     assert seen["lora"] == [{"id": 0, "scale": 1.0}] and seen["thinking_budget_tokens"] == 0
+    # (2026-12-30) 어댑터 요청은 형식 강제 없이 보낸다 — 형식 강제 + 배율 1에서 새 어댑터가 '<unused…>'로 무너졌음
+    assert "response_format" not in seen
 
     # 다른 JSON 요청(계획 등)에는 어댑터 꺼짐(scale 0)을 적어 보낸다
     seen.clear()
@@ -379,3 +381,31 @@ def test_llm_json_plan_turns_on_adapter_only_when_asked():
     base = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=256)
     base.chat_json_plan("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128)
     assert "lora" not in seen and seen["thinking_budget_tokens"] == 128
+    assert "response_format" in seen  # 어댑터를 끄면 형식 강제 그대로
+
+
+def test_llm_json_plan_reads_json_without_schema():
+    # 형식 강제 없이 받으므로 앞뒤에 다른 글이 붙어도 첫 JSON 객체를 읽고, 못 읽으면 None
+    reply = {}
+
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": reply["text"]}}]})
+
+    tuned = LlamaCppLLM(BASE, "medgemma2", 5, transport=_transport(handler), think_budget=256, plan_lora=True)
+    ask = lambda: tuned.chat_json_plan("시스템", [ChatTurn("user", "질문")], {"type": "object"}, 128)  # noqa: E731
+    reply["text"] = '<|channel>thought<channel|>{\n  "kind": "symptom",\n  "keywords": "두통"\n}'
+    assert ask() == {"kind": "symptom", "keywords": "두통"}
+    reply["text"] = '```json\n{"kind": "food"}\n```'
+    assert ask() == {"kind": "food"}
+    reply["text"] = '{"kind": "symptom", "keywords": "두'  # 잘린 답
+    assert ask() is None
+    reply["text"] = "모르겠어요"
+    assert ask() is None
+
+
+def test_json_object():
+    from app.providers.llm.llamacpp import json_object
+
+    assert json_object('앞 {"a": 1} 뒤 {"b": 2}') == {"a": 1}
+    assert json_object('{깨짐 {"a": {"b": 1}}') == {"a": {"b": 1}}
+    assert json_object("[1, 2]") is None and json_object(None) is None

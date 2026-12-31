@@ -6,16 +6,14 @@ import re
 from app.providers.web_search.text import keywords
 from app.schemas.chat import ChatSource
 from app.schemas.drugs import DrugDetail
-from app.services.chat_tools.base import NAME_WORDS, ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug, loose_rules
+from app.services.chat_tools.base import NAME_WORDS, ToolContext, ToolResult, _ANIMAL_WORDS, _NAME_POOL, is_other_drug
 from app.services.chat_tools.labels import (
     OTHER_PRODUCTS,
     _section_lines,
     _topics,
-    asked_topics,
     card_section,
     caution_fields,
     narcotic_label,
-    whole_drug_question,
 )
 
 def _mentions(drug: DrugDetail, text: str, words: list[str]) -> bool:
@@ -139,7 +137,7 @@ def _our_drug_result(drugs: list[DrugDetail], question: str) -> ToolResult:
         sources_out = [ChatSource(drug_id=drug.id, kind=drug.kind, product_name=drug.product_name, section_type="허가정보", source=sources[0])]
         return ToolResult("\n".join(lines), sources=sources_out)
 
-    asked = [] if loose_rules() or whole_drug_question(question) else asked_topics(question)
+    asked = []
     present = [t for t in _topics(question) if _drug_section(drug, t)]
     if (asked and not present) or (not asked and len(present) < 3):
         return ToolResult("")
@@ -167,15 +165,14 @@ def search_our_drugs(ctx: ToolContext) -> ToolResult:
     drugs = _find_drugs(ctx)
     if not drugs:
         return ToolResult("")
-    if loose_rules():
-        clear = [d for d in drugs if _clearly_named(d, ctx.search_text)]
-        if not clear:
-            return _candidates_result(drugs, ctx.search_text)
-        drugs = clear + [d for d in drugs if d not in clear]
-        result = _our_drug_result(drugs, ctx.last_question or ctx.asked)
-        if result.observation and (missing := _missing_names(drugs, ctx.search_text)):
-            result.observation += f"\n[검색어 중 결과에 없는 이름] {', '.join(missing)}"
-        return result
+    clear = [d for d in drugs if _clearly_named(d, ctx.search_text)]
+    if not clear:
+        return _candidates_result(drugs, ctx.search_text)
+    drugs = clear + [d for d in drugs if d not in clear]
+    result = _our_drug_result(drugs, ctx.last_question or ctx.asked)
+    if result.observation and (missing := _missing_names(drugs, ctx.search_text)):
+        result.observation += f"\n[검색어 중 결과에 없는 이름] {', '.join(missing)}"
+    return result
     return _our_drug_result(drugs, ctx.last_question or ctx.asked)
 
 

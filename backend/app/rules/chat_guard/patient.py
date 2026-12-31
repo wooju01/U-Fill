@@ -2,7 +2,6 @@
 
 import re
 
-from app.rules.chat_guard.safety import _SENTENCE_GAP
 from app.rules.chat_guard.grounding import _list_items, _remove_items
 
 
@@ -57,16 +56,3 @@ def to_patient_voice(sentence: str) -> str | None:
     return None
 
 
-def patient_voice(reply: str) -> tuple[str, bool]:
-    """답변 전체의 의사용 문장을 바꾸거나 뺀다. (바뀐 답변, 뺀 문장이 있는지)."""
-    parts = _SENTENCE_GAP.split(reply)
-    kept: list[str] = []
-    dropped = False
-    for i in range(0, len(parts), 2):
-        sentence, gap = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
-        changed = to_patient_voice(sentence)
-        if changed is None:
-            dropped = True
-            continue
-        kept.append(changed + gap)
-    return "".join(kept).strip(), dropped

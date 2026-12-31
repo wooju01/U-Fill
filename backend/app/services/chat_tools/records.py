@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from app.rules.chat_guard import drug_link
 from app.schemas.chat import RecordSource
-from app.services.chat_tools.base import ToolContext, ToolResult, loose_rules
+from app.services.chat_tools.base import ToolContext, ToolResult
 from app.services.chat_tools.labels import narcotic_label
 
 # 약마다 붙이는 효능 한 줄의 최대 길이 (약이 많아도 결과가 너무 길어지지 않게)
@@ -584,7 +584,7 @@ def get_my_records(ctx: ToolContext) -> ToolResult:
     # 기간('2025-01-01~2025-12-31', '2025')은 날짜 하나보다 먼저 본다 — AI 검색어 먼저, 없으면 질문
     period = _parse_period(ctx.search_text) or _parse_period(ctx.last_question or ctx.question or "")
     # (실험 모드, 2026-12-18) '총·전체·지금까지'는 AI가 검색어에 '전체'로 적는다 → 기록 전체
-    if period is None and loose_rules() and re.search(r"전체|지금까지", ctx.search_text or ""):
+    if period is None and re.search(r"전체|지금까지", ctx.search_text or ""):
         period = ("19000101", datetime.now().strftime("%Y%m%d"))
     if period is not None:
         return get_my_records_by_dates(ctx, period)
@@ -597,14 +597,13 @@ def get_my_records(ctx: ToolContext) -> ToolResult:
     # '오늘 말고 내가 복용했던 약'의 '오늘'은 지금 먹는 약을 묻는 말이 아니다
     now = _ASKS_NOW.search(re.sub(r"(?:오늘|지금)\s*(?:말고|빼고|아니고|이\s*아니라)", "", asked))
     if _ASKS_VISITS.search(asked) or (_ASKS_RECENT.search(asked) and not now):
-        if loose_rules():
-            # (실험 모드, 2026-12-18) 날짜를 말하지 않으면 최근 3번이 아니라 최근 1년을 보여 준다 —
-            # '내가 먹었던 감기약 뭐 있었어?'가 최근 3번에 없는 감기약을 놓침. 감기약인지는 AI가 효능을 보고 고른다 (사용자 결정)
-            today = datetime.now()
-            year = get_my_records_by_dates(ctx, ((today - timedelta(days=365)).strftime("%Y%m%d"), today.strftime("%Y%m%d")))
-            if year.observation.startswith("- ") and "기록이 없어요" in year.observation:
-                # 최근 1년에 기록이 없으면 그 전 기록이라도 보여 준다 (이 도구는 한 질문에 한 번만 불려 AI가 다시 찾을 수 없음)
-                return get_my_records_by_dates(ctx, ("19000101", today.strftime("%Y%m%d")))
-            return year
+        # (실험 모드, 2026-12-18) 날짜를 말하지 않으면 최근 3번이 아니라 최근 1년을 보여 준다 —
+        # '내가 먹었던 감기약 뭐 있었어?'가 최근 3번에 없는 감기약을 놓침. 감기약인지는 AI가 효능을 보고 고른다 (사용자 결정)
+        today = datetime.now()
+        year = get_my_records_by_dates(ctx, ((today - timedelta(days=365)).strftime("%Y%m%d"), today.strftime("%Y%m%d")))
+        if year.observation.startswith("- ") and "기록이 없어요" in year.observation:
+            # 최근 1년에 기록이 없으면 그 전 기록이라도 보여 준다 (이 도구는 한 질문에 한 번만 불려 AI가 다시 찾을 수 없음)
+            return get_my_records_by_dates(ctx, ("19000101", today.strftime("%Y%m%d")))
+        return year
         return get_my_records_by_dates(ctx)
     return get_my_meds(ctx)

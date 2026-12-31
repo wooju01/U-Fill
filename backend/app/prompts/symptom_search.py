@@ -18,6 +18,8 @@ REWRITE = (
     "previous = asks to compare or choose among medicines from the earlier answer "
     "(for example 그중에 위에 부담이 덜한 건, 그중 졸리지 않은 건, 그 약들 중 임산부가 먹어도 되는 건, 그중에 아이도 먹을 수 있는 건), "
     "not a new symptom — a message that points back with 그중·그 약 is always previous, even when it names a person; "
+    "right after an answer that listed medicines, a message that only says who will take them is also previous "
+    "(for example 내가 먹을 건 아니고 7살 아이가 먹을 건데, 임신 중인데 괜찮아?, 70대 아버지가 드실 거예요); "
     "drug = asks what a named medicine is or about one named medicine (what it is for, how to take it, its side effects), "
     "even if you do not know the name (for example 알레그라는 무슨 약이야, 이지엔6 부작용 뭐 있어); "
     "a word asked about like a medicine is a medicine name, not small talk; "
@@ -52,3 +54,17 @@ REWRITE_SCHEMA = {
     },
     "required": ["kind", "keywords", "form", "drug_type"],
 }
+
+# (2026-12-30) 짧은 지시문 — 질문 정리 어댑터를 켤 때만 쓴다(학습 글도 이것으로 만든다).
+# 긴 REWRITE의 예시·말 바꾸기 목록·'헷갈리면 응급' 같은 규칙은 학습 데이터로 옮겼다. 어댑터가 없을 때(팀 기본값·다른 모델)는
+# 이 글을 알아듣지 못하므로 긴 REWRITE를 그대로 쓴다. 정답 모양(종류 9개·칸 4개)은 REWRITE와 같다.
+REWRITE_SHORT = (
+    "Turn the last Korean user message into a Korean drug-label search. Read earlier messages too. Answer JSON.\n"
+    "kind: symptom (wants a medicine for their symptom), side_effect (which medicines cause a side effect), "
+    "caution (which medicines a kind of person must avoid), interaction (a medicine with another medicine or alcohol), "
+    "food (is a food, drink or habit okay, no medicine named), emergency (possibly life-threatening now), "
+    "previous (about the medicines in the earlier answer), drug (about one named medicine), none (not about health).\n"
+    "keywords: 1-3 Korean drug-label words (for symptom what the medicine treats; side_effect the effect; "
+    "caution the person; interaction the other medicine or 술); empty for food, emergency, previous, drug, none.\n"
+    "form: 바르는, 어린이 or empty. drug_type: label word of a named medicine type (콧물약 → 콧물), else empty."
+)

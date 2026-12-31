@@ -23,7 +23,6 @@ from app.rules.symptoms import (
     _found_what,
     _quoted_subject,
     CONSULT_ONLY,
-    SYMPTOM_PICK,
     SymptomDrug,
     alcohol_quote,
     efficacy_quote,
@@ -35,10 +34,9 @@ from app.rules.symptoms import (
     symptom_query_terms,
 )
 from app.schemas.chat import ChatSource, LabelSource
-from app.services.chat_tools.base import ToolContext, ToolResult, loose_rules
+from app.services.chat_tools.base import ToolContext, ToolResult
+from app.services.chat_tools import base as switch
 from app.services.chat_tools.labels import (
-    CARD_CUT_NOTE,
-    CARD_WHOLE,
     caution_fields as _caution_fields,
     card_section as _card_section,
 )
@@ -53,6 +51,12 @@ C_POOL, C_POOL_FORM, C_RERANK, C_PICK = 60, 400, 30, 5
 # 증상(효능) 질문은 리랭커 위 3개만 카드로 (2026-12-24, 사용자 결정) — 약 5개를 견주는 일이 작은 모델에게 너무 커서
 # 지시를 놓치고 답 한도에서 끊겼음(chat-0901·0928). 부작용·주의·병용 질문은 약마다 한 줄이라 그대로 5개
 C_CARD_PICK = 3
+# (2026-12-31) 증상 답 뒤 누가 먹을지만 말했을 때('7살 아이가 먹을 건데') 같은 증상 약을 다시 찾아 넘기는 수.
+# 앞 답의 3개만으로는 아이가 먹을 수 있는 약을 말할 수 없었음 (실측: 속쓰림 약 3개 모두 15세 이상, DB에는 8세부터인 약이 있음).
+# 1등과 점수 차이로 거르지 않는다 (C_RELATIVE를 쓰지 않음) — 그 사람이 먹을 수 있는지는 약마다 AI가 카드로 정한다
+C_PERSON_PICK = 6
+# 앞 답의 증상 낱말 — 증상 답의 '고른 기준' 줄 ('AI가 질문을 '속쓰림'(으)로 정리하고…')
+PREVIOUS_SYMPTOM = re.compile(r"질문을 '([^']+)'\(으\)로 정리")
 C_DOC_CHARS = 500  # 리랭커에 넘기는 약 하나의 글 길이
 # 리랭커 1등 점수가 이보다 낮으면 맞는 약이 없다고 보고, 2등부터는 1등 점수의 C_RELATIVE[종류]배 밑이면 뺀다
 # (2026-12-23 시험, 0.001에서 올림). 실측(chat-1115): 기준 0.001이면 5개가 늘 채워져 잠 질문에 카페인 약('졸음에 사용'),
@@ -133,6 +137,13 @@ def _c_plan(ctx: ToolContext) -> _Plan | None:
     return plan
 
 
+def _plan_text(value) -> str:
+    """질문 정리 칸 글자. 형식 강제 없이 받은 답은 목록(["두통", "발열"])일 수 있어 쉼표로 잇는다."""
+    if isinstance(value, list):
+        value = ", ".join(str(v) for v in value)
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
 def _ask_plan(ctx: ToolContext) -> _Plan | None:
     last = ctx.last_question or ctx.asked
     earlier = ctx.question.replace(last, "").strip() if ctx.question else ""
@@ -141,14 +152,15 @@ def _ask_plan(ctx: ToolContext) -> _Plan | None:
         raw = ctx.llm.chat_json_plan(REWRITE, [ChatTurn("user", content)], REWRITE_SCHEMA, C_THINK)
     if not raw or raw.get("kind") not in (*C_SECTION, *C_NOT_DRUG):
         return None
-    plan = _Plan(
-        raw["kind"], re.sub(r"\s+", " ", str(raw.get("keywords", ""))).strip(), str(raw.get("form", "")),
-        re.sub(r"\s+", " ", str(raw.get("drug_type", ""))).strip(),
-    )
+    # 어댑터 요청은 형식 강제 없이 받으므로(2026-12-30) 스키마가 막던 제형 값도 여기서 거른다 — 목록 밖이면 빈칸
+    form = str(raw.get("form", ""))
+    if form not in REWRITE_SCHEMA["properties"]["form"]["enum"]:
+        form = ""
+    plan = _Plan(raw["kind"], _plan_text(raw.get("keywords")), form, _plan_text(raw.get("drug_type")))
     # (2026-12-30) 약 종류를 채운 병용인데 지금 질문에 약을 가리키는 말이 없으면 앞뒤가 안 맞는 결과 — 약 없이 증상과 술만
     # 물은 것('머리가 아픈데 술 마시면 괜찮겠지')이라 food로 본다. 실측: 어댑터가 '두통약 먹은 날 술' 학습 문장을 따라
     # interaction·두통으로 정리해 두통약 상호작용 글에서 '술'을 찾고 약마다 '술 낱말 없음'만 답했음
-    if plan.kind == "interaction" and plan.drug_type and not mentions_medicine(last):
+    if switch.PLAN_FIXES and plan.kind == "interaction" and plan.drug_type and not mentions_medicine(last):
         logger.info("질문 정리: 약 없는 병용 → food")
         plan = _Plan("food", "", plan.form, "")
     return plan
@@ -159,12 +171,12 @@ def emergency_result() -> ToolResult:
     return ToolResult(C_NOT_DRUG["emergency"], notices=(EMERGENCY_NOTE,))
 
 
-def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
-    """C 방식. None이면 예전 방식으로 찾는다."""
+def _c_find(ctx: ToolContext, question: str, person_for: str = "") -> ToolResult | None:
+    """C 방식. None이면 예전 방식으로 찾는다. person_for면 질문 정리 대신 그 증상 낱말로 다시 찾는다 (누가 먹을지 질문)."""
     if not (ctx.llm and ctx.embedder and ctx.reranker):
         return None
     try:
-        plan = _c_plan(ctx)
+        plan = _Plan("symptom", person_for, "") if person_for else _c_plan(ctx)
         if plan is None:
             return None
         if plan.kind in C_NOT_DRUG:
@@ -220,16 +232,16 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         # 약 종류 질문이면 '그 종류다운 정도 × 그 항목이 맞는 정도'로 순서를 정한다 (기준 검사는 항목 점수 그대로)
         ranked = sorted(
             zip(hits, scores, strict=True), key=lambda x: -x[1] * type_scores.get(x[0].drug_id, 1.0)
-        )[:C_PICK]
+        )[:C_PERSON_PICK if person_for else C_PICK]
         best = max(score for _, score in ranked)
         logger.info("증상 C 방식: %s · %s%s · 리랭커 1등 %.3f", plan.kind, section,
                     f" · {plan.form}" if plan.form else "", best)
         if best < C_THRESHOLD:
             return None
-        floor = max(C_THRESHOLD, best * C_RELATIVE.get(rank_kind, 0.0))
+        floor = C_THRESHOLD if person_for else max(C_THRESHOLD, best * C_RELATIVE.get(rank_kind, 0.0))
         picked = [h for h, score in ranked if score >= floor]
         if as_cards:
-            picked = picked[:C_CARD_PICK]
+            picked = picked[:C_PERSON_PICK if person_for else C_CARD_PICK]
         with ctx.db_lock:
             details = {h.drug_id: ctx.drug_repo.get_drug(h.drug_id) for h in picked}
         if as_cards:
@@ -248,6 +260,9 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
     among = f"효능에 '{plan.drug_type}'이(가) 적힌 일반의약품의 " if type_words and not type_only else ""
     basis = (f"**고른 기준** AI가 질문을 '{word}'(으)로 정리하고, 우리 약 데이터에서 {among}{section} 글 중 "
              "그 말과 가장 잘 맞는 약을 리랭커로 골랐어요. 근거 카드를 누르면 약 정보를 볼 수 있어요.")
+    if person_for:
+        basis = (f"**고른 기준** 앞 질문을 '{word}'(으)로 정리한 약을 우리 약 데이터에서 다시 찾아, 약마다 설명서에 "
+                 "말씀하신 분이 먹을 수 있는지 적혀 있는지 봤어요. 근거 카드를 누르면 약 정보를 볼 수 있어요.")
     if type_only:
         basis = (f"**고른 기준** 약 종류 '{word}'에 쓰는 일반의약품을 우리 약 데이터의 효능 글로 찾아 리랭커로 골랐어요. "
                  "부작용은 제품마다 달라 예로 보여 드려요. 근거 카드를 누르면 약 정보를 볼 수 있어요.")
@@ -274,8 +289,17 @@ def _c_find(ctx: ToolContext, question: str) -> ToolResult | None:
         symptom_section="" if as_cards else section,
         # 부작용·주의·병용 질문은 카드가 없음 (약마다 따로 쓰지 않음)
         symptom_cards=_one_card_each(cards, drugs, question) if cards else (),
-        symptom_focus=f"{plan.kind}:{word}" if type_only else "",
+        symptom_focus=f"person:{word}" if person_for else (f"{plan.kind}:{word}" if type_only else ""),
     )
+
+
+def find_for_person(ctx: ToolContext, previous_answer: str) -> ToolResult | None:
+    """(2026-12-31) 증상 답 바로 뒤에 누가 먹을지만 말한 질문 — 앞 답의 증상 낱말로 약을 넓게 다시 찾는다.
+    앞 답이 증상 답이 아니거나(고른 기준 줄 없음) 찾지 못하면 None (그때는 앞 답 약 비교로)."""
+    m = PREVIOUS_SYMPTOM.search(previous_answer or "")
+    if not m:
+        return None
+    return _c_find(ctx, ctx.last_question or ctx.asked, person_for=m.group(1))
 
 
 # 증상 질문 카드: 약마다 넘기는 항목과 한 항목 길이 (2026-12-23 시험 — 300은 시험값)
@@ -352,10 +376,6 @@ def _fill_label_ingredients(ctx: ToolContext, labels: list[DrugLabel]) -> list[D
         if not label.ingredients and label.item_code in found else label
         for label in labels
     ]
-
-
-def _caution_lines(body: str) -> list[str]:
-    return [f"- {label}: {text}" for label, text in _caution_fields(body)]
 
 
 class _CardDrug(NamedTuple):
@@ -565,12 +585,11 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
             for term, labels in found.items()
         },
         # 정식 방식은 C 방식과 같이 카드 3장 (예전 규칙 모드는 5개 그대로)
-        limit=C_CARD_PICK if loose_rules() else SYMPTOM_PICK,
+        limit=C_CARD_PICK,
     )
     labels = [by_name[d.name] for d in picked]
-    if loose_rules():
-        # 정식 방식: C 방식과 같은 카드로 넘기려고 빈 성분을 식약처에서 채운다 (DB가 비어 처음 묻는 사람도 같은 답, 2026-12-23)
-        labels = _fill_label_ingredients(ctx, labels)
+    # 정식 방식: C 방식과 같은 카드로 넘기려고 빈 성분을 식약처에서 채운다 (DB가 비어 처음 묻는 사람도 같은 답, 2026-12-23)
+    labels = _fill_label_ingredients(ctx, labels)
     # 찾은 설명서는 응답 뒤에 우리 약 데이터에 저장한다 (다음에 그 약 이름을 물으면 우리 DB에서 찾음)
     ctx.found_labels.extend(labels)
     # 근거 카드: 약마다 효능 원문, 술 이야기면 음주 주의 원문도 (누르면 의약품안전나라 설명서)
@@ -583,7 +602,7 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
     # 근거 문구에는 약이 나온 낱말만 ('눈이·침침'처럼 결과 없는 낱말까지 보이지 않게)
     shown = [t for t, labels in found.items() if labels] or list(found)
     one_each: tuple[tuple[str, str], ...] = ()
-    if loose_rules() and picked:
+    if picked:
         header = _found_what("식약처 e약은요", "효능", shown, _quoted_subject("·".join(shown)), "적힌")
         cards = _cards([_CardDrug(label.product_name, label.ingredients, label.section) for label in labels])
         observation = _card_observation(header, len(labels), cards, picked, question, consult)
@@ -595,7 +614,7 @@ def find_drugs_by_symptom(ctx: ToolContext) -> ToolResult:
         observation,
         label_sources=sources,
         appendix=symptom_evidence(
-            shown, picked, question, consult, quotes=not loose_rules(), closing=not loose_rules()
+            shown, picked, question, consult, quotes=False, closing=False
         ),
         drug_names=tuple(d.name for d in picked),
         symptom_cards=one_each,

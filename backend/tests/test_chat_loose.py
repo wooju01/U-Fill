@@ -1,7 +1,4 @@
-"""(실험 브랜치 experiment/loosen-code-rules) 채팅 규칙을 푼 상태 — AI가 판단하고 코드는 돕는다.
-
-다른 테스트는 conftest가 스위치(chat_tools/base.LOOSE_RULES)를 꺼서 예전 규칙을 확인하고, 여기서만 켠다.
-"""
+"""채팅 정식 방식 — AI가 판단하고 코드는 돕는다 (2026-12-16 실험 브랜치에서 시작, 2026-12-31 예전 규칙 모드 코드를 지움)."""
 
 import pytest
 
@@ -10,10 +7,7 @@ from tests.test_chat import _ask, _PlanningLLM, _use_llm
 
 
 @pytest.fixture(autouse=True)
-def _loose(monkeypatch, client, auth_headers):
-    from app.services.chat_tools import base as switch
-
-    monkeypatch.setattr(switch, "LOOSE_RULES", True)
+def _loose(client, auth_headers):
     client.headers.update(auth_headers)
 
 
@@ -168,12 +162,7 @@ def test_loose_small_talk_goes_through_planner(client):
 
 def test_loose_typed_drugs_are_not_split(client, monkeypatch):
     # (2026-12-18) 글로 친 여러 약 질문은 코드가 약 이름을 뽑아 나누지 않고 보통 흐름에서 AI가 찾는다 (비교 질문에 비교하도록)
-    from app.services.chat import flow
-
-    def _no_split(*args, **kwargs):
-        raise AssertionError("실험 모드에서는 약 이름을 뽑아 나누지 않는다")
-
-    monkeypatch.setattr(flow, "extract_drug_names", _no_split)
+    # (2026-12-31) 약 이름을 뽑아 나누는 코드(extract_drug_names)는 지웠다
     llm = _PlanningLLM(("search_our_drugs", "항응고정"), ("search_our_drugs", "소염진통정"))
     _use_llm(llm)
     body = _ask(client, "항응고정이랑 소염진통정 차이가 뭐야?")

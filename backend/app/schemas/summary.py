@@ -1,6 +1,6 @@
 """F12 복용 상태 요약 모델."""
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app.schemas.common import ApiResponse
 

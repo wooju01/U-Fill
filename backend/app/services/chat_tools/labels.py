@@ -6,7 +6,7 @@ from collections.abc import Callable
 from app.providers.drug_label.base import DrugLabel
 from app.rules.chat_guard import FOOD_WORDS, cancelled_note
 from app.schemas.chat import LabelSource, WebSource
-from app.services.chat_tools.base import ToolContext, ToolResult, is_other_drug, loose_rules
+from app.services.chat_tools.base import ToolContext, ToolResult, is_other_drug
 
 # 질문에 나온 말 → 보여 줄 약 설명서 항목 (맞는 것이 없으면 _DEFAULT_TOPICS)
 _TOPICS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -54,25 +54,7 @@ def _needed_topics(text: str) -> list[str]:
 def _topics(text: str) -> list[str]:
     # (실험 브랜치) 물은 항목을 코드가 고르지 않고 기본 항목을 모두 넘긴다 — 무엇을 쓸지는 AI가 고른다
     # (실측: '게보린 복용한 날 맥주'에서 '복용'만 보고 사용법만 넘겨 술 주의가 빠짐)
-    return list(_DEFAULT_TOPICS) if loose_rules() or whole_drug_question(text) else asked_topics(text)
-
-
-# 도구 결과에 그 항목 내용이 있는지 보는 말 ('이 자료에는 부작용 항목이 없습니다' 줄은 빼고 본다).
-# 지금은 부작용만 본다: 실제로 지어낸 사례가 부작용이었고, 상호작용·음식·먹는 법은 병용·음식 도구 결과가 다른 말을 써서
-# 낱말로 판단하면 있는 자료도 없다고 보게 된다
-_TOPIC_EVIDENCE: dict[str, re.Pattern[str]] = {
-    "부작용": re.compile(r"부작용|이상\s*반응"),
-}
-_NO_SECTION_LINE = re.compile(r"^.*항목이 없습니다\.?$", re.MULTILINE)
-
-
-def missing_topics(question: str, observation: str) -> list[str]:
-    """질문이 콕 집어 물은 항목 중 도구 결과에 내용이 전혀 없는 것.
-
-    실측: 식약처 조회가 실패하고 네이버 요약(부작용 없음)만 있을 때 AI에게 부작용을 물으면 증상을 지어냈다.
-    """
-    text = _NO_SECTION_LINE.sub("", observation)
-    return [t for t in asked_topics(question) if t in _TOPIC_EVIDENCE and not _TOPIC_EVIDENCE[t].search(text)]
+    return list(_DEFAULT_TOPICS)
 
 
 # 번호 항목의 시작 ('1) ', '12) ', '4. 일반적 주의') — 앞에 공백이나 줄바꿈이 있을 때만
@@ -122,7 +104,7 @@ def _section_lines(section_of: Callable[[str], str], question: str) -> tuple[lis
     """질문에 맞는 항목 줄과 실제로 넣은 항목. 물은 항목이 없으면 없다고 적는다 (식약처 설명서·우리 약 정보 공통)."""
     lines: list[str] = []
     shown: list[str] = []
-    overview = loose_rules() or whole_drug_question(question)
+    overview = True
     for section_type in _topics(question):
         body = section_of(section_type)
         if body:

@@ -1,6 +1,5 @@
 """일자별 메모 저장소: 인터페이스 + 메모리(mock) 구현 + SQL 구현."""
 
-from datetime import datetime, timezone
 from typing import Protocol
 
 from sqlalchemy import delete as sql_delete

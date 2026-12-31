@@ -154,15 +154,6 @@ def test_my_meds_splits_current_and_past():
     assert "옛약1" not in body and "그 전 2일치" in body
 
 
-def test_copied_record_lines_are_dropped():
-    from app.rules.chat_guard import strip_tool_echo
-
-    assert strip_tool_echo("타론캡슐_(0.1g/1캡슐): 조제일 20260613 무코레바정: 조제일 20260613") == ""
-    # 날짜별 결과 줄은 버리지 않고 사람 말로 고친다 (실측 LFM3: 줄째 빠져 약 목록이 사라짐)
-    assert strip_tool_echo("- 2026년 6월 13일 (20260613) 조제: 타론캡슐 / 무코레바정") == "- 2026년 6월 13일에 받은 약: 타론캡슐, 무코레바정"
-    assert strip_tool_echo("6월 13일에 받은 약은 타론캡슐이에요.") != ""
-
-
 def test_record_hints():
     """'지금 먹는 약'·날짜를 적은 질문은 내 정보 도구를 힌트로 준다."""
     from app.services.chat.plan import keyword_hints
@@ -213,7 +204,6 @@ def test_short_and_yearless_dates():
     assert ungrounded_numbers("1일 5회 드세요.", ctx) == ("5",)
 
 
-
 def test_stray_asterisks_are_removed():
     """기울임 '*…*'과 짝을 잃은 별표를 지운다 (굵은 글씨·목록 정리는 그대로)."""
     from app.rules.chat_guard import flatten_markdown
@@ -221,32 +211,6 @@ def test_stray_asterisks_are_removed():
     assert flatten_markdown("*설명서에는 약 이름이 적혀 있어요.* 타론캡슐이에요.") == "설명서에는 약 이름이 적혀 있어요. 타론캡슐이에요."
     assert flatten_markdown("**타론캡슐**은 위장약이에요.") == "타론캡슐은 위장약이에요."
     assert flatten_markdown("* 타론캡슐\n* 무코레바정") == "타론캡슐, 무코레바정."
-
-
-def test_record_answers_drop_ungrounded_topics():
-    """내 약 자료만 있는데 부작용·임신·상호작용·설명서 이야기를 하면 그 문장을 뺀다. 식약처 자료에 있으면 그대로."""
-    from app.rules.chat_guard import drop_record_topic_claims, strip_tool_echo
-
-    ctx = "[지금 먹는 약 · 0개]\n- 오늘이 복용 기간인 약은 없어요\n[지난 약 · 약을 받은 날 4일 중 최근 3일]\n- 2026년 6월 13일 (20260613) 조제: 타론캡슐 — 효능: 위장운동조절에 사용합니다."
-    reply = "현재 복용 중인 약은 없어요. 주요 부작용으로는 소화기 관련 증상이 있어요. 임신 중인 분은 주의가 필요해요. 의사나 약사와 상담하세요."
-    kept, dropped = drop_record_topic_claims(reply, ctx)
-    assert dropped and kept == "현재 복용 중인 약은 없어요. 의사나 약사와 상담하세요."
-    assert drop_record_topic_claims(reply, ctx + "\n[식약처 e약은요] 타론캡슐 부작용: 구역")[0].count("부작용") == 1
-    assert drop_record_topic_claims(reply, "[식약처 e약은요] 타론캡슐")[1] is False
-    # 머리줄을 옮겨 적어도 이름표째 떨어진다
-    assert strip_tool_echo("[지금 먹는 약 · 0개] 오늘이 복용 기간인 약은 없어요.") == "오늘이 복용 기간인 약은 없어요."
-
-
-
-def test_list_lines_close_before_next_sentence():
-    """목록 줄을 이을 때 항목은 쉼표·마지막은 마침표로 닫아, 다음 문장과 한 문장이 되어 나열 검사에 빠지지 않게 한다."""
-    from app.rules.chat_guard import drop_ungrounded_lists, flatten_markdown
-
-    ctx = "[지난 약 · 약을 받은 날 2일 중 최근 2일]\n- 2026년 6월 11일 (20260611) 조제: 타론캡슐 / 슈다페드정 (효능: 다음 질환에 의한 비충혈 완화 — 감기, 부비동염, 상기도 알레르기)"
-    raw = "최근에 받은 약은 다음과 같아요.\n- 타론캡슐\n- 슈다페드정 (효능: 다음 질환에 의한 비충혈 완화 — 감기, 부비동염, 상기도 알레르기)\n더 궁금하면 물어보세요."
-    flat = flatten_markdown(raw)
-    assert flat == "최근에 받은 약은 다음과 같아요. 타론캡슐, 슈다페드정 (효능: 다음 질환에 의한 비충혈 완화 — 감기, 부비동염, 상기도 알레르기). 더 궁금하면 물어보세요."
-    assert drop_ungrounded_lists(flat, ctx) == (flat, False)
 
 
 def test_copied_rule_note_is_not_repeated():
@@ -285,32 +249,6 @@ def test_copied_record_lines_survive_streaming():
     # 2026-12-16부터 옮겨 적은 결과 줄은 고치지 않고 그대로 둔다 (목록이 빠지지 않는 것만 확인)
     assert "타론캡슐" in text and "무코레바정" in text
     assert "확인되지 않은" not in text
-
-
-def test_one_record_tool_picks_what_to_show():
-    """내 약·내 기록 도구 하나가 질문을 보고 날짜별 기록·날짜 목록·최근 기록·내 약 목록 중에서 고른다."""
-    from app.services.chat_tools import get_my_records
-
-    assert "(20260725)]" in get_my_records(_ctx(search_text="2026년 7월 25일")).observation
-    assert get_my_records(_ctx(search_text="", question="내 약 언제 받았어?")).observation.startswith("[내 기록 날짜]")
-    assert get_my_records(_ctx(search_text="", question="최근에 먹은 약 뭐야?")).observation.startswith("(날짜를 말하지 않아")
-
-
-def test_month_only_question_shows_that_month():
-    """'4월에 받은 약'처럼 달만 말하면 그 달에 기록이 있는 날들을 보여 준다 (실측: 날짜로 읽히지 않아 찾지 못함)."""
-    from app.rules.chat_guard import strip_tool_echo
-    from app.services.chat_tools import get_my_records
-    from app.services.chat_tools.records import _month_days
-
-    assert _month_days("4월에 받은 약은 뭐뭐가잇어?", ["20260613", "20260408", "20260417", "20250415"]) == (
-        ["20260417", "20260408"],
-        "2026년 4월",
-    )
-    assert _month_days("4월 8일에 받은약", ["20260408"]) == ([], "")
-    body = get_my_records(_ctx(search_text="", question="7월에 받은 약 뭐야?")).observation
-    assert body.startswith("(2026년 7월에 기록이 있는 날 2일)") and "(20260725)]" in body
-    assert "기록이 없어요" in get_my_records(_ctx(search_text="", question="3월에 받은 약 뭐야?")).observation
-    assert strip_tool_echo("- 약: 넥시메졸정20mg") == "- 넥시메졸정20mg"
 
 
 def test_record_answers_list_every_drug():
@@ -358,27 +296,6 @@ def test_repeated_question_drops_earlier_answer():
     assert [t.content for t in kept] == ["타이레놀 뭐야?", "해열진통제예요.", "내가 복용했던  약좀"]
 
 
-def test_record_list_is_appended_once():
-    """내 약 목록은 규칙이 답 아래에 붙이고, AI가 같은 약 이름을 늘어놓은 문장은 보내지 않는다 (목록이 두 번 보이지 않게)."""
-    from app.providers.llm.base import LLMProvider
-    from app.services.chat.reply import _stream_reply
-
-    class _Echo(LLMProvider):
-        def chat(self, system, turns):
-            return ""
-
-        def chat_stream(self, system, turns):
-            yield "최근에 위장 약을 받았어요. 타론캡슐, 무코레바정을 받았어요."
-
-    stream = _stream_reply(_Echo(), "", [], "[내 약·내 기록]\n- 약: 타론캡슐\n- 약: 무코레바정", records=True,
-                           record_names=["타론캡슐", "무코레바정"])
-    try:
-        while True:
-            next(stream)
-    except StopIteration as end:
-        assert end.value[0] == "최근에 위장 약을 받았어요."
-
-
 def test_short_efficacy_from_label_text():
     """설명서 효능 첫 줄을 짧게: 번호·'다음 질환에 사용할 수 있다'·괄호를 뗀다."""
     from app.services.chat_tools.records import _core_name, _short_efficacy
@@ -392,68 +309,6 @@ def test_short_efficacy_from_label_text():
     assert _short_efficacy("1. 위식도 역류질환(GERD) - 미란성 역류식도염의 치료") == "위식도 역류질환 - 미란성 역류식도염의 치료"
     assert _core_name("넥시메졸정20mg(에스오메프라졸마그네슘이수화물)") == "넥시메졸정"
     assert _core_name("도란찐주50밀리그람(트라마돌염산염)") == "도란찐주"
-
-
-def test_efficacy_question_is_whole_drug_question():
-    """효능(효과)만 물어도 약을 통째로 묻는 질문으로 보고 항목별로 정리한다 (실측: 졸피뎀 효과 → 한두 문장으로 끝남)."""
-    from app.services.chat import is_overview
-    from app.services.chat_tools.labels import _section_lines
-
-    sections = {
-        "효능": "성인에서의 불면증의 단기 치료",
-        "사용법": "취침 바로 직전에 경구투여한다.",
-        "부작용": "1) 졸음, 어지러움",
-        "주의사항": "1) 수면보행이 나타날 수 있다.",
-    }
-    lines, shown = _section_lines(lambda t: sections.get(t, ""), "졸피뎀 효과는 뭐야?")
-    assert shown == ["효능", "사용법", "부작용", "주의사항"]
-    assert is_overview("졸피뎀 효과는 뭐야?") and is_overview("졸피뎀 효능")
-    # 부작용을 콕 집어 물으면 그대로 (다른 항목을 섞지 않음)
-    assert _section_lines(lambda t: sections.get(t, ""), "졸피뎀 부작용")[1] == ["부작용"]
-    assert not is_overview("졸피뎀 부작용 뭐야?")
-
-
-def test_drug_question_skips_visits_and_copied_visit_lines_are_dropped():
-    """약을 물으면 진찰·메모를 넘기지 않고, AI가 옮겨 적은 진찰 줄은 뺀다 (실측 LFM3: '내가 먹은 약 종류좀' → '진찰 내용 양방: …')."""
-    from app.rules.chat_guard import strip_tool_echo
-
-    body = get_my_records_by_dates(_ctx(search_text="20260720 20260725", question="내가 먹은 약 종류좀")).observation
-    assert "- 약: 무코스타정" in body and "진찰" not in body and "메모" not in body
-    # 진찰·기록을 물었거나 약 이야기가 없으면 그대로
-    assert "- 진찰: 발바닥근막섬유종증" in get_my_records_by_dates(_ctx(search_text="20260725", question="7월 25일 진찰 기록")).observation
-    assert "- 메모: 다음에 재진" in get_my_records_by_dates(_ctx(search_text="20260720", question="7월 20일에 뭐 있었어?")).observation
-    assert strip_tool_echo("내 약 목록 진찰 내용 양방: 상세불명 기원의 위장염 및 결장염 (내과원 외래).") == ""
-    assert strip_tool_echo("양방: 목구멍의 통증 (.") == ""
-    assert strip_tool_echo("4월 17일에는 목구멍 통증으로 진찰을 받으셨어요.") != ""
-
-
-def test_record_answer_drops_copied_efficacies_and_hides_names():
-    """AI가 목록의 효능을 옮겨 적은 문장은 빼고, 다 빠지면 규칙이 한 줄로 이끈다. AI 자료에서는 약 이름을 가린다."""
-    from app.rules.chat_guard import strip_tool_echo
-    from app.services.chat.flow import _hide_record_names
-    from app.services.chat.reply import _efficacy_keys
-
-    keys = _efficacy_keys(["급성 경련성 동통: 간담도산통, 여러 원인에 의한 복부산통", "위궤양"])
-    assert "급성경련성동" in keys and "간담도산통" in keys and "위궤양" not in keys  # 3글자는 흔한 말과 겹쳐 보지 않음
-    context = "- 약: 타론캡슐 (효능: 급성 경련성 동통)\n- 약: 무코레바정"
-    hidden = _hide_record_names(context, ["타론캡슐", "무코레바정"], "내가 먹은 약 종류좀")
-    assert "타론캡슐" not in hidden and "(효능: 급성 경련성 동통)" in hidden
-    # 질문에 그 약 이름이 있으면 가리지 않는다
-    assert _hide_record_names(context, ["타론캡슐"], "타론캡슐 언제 받았어?") == context
-    assert strip_tool_echo("[2026년 6월 13일 (20260613)] 위장 약이에요.") == "위장 약이에요."
-
-
-def test_drug_links_are_stripped_for_ai_and_title_links_our_drug():
-    """링크는 AI에게 넘기지 않고, 항목별 정리 머리줄은 우리 약 데이터의 약이면 링크로."""
-    from app.rules.chat_guard import drug_link, strip_drug_links
-    from app.services.chat.overview import _overview_title
-
-    assert drug_link("타론캡슐", 7) == "[타론캡슐](drug:7)" and drug_link("직접약", None) == "직접약"
-    assert strip_drug_links("- **[타론캡슐](drug:7)** — 위장운동조절, [타이레놀]") == "- **타론캡슐** — 위장운동조절, [타이레놀]"
-    context = "[식약처 e약은요] 타이레놀정500밀리그람(아세트아미노펜) (한국존슨앤드존슨)\n- 효능: 해열"
-    title = _overview_title(context, {"타이레놀정500밀리그람(아세트아미노펜)": 3})
-    assert title.startswith("**[타이레놀정500밀리그람(아세트아미노펜)](drug:3)** — ")
-    assert _overview_title(context).startswith("**타이레놀정500밀리그람(아세트아미노펜)** — ")
 
 
 def test_period_query_shows_every_day_in_range():
@@ -492,10 +347,8 @@ def test_loose_records_default_to_last_year_and_all_on_request(monkeypatch):
     최근 1년에 기록이 없으면 그 전 기록을 보여 준다 (사용자 결정: '내가 먹었던 감기약' 같은 질문이 최근 3번 밖을 놓침)."""
     from dataclasses import replace
 
-    from app.services.chat_tools import base as switch
     from app.services.chat_tools import get_my_records
 
-    monkeypatch.setattr(switch, "LOOSE_RULES", True)
     today = datetime.now()
     recent = (today.replace(day=1)).strftime("%Y%m%d")
     meds = InMemoryMedicationsRepository([

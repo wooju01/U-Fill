@@ -96,7 +96,6 @@ ALCOHOL_PAINKILLER_NOTE = (
     "아스피린·이부프로펜·나프록센 같은 소염진통제는 위에 부담을 줄 수 있으니 먹기 전에 약사에게 술을 마셨다고 꼭 말하세요."
 )
 
-SYMPTOM_TOOL = "증상으로 약 찾기"
 
 # 질문에 약을 가리키는 말이 있는지 (두통약·감기약·진통제·수면제, '약을·약이' 등). 약국·약사·약간·약속은 약이 아니다.
 # 질문 정리가 'interaction + 약 종류'라고 했는데 이런 말이 없으면 약 없이 증상과 술만 물은 것이라 food로 본다 (2026-12-30)
@@ -107,6 +106,21 @@ _MEDICINE_WORD = re.compile(
 
 def mentions_medicine(text: str) -> bool:
     return bool(_MEDICINE_WORD.search(text))
+
+
+# (2026-12-31) 질문에 약을 먹을 사람(나이·아이·임신·수유·어르신)이 나오는지. 증상 답 바로 뒤에 '7살 아이가 먹을 건데'처럼
+# 누가 먹을지만 말하면 앞 답 약 3개만 보지 않고 같은 증상 약을 넓게 다시 찾는다 (사용자 결정: 병은 넣지 않고 사람만).
+# 그 사람이 먹을 수 있는지는 약마다 AI가 설명서 카드를 보고 정한다 — 이 낱말은 무엇을 넘길지만 정한다
+_PERSON_WORD = re.compile(
+    r"\d+\s*(?:살|세|개월)|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*살|\d0\s*대"
+    r"|아이|아기|애기|아가|[애얘]가|우리\s*애|어린이|소아|유아|신생아|초등|중학생|딸|아들"
+    r"|임신|임산부|임부|수유|모유|젖\s*먹"
+    r"|노인|어르신|할머니|할아버지|고령"
+)
+
+
+def mentions_person(text: str) -> bool:
+    return bool(_PERSON_WORD.search(text))
 SYMPTOM_PICK = 5
 
 CLARIFY_REPLY = (
@@ -387,45 +401,7 @@ def symptom_evidence(
     return "\n\n".join(parts)
 
 
-# 먹으라고 권하는 말 ('A, B 등을 복용해 보세요', 'A 중 하나를 드셔 보세요') — 증상 답은 소개만 한다 (사용자 요청)
-_TRY_IT = re.compile(
-    r"\s*(?:중\s*(?:에서\s*)?하나를|등을|을|를)\s*(?:복용|사용|구입|구매)?\s*(?:해|하여|드셔|먹어|사용해|드시거나)?\s*"
-    r"(?:보세요|보시는\s*(?:것도|걸)\s*좋아요|볼\s*수\s*있어요|드세요|복용하세요|사용하세요)"
-)
-
-
-# 약 이름 없이 먹으라고 권하는 문장 (실측: '약사와 상담 후 복용해 보세요.', '의사 또는 약사와 상의 후 복용하는 것이 좋습니다.')
-_URGE = re.compile(
-    r"(?:복용|사용|드셔|먹어)\s*(?:해\s*)?보(?:세요|시는|시길|시기)|복용하세요|드세요|드시면\s*돼요|드셔도\s*돼요"
-    r"|(?:복용|사용)하(?:는\s*(?:것이|게)|시는\s*(?:것이|게))\s*좋|(?:먹|드시)는\s*(?:것이|게)\s*좋"
-    r"|(?:상의|상담)\s*(?:후|하고|하신\s*뒤)\s*(?:복용|드|드셔|먹)"
-)
 _SENTENCE_GAP = re.compile(r"((?<=[.!?])[ \t]+|\n+)")
-# 찾은 약 중 하나를 골라 주는 말 (실측: LFM3 '이 중 두통이나 열이 있는 경우 크로낙정이나 아나리바정이 좋을 것 같아요').
-# 제품명과 함께 있을 때만 본다. '어떤 약이 적합한지 약사와 상담해 보세요'처럼 약사·의사에게 넘기는 문장은 그대로
-_PICK = re.compile(r"좋을\s*것\s*같|(?<![는게])\s좋아요|좋습니다|추천|적합|괜찮을\s*것\s*같|나을\s*것\s*같|낫습니다|나아요")
-_ASK_EXPERT = re.compile(r"약사|의사|상의|상담")
-
-
-def _picks_drug(sentence: str) -> bool:
-    return bool(_PICK.search(sentence) and _PRODUCT_WORD.search(sentence) and not _ASK_EXPERT.search(sentence))
-
-
-def to_introduction(reply: str) -> str:
-    """증상으로 찾은 약은 소개만 하고 권하지 않는다.
-
-    'A, B 등을 복용해 보세요' → 'A, B 등이 있어요'. 약 이름 없이 권하기만 하는 문장('상담 후 복용해 보세요'),
-    찾은 약 중 하나를 골라 주는 문장('크로낙정이나 아나리바정이 좋을 것 같아요')은 뺀다
-    (약사·의사 확인 안내는 근거 아래에 규칙이 따로 붙인다).
-    """
-    reply = _TRY_IT.sub(" 등이 있어요", reply).replace("등 등이", "등이")
-    parts = _SENTENCE_GAP.split(reply)
-    kept = [
-        parts[i] + (parts[i + 1] if i + 1 < len(parts) else "")
-        for i in range(0, len(parts), 2)
-        if not _URGE.search(parts[i]) and not _picks_drug(parts[i])
-    ]
-    return re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip()
 
 
 # 제품명처럼 보이는 낱말 (제형으로 끝남). 목록에 없는 약을 AI가 말하면 그 문장을 뺀다
@@ -433,7 +409,6 @@ _PRODUCT_WORD = re.compile(
     r"([가-힣A-Za-z0-9]{2,}(?:정|캡슐|시럽|액|산|과립|환|연고|크림|겔|패취|패치|좌약))"
     r"(?:은|는|이|가|을|를|도|와|과|의|에|으로|로|이나|나|만)?(?![가-힣])"
 )
-_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
 def drop_unlisted_drugs(reply: str, names: list[str]) -> str:
@@ -453,7 +428,6 @@ def drop_unlisted_drugs(reply: str, names: list[str]) -> str:
         elif "\n" in gap and out and "\n" not in out[-2:]:
             out = out.rstrip(" \t") + gap  # 뺀 문장이 문단 끝이었으면 문단 나눔은 남긴다
     return out.strip()
-
 
 
 # ---------- 할 수 있는 일을 묻는 질문 ('뭘 할 수 있어?', '뭘 할수있다고?') ----------
@@ -523,30 +497,10 @@ def usage_question(text: str) -> bool:
     return bool(_USAGE_VERB.search(text) and _USAGE_HOW.search(text))
 
 
-# AI가 '관련 없음(none)'으로 봤고, 아래 낱말이 하나도 없고, 우리 약 DB에도 그 이름의 약이 없을 때만 검색 없이 안내한다.
-# 낱말 목록은 넉넉하게 잡는다 — 걸리면 예전처럼 약 정보를 찾을 뿐이라 틀려도 안전한 쪽
-# (실측: '이번 대통령 선거 누구 뽑아야 돼?'에 AI는 관련 없다고 봤는데 규칙이 약 검색으로 돌려 우리 약·식약처·백과사전('선거')까지 찾음)
-_HEALTH_WORDS = re.compile(
-    r"약|먹|마시|마셔|복용|부작용|효능|효과|용법|용량|처방|병원|의사|약사|진료|진단|증상|통증|열|기침|감기|"
-    r"임신|임산|수유|알레르기|건강|몸|병|치료|수술|주사|혈압|혈당|당뇨|영양|비타민|피|잠|수면|다이어트|살|"
-    r"술|음식|성분|캡슐|정제|시럽|연고|파스|안약|백신|접종|검사|흡연|담배|운동|스트레스|우울|불안"
-)
-# 앞 대화를 잇는 말 ('그럼 어떻게 해야 돼?') — 앞 답변이 약 이야기였을 수 있다
-_FOLLOW_UP = re.compile(r"그럼|그러면|그거|그건|그게|그걸|이거|이건|이게|이걸|그\s*약|아까|위에|방금|그래서|왜|어떻게|어때|다시")
 OFF_TOPIC_REPLY = (
     "U-Fill은 약과 건강 정보만 도와드릴 수 있어요. "
     "약 이름을 물으신 거라면 '○○ 효능 알려줘'처럼 다시 물어봐 주세요. 몸 상태를 말씀해 주셔도 찾아 드릴게요."
 )
-
-
-def off_topic_question(text: str, first: bool) -> bool:
-    """약·건강 낱말이 하나도 없는 질문 (규칙의 1차 판단 — AI 판단·우리 약 DB 확인과 함께 쓴다).
-
-    first: 대화의 첫 질문인지. 이어지는 질문이면 '그럼·왜' 같은 잇는 말이 있을 때 아니라고 본다.
-    """
-    if _HEALTH_WORDS.search(text) or ANIMAL_WORDS.search(text) or _VAGUE.search(text) or symptom_terms(text):
-        return False
-    return first or not _FOLLOW_UP.search(text)
 
 
 # 진료정보(심평원 PDF)를 내 정보에 넣고 싶다는 요청: 채팅에서 가져오지 않고 가져오기 화면으로 안내한다.
