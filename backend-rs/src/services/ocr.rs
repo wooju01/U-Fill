@@ -270,6 +270,10 @@ pub trait Lookup {
 
 /// 봉투가 아닌 사진(약 상자·처방전)에서 약 이름을 고르는 규칙.
 pub type OtherNames<'a> = Option<&'a dyn Fn(&[String]) -> Vec<String>>;
+/// 지금 찾는 약들을 알린다 (스트림 `search` 줄). Python `TellDrugs`와 같음.
+pub type TellDrugs<'a> = Option<&'a dyn Fn(&[EnvelopeDrug])>;
+/// 지금 찾는 약 이름들과 읽은 약의 수. Python `on_search`와 같음.
+pub type OnSearch<'a> = Option<&'a dyn Fn(&[String], usize)>;
 
 /// 바이트 위치를 글자 위치로 바꾼다 (글자 경계가 아니어도 끊지 않는다).
 fn char_idx(text: &str, byte_idx: usize) -> usize {
@@ -1331,6 +1335,19 @@ pub fn masked_name(reading: &OcrReading, name: &str) -> Option<String> {
     )
 }
 
+/// 진행 상황에 보여 줄 약 이름. 흐린 글자는 결과 화면처럼 `?`로 가린다 (점수가 없으면 읽은 그대로).
+pub fn searching_name(reading: &OcrReading, name: &str) -> String {
+    if let Some(masked) = masked_name(reading, name) {
+        return masked;
+    }
+    let bare = PAREN_RE.replace_all(name, "").trim().to_string();
+    if bare.is_empty() {
+        name.to_string()
+    } else {
+        bare
+    }
+}
+
 /// 답의 `from_pos`부터 줄을 찾아 글자마다 점수와 끝난 자리를 돌려준다. 못 찾으면 `None`.
 ///
 /// 줄은 모델 답(HTML)에서 태그를 빼고 만든 것이라, 태그·띄어쓰기·칸 구분을 건너뛰며 맞춘다.
@@ -1698,6 +1715,7 @@ pub fn retry_with_variants<L: Lookup + ?Sized>(
     reading: &OcrReading,
     catalog: &dyn Catalog,
     lookup: Option<&mut L>,
+    tell: TellDrugs<'_>,
 ) -> Vec<EnvelopeDrug> {
     // 약 순서대로 묻기 위해 `BTreeMap`을 쓴다 (Python 딕셔너리도 넣은 순서대로 돈다).
     let mut variants: BTreeMap<usize, Vec<String>> = BTreeMap::new();
@@ -1720,6 +1738,14 @@ pub fn retry_with_variants<L: Lookup + ?Sized>(
     let Some(lookup) = lookup else {
         return drugs;
     };
+    if let Some(tell) = tell {
+        tell(
+            &variants
+                .keys()
+                .map(|&i| drugs[i].clone())
+                .collect::<Vec<_>>(),
+        );
+    }
     let mut asked = Vec::new();
     for terms in variants.values() {
         for t in terms {
@@ -2021,6 +2047,7 @@ pub fn reread_missing<L: Lookup + ?Sized>(
     mut lookup: Option<&mut L>,
     progress: Option<OcrProgress<'_>>,
     other_names: OtherNames<'_>,
+    tell: TellDrugs<'_>,
 ) -> Vec<EnvelopeDrug> {
     let missing: Vec<usize> = drugs
         .iter()
@@ -2034,6 +2061,14 @@ pub fn reread_missing<L: Lookup + ?Sized>(
     let on_start = || {
         if let Some(notify) = progress {
             notify("reread", None);
+        }
+        if let Some(tell) = tell {
+            tell(
+                &missing
+                    .iter()
+                    .map(|&i| drugs[i].clone())
+                    .collect::<Vec<_>>(),
+            );
         }
     };
     let reading = match ocr.read_larger(
@@ -2479,17 +2514,27 @@ fn suggest<L: Lookup + ?Sized>(
     mut lookup: Option<&mut L>,
     progress: Option<OcrProgress<'_>>,
     other_names: OtherNames<'_>,
+    tell: TellDrugs<'_>,
 ) -> Vec<EnvelopeDrug> {
     // 잘린 이름은 그 글자로 시작하는 약을 맨 앞에 (잘 읽은 부분 제안 뒤에 해서 순서가 밀리지 않게).
     let drugs = add_part_matches(drugs, reading, catalog);
-    let drugs = retry_with_variants(drugs, reading, catalog, lookup.as_deref_mut());
+    let drugs = retry_with_variants(drugs, reading, catalog, lookup.as_deref_mut(), tell);
     let drugs = add_prefix_matches(drugs, catalog);
     let drugs = drop_inserted(add_front_matches(
         add_letter_matches(drugs, catalog),
         reading,
         catalog,
     ));
-    reread_missing(drugs, ocr, image, catalog, lookup, progress, other_names)
+    reread_missing(
+        drugs,
+        ocr,
+        image,
+        catalog,
+        lookup,
+        progress,
+        other_names,
+        tell,
+    )
 }
 
 /// 봉투 규칙으로 약을 찾고, 하나도 없으면(약 상자·처방전) `other_names`가 고른 이름을 쓴다.
@@ -2524,6 +2569,8 @@ fn extract_any(
 /// "lines" 읽은 줄 수 → "match" 약 데이터 찾기 → ("reread" 못 찾은 약이 있으면 크게 다시 읽기) → "finish" 정리.
 /// 읽은 글자 내용은 알리지 않는다.
 #[allow(clippy::too_many_arguments)]
+/// 지금 찾는 약 이름들과 읽은 약의 수를 알린다 (스트림 `search` 줄).
+/// `reread` 단계에서는 크게 다시 읽는 약이다.
 pub fn analyze_envelope<L: Lookup + ?Sized>(
     ocr: &dyn OcrSource,
     jobs: &dyn OcrJobsRepository,
@@ -2532,19 +2579,41 @@ pub fn analyze_envelope<L: Lookup + ?Sized>(
     mut lookup: Option<&mut L>,
     progress: Option<OcrProgress<'_>>,
     other_names: OtherNames<'_>,
+    on_search: OnSearch<'_>,
 ) -> Result<OcrEnvelopeResponse, AppError> {
-    // 사진 준비는 `services::images::prepare_surya`에 맡긴다 (작은 사진 키우기·28px 맞춤).
+    // 사진 크기 맞추기는 `read`·`read_larger` 안쪽에서 한다 (Python과 같음). 여기는 원본을 넘긴다.
     if let Some(notify) = progress {
         notify("prepare", None);
     }
-    let prepared = crate::services::images::prepare_surya(image)?;
-    let image = prepared.as_slice();
     let reading = ocr.read(image, progress)?;
     if let Some(notify) = progress {
         notify("match", None);
     }
     let extracted = extract_any(&reading.lines, other_names);
     let mut drugs = check_names(extracted.iter().map(|(d, _)| d.clone()).collect(), catalog);
+    // 지금 식약처에서 찾거나 크게 다시 읽는 약을 알린다 (찾는 약 이름을 보여 줌).
+    let total = {
+        let mut seen = std::collections::HashSet::new();
+        for d in drugs.iter().filter_map(|d| d.name.as_deref()) {
+            seen.insert(searching_name(&reading, d));
+        }
+        seen.len()
+    };
+    let tell = |targets: &[EnvelopeDrug]| {
+        let Some(notify) = on_search else {
+            return;
+        };
+        let mut shown = Vec::new();
+        for d in targets.iter().filter_map(|d| d.name.as_deref()) {
+            let name = searching_name(&reading, d);
+            if !shown.contains(&name) {
+                shown.push(name);
+            }
+        }
+        if !shown.is_empty() {
+            notify(&shown, total);
+        }
+    };
     // 약 순서대로 묻기 위해 `BTreeMap`을 쓴다 (Python 딕셔너리도 넣은 순서대로 돈다).
     let mut terms: BTreeMap<usize, String> = BTreeMap::new();
     if let Some(lookup) = lookup.as_mut() {
@@ -2562,6 +2631,7 @@ pub fn analyze_envelope<L: Lookup + ?Sized>(
             }
         }
         if !terms.is_empty() {
+            tell(&terms.keys().map(|&i| drugs[i].clone()).collect::<Vec<_>>());
             let mut asked = Vec::new();
             for term in terms.values() {
                 for t in search_terms(term) {
@@ -2636,6 +2706,7 @@ pub fn analyze_envelope<L: Lookup + ?Sized>(
             lookup.as_deref_mut(),
             progress,
             other_names,
+            Some(&tell as &dyn Fn(&[EnvelopeDrug])),
         );
         for (&i, d) in rest.iter().zip(suggested) {
             drugs[i] = d;
@@ -2694,6 +2765,7 @@ pub fn step_event(step: &str) -> OcrEnvelopeEvent {
         event_type: "step".to_string(),
         step: Some(step.to_string()),
         count: None,
+        names: None,
         result: None,
         error: None,
     }
@@ -2705,6 +2777,19 @@ pub fn lines_event(count: usize) -> OcrEnvelopeEvent {
         event_type: "lines".to_string(),
         step: None,
         count: Some(count as i64),
+        names: None,
+        result: None,
+        error: None,
+    }
+}
+
+/// NDJSON 진행 스트림의 한 줄을 만든다: 지금 찾는 약 이름들 + 읽은 약의 수.
+pub fn search_event(names: Vec<String>, total: usize) -> OcrEnvelopeEvent {
+    OcrEnvelopeEvent {
+        event_type: "search".to_string(),
+        step: None,
+        count: Some(total as i64),
+        names: Some(names),
         result: None,
         error: None,
     }
@@ -2716,6 +2801,7 @@ pub fn done_event(result: OcrEnvelopeResponse) -> OcrEnvelopeEvent {
         event_type: "done".to_string(),
         step: None,
         count: None,
+        names: None,
         result: Some(result),
         error: None,
     }
@@ -2727,6 +2813,7 @@ pub fn error_event(err: &AppError, request_id: &str) -> OcrEnvelopeEvent {
         event_type: "error".to_string(),
         step: None,
         count: None,
+        names: None,
         result: None,
         error: Some(crate::schemas::common::ErrorResponse {
             code: err.code.to_string(),
@@ -2763,6 +2850,11 @@ pub fn analyze_envelope_stream<L: Lookup + ?Sized>(
             events.borrow_mut().push(step_event(kind));
         }
     };
+    let on_search = |names: &[String], total: usize| {
+        events
+            .borrow_mut()
+            .push(search_event(names.to_vec(), total));
+    };
     let result = analyze_envelope(
         ocr,
         jobs,
@@ -2771,6 +2863,7 @@ pub fn analyze_envelope_stream<L: Lookup + ?Sized>(
         lookup,
         Some(&progress),
         other_names,
+        Some(&on_search),
     );
     for event in events.into_inner() {
         emit(event);

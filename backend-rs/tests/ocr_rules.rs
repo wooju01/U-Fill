@@ -879,6 +879,7 @@ fn blurry_read_unit_falls_back_to_name() {
         None::<&mut FakeLookup<'_>>,
         None,
         None,
+        None,
     )
     .expect("테스트용 분석은 성공");
     // 흐린 '포'는 버리고 이름(시럽)으로 mL.
@@ -914,6 +915,7 @@ fn suggestion_units_when_unit_unknown() {
         None::<&mut FakeLookup<'_>>,
         None,
         None,
+        None,
     )
     .expect("테스트용 분석은 성공");
     let found = &result.drugs[0];
@@ -946,6 +948,7 @@ fn no_suggestion_units_when_unit_known() {
         &catalog,
         &PNG,
         None::<&mut FakeLookup<'_>>,
+        None,
         None,
         None,
     )
@@ -1005,6 +1008,7 @@ fn truncated_name_suggests_up_to_three_starting_names() {
         &catalog,
         &PNG,
         None::<&mut FakeLookup<'_>>,
+        None,
         None,
         None,
     )
@@ -1224,6 +1228,7 @@ fn response_has_marks_for_shown_lines() {
         None::<&mut FakeLookup<'_>>,
         None,
         None,
+        None,
     )
     .expect("테스트용 분석은 성공");
     assert_eq!(
@@ -1304,8 +1309,17 @@ fn lookup_then_part_match_suggestion_and_not_found() {
     );
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(lookup_reading());
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     // 못 찾은 '알비스정'은 앞·뒤 한 글자를 뺀 검색어로 한 번 더 찾는다. 흐린 글자 앞의 '에디'로도 찾는다.
     assert_eq!(
         lookup.asked.borrow().clone(),
@@ -1345,8 +1359,17 @@ fn part_match_skipped_when_too_many() {
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(lookup_reading());
     let mut lookup = FakeLookup::plain(&catalog);
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert_eq!(result.drugs[1].suggestions, Vec::<String>::new());
 }
 
@@ -1403,8 +1426,17 @@ fn misread_letter_found_by_variant_search() {
         lines: text,
         tokens,
     });
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert_eq!(
         lookup.asked.borrow().clone(),
         vec![vec!["액손SR정"], vec!["손SR정", "액손SR"]]
@@ -1509,8 +1541,17 @@ fn description_text_is_not_recorded_as_found_drug() {
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(make_reading(&text));
     let mut lookup = FakeLookup::plain(&catalog);
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert_eq!(result.extracted_names, ["가나정"]);
     assert_eq!(
         result
@@ -1563,6 +1604,7 @@ fn unclear_dosage_value_only_is_hidden() {
         &catalog,
         &PNG,
         None::<&mut FakeLookup<'_>>,
+        None,
         None,
         None,
     )
@@ -1752,8 +1794,17 @@ fn misread_form_searches_by_name_only() {
         lines: text,
         tokens,
     });
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     // 찾았으므로 앞·뒤 글자를 빼고 또 찾지 않는다.
     assert_eq!(lookup.asked.borrow().clone(), [["뮤테란칼셀", "뮤테란"]]);
     let found = &result.drugs[0];
@@ -1794,8 +1845,17 @@ fn two_wrong_letters_found_by_splitting_letters() {
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(make_reading(&["역사던캡슐150mg", "1캡슐씩2회7일분"]));
     let mut lookup = FakeLookup::plain(&catalog);
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     let found = &result.drugs[0];
     assert_eq!(
         (
@@ -1847,6 +1907,7 @@ fn missing_drug_is_read_again_larger_then_db_and_api() {
             kinds.borrow_mut().push(kind.to_string());
         }),
         None,
+        None,
     )
     .expect("테스트용 분석은 성공");
     let found = &result.drugs[0];
@@ -1884,8 +1945,17 @@ fn missing_drug_is_read_again_larger_then_db_and_api() {
         rereads: RefCell::new(0),
     };
     let mut lookup = FakeLookup::plain(&catalog);
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert!(result.drugs[0].not_found && result.drugs[0].suggestions.is_empty());
 }
 
@@ -1915,8 +1985,17 @@ fn one_blurry_letter_becomes_blank() {
     );
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = pair("부팅정", "푸밍정", "부밍");
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     let found = &result.drugs[0];
     assert_eq!(found.suggestions, ["푸링정(예시성분)"]);
     assert!(!found.verified);
@@ -1945,8 +2024,17 @@ fn one_blurry_letter_becomes_blank() {
     );
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = pair("부팅정", "푸밍정", "부밍");
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert_eq!(result.drugs[0].suggestions, Vec::<String>::new());
 }
 
@@ -2050,6 +2138,7 @@ fn timed_out_lookup_is_not_called_unlisted() {
             Some(&mut lookup),
             None,
             None,
+            None,
         )
         .expect("테스트용 분석은 성공")
         .drugs[0]
@@ -2066,6 +2155,7 @@ fn timed_out_lookup_is_not_called_unlisted() {
         &catalog,
         &PNG,
         Some(&mut lookup),
+        None,
         None,
         None,
     )
@@ -2185,8 +2275,17 @@ fn cancelled_permit_is_told_and_no_other_drug_suggested() {
     );
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(albis_reading());
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     let found = &result.drugs[0];
     assert_eq!(
         (
@@ -2259,8 +2358,17 @@ fn same_name_with_living_permit_stays_verified() {
     );
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(albis_reading());
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert!(result.drugs[0].verified && result.drugs[0].cancelled.is_none());
 }
 
@@ -2276,6 +2384,7 @@ fn lookup_failure_is_not_called_missing() {
         &catalog,
         &PNG,
         Some(&mut answered),
+        None,
         None,
         None,
     )
@@ -2299,6 +2408,7 @@ fn lookup_failure_is_not_called_missing() {
         &catalog,
         &PNG,
         Some(&mut silent),
+        None,
         None,
         None,
     )
@@ -2358,8 +2468,17 @@ fn retry_uses_whole_name_with_unclear_letters() {
         .insert("티리톤정".to_string(), vec!["모티리톤정".to_string()]);
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(reading);
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     assert_eq!(
         lookup.asked.borrow().clone(),
         vec![vec!["오티리"], vec!["티리톤정", "오티리톤"]]
@@ -2400,8 +2519,17 @@ fn clear_front_letters_are_used_too() {
     let mut lookup = FakeLookup::plain(&catalog);
     let jobs = InMemoryOcrJobsRepository::new();
     let ocr = FakeOcr::new(reading);
-    let result = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("테스트용 분석은 성공");
+    let result = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        &PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("테스트용 분석은 성공");
     let asked = lookup.asked.borrow().clone();
     assert_eq!(asked[0], ["시스로마이신정", "동광"]);
     let near = lookup.nears.borrow()[0]

@@ -163,7 +163,7 @@
 | `providers/llm/mock.py` | `providers/llm.rs` | 일치 | tests/providers_llm.rs mock 10개 + 실호출 2개(채팅·임베딩) |
 | `providers/ocr/base.py` | `providers/ocr.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 Surya 미호출) |
 | `providers/ocr/mock.py` | `providers/ocr.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 Surya 미호출) |
-| `providers/ocr/surya.py` | `providers/ocr.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 Surya 미호출) |
+| `providers/ocr/surya.py` | `providers/ocr.rs` | 일치 | tests/providers_llm.rs 스텁 실경로 3개 (묶음 4: LoRA 지시문·1440 준비·2000 재읽기+건너뜀). 실모델 미호출 |
 | `providers/pharmacy/base.py` | `providers/pharmacy.rs` | 일치 | tests/providers_public.rs mock 경로·캐시 TTL (실키 없음) |
 | `providers/pharmacy/mcp_client.py` | `providers/pharmacy.rs` | 일치 | tests/providers_public.rs mock 경로·캐시 TTL (실키 없음) |
 | `providers/pharmacy/mock.py` | `providers/pharmacy.rs` | 일치 | tests/providers_public.rs mock 경로·캐시 TTL (실키 없음) |
@@ -177,7 +177,7 @@
 | `providers/public_data/pill_id.py` | `providers/public_data.rs` | 일치 | tests/providers_public.rs mock 경로 (실키 없음) |
 | `providers/vision/base.py` | `providers/vision.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 미호출) |
 | `providers/vision/mock.py` | `providers/vision.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 미호출) |
-| `providers/vision/qwen.py` | `providers/vision.rs` | 일치 | tests/providers_llm.rs mock 경로 (실물 미호출) |
+| `providers/vision/qwen.py` | `providers/vision.rs` | 일치 | tests/providers_llm.rs mock 경로 + tests/images.rs 실경로 3개 (묶음 4: 밝기 실측일치·보정·422·1024). 실모델 미호출 |
 | `providers/web_search/base.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mcp_client.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
 | `providers/web_search/mock.py` | `providers/web_search.rs` | 일치 | tests/providers_search.rs + 위키 실호출 1회 |
@@ -264,7 +264,7 @@
 | `services/interactions.py` | `services/interactions.rs` | 일치 | tests/misc_apis.rs 4종. judge DUR 병렬 실경로·explain LLM 설명 배선, 키 없으면 unchecked로. tests/summary_interactions.rs 11종 (실DUR·실LLM 미검증) |
 | `services/medication_cautions.py` | `services/medication_cautions.rs` | 일치 | tests/medications.rs cautions 3종. SQL 카탈로그 배선 (저장 읽기·pending, 무키 501은 Python과 동일). 라우터 실DB 분기 연결. tests/medication_caution_safety.rs 8종 (실DB·실API 미검증) |
 | `services/medications.py` | `services/medications.rs` | 일치 | tests/medications.rs 12종+엑셀·PDF. 동시저장 ADD_LOCK·주의 prefetch 배선 (mock은 무시, 실DB는 미리 계산·실패해도 등록 유지). tests/meds_add_lock_prefetch.rs 3종 (실DB 워밍 미검증) |
-| `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs 56개 + tests/photo_api.rs 3종 (라우터 연결). Windows `image` 경로에서도 56개 통과 |
+| `services/ocr.py` | `services/ocr.rs` | 일치 | tests/ocr_rules.rs + tests/photo_api.rs (라우터 연결) + search 사건 2개 (묶음 4). `retry_clear_front`·`_maybe_blurry` 미이식 발견 — 후속 필요 |
 | `services/pharmacies.py` | `services/pharmacy_places.rs` | 일치 | 파일명만 다름. 5-1 약국/병원 픽스처 대조 + `pharmacy_hours` 규칙. 실조회 배선 (find_live·get_live_detail), 무키는 예시 안내로 폴백. tests/pharmacy_live.rs 13종 (실키 없어 mock으로만) | 5단계 |
 | `services/pill_photo.py` | `services/pill_photo.rs` | 일치 | tests/pill_chat_photo.rs + tests/photo_api.rs (라우터 연결). HEIC은 macOS(sips)만 — Windows는 libheif가 없어 미지원 (JPEG·PNG·TIFF 지원) |
 | `services/schedule.py` | `services/schedule.rs` | 일치 | tests/misc_apis.rs schedule |

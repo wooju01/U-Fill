@@ -145,7 +145,7 @@ async fn analyze_envelope(
         let ocr = RequestOcr::of(&state, handle, true);
         let lookup = lookup.as_mut();
         let result =
-            services::ocr::analyze_envelope(&ocr, &jobs, &catalog, &data, lookup, None, None);
+            services::ocr::analyze_envelope(&ocr, &jobs, &catalog, &data, lookup, None, None, None);
         let sql_error = catalog.take_error().or_else(|| jobs.take_error());
         (result, sql_error)
     })

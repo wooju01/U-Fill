@@ -9,7 +9,7 @@ use super::common::{check_len, default_disclaimer};
 /// 봉투 분석 진행·결과 종류.
 pub const OCR_STATUSES: [&str; 2] = ["done", "failed"];
 /// 진행 상황 줄 종류.
-pub const OCR_EVENT_TYPES: [&str; 4] = ["step", "lines", "done", "error"];
+pub const OCR_EVENT_TYPES: [&str; 5] = ["step", "lines", "search", "done", "error"];
 /// 진행 단계: 준비 → 글자 읽기 → 약 찾기 → (못 찾은 약 크게 다시 읽기) → 정리.
 pub const OCR_STEPS: [&str; 5] = ["prepare", "read", "match", "reread", "finish"];
 
@@ -181,6 +181,9 @@ pub struct OcrEnvelopeEvent {
     pub step: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
+    /// `search` 줄에서 지금 찾는 약 이름들 (흐린 글자는 `?`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<OcrEnvelopeResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

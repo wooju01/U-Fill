@@ -84,6 +84,38 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
+/// 가로 그라데이션 RGB PNG (x=0 검정 → x=w-1 흰색, Python 실측 고정물과 같은 식).
+fn gradient_png(width: u32, height: u32) -> Vec<u8> {
+    let mut row = vec![0]; // 필터 없음
+    for x in 0..width {
+        let v = (u64::from(x) * 255 / u64::from(width - 1)) as u8;
+        row.extend_from_slice(&[v, v, v]);
+    }
+    let mut raw = Vec::with_capacity(row.len() * height as usize);
+    for _ in 0..height {
+        raw.extend_from_slice(&row);
+    }
+    let checksum = adler32(&raw);
+    let mut stream = vec![0x78, 0x01];
+    let pieces: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        stream.push(u8::from(i + 1 == pieces.len()));
+        stream.extend_from_slice(&(piece.len() as u16).to_le_bytes());
+        stream.extend_from_slice(&(!(piece.len() as u16)).to_le_bytes());
+        stream.extend_from_slice(piece);
+    }
+    stream.extend_from_slice(&checksum.to_be_bytes());
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(b"IHDR", &ihdr, &mut png);
+    chunk(b"IDAT", &stream, &mut png);
+    chunk(b"IEND", &[], &mut png);
+    png
+}
+
 /// 결과 JPEG의 가로·세로를 SOF 마커에서 읽는다.
 fn jpeg_size(jpg: &[u8]) -> Option<(u32, u32)> {
     if jpg.len() < 4 || jpg[0] != 0xFF || jpg[1] != 0xD8 {
@@ -283,4 +315,52 @@ fn exif_orientation_8_is_applied() {
     let (top, bottom) = red_top_bottom(&out);
     assert!(top < 100.0, "위는 검어야 함: {top}");
     assert!(bottom > 150.0, "아래는 빨개야 함: {bottom}");
+}
+
+/// 밝기 두 숫자가 Python 실측과 같다 (그라데이션 100x80 → (242.0, 149.0)).
+#[test]
+fn vision_brightness_matches_python() {
+    use ufill::providers::vision::brightness;
+    let rgb = images::decode_oriented(&gradient_png(100, 80)).expect("그라데이션 읽기 실패");
+    assert_eq!(brightness(&rgb), (242.0, 149.0));
+    let dark = images::decode_oriented(&solid_png(100, 80, 10, 10, 10)).expect("어두운 읽기 실패");
+    assert_eq!(brightness(&dark), (10.0, 10.0));
+}
+
+/// 어두우면 밝히고, 너무 어두우면 422다 (Python `prepare_image`와 같음).
+#[test]
+fn vision_prepare_brightens_and_rejects_dark() {
+    use ufill::providers::vision::prepare_image;
+    // 밝으면 그대로 JPEG로만.
+    let (jpg, brightened) =
+        prepare_image(&solid_png(100, 80, 200, 200, 200)).expect("밝은 준비 실패");
+    assert!(!brightened);
+    assert_eq!(&jpg[0..2], &[0xFF, 0xD8]);
+    assert_eq!(jpeg_size(&jpg), Some((100, 80)));
+    // 어두우면 밝히고 표시한다.
+    let (jpg, brightened) =
+        prepare_image(&solid_png(100, 80, 70, 70, 70)).expect("어두운 준비 실패");
+    assert!(brightened);
+    let lit = image::load_from_memory(&jpg).expect("JPEG 읽기").to_rgb8();
+    let mean: f64 = lit
+        .pixels()
+        .map(|p| f64::from(p.0[0]) + f64::from(p.0[1]) + f64::from(p.0[2]))
+        .sum::<f64>()
+        / (3.0 * f64::from(lit.width() * lit.height()));
+    assert!(mean > 100.0, "밝혀져야 함: {mean}");
+    // 너무 어두우면 다시 찍으라고 한다.
+    let err = prepare_image(&solid_png(100, 80, 10, 10, 10)).expect_err("거절해야 함");
+    assert_eq!(err.code, "PHOTO_TOO_DARK");
+    assert_eq!(err.status, 422);
+    // 읽지 못하면 400이다.
+    let err = prepare_image(b"not-an-image").expect_err("거절해야 함");
+    assert_eq!(err.code, "INVALID_IMAGE");
+}
+
+/// 큰 사진은 긴 쪽 1024px로 줄인다 (작으면 키우지 않음).
+#[test]
+fn vision_prepare_caps_long_side() {
+    use ufill::providers::vision::prepare_image;
+    let (jpg, _) = prepare_image(&solid_png(2000, 1000, 200, 200, 200)).expect("큰 준비 실패");
+    assert_eq!(jpeg_size(&jpg), Some((1024, 512)));
 }

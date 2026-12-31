@@ -19,7 +19,8 @@ use ufill::routers::ocr_envelope::{
     EnvelopeLookup, envelope_filter, envelope_limit, envelope_lookup_available,
 };
 use ufill::services::ocr::{
-    BlankQuery, Catalog, Lookup, NearQuery, OcrSource, analyze_envelope, check_edited_name,
+    BlankQuery, Catalog, Lookup, NearQuery, OcrSource, analyze_envelope, analyze_envelope_stream,
+    check_edited_name, searching_name,
 };
 use ufill::state::AppState;
 
@@ -300,8 +301,9 @@ fn analyze_envelope_calls_lookup_and_verifies() {
         &ocr,
         &jobs,
         &catalog,
-        &PNG,
+        PNG,
         None::<&mut FakeLookup<'_>>,
+        None,
         None,
         None,
     )
@@ -313,10 +315,67 @@ fn analyze_envelope_calls_lookup_and_verifies() {
         add_on: HashMap::from([("타이레".to_string(), vec!["타이레놀정".to_string()])]),
         catalog: &catalog,
     };
-    let after = analyze_envelope(&ocr, &jobs, &catalog, &PNG, Some(&mut lookup), None, None)
-        .expect("조회 있는 분석은 성공");
+    let after = analyze_envelope(
+        &ocr,
+        &jobs,
+        &catalog,
+        PNG,
+        Some(&mut lookup),
+        None,
+        None,
+        None,
+    )
+    .expect("조회 있는 분석은 성공");
     assert!(!lookup.asked.borrow().is_empty());
     assert!(after.drugs[0].verified);
+}
+
+#[test]
+fn stream_search_announces_looked_up_names() {
+    // A8: 식약처에서 찾는 약 이름을 search 줄로 알린다 (이름들 + 읽은 약 수).
+    let catalog = FakeCatalog::default();
+    let jobs = InMemoryOcrJobsRepository::new();
+    let ocr = FakeOcr {
+        reading: OcrReading {
+            lines: vec![
+                "투약량 | 횟수 | 일수".to_string(),
+                "타이레놀정 | 1.00 | 3 | 1".to_string(),
+            ],
+            tokens: Vec::new(),
+        },
+    };
+    let mut lookup = FakeLookup {
+        asked: RefCell::new(Vec::new()),
+        add_on: HashMap::from([("타이레".to_string(), vec!["타이레놀정".to_string()])]),
+        catalog: &catalog,
+    };
+    let mut searches = Vec::new();
+    analyze_envelope_stream(
+        &ocr,
+        &jobs,
+        &catalog,
+        PNG,
+        Some(&mut lookup),
+        None,
+        &mut |event| {
+            if event.event_type == "search" {
+                searches.push((event.names.clone().unwrap(), event.count.unwrap()));
+            }
+        },
+    )
+    .expect("테스트용 분석은 성공");
+    assert!(!lookup.asked.borrow().is_empty());
+    assert_eq!(searches, vec![(vec!["타이레놀정".to_string()], 1)]);
+}
+
+#[test]
+fn searching_name_masks_unclear_chars() {
+    // 점수 없는 이름은 읽은 그대로 (괄호 안 글자는 뺌).
+    let reading = OcrReading {
+        lines: vec![],
+        tokens: Vec::new(),
+    };
+    assert_eq!(searching_name(&reading, "타이레놀정(수출용)"), "타이레놀정");
 }
 
 #[test]

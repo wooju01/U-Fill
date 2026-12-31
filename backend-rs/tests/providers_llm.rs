@@ -319,3 +319,218 @@ fn status_error_hides_body_keeps_status() {
     assert_eq!(details["http_status"], json!(500));
     assert!(details.get("body").is_none(), "{details}");
 }
+
+/// CRC32 (ISO 3309). 테이블 없이 비트 연산으로.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            if crc & 1 == 1 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut s) = (1u32, 0u32);
+    for &b in data {
+        a = (a + u32::from(b)) % 65521;
+        s = (s + a) % 65521;
+    }
+    (s << 16) | a
+}
+
+/// 단색 RGB PNG를 만든다 (무압축 저장 블록).
+fn solid_png(width: u32, height: u32, shade: u8) -> Vec<u8> {
+    let mut row = vec![0];
+    for _ in 0..width {
+        row.extend_from_slice(&[shade, shade, shade]);
+    }
+    let mut raw = Vec::new();
+    for _ in 0..height {
+        raw.extend_from_slice(&row);
+    }
+    let checksum = adler32(&raw);
+    let mut stream = vec![0x78, 0x01];
+    let pieces: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        stream.push(u8::from(i + 1 == pieces.len()));
+        stream.extend_from_slice(&(piece.len() as u16).to_le_bytes());
+        stream.extend_from_slice(&(!(piece.len() as u16)).to_le_bytes());
+        stream.extend_from_slice(piece);
+    }
+    stream.extend_from_slice(&checksum.to_be_bytes());
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        png.extend_from_slice(kind);
+        png.extend_from_slice(data);
+        let mut covered = Vec::with_capacity(4 + data.len());
+        covered.extend_from_slice(kind);
+        covered.extend_from_slice(data);
+        png.extend_from_slice(&crc32(&covered).to_be_bytes());
+    };
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(b"IHDR", &ihdr);
+    chunk(b"IDAT", &stream);
+    chunk(b"IEND", &[]);
+    png
+}
+
+/// base64을 푼다 (스텁이 받은 사진 크기 확인용).
+fn b64_decode(text: &str) -> Vec<u8> {
+    let mut vals = Vec::new();
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => continue,
+        };
+        vals.push(v);
+    }
+    let mut out = Vec::new();
+    for quad in vals.chunks(4) {
+        let mut n = 0u32;
+        for &v in quad {
+            n = (n << 6) | u32::from(v);
+        }
+        n <<= 6 * (4 - quad.len());
+        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(&bytes[..quad.len().saturating_sub(1)]);
+    }
+    out
+}
+
+fn png_size(png: &[u8]) -> (u32, u32) {
+    let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    (w, h)
+}
+
+/// 스텁 OCR 서버: 받은 요청 본문을 모아 두고 고정 답을 돌려준다.
+fn stub_ocr() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_in = seen.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("스텁 서버");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(8) {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = vec![0u8; 1024 * 1024];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+            if let Some(pos) = raw.find("\r\n\r\n") {
+                seen_in.lock().unwrap().push(raw[pos + 4..].to_string());
+            }
+            let body = r#"{"choices": [{"message": {"content": "타이레놀정 500mg|1정|3회|3일|식후 30분"}}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body,
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (url, seen)
+}
+
+fn sent_png_width(bodies: &std::sync::MutexGuard<Vec<String>>, index: usize) -> (u32, u32) {
+    let sent: serde_json::Value = serde_json::from_str(&bodies[index]).unwrap();
+    let url = sent["messages"][0]["content"][0]["image_url"]["url"]
+        .as_str()
+        .unwrap();
+    let png = b64_decode(url.strip_prefix("data:image/png;base64,").unwrap());
+    assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+    png_size(&png)
+}
+
+#[tokio::test]
+async fn live_ocr_uses_lora_prompt_for_envelope_model() {
+    // A5: qwen35-envelope면 LoRA 지시문, 아니면 Surya 지시문 (스텁 실경로).
+    let (url, seen) = stub_ocr();
+    let lora = ocr::SuryaOcr::new(&url, "qwen35-envelope", 5.0);
+    lora.read(&solid_png(100, 80, 200), None).await.unwrap();
+    {
+        let bodies = seen.lock().unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+        assert_eq!(
+            sent["messages"][0]["content"][1]["text"],
+            json!(ocr::ENVELOPE_LORA_PROMPT),
+        );
+        assert_eq!(sent["model"], json!("qwen35-envelope"));
+    }
+    let surya = ocr::SuryaOcr::new(&url, "datalab-to/surya-ocr-2.5", 5.0);
+    surya.read(&solid_png(100, 80, 200), None).await.unwrap();
+    let bodies = seen.lock().unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+    assert_eq!(
+        sent["messages"][0]["content"][1]["text"],
+        json!(ocr::PROMPT)
+    );
+}
+
+#[tokio::test]
+async fn live_ocr_prepares_and_rereads_larger() {
+    // A6: 작은 사진은 1440으로 키워 보내고, 다시 읽기는 2000으로 (스텁 실경로).
+    let (url, seen) = stub_ocr();
+    let live = ocr::SuryaOcr::new(&url, "datalab-to/surya-ocr-2.5", 10.0);
+    let reading = live.read(&solid_png(100, 80, 200), None).await.unwrap();
+    assert!(reading.lines.iter().any(|l| l.contains("타이레놀정")));
+    // 1440 → 28칸 맞춤 1428 (Python과 같은 식).
+    assert_eq!(sent_png_width(&seen.lock().unwrap(), 0).0, 1428);
+    // 작은 사진은 다시 읽기가 돈다 (시작 알림 + 두 번째 호출은 2000).
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started_in = started.clone();
+    let reread = live
+        .read_larger(
+            &solid_png(100, 80, 200),
+            Some(&|| {
+                started_in.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(reread.is_some());
+    assert!(started.load(std::sync::atomic::Ordering::SeqCst));
+    let bodies = seen.lock().unwrap();
+    assert_eq!(bodies.len(), 2);
+    // 2000 → 28칸 맞춤 1988 (Python과 같은 식).
+    assert_eq!(sent_png_width(&bodies, 1).0, 1988);
+}
+
+#[tokio::test]
+async fn live_ocr_skips_reread_for_large_photo() {
+    // 원래 큰 사진은 다시 읽어도 같아서 서버를 부르지 않는다.
+    let (url, seen) = stub_ocr();
+    let live = ocr::SuryaOcr::new(&url, "datalab-to/surya-ocr-2.5", 10.0);
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started_in = started.clone();
+    let reread = live
+        .read_larger(
+            &solid_png(2200, 1000, 200),
+            Some(&|| {
+                started_in.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(reread.is_none());
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(seen.lock().unwrap().is_empty());
+}

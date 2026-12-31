@@ -15,6 +15,9 @@ use crate::{config::Settings, errors::AppError, providers::http};
 
 /// surya 패키지의 HIGH_ACCURACY_BBOX_PROMPT. 모델이 학습한 문장이라 바꾸면 안 된다.
 pub const PROMPT: &str = "OCR this image to HTML. Each block is a div with data-label and data-bbox (x0 y0 x1 y1, normalized 0-1000).";
+/// 약 봉투 LoRA 어댑터(models.jsonc의 qwen35-envelope)가 학습한 지시문. 학습한 문장 그대로라 바꾸면 안 된다.
+pub const ENVELOPE_LORA_MODEL: &str = "qwen35-envelope";
+pub const ENVELOPE_LORA_PROMPT: &str = "약봉투 사진에 적힌 약을 한 줄에 하나씩 '약이름|1회량|하루 횟수|일수|복용 시점' 형식으로 적어줘. 적혀 있지 않은 칸은 없음으로 적어줘";
 /// surya 패키지의 사진 한 장 최대 토큰 수 (SURYA_MAX_TOKENS_FULL_PAGE).
 pub const MAX_TOKENS: u32 = 12288;
 
@@ -167,22 +170,30 @@ pub fn tokens_of(choice: &Value, content: &str) -> Vec<(String, f32)> {
 
 /// Surya 2.5 OCR 실물. Python `SuryaOCR`과 같음.
 ///
-/// 사진 크기 맞추기(Python `prepare_image`: 작은 사진 키우기·큰 사진 줄이기·28px 맞춤)는
-/// 이미지 상자가 의존성에 없어 빠졌다 — 원본 바이트를 그대로 보낸다.
-/// mock-only로 남긴 부분이다 (실서버 실측 전에는 작은 사진 인식률이 낮을 수 있음).
+/// 사진 크기 맞추기는 `services::images::prepare_surya`가 한다
+/// (작은 사진 키우기·큰 사진 줄이기·28px 맞춤, 다시 읽기는 2000px).
 pub struct SuryaOcr {
     /// OCR_BASE_URL. 끝의 `/`는 뗀다.
     pub base_url: String,
     /// OCR_MODEL — 서버의 --alias.
     pub model: String,
+    /// 모델에 맞춘 지시문 (`qwen35-envelope`면 LoRA 지시문, 아니면 Surya 지시문).
+    pub prompt: String,
     pub timeout_secs: f64,
 }
 
 impl SuryaOcr {
     pub fn new(base_url: &str, model: &str, timeout_secs: f64) -> Self {
+        // 지시문만 모델에 맞춘다. 사진 크기 맞춤과 약 이름·복용방법 뽑기는 모델과 상관없이 같다.
+        let prompt = if model == ENVELOPE_LORA_MODEL {
+            ENVELOPE_LORA_PROMPT
+        } else {
+            PROMPT
+        };
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             model: model.to_string(),
+            prompt: prompt.to_string(),
             timeout_secs,
         }
     }
@@ -206,7 +217,7 @@ impl SuryaOcr {
                     "role": "user",
                     "content": [
                         {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{png}")}},
-                        {"type": "text", "text": PROMPT},
+                        {"type": "text", "text": self.prompt},
                     ],
                 }
             ],
@@ -225,10 +236,22 @@ impl SuryaOcr {
         Ok(self.read(image, None).await?.lines)
     }
 
-    /// 사진을 더 크게 키워 다시 읽는다. 이미지 상자가 없어 항상 None이다
-    /// (Python은 LARGER_WIDTH로 키워 결과가 다르면 다시 읽는다). mock-only로 남긴 부분이다.
-    pub async fn read_larger(&self, _image: &[u8]) -> Result<Option<OcrReading>, AppError> {
-        Ok(None)
+    /// 사진을 더 크게 키워 다시 읽는다. 원래 큰 사진은 크기가 그대로라 다시 읽어도 같아서 None이다.
+    /// Python `read_larger`와 같음.
+    pub async fn read_larger(
+        &self,
+        image: &[u8],
+        on_start: Option<&dyn Fn()>,
+    ) -> Result<Option<OcrReading>, AppError> {
+        let larger = crate::services::images::prepare_surya_width(image, LARGER_WIDTH)?;
+        // 원래 큰 사진은 크기가 그대로라 다시 읽어도 같은 결과다.
+        if larger == crate::services::images::prepare_surya(image)? {
+            return Ok(None);
+        }
+        if let Some(notify) = on_start {
+            notify();
+        }
+        Ok(Some(self.read_png(&larger, None).await?))
     }
 
     /// 사진을 읽는다. on_progress가 있으면 답을 조금씩 받으며(stream) 읽은 줄 수를 알린다.
@@ -239,11 +262,21 @@ impl SuryaOcr {
         image: &[u8],
         on_progress: Option<OcrProgress<'_>>,
     ) -> Result<OcrReading, AppError> {
+        let prepared = crate::services::images::prepare_surya(image)?;
+        self.read_png(&prepared, on_progress).await
+    }
+
+    /// 크기 맞춘 PNG를 읽는다. Python `_read_png`와 같음.
+    async fn read_png(
+        &self,
+        png: &[u8],
+        on_progress: Option<OcrProgress<'_>>,
+    ) -> Result<OcrReading, AppError> {
         if on_progress.is_none() {
             let res = self
                 .client(self.timeout_secs)?
                 .post(self.url())
-                .json(&self.payload(image))
+                .json(&self.payload(png))
                 .send()
                 .await
                 .map_err(|err| self.transport_error(&err))?;
@@ -251,7 +284,7 @@ impl SuryaOcr {
         }
         let on_progress = on_progress.expect("분기에서 is_none을 확인했으므로 콜백이 있다");
         on_progress("read", None);
-        let mut payload = self.payload(image);
+        let mut payload = self.payload(png);
         payload["stream"] = Value::Bool(true);
         let res = self
             .client(self.timeout_secs)?
@@ -409,10 +442,14 @@ pub enum Ocr {
 
 impl Ocr {
     /// 사진을 더 크게 키워 다시 읽는다. mock은 `None`이다 (Python 기본 동작과 같음).
-    pub async fn read_larger(&self, image: &[u8]) -> Result<Option<OcrReading>, AppError> {
+    pub async fn read_larger(
+        &self,
+        image: &[u8],
+        on_start: Option<&dyn Fn()>,
+    ) -> Result<Option<OcrReading>, AppError> {
         match self {
             Self::Mock | Self::EnvelopeMock => Ok(None),
-            Self::Live(inner) => inner.read_larger(image).await,
+            Self::Live(inner) => inner.read_larger(image, on_start).await,
         }
     }
 

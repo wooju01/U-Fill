@@ -245,9 +245,10 @@ impl OcrSource for RequestOcr {
     fn read_larger(
         &self,
         image: &[u8],
-        _on_start: Option<&dyn Fn()>,
+        on_start: Option<&dyn Fn()>,
     ) -> Result<Option<OcrReading>, AppError> {
-        self.handle.block_on(self.inner.read_larger(image))
+        self.handle
+            .block_on(self.inner.read_larger(image, on_start))
     }
 }
 

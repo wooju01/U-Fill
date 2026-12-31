@@ -169,17 +169,105 @@ fn invalid_image() -> AppError {
 }
 
 /// (긴 쪽 1024px JPEG, 밝기를 올렸는지). 휴대폰 사진의 회전 정보도 반영한다. 너무 어두우면 다시 찍어 달라고 한다.
-/// Python `prepare_image`와 같음.
-///
-/// 크기 맞추기·회전 반영·형식 검사는 `services::images::prepare_qwen`(sips, 긴 쪽 1024px JPEG)에 맡긴다.
-/// 밝기 통계(`rules::pill_match::light_plan`)를 낼 픽셀 디코더가 오프라인 상자에 없어 밝기 올리기는 하지 않고
-/// 항상 그대로 둔다 — `brightened`는 항상 거짓이다 (한계로 기록). `light_plan` 자체는 규칙 시험에서 확인한다.
+/// Python `prepare_image`와 같음: 어두우면 밝히고, 너무 어두우면 422다.
+/// 모든 운영체제에서 `image` 상자로 돌린다 (밝기 통계·보정은 sips로 못 해서).
 pub fn prepare_image(image: &[u8]) -> Result<(Vec<u8>, bool), AppError> {
-    if image.is_empty() {
-        return Err(invalid_image());
+    let mut rgb = crate::services::images::decode_oriented(image)?;
+    let (bright95, edge) = brightness(&rgb);
+    let (action, gain) = crate::rules::pill_match::light_plan(bright95, edge);
+    if action == "too_dark" {
+        return Err(AppError::new(
+            "PHOTO_TOO_DARK",
+            "사진이 너무 어두워요. 밝은 곳에서 다시 찍어 주세요.",
+            422,
+        ));
     }
-    let jpeg = crate::services::images::prepare_qwen(image)?;
-    Ok((jpeg, false))
+    let mut brightened = false;
+    if action == "brighten" {
+        rgb = brighten_image(&rgb, gain);
+        brightened = true;
+    }
+    Ok((encode_thumbnail(&rgb)?, brightened))
+}
+
+/// 사진 밝기 두 숫자 (Python `brightness`와 같음): 밝은 쪽 5% 밝기·가장자리(알약 바깥) 중간값.
+/// 회색 바꿈은 Pillow식(601 계수·반올림), 중앙값은 위쪽 중간(`sorted[n/2]`), 타원은 Pillow 실측식이다.
+pub fn brightness(rgb: &image::RgbImage) -> (f64, f64) {
+    let (w, h) = (rgb.width(), rgb.height());
+    let mut hist = [0u64; 256];
+    let mut gray = Vec::with_capacity((w * h) as usize);
+    for px in rgb.pixels() {
+        let [r, g, b] = px.0;
+        let v = (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 + 500) / 1000;
+        hist[v as usize] += 1;
+        gray.push(v as u8);
+    }
+    // 상위 5% 지점 (Pillow 누적 히스토그램과 같은 순서).
+    let total = f64::from(w * h);
+    let mut seen = 0u64;
+    let mut bright95 = 255.0;
+    for (value, count) in hist.iter().enumerate() {
+        seen += count;
+        if seen as f64 >= total * 0.95 {
+            bright95 = value as f64;
+            break;
+        }
+    }
+    // 알약이 사진 가운데 박혀 있다고 보고 바깥(배경)만 본다.
+    let (cx, cy) = (f64::from(w - 1) / 2.0, f64::from(h - 1) / 2.0);
+    let (rx, ry) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
+    let mut edge: Vec<u8> = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let dx = (f64::from(x) - cx) / rx;
+            let dy = (f64::from(y) - cy) / ry;
+            if dx * dx + dy * dy > 1.0 {
+                edge.push(gray[(y * w + x) as usize]);
+            }
+        }
+    }
+    if edge.is_empty() {
+        return (bright95, bright95);
+    }
+    edge.sort_unstable();
+    (bright95, f64::from(edge[edge.len() / 2]))
+}
+
+/// 어두운 사진을 밝힌다. Python `_brighten`과 같은 감마표다 (은행원 반올림).
+fn brighten_image(rgb: &image::RgbImage, gain: f64) -> image::RgbImage {
+    let table: Vec<u8> = (0..256)
+        .map(|v| {
+            let lit = f64::powf(f64::powf(f64::from(v) / 255.0, 2.2) * gain, 1.0 / 2.2) * 255.0;
+            lit.round_ties_even().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    let mut out = rgb.clone();
+    for px in out.pixels_mut() {
+        px.0[0] = table[px.0[0] as usize];
+        px.0[1] = table[px.0[1] as usize];
+        px.0[2] = table[px.0[2] as usize];
+    }
+    out
+}
+
+/// 긴 쪽 1024px로 줄여 JPEG(q90)로 굳힌다. 작으면 키우지 않는다 (Python `thumbnail`과 같음).
+fn encode_thumbnail(rgb: &image::RgbImage) -> Result<Vec<u8>, AppError> {
+    const LONG_SIDE: u32 = 1024;
+    let (w, h) = (rgb.width(), rgb.height());
+    let long = w.max(h);
+    let small = if long > LONG_SIDE {
+        let scale = f64::from(LONG_SIDE) / f64::from(long);
+        let nw = ((f64::from(w) * scale).round() as u32).max(1);
+        let nh = ((f64::from(h) * scale).round() as u32).max(1);
+        image::imageops::resize(rgb, nw, nh, image::imageops::FilterType::Lanczos3)
+    } else {
+        rgb.clone()
+    };
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+        .encode_image(&small)
+        .map_err(|_| invalid_image())?;
+    Ok(out)
 }
 
 /// 사진을 180도 돌린 JPEG (세운 알약의 글자가 거꾸로일 때).

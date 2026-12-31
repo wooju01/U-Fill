@@ -193,6 +193,7 @@ async fn chat_photo_drugs(
             lookup,
             None,
             Some(&other),
+            None,
         );
         let sql_error = catalog.take_error().or_else(|| jobs_repo.take_error());
         match analyzed {

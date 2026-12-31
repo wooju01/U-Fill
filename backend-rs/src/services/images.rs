@@ -52,6 +52,22 @@ fn invalid_image() -> AppError {
     )
 }
 
+/// 메모리에서 읽고 휴대폰 회전 정보를 바로잡은 RGB 사진.
+/// JPEG·PNG·TIFF 등을 읽는다. HEIC은 디코더가 없어 여기서 걸러진다.
+pub fn decode_oriented(image: &[u8]) -> Result<image::RgbImage, AppError> {
+    if image.is_empty() {
+        return Err(invalid_image());
+    }
+    let decoded = image::load_from_memory(image).map_err(|_| invalid_image())?;
+    if decoded.width() == 0 || decoded.height() == 0 {
+        return Err(invalid_image());
+    }
+    Ok(apply_orientation(
+        decoded.to_rgb8(),
+        exif_orientation(image),
+    ))
+}
+
 /// JPEG APP1 Exif에서 방향 값을 읽는다 (1~8, 없거나 깨지면 1).
 /// PNG eXIf는 범위 밖이라 읽지 않는다 (휴대폰 사진은 JPEG·HEIC 위주라 판단).
 fn exif_orientation(data: &[u8]) -> u16 {
@@ -462,67 +478,43 @@ pub fn prepare_qwen(image: &[u8]) -> Result<Vec<u8>, AppError> {
 }
 
 /// 사진을 Surya가 잘 읽는 크기로 맞춰 PNG로 돌려준다 (작으면 키우고, 너무 크면 줄임).
-/// Python `providers/ocr/surya.py`의 `prepare_image`와 같다 (`min_width`는 1440 고정).
+/// Python `providers/ocr/surya.py`의 `prepare_image`와 같다 (`min_width` 기본 1440).
 /// sips에 리샘플 필터 지정이 없어 LANCZOS와 정확히는 다를 수 있다 (한계로 기록).
 pub fn prepare_surya(image: &[u8]) -> Result<Vec<u8>, AppError> {
+    prepare_surya_width(image, 1440)
+}
+
+/// `prepare_surya`와 같지만 최소 폭을 정한다 (못 찾은 약 다시 읽기는 2000).
+pub fn prepare_surya_width(image: &[u8], min_width: u32) -> Result<Vec<u8>, AppError> {
     #[cfg(target_os = "macos")]
     {
-        prepare_macos(
-            image,
-            &|w, h| {
-                // 사진 크기: 폭이 이보다 작으면 키운다.
-                const MIN_WIDTH: u32 = 1440;
-                // surya 패키지의 scale_to_fit과 같은 상한(약 630만 화소)과 28px 칸 맞춤.
-                const MAX_PIXELS: f64 = (3072 * 2048) as f64;
-                const GRID: u32 = 28;
-                let mut scale = 1.0;
-                if w < MIN_WIDTH {
-                    scale = f64::from(MIN_WIDTH) / f64::from(w);
-                }
-                if (f64::from(w) * scale) * (f64::from(h) * scale) > MAX_PIXELS {
-                    scale = (MAX_PIXELS / (f64::from(w) * f64::from(h))).sqrt();
-                }
-                // Python `round`은 은행원 반올림이라 `round_ties_even`으로 맞춘다.
-                let grid_w = ((f64::from(w) * scale / f64::from(GRID)).round_ties_even() as u32
-                    * GRID)
-                    .max(GRID);
-                let grid_h = ((f64::from(h) * scale / f64::from(GRID)).round_ties_even() as u32
-                    * GRID)
-                    .max(GRID);
-                (grid_w, grid_h)
-            },
-            "png",
-            None,
-        )
+        prepare_macos(image, &|w, h| surya_target(w, h, min_width), "png", None)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        // mac 쪽과 같은 식 (최소폭 1440·화소 상한·28칸, 은행원 반올림).
-        prepare_other(
-            image,
-            &|w, h| {
-                const MIN_WIDTH: u32 = 1440;
-                const MAX_PIXELS: f64 = (3072 * 2048) as f64;
-                const GRID: u32 = 28;
-                let mut scale = 1.0;
-                if w < MIN_WIDTH {
-                    scale = f64::from(MIN_WIDTH) / f64::from(w);
-                }
-                if (f64::from(w) * scale) * (f64::from(h) * scale) > MAX_PIXELS {
-                    scale = (MAX_PIXELS / (f64::from(w) * f64::from(h))).sqrt();
-                }
-                let grid_w = ((f64::from(w) * scale / f64::from(GRID)).round_ties_even() as u32
-                    * GRID)
-                    .max(GRID);
-                let grid_h = ((f64::from(h) * scale / f64::from(GRID)).round_ties_even() as u32
-                    * GRID)
-                    .max(GRID);
-                (grid_w, grid_h)
-            },
-            "png",
-            None,
-        )
+        // mac 쪽과 같은 식 (최소폭·화소 상한·28칸, 은행원 반올림).
+        prepare_other(image, &|w, h| surya_target(w, h, min_width), "png", None)
     }
+}
+
+/// Surya 목표 크기: 폭이 `min_width`보다 작으면 키우고, 화소 상한(약 630만)·28px 칸 맞춤.
+/// Python `prepare_image`와 같은 식이다.
+fn surya_target(w: u32, h: u32, min_width: u32) -> (u32, u32) {
+    const MAX_PIXELS: f64 = (3072 * 2048) as f64;
+    const GRID: u32 = 28;
+    let mut scale = 1.0;
+    if w < min_width {
+        scale = f64::from(min_width) / f64::from(w);
+    }
+    if (f64::from(w) * scale) * (f64::from(h) * scale) > MAX_PIXELS {
+        scale = (MAX_PIXELS / (f64::from(w) * f64::from(h))).sqrt();
+    }
+    // Python `round`은 은행원 반올림이라 `round_ties_even`으로 맞춘다.
+    let grid_w =
+        ((f64::from(w) * scale / f64::from(GRID)).round_ties_even() as u32 * GRID).max(GRID);
+    let grid_h =
+        ((f64::from(h) * scale / f64::from(GRID)).round_ties_even() as u32 * GRID).max(GRID);
+    (grid_w, grid_h)
 }
 
 /// 대화에 남길 보기용 사진을 만든다 (돌아간 사진은 바로 세우고, 긴 쪽 1600px JPEG).
