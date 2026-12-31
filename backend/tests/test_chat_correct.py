@@ -130,13 +130,6 @@ def test_correction_skips_when_result_exists():
     assert not correction_due(done)
 
 
-def test_correction_runs_only_once():
-    done = _all_failed() + [_Step("search_our_drugs", "타이레놀정500밀리그람", "타이레놀정500밀리그람",
-                                  "(규칙) 오타 교정 '타이네놀'을(를) '타이레놀정500밀리그람'으로 보고 찾아요",
-                                  True, ToolResult(""))]
-    assert not correction_due(done)
-
-
 def test_correction_runs_with_interactions_path():
     # 병용 확인이 껴도 이름 찾기가 다 비었으면 교정한다 (이름 매칭 실패가 곧 오타 신호)
     done = _all_failed() + [_failed_step("check_interactions")]

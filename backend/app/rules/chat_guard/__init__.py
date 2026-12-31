@@ -91,10 +91,10 @@ from app.rules.chat_guard.audience import (  # noqa: F401
     ANIMAL_WORDS,
     plain_shock,
     to_vet_voice,
+    RX_STOP,
+    no_self_stop,
     _topic_particle,
     missing_drug_note,
-    cancelled_note,
-    LOOKUP_FAILED_NOTE,
 )
 from app.rules.chat_guard.grounding import (  # noqa: F401
     UNVERIFIED_NOTE,
@@ -105,7 +105,6 @@ from app.rules.chat_guard.grounding import (  # noqa: F401
     _BEFORE_HEAD,
     _item_pattern,
     _remove_items,
-    topics_not_found_reply,
 )
 from app.rules.chat_guard.patient import (  # noqa: F401
     CLINICIAN_NOTE,
@@ -114,11 +113,19 @@ from app.rules.chat_guard.patient import (  # noqa: F401
     to_patient_voice,
 )
 from app.rules.chat_guard.overview_cells import (  # noqa: F401
+    OVERVIEW_LABELS,
+    OVERVIEW_LINE,
+    OVERVIEW_MIN_LINES,
     _plain,
     _NOT_SYMPTOM,
+    _grounded_phrase,
+    _person,
+    _person_pieces,
+    _usage,
+    _terms,
 )
 from app.rules.chat_guard.overview import (  # noqa: F401
-    _first_sentence,
+    compose_overview,
     _topic_josa,
 )
 from app.rules.chat_guard.interactions import (  # noqa: F401

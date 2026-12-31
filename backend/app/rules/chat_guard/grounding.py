@@ -2,7 +2,7 @@
 
 import re
 
-from app.rules.chat_guard.text import _has_batchim, _plain_name
+from app.rules.chat_guard.text import _plain_name
 
 
 # 나열 항목 근거 검사: 'A, B, C 등'처럼 3개 이상 나열한 문장은 항목마다 근거에 있어야 한다.
@@ -68,14 +68,3 @@ def _remove_items(sentence: str, items: list[str]) -> str | None:
         else:
             return None
     return out
-
-
-# 질문한 항목이 찾은 자료에 아예 없을 때의 답 (AI를 부르지 않는다)
-def topics_not_found_reply(topics: list[str], name: str | None = None) -> str:
-    words = [{"주의사항": "주의할 내용", "효능": "효능", "사용법": "먹는 법", "보관법": "보관 방법"}.get(t, t) for t in topics]
-    joined = "·".join(words)
-    particle = "은" if _has_batchim(words[-1][-1]) else "는"
-    subject = f"{name}의 {joined}" if name else joined
-    return f"{subject}{particle} 찾은 자료에 없어요. 약 포장의 설명서를 보시거나 의사·약사에게 확인해 주세요."
-
-

@@ -28,6 +28,9 @@ class ChatPrompts:
     # 여러 약 중 하나만 쓰게 할 때 덧붙이는 지시 ({name})
     multi_one: str
 
+    # 약을 통째로 물을 때 항목별 정리의 칸 채우기 ({context}) — 칸마다 근거 확인은 코드(compose_overview)가 한다
+    overview: str
+
     # 인사·잡담
     small_talk: str
     # 할 수 있는 일을 물을 때 AI가 기능 소개로 답한다 (답이 비거나 막히면 정해진 안내로 대신)

@@ -73,6 +73,9 @@ def startup_warnings(settings: Settings) -> list[str]:
         if settings.web_search_provider == "naver":
             if not settings.naver_api_key_id or not settings.naver_api_key:
                 warnings.append("NAVER_API_KEY_ID/NAVER_API_KEY가 비어 있어 네이버 백과사전 검색이 동작하지 않습니다")
+        elif settings.web_search_provider == "searxng":
+            if not settings.searxng_url:
+                warnings.append("SEARXNG_URL이 비어 있어 웹 검색(SearXNG)이 동작하지 않습니다")
         elif not settings.wiki_user_agent:
             warnings.append("WIKI_USER_AGENT이 비어 있어 위키백과 검색을 하지 않습니다")
     if not settings.is_mock("drug_db"):

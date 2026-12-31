@@ -9,12 +9,8 @@ from app.dependencies import drug_label_dep, web_search_dep
 from app.main import app
 from app.providers.drug_label.base import DrugLabel, LabelSection
 from app.providers.drug_label.mfds import MfdsDrugLabel
-from app.rules.chat_guard import cancelled_note
 from app.services.chat_tools.base import is_other_drug
 from tests.test_chat import _ask, _EmptyWeb, _login, _PlanningLLM, _stream, _use_llm  # noqa: F401
-
-NOTE = "가나정은 식약처 허가가 취하된 약이에요 (2024년 2월 7일). 지금 드시고 있다면 약사에게 확인해 주세요."
-
 
 def _label(name="가나정", cancelled="취하"):
     sections = [LabelSection("효능", "위염에 사용합니다."), LabelSection("부작용", "두통이 나타날 수 있습니다.")]
@@ -47,11 +43,6 @@ def use_label(client):
 def _shown(response):
     """화면에 실제로 보이는 글 (화면은 blocks만 그린다)."""
     return "".join(b["text"] for b in response["blocks"] if b["kind"] == "answer")
-
-
-def test_note_wording():
-    assert cancelled_note("가나정(성분)", "취하", "20240207") == NOTE
-    assert cancelled_note("다라캡슐", "유효기간만료", None).startswith("다라캡슐은 식약처 허가 유효기간이 끝난 약이에요. 지금")
 
 
 @pytest.mark.parametrize(

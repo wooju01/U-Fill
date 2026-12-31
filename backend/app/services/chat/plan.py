@@ -3,7 +3,7 @@
 import json
 import re
 from datetime import datetime
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -13,11 +13,10 @@ from app.prompts.base import ChatPrompts
 from app.rules.chat_guard import soften_endings
 from app.providers.web_search.text import clean_query, keywords
 from app.schemas.chat import ChatEvent
-from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult
+from app.services.chat_tools import ANSWER, FOOD_WORDS, NO_TOOL, SEARCH_CHAIN, TOOLS, ToolResult, asked_topics
 from app.services.chat_tools.records import _parse_dates
 
 # 약·건강과 관련 없는 질문 — 검색 없이 정해진 안내로 답한다 (decide가 돌려주는 행동, AI에게는 보이지 않음)
-OFF_TOPIC = "off_topic"
 
 
 # (실험 모드, 2026-12-18) 여러 약을 글로 물어도 코드가 약마다 나누지 않고 AI가 한 흐름에서 찾는다 — 약마다 찾을 자리를 둔다
@@ -37,6 +36,28 @@ _PLAN_SCHEMA = {
     },
     "required": ["thought", "action", "query"],
 }
+
+
+# '뭐야·알려줘'처럼 약 전체를 묻는 말
+_OVERVIEW_WORDS = re.compile(r"뭐야|뭔가요|뭐예요|뭐에요|무슨\s*약|어떤\s*약|알려|설명|정보")
+# 두 약을 견주거나 같이 먹는 질문은 항목별 정리가 아니다 ('트라젠타랑 자디앙 차이가 뭐야?')
+_NOT_OVERVIEW = re.compile(r"차이|비교|다른\s*점|같이|함께|병용|랑\b|이랑|하고\s|중에|그중|어느")
+
+
+def is_overview(question: str) -> bool:
+    """약 이름만 묻거나 약 전체·효능을 묻는 질문인지 (부작용 등 다른 항목을 콕 집어 물으면 아님).
+
+    (2026-12-31) 정식 방식에서도 항목별 정리를 다시 쓴다 — 칸은 AI가 채우고 코드가 칸마다 근거를 확인한다(compose_overview).
+    """
+    if _NOT_OVERVIEW.search(question):
+        return False
+    asked = asked_topics(question)
+    if asked == ["효능"]:
+        # 효능(효과)만 물어도 효능·부작용 등을 항목별로 (labels.whole_drug_question과 같은 기준)
+        return True
+    if asked:
+        return False
+    return len(question.split()) == 1 or bool(_OVERVIEW_WORDS.search(question))
 
 
 def _answer_length(prompts: ChatPrompts, question: str, one_of_many: bool = False) -> str:
@@ -306,13 +327,11 @@ def decide(
     done: list[_Step],
     hints: list[str],
     default_query: str,
-    off_topic: Callable[[], bool] | None = None,
     facts: str = "",
 ) -> Generator[ChatEvent, None, tuple[str, str, str, bool]]:
     """다음 행동 하나: (행동, 검색어, 생각, 규칙이 정했는지).
 
     facts: (실험 모드) 지금까지 한 일 아래에 덧붙일 사실 (예: 오타일 수 있는 이름의 비슷한 약 이름 후보).
-    off_topic: 질문에 우리 약 이름이 없는지 (AI가 잡담(none)을 골랐을 때·지어낸 약 이름을 적었을 때만 부름).
     (2026-12-16) 약·건강과 관련 없는 질문도 정해진 안내 대신 AI가 잡담으로 답한다 — 무엇이 잡담인지는 AI가 정하고,
     규칙은 질문에 약 이름이나 규칙 힌트(증상·내 정보 등)가 있을 때만 약 정보 찾기로 되돌린다.
 

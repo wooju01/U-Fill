@@ -104,21 +104,6 @@ def test_loose_no_source_is_answered_by_ai_with_mark(client):
     assert "[찾은 자료 없음]" in llm.systems[-1]
 
 
-def test_loose_correction_is_a_fact_not_a_fixed_line():
-    # 오타 교정: 코드가 '○○로 보고 답해요.'를 붙이지 않고 자료 맨 앞에 사실로 적는다
-    from types import SimpleNamespace
-
-    from app.services.chat.correct import correction_fact
-
-    step = SimpleNamespace(
-        by_rule=True,
-        thought="(규칙) 오타 교정 '타이네놀'을(를) '타이레놀'으로 보고 찾아요",
-        result=SimpleNamespace(observation="자료"),
-    )
-    assert correction_fact([step]) == "[이름 고침] '타이네놀'을(를) '타이레놀'으로 보고 찾음 (사용자가 적은 이름과 다름)"
-    assert correction_fact([]) == ""
-
-
 def test_loose_capability_question_goes_through_planner(client):
     # (2026-12-18) '뭐 할 수 있어?'를 낱말 규칙으로 먼저 가르지 않는다 — AI 계획이 none을 고르면 잡담 답에 기능 소개 지시도 함께 준다
     llm = _PlanningLLM("none")

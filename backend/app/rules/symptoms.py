@@ -430,51 +430,10 @@ def drop_unlisted_drugs(reply: str, names: list[str]) -> str:
     return out.strip()
 
 
-# ---------- 할 수 있는 일을 묻는 질문 ('뭘 할 수 있어?', '뭘 할수있다고?') ----------
-# 약 이름도 증상도 없이 서비스가 무엇을 도와주는지 묻는 말이다. 도구를 부르지 않고 정해진 안내로 답한다.
-# (실측: '뭘 할수있다고?'가 약 검색으로 가서 관련 없는 약을 근거로 달고 두루뭉술하게 답함)
-CAPABILITY_REPLY = (
-    "U-Fill은 약 이름이나 성분을 물어보시면 효능·용법·부작용·주의사항을 설명서 기준으로 정리해 드려요. "
-    "같이 먹어도 되는 약인지 확인하고, 내 약 목록과 복용 기록 조회, 약 봉투 사진으로 약 찾기, 증상에 쓰는 약 찾기도 도와드려요. "
-    "동물 약은 사람 약과 달라 수의사 상담을 안내해 드려요. "
-    "궁금한 약이 있으면 '○○ 효능 알려줘'처럼 물어봐 주세요."
-)
-# AI 비서·서비스를 가리키는 말 ('너 뭐야?'의 '너'처럼 앞뒤가 붙은 낱말과 구분되도록 앞 경계를 둔다)
-_CAPABILITY_SELF = re.compile(r"(^|[\s.,?!])(너|넌|니|당신|자네|U-?Fill|유필|어시스턴트|비서|챗봇|이\s*앱|이\s*서비스)")
-# 앱 자체를 가리키는 말 ('U-Fill이 뭐야?'는 정체 질문이 아니라 할 수 있는 일 안내로 답한다)
-_CAPABILITY_APP = re.compile(r"U-?Fill|유필|이\s*앱|이\s*서비스")
-# 할 수 있는 일을 묻는 말 ('도와줘' 단독 포함 — 약·증상 질문은 아래에서 먼저 거른다)
-_CAPABILITY_VERB = re.compile(r"할\s*수\s*있|도와줘|도와줄|도울|해줄\s*수|자기\s*소개|소개해|어떻게\s*(써|사용|이용|물어)|물어봐")
-# '기능'은 문장 맨 앞·서비스 지칭과 함께 있을 때만 할 수 있는 일 질문으로 본다
-# ('판콜 기능이 뭐야?'처럼 약 이야기에 딸린 기능은 약 질문이다)
-_CAPABILITY_FUNC = re.compile(r"기능")
-_CAPABILITY_START = re.compile(r"^\s*(뭘|뭐|무엇|어떤|어떻게|도와|기능)")
-# '이 약 기능 알려줘'처럼 앞 대화를 잇는 약 지칭 — 약 질문이지 할 수 있는 일 질문이 아니다
+# '이 약 기능 알려줘'처럼 앞 대화를 잇는 약 지칭 — 약 질문이지 앱 사용법 질문이 아니다
 _CAPABILITY_PRONOUN = re.compile(r"^\s*(이|그|저)\s*(약|거|것|게)\b")
 
 
-def capability_question(text: str) -> bool:
-    """서비스가 할 수 있는 일을 묻는 질문인지. 약·증상·동물 이야기가 있으면 아니다."""
-    if _CAPABILITY_PRONOUN.match(text):
-        return False
-    if _NOT_SYMPTOM.search(text) or ANIMAL_WORDS.search(text) or _VAGUE.search(text) or symptom_terms(text):
-        return False
-    if re.search(r"도와주는|도움", text):
-        return False
-    if _CAPABILITY_APP.search(text) and re.search(r"뭐야|뭐니|뭔데|기능|할\s*수\s*있|도와|소개", text):
-        return True
-    # 영어 기능 질문 ('what can you do?' — 한국어 낱말이 없어 관련 없음으로 빠지지 않게)
-    if re.search(r"what\s+can\s+you\s+do|what\s+do\s+you\s+do|how\s+(do\s+i|to)\s+use\s+(you|this|the\s+app|ufill)", text, re.IGNORECASE):
-        return True
-    has_verb = bool(_CAPABILITY_VERB.search(text))
-    has_func = bool(_CAPABILITY_FUNC.search(text)) and bool(
-        re.match(r"^\s*(기능|뭘|뭐|무엇|어떤|어떻게)", text)
-        or _CAPABILITY_SELF.search(text)
-        or _CAPABILITY_APP.search(text)
-    )
-    if _CAPABILITY_SELF.search(text):
-        return bool(has_verb or has_func or re.search(r"뭐하는|몇\s*살", text))
-    return bool(_CAPABILITY_START.match(text) and (has_verb or has_func))
 # 앱 사용법을 묻는 질문 ('어떻게 등록해?') — 약 질문이 아니라 서비스 기능 쓰는 법을 묻는 말이다.
 # 약 이름이 있어도 사용법 안내가 답이다 ('타이레놀 어떻게 등록해?'도 등록 방법이 답 — 약 검색으로 가면 사용법을 놓친다).
 # '어떻게 먹어?'처럼 먹는 법(약 용법)을 묻는 말은 약 질문이라 걸리지 않는다.
@@ -495,12 +454,6 @@ def usage_question(text: str) -> bool:
     if _USAGE_HOW_EN.search(text) and _USAGE_VERB_EN.search(text):
         return True
     return bool(_USAGE_VERB.search(text) and _USAGE_HOW.search(text))
-
-
-OFF_TOPIC_REPLY = (
-    "U-Fill은 약과 건강 정보만 도와드릴 수 있어요. "
-    "약 이름을 물으신 거라면 '○○ 효능 알려줘'처럼 다시 물어봐 주세요. 몸 상태를 말씀해 주셔도 찾아 드릴게요."
-)
 
 
 # 진료정보(심평원 PDF)를 내 정보에 넣고 싶다는 요청: 채팅에서 가져오지 않고 가져오기 화면으로 안내한다.

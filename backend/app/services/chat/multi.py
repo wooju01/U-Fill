@@ -18,13 +18,13 @@ from app.rules.chat_guard import (
     SAFETY_NOTE,
     UNVERIFIED_NOTE,
     missing_drug_note,
-    topics_not_found_reply,
 )
 from app.schemas.chat import AgentStep, ChatEvent, ChatResponse, ChatSource, LabelSource, NameSuggestion, WebSource
 from app.services.chat_tools import ANSWER, NO_TOOL, TOOLS, ToolContext, run_tool
 from app.services.chat_tools.labels import NARCOTIC_MARK
-from app.services.chat.plan import OFF_TOPIC, _Step, _answer_length, decide
-from app.services.chat.reply import _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
+from app.services.chat.plan import _Step, _answer_length, decide, is_overview
+from app.services.chat.overview import _overview_reply, _overview_title
+from app.services.chat.reply import _deltas, _done, _guard_reply, _stream_reply, permit_notice, unsure_suggestions, with_notice
 
 # ---------- 여러 약 질문 (사진에서 고른 약 이름들) ----------
 
@@ -92,7 +92,7 @@ def _search_one_drug(
         action, query, thought, by_rule = yield from decide(llm, prompts, drug_turns, done, hints, name)
         # 정식 방식은 첫 단계의 '바로 답하기'를 잡담(none)으로 바꾼다 — 약 하나 찾기에서는 그만 찾고 답한다
         # (2026-12-31 고침: none이면 TOOLS에 없어 KeyError로 답이 실패했음)
-        if action in (ANSWER, OFF_TOPIC, NO_TOOL):
+        if action in (ANSWER, NO_TOOL):
             break
         label = TOOLS[action].label
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule, anchor=name)
@@ -146,7 +146,7 @@ def _multi_drug_events(
             label_sources.extend(s.result.label_sources)
             web_sources.extend(s.result.web_sources)
         steps_n = [s for s in done if s.result.observation]
-        # 허가가 끝난 약이면(또는 식약처가 답하지 않았으면) 그 약 답 앞에 규칙이 알린다
+        # 도구가 붙인 안내(응급 119 안내)는 그 약 답 앞에 규칙이 알린다
         notice = permit_notice(done)
         if notice:
             yield ChatEvent(type="delta", text=notice + "\n\n")
@@ -160,18 +160,19 @@ def _multi_drug_events(
             parts.append(with_notice(notice, note))
             continue
         context = "\n\n".join(f"[{TOOLS[s.action].label}]\n{s.result.observation}" for s in steps_n)
-        # 물은 항목(부작용 등)이 그 약 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
-        lacking = ([])
-        if lacking:
-            note = topics_not_found_reply(lacking, name)
-            yield ChatEvent(type="delta", text=note)
-            parts.append(with_notice(notice, note))
-            continue
         yield ChatEvent(type="answering", message=f"'{name}' 답변을 쓰는 중 ({i + 1}/{len(names)})")
         from_web = any(s.result.from_web for s in steps_n)
         prescription = any(s.result.prescription for s in steps_n)
         # 글로 쓰는 답은 머리줄을 붙이지 않는다 — 이름은 AI가 알아서 쓴다.
         # 항목별 정리는 칸만 나와 어느 약인지 안 보여서 혼자 물을 때처럼 '**이름** — 출처에 적힌 내용을 정리했어요.'를 붙인다 (2026-12-16)
+        if is_overview(question):
+            ids = {src.product_name: src.drug_id for s in steps_n for src in s.result.sources if getattr(src, "kind", "") == "human"}
+            title = _overview_title(context, ids, from_web) or f"**{name}** — 찾은 자료에 적힌 내용을 정리했어요."
+            part = yield from _overview_reply(llm, prompts, context, prescription, title=title, consult=False, prefix=f"'{name}' ")
+            if part:
+                yield from _deltas(part)
+                parts.append(with_notice(notice, part))
+                continue
         system = prompts.answer(context, _answer_length(prompts, question, one_of_many=True), from_web, narcotic=NARCOTIC_MARK in context)
         system += prompts.multi_one.format(name=name)
         turn = ChatTurn("user", f"{question}\n(이 중 '{name}'에 대해서만 답해 줘)")

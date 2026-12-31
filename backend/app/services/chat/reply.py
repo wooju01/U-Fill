@@ -6,7 +6,6 @@ from collections.abc import Generator, Iterator, Sequence
 
 from app.providers.llm.base import ChatTurn, LLMProvider
 from app.rules.chat_guard import (
-    LOOKUP_FAILED_NOTE,
     drop_leading_join,
     is_fact_echo,
     is_thought_leak,
@@ -34,12 +33,8 @@ def _answer_context(done: list[_Step]) -> str:
 
 
 def permit_notice(done: list[_Step]) -> str:
-    """답 맨 앞에 규칙이 붙일 안내: 허가가 끝난 약, 또는 식약처가 답하지 않아 공식 자료를 하나도 못 본 경우. 없으면 빈 글."""
-    notes = list(dict.fromkeys(n for s in done for n in s.result.notices))
-    if not notes and any(s.result.lookup_failed for s in done):
-        if not any(s.result.sources or s.result.label_sources for s in done):
-            notes = [LOOKUP_FAILED_NOTE]
-    return "\n\n".join(notes)
+    """답 맨 앞에 규칙이 붙일 안내 (도구가 붙인 응급 119 안내). 없으면 빈 글."""
+    return "\n\n".join(dict.fromkeys(n for s in done for n in s.result.notices))
 
 
 def unsure_suggestions(unsure: Sequence[tuple[str, str]]) -> list[NameSuggestion]:

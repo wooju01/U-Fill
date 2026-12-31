@@ -24,17 +24,12 @@ from app.rules.chat_guard import (
     WEB_NUMBER_REPLY,
     SUGGEST_REPLY,
     ensure_warnings,
-    ungrounded_numbers,
     plain_shock,
-    topics_not_found_reply,
 )
 from app.providers.web_search.text import keywords
 from app.rules.place_request import find_place_request, place_reply
 from app.rules.symptoms import (
-    CAPABILITY_REPLY,
     CLARIFY_REPLY,
-    OFF_TOPIC_REPLY,
-    capability_question,
     usage_question,
     RECORD_IMPORT_REPLY,
     mentions_medicine,
@@ -60,18 +55,14 @@ from app.services.chat_tools.records import _pretty_day
 from app.services.chat.correct import (
     LOOSE_CANDIDATES,
     candidates_fact,
-    correction_attempts,
     correction_candidates,
     correction_due,
-    correction_fact,
-    correction_note,
     loose_correction_fact,
 )
 from app.services.chat.plan import (
     _RECORD_TOOLS,
     FOOD_HINT,
     MAX_STEPS_LOOSE,
-    OFF_TOPIC,
     REWRITE_ACTION,
     REWRITE_TOOL,
     SYMPTOM_ACTION,
@@ -83,11 +74,12 @@ from app.services.chat.plan import (
     _has_result,
     _search_key,
     decide,
+    is_overview,
     keyword_hints,
     record_follow_up_hints,
 )
 from app.services.chat.reply import _answer_context, _deltas, _done, _guard_reply, _stream_reply, unsure_suggestions, with_notice
-from app.services.chat.overview import _general_health_reply
+from app.services.chat.overview import _general_health_reply, _overview_reply, _overview_title
 from app.services.chat.symptom_answer import symptom_card_reply
 from app.services.chat.multi import _multi_drug_events
 
@@ -316,15 +308,6 @@ def _chat_events(
         links = [ChatLink(label="내 정보", page="medications")] if _wants_med_link(question) else []
         yield _done(ChatResponse(reply=reply, sources=[], emergency=False, links=links))
 
-    # 할 수 있는 일을 물으면 AI가 기능 소개로 답한다 (도구 없음). 답이 비거나 막히면 정해진 안내로 대신 답한다
-    def _capability_talk(links: Sequence[ChatLink] | None = None) -> Iterator[ChatEvent]:
-        yield ChatEvent(type="answering", message="답변을 쓰는 중")
-        raw, blocked, _ = yield from _stream_reply(llm, prompts.capability, turns, "", think=False)
-        reply = raw.strip()
-        if not reply.strip() or blocked or ungrounded_numbers(reply, ""):
-            reply = CAPABILITY_REPLY
-        yield _done(ChatResponse(reply=reply, sources=[], emergency=False, links=list(links or [])))
-
     # 약 이름이 있으면 약 질문으로 본다. (실험 모드는 낱말로 먼저 정하지 않고 AI 계획이 고른다)
 
     # 앱 사용법을 물으면 AI가 쓰는 법 안내로 답한다 (약 이름이 있어도 사용법이 답이다)
@@ -343,11 +326,6 @@ def _chat_events(
 
     # 3) 생각 → 도구 → 결과 보기를 반복한다
     done: list[_Step] = []
-    # 질문(앞 질문 포함)에 우리 약 이름이 없는지 (AI가 잡담을 골랐을 때만 부름).
-    # (2026-12-16) 건강 낱말 규칙(off_topic_question)은 쓰지 않는다 — '뭐 먹지'의 '먹'처럼 일상 말에 걸려 잡담이 약 검색으로 갔음
-    def off_topic() -> bool:
-        return not has_our_drug(base_ctx)
-
     # (실험 모드) 오타일 수 있는 이름의 비슷한 약 이름 — 코드가 골라 찾지 않고 계획에 사실로 준다
     typo_candidates: list[tuple[str, str]] = []
     typo_fact = ""
@@ -434,33 +412,16 @@ def _chat_events(
                 done.append(_Step(SYMPTOM_ACTION, question, question, thought, False, result, label=label))
     for _ in range(0 if shortcut else (MAX_STEPS_LOOSE)):
         yield ChatEvent(type="thinking", message="다음에 할 일을 생각하는 중")
-        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, off_topic, facts=typo_fact)
+        action, query, thought, by_rule = yield from decide(llm, prompts, turns, done, hints, search_text, facts=typo_fact)
         if action == ANSWER:
             break
         if action == REWRITE_ACTION:
             last_answer = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant" and m.content.strip()), None)
             yield from (_rewrite(last_answer) if last_answer else _small_talk())
             return
-        if action == OFF_TOPIC:
-            step = AgentStep(thought=thought, tool="관련 없는 질문", query="", found=False, by_rule=True)
-            yield _done(ChatResponse(reply=OFF_TOPIC_REPLY, sources=[], emergency=False, steps=[step]))
-            return
         if action == NO_TOOL:
             yield from _small_talk()  # 기능 소개도 같은 답에서 (AI가 맞는 쪽으로)
             return
-        if action == NO_TOOL:
-            last_q = turns[-1].content if turns else ""
-            if capability_question(last_q) or usage_question(last_q):
-                want_link = usage_question(last_q) and bool(
-                    re.search(r"등록|내 약|추가|넣|올리|add|register|save|upload|enroll", last_q, re.IGNORECASE)
-                )
-                links = [ChatLink(label="내 정보", page="medications")] if want_link else []
-                yield from _capability_talk(links=links)
-            else:
-                yield from _small_talk()
-            return
-
-
         label = TOOLS[action].label
         step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=by_rule)
         yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
@@ -487,23 +448,6 @@ def _chat_events(
                 typo_fact = candidates_fact(typo_candidates) or " "  # 후보가 없어도 다시 찾지 않게 표시만
                 typo_at = len(done)
             continue
-        if not found and not base_ctx.unsure and correction_due(done):
-            candidates = correction_candidates(base_ctx, search_text)
-            if candidates:
-                yield ChatEvent(type="status", message="약 이름을 고쳐 다시 찾는 중")
-            for action, query, thought, result in correction_attempts(base_ctx, candidates):
-                label = TOOLS[action].label
-                step = AgentStep(thought=thought, tool=label, query=query, found=False, by_rule=True)
-                yield ChatEvent(type="tool", message=f"{label} 찾는 중", step=step)
-                done.append(_Step(action, query, query, thought, True, result))
-                found = bool(result.observation)
-                yield ChatEvent(
-                    type="tool_done",
-                    message=f"{label}: {'찾음' if found else '결과 없음'}",
-                    step=step.model_copy(update={"found": found}),
-                )
-                if found:
-                    break
 
     steps = [
         AgentStep(thought=s.thought, tool=s.label or TOOLS[s.action].label, query=s.query, found=bool(s.result.observation), by_rule=s.by_rule)
@@ -521,10 +465,8 @@ def _chat_events(
             yield _done(ChatResponse(reply=reply, sources=[], emergency=False, tools_used=tools_used, steps=steps))
             return
 
-    # 허가가 끝난 약(취하 등)이거나 식약처가 답하지 않았으면 규칙이 답 맨 앞에 알린다 (AI에게 맡기지 않는다)
-    # (실험 브랜치, 2026-12-17) 조회 실패는 코드가 붙이지 않고 자료에 사실로 적어 AI가 말한다. 허가가 끝난 약 안내는 그대로
+    # 도구가 붙인 안내(응급 119 안내)는 규칙이 답 맨 앞에 둔다 (AI에게 맡기지 않는다)
     notice = "\n\n".join(dict.fromkeys(n for s in done for n in s.result.notices))
-    lookup_fact = _lookup_failed_fact(done)
 
     # 도구 결과가 하나도 없으면 AI를 부르지 않는다. 약 이름이 오타일 수 있으니 비슷한 이름을 찾아 제안한다
     if not _has_result(done):
@@ -538,7 +480,7 @@ def _chat_events(
         if prompts.no_source:
             # (실험 브랜치, 2026-12-17) 정해진 '찾지 못했어요' 대신 AI가 자기 지식으로 답한다 — 무엇을 못 찾았는지는 사실로만 준다.
             # 숫자 검사는 그대로(자료가 없으니 숫자가 나오면 답 전체 차단), 비슷한 이름 버튼도 그대로, 끝에 'AI 지식' 표시를 코드가 붙인다
-            reply = yield from _no_source_reply(llm, prompts, turns, lookup_fact, suggestions)
+            reply = yield from _no_source_reply(llm, prompts, turns, suggestions)
         if reply is None:
             reply = with_notice(notice, SUGGEST_REPLY if suggestions else NO_SOURCE_REPLY)
         yield _done(
@@ -552,45 +494,33 @@ def _chat_events(
         # (실험 브랜치, 2026-12-17) AI가 오늘 날짜를 몰라 6월에 받은 약을 '최근 3일 이내'라고 함 → 자료 맨 앞에 오늘을 적는다(화면에는 안 보임).
         # 시스템 지시가 아니라 자료에 넣어야 AI가 답에 날짜를 써도 숫자 검사(근거에 있는 숫자만)에 걸리지 않는다
         context = f"[오늘] {_pretty_day(datetime.now().strftime('%Y%m%d'))}\n\n{context}"
-        # (실험 브랜치, 2026-12-17) 오타 교정·조회 실패도 코드가 문장을 붙이지 않고 자료 맨 앞에 사실로 적어 AI가 말한다
-        name_fact = loose_correction_fact(done, typo_candidates, typo_at) if typo_candidates else correction_fact(done)
-        facts = "\n".join(x for x in (name_fact, lookup_fact) if x)
-        if facts:
-            context = f"{facts}\n\n{context}"
-    used = [s for s in done if s.result.observation]
-    # 물은 항목(부작용 등)이 찾은 자료에 아예 없으면 AI를 부르지 않는다 (지어내지 않도록)
-    lacking = ([])
-    if lacking:
-        yield _done(
-            ChatResponse(
-                reply=with_notice(notice, topics_not_found_reply(lacking)),
-                sources=[src for s in used for src in s.result.sources],
-                label_sources=[src for s in used for src in s.result.label_sources],
-                web_sources=[src for s in used for src in s.result.web_sources],
-                record_sources=[src for s in used for src in s.result.record_sources],
-                emergency=False,
-                tools_used=tools_used,
-                steps=steps,
-            )
-        )
-        return
+        # (실험 브랜치, 2026-12-17) 오타 교정도 코드가 문장을 붙이지 않고 자료 맨 앞에 사실로 적어 AI가 말한다
+        name_fact = loose_correction_fact(done, typo_candidates, typo_at)
+        if name_fact:
+            context = f"{name_fact}\n\n{context}"
     yield ChatEvent(type="answering", message="찾은 자료로 답변을 쓰는 중")
-    # 오타 교정으로 찾았으면 무엇을 기준으로 답하는지 맨 먼저 밝힌다 (스트리밍 첫 조각으로 내보낸다)
-    fixed = None
-    if fixed:
-        yield ChatEvent(type="delta", text=correction_note(fixed))
     if notice:
-        yield ChatEvent(type="delta", text=("\n\n" if fixed else "") + notice + "\n\n")
+        yield ChatEvent(type="delta", text=notice + "\n\n")
     from_web = any(s.result.from_web for s in done)
     # 문장이 완성될 때마다 검사해서 화면에 바로 보낸다
     # 전문의약품이면 '복용을 중단하세요'를 처방 의사에게 연락하라는 말로 바꾼다
     prescription = any(s.result.prescription for s in done)
     reply = None
-    # 약을 통째로 물으면 '효능: …'처럼 항목별로 정리한다 (백과사전 자료만 있으면 확인된 정보가 아니라서 글로 답한다)
     symptom_steps = [s for s in done if s.result.drug_names is not None and s.result.observation]
     # 내 정보(내 약·내 기록)로 답하면 항목별 정리를 하지 않는다 — 약 여러 개의 기록이라 '효능·용법' 칸에 섞여 들어감
     # (실측 4B: '최근에 먹은약을 알려줘'에 '효능: 비충혈 완화, 감기, 부비동염', '용법: 타론캡슐 1회 1정…')
     from_records = any(s.action in _RECORD_TOOLS for s in done)
+    # (2026-12-31) 약 하나를 통째로 물으면 '- **효능**: …'처럼 항목별로 정리한다 — 칸은 AI가 채우고 코드가 칸마다 근거를 확인한다.
+    # 웹 검색 자료로도 정리하고 머리줄에 '웹 검색(백과사전)'이라고 밝힌다 (사용자 결정). 병용 확인·증상·내 정보 답은 하지 않는다.
+    # 확인된 칸이 2개 미만이면 None → 아래에서 글로 답한다
+    interaction = any(s.action == "check_interactions" for s in done)
+    if is_overview(question) and not symptom_steps and not from_records and not interaction:
+        yield ChatEvent(type="answering", message="찾은 내용을 항목별로 정리하는 중")
+        # 우리 약 데이터에서 찾은 약이면 머리줄 이름에 약 번호 링크
+        ids = {src.product_name: src.drug_id for s in done for src in s.result.sources if getattr(src, "kind", "") == "human"}
+        reply = yield from _overview_reply(llm, prompts, context, prescription, _overview_title(context, ids, from_web))
+        if reply:
+            yield from _deltas(reply)
     # (2026-12-24 시험) 증상(효능) 답은 약마다 그 약 카드만 주고 따로 쓴다 — 한 번에 주면 옆 약 내용을 섞었음(chat-0928).
     # 첫머리를 받지 못하면 None → 아래에서 예전처럼 한 번에 쓴다
     cards = [c for s in symptom_steps if not s.result.symptom_section for c in s.result.symptom_cards]
@@ -634,8 +564,6 @@ def _chat_events(
     if symptom_steps:
         reply = "\n\n".join(x for x in [reply, *dict.fromkeys(s.result.appendix for s in symptom_steps)] if x)
     reply = with_notice(notice, reply)
-    if fixed:
-        reply = f"{correction_note(fixed)}\n\n{reply}"
 
     used = [s for s in done if s.result.observation]
     yield _done(
@@ -666,22 +594,13 @@ def chat(
     return last.response
 
 
-_LOOKUP_FAILED_FACT = "[식약처 조회 실패] 식약처가 제때 답하지 않아 공식 약 설명서를 받지 못함 (잠시 뒤 다시 물으면 받을 수 있음)"
-
 # (실험) 자료 없이 AI 지식으로 답했을 때 끝에 붙이는 표시 — 공식 설명서 근거 답과 구분되게
 AI_KNOWLEDGE_NOTE = "※ 공식 약 설명서에서 찾지 못해 AI가 알고 있는 내용으로 답했어요. 틀릴 수 있으니 약사에게 꼭 확인하세요."
 
 
-def _lookup_failed_fact(done) -> str:
-    """식약처가 답하지 않아 공식 자료를 하나도 못 봤으면 AI에게 줄 사실 한 줄 (permit_notice와 같은 기준)."""
-    if any(s.result.lookup_failed for s in done) and not any(s.result.sources or s.result.label_sources for s in done):
-        return _LOOKUP_FAILED_FACT
-    return ""
-
-
-def _no_source_reply(llm, prompts, turns, lookup_fact: str, suggestions):
+def _no_source_reply(llm, prompts, turns, suggestions):
     """(실험) 도구가 다 빈손일 때 AI가 자기 지식으로 쓰는 답. 비거나 숫자 검사에 막히면 None(정해진 답으로)."""
-    status = [lookup_fact or "[찾은 자료 없음] 우리 약 데이터·식약처·백과사전에서 질문한 약 정보를 찾지 못함"]
+    status = ["[찾은 자료 없음] 우리 약 데이터·백과사전에서 질문한 약 정보를 찾지 못함"]
     if suggestions:
         status.append("[비슷한 이름] " + ", ".join(x.name for x in suggestions) + " (답 아래 버튼으로 보임, 같은 약인지는 모름)")
     facts = "\n".join(status)

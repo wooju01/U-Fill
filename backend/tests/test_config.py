@@ -42,7 +42,10 @@ def test_startup_warns_for_every_missing_key():
 
     warnings = startup_warnings(Settings(**BASE))
     assert any("DATA_GO_KR_API_KEY" in w for w in warnings)
-    assert any("WIKI_USER_AGENT" in w for w in warnings)
+    # 웹 검색 기본값은 자체 SearXNG(2026-12-31) — 위키백과 경고는 위키백과를 고를 때만
+    assert not any("WIKI_USER_AGENT" in w for w in warnings)
+    assert any("WIKI_USER_AGENT" in w for w in startup_warnings(Settings(**BASE, web_search_provider="wikipedia")))
+    assert any("SEARXNG_URL" in w for w in startup_warnings(Settings(**BASE, searxng_url="")))
     assert any("DUR_API_URL" in w for w in warnings)
     assert any("ANIMAL_API_URL" in w for w in warnings)
     # 해당 기능이 mock이면 경고하지 않는다

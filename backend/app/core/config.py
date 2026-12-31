@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     embedding_dim: int
 
     # 백과사전 검색 구현: naver(네이버 지식백과)·wikipedia(한국어 위키백과)·searxng(자체 검색)
-    web_search_provider: Literal["naver", "wikipedia", "searxng"] = "wikipedia"
+    web_search_provider: Literal["naver", "wikipedia", "searxng"] = "searxng"
     # 네이버 지식백과 (NAVER API HUB). 키는 NCP 콘솔에서 발급, .env에만 넣는다
     naver_api_url: str = "https://naverapihub.apigw.ntruss.com"
     naver_api_key_id: str = ""

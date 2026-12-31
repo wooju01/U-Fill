@@ -2,9 +2,9 @@
 
 import httpx
 
-from app.providers.drug_label.base import DrugLabel, LabelSection
+from app.providers.drug_label.base import DrugLabel
 from app.providers.drug_label.mfds import MfdsDrugLabel, clean_text, parse_e_drug, parse_permit
-from app.services.chat_tools import _label_result, shorten
+from app.services.chat_tools import shorten
 
 E_URL = "https://apis.example/e-drug"
 P_URL = "https://apis.example/permit"
@@ -174,26 +174,6 @@ def test_parse_permit_reads_prescription_flag():
     ]}}
     labels = parse_permit(data)
     assert [(lb.product_name, lb.prescription) for lb in labels] == [("와파린정", True), ("해열정", False)]
-
-
-def test_label_result_overview_shows_default_sections_shorter():
-    # 약 이름만 물으면 효능·사용법·부작용·주의사항·상호작용을 넘기고, 항목마다 정해 둔 길이로 자른다
-    long_text = "이 약은 주의가 필요하다. " * 60
-    label = DrugLabel(
-        "해열정",
-        "나제약",
-        "식약처 의약품 제품 허가정보",
-        "https://x",
-        [LabelSection(t, long_text) for t in ("효능", "부작용", "주의사항", "상호작용")],
-    )
-    result = _label_result([label], "해열정")
-    assert [s.section_type for s in result.label_sources] == ["효능", "부작용", "주의사항", "상호작용"]
-    assert "사용법 항목이 없습니다" in result.observation
-    lines = {line.split(":", 1)[0]: line for line in result.observation.splitlines() if line.startswith("- ")}
-    # 상호작용은 뒤쪽 괄호의 약 이름이 잘리지 않게 400자까지 (_OVERVIEW_LIMITS)
-    assert len(lines["- 효능"]) < 230 and len(lines["- 상호작용"]) < 430
-    asked = _label_result([label], "해열정 부작용 알려줘")
-    assert len(asked.observation) > 500
 
 
 def test_compact_items_keeps_every_numbered_item():

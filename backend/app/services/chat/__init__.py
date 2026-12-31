@@ -16,7 +16,7 @@
 테스트에서 함수를 바꿔 끼울 때는 그 함수가 있는 모듈을 바꿔야 한다."""
 
 from app.services.chat.plan import (  # noqa: F401
-    OFF_TOPIC,
+    is_overview,
     _QUERY_LIMIT,
     _PLAN_SCHEMA,
     _answer_length,
@@ -92,6 +92,4 @@ from app.services.chat.flow import (  # noqa: F401
 from app.services.chat.correct import (  # noqa: F401
     correction_due,
     correction_candidates,
-    correction_attempts,
-    correction_note,
 )

@@ -307,36 +307,12 @@ def test_agent_same_drug_with_extra_words_counts_as_repeat(client):
 
 def test_agent_answers_off_topic_question_as_small_talk(client):
     # (2026-12-16) 약과 관련 없는 질문도 정해진 안내 대신 AI가 잡담으로 답한다 — 약 이름·힌트가 없으면 AI 판단 그대로
-    from app.rules.symptoms import OFF_TOPIC_REPLY
-
     for question in ["이번 대통령 선거 누구 뽑아야 돼?", "애니 추천해줘", "오늘 저녁 뭐 먹지?"]:
         llm = _PlanningLLM("none")
         _use_llm(llm)
         body = _ask(client, question)
-        assert body["reply"] != OFF_TOPIC_REPLY and body["tools_used"] == [], question
+        assert body["tools_used"] == [], question
         assert body["reply"] == "확인해 드릴게요." and llm.systems, question  # 잡담 답 AI를 부름
-
-
-def test_capability_question_rule():
-    from app.rules.symptoms import capability_question
-
-    for text in ("뭘 할수있다고?", "뭘 할 수 있어?", "도와줘", "기능이 뭐야?", "어떤 기능이 있어?", "넌 뭐하는 거야?", "U-Fill이 뭐야?",
-                 "what can you do?"):
-        assert capability_question(text), text
-    # 약·증상 질문, 대명사로 잇는 약 질문, 관련 없는 질문은 아니다
-    for text in (
-        "너 뭐해?",
-        "너 뭐야?",
-        "타이레놀 뭐야?",
-        "항응고정 부작용 알려줘 도와줘",
-        "이 약 기능 알려줘",
-        "판콜 기능이 뭐야?",
-        "머리 아픈데 도와줘",
-        "어떤 약이 있어?",
-        "어떻게 먹어?",
-        "이번 대통령 선거 누구 뽑아야 돼?",
-    ):
-        assert not capability_question(text), text
 
 
 def test_agent_capability_with_drug_name_still_searches(client):

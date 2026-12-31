@@ -114,8 +114,6 @@ class ToolResult:
 
     # 허가가 끝난 약 안내 문장 (규칙이 답 맨 앞에 붙인다. AI에게는 넘기지 않는다)
     notices: tuple[str, ...] = ()
-    # 식약처가 제때 답하지 않아 없는 약인지 알 수 없음
-    lookup_failed: bool = False
 
     @property
     def from_web(self) -> bool:

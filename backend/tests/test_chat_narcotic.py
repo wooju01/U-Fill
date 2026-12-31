@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from app.providers.drug_label.base import DrugLabel, LabelSection
 from app.providers.drug_label.mfds import parse_permit
 from app.prompts import PROMPTS
-from app.services.chat_tools.labels import _label_result, narcotic_label
+from app.services.chat_tools.labels import narcotic_label
 from app.services.chat_tools.records import _list_line, _marked, _narcotic_summary
 from app.services.drug_loader import label_to_fetched
 
@@ -35,13 +35,6 @@ def test_narcotic_label_words():
     assert narcotic_label("향정") == "마약류(향정신성의약품)"
     assert narcotic_label("마약") == "마약류(마약)"
     assert narcotic_label("") == "" and narcotic_label(None) == ""
-
-
-def test_label_result_marks_narcotic():
-    label = DrugLabel("수면정", "가", "식약처 의약품 제품 허가정보", "u", [LabelSection("효능", "불면증")], narcotic="향정")
-    assert "- 마약류 구분: 마약류(향정신성의약품) (식약처 허가정보)" in _label_result([label], "수면정 뭐야?").observation
-    plain = DrugLabel("해열정", "나", "식약처 의약품 제품 허가정보", "u", [LabelSection("효능", "열")], narcotic="")
-    assert "마약류" not in _label_result([plain], "해열정 뭐야?").observation
 
 
 def _med(name):

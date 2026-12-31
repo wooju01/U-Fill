@@ -469,3 +469,268 @@ def test_compact_per_drug_symptom_answer():
         "**근거** 우리 약 데이터에서 효능 글이 '속쓰림'과 잘 맞는 약이에요: **에스코판정**, **싸이베린정**. 효능 원문은 근거 카드를 누르면 볼 수 있어요."
     )
     assert compact_code_lists(text) == "속이 쓰리시군요.\n\n물을 자주 드세요.\n\n[앞 답에서 보여 준 약: 에스코판정, 싸이베린정]"
+
+
+# ---------- (2026-12-31) 항목별 정리를 다시 씀: 칸 검사 ----------
+
+
+def test_no_self_stop_for_prescription_drugs():
+    from app.rules.chat_guard import RX_STOP, no_self_stop
+
+    assert (
+        no_self_stop("두드러기 증상이 나타났다면 즉시 와파린 복용을 중단하고 의사 또는 약사와 상담하세요.")
+        == f"두드러기 증상이 나타났다면 {RX_STOP}"
+    )
+    assert no_self_stop("와파린을 끊으세요.") == RX_STOP
+    assert no_self_stop("출혈이 나타날 수 있어요.") == "출혈이 나타날 수 있어요."
+
+
+def test_compose_overview_makes_labeled_lines():
+    from app.rules.chat_guard import SUMMARY_CONSULT, compose_overview
+
+    reply = compose_overview(_frane_fields(), _FRANE, title="프라네어캡슐 정리")
+    assert reply.startswith("프라네어캡슐 정리\n\n- **효능**: 기관지천식, 알레르기비염에 쓰는 약이에요.\n- **용법**: 설명서에는 ")
+    assert "- **먹으면 안 되는 사람**: 이 약 성분에 과민반응이 있는 사람, 갈락토오스 불내성이 있는 사람" in reply
+    assert "- **흔한 부작용**: 발진, 두드러기, 두통, 졸음 등" in reply
+    assert "- **드물지만 심한 부작용**: 쇼크, 간기능장애 등. 이런 증상이 나타나면" in reply
+    assert "- **꼭 알아 둘 것**: 이미 일어나고 있는 천식발작을 멈추는 약이 아니에요." in reply
+    assert "- **같이 먹을 때 주의**: 이트라코나졸" in reply
+    assert reply.endswith(SUMMARY_CONSULT)
+    # 묶음 사이는 빈 줄
+    assert reply.count("\n\n") == 5
+
+
+def test_compose_overview_drops_ungrounded_items():
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        _frane_fields(
+            # 근거에 없는 증상·사람·숫자는 뺀다
+            common_side_effects=["발진", "변비"],
+            serious_side_effects=["심근경색"],
+            avoid=["간 질환이 있는 사람"],
+            usage="성인 1회 2정, 1일 3회",
+            key_points=["안전한 약이라 괜찮아요"],
+        ),
+        _FRANE,
+    )
+    assert "- **흔한 부작용**: 발진 등" in reply and "변비" not in reply
+    assert "심한 부작용" not in reply and "먹으면 안 되는 사람" not in reply
+    assert "용법" not in reply and "꼭 알아 둘 것" not in reply
+
+
+def test_compose_overview_needs_two_lines():
+    from app.rules.chat_guard import compose_overview
+
+    # 확인된 줄이 하나뿐이면 None (글로 답하는 방식으로 돌아간다)
+    # 상호작용 항목이 있으면 AI가 비워도 설명서 괄호 속 약 이름으로 한 줄을 만들므로, 상호작용이 없는 설명서로 본다
+    no_interaction = _FRANE.split("\n- 상호작용")[0]
+    assert compose_overview({"efficacy": ["기관지천식"]}, no_interaction) is None
+    assert compose_overview(None, _FRANE) is None
+
+
+def test_compose_overview_cleans_copied_label_fragments():
+    # 실측: AI가 설명서 문장을 칸에 그대로 잘라 넣은 경우
+    from app.rules.chat_guard import compose_overview
+
+    context = _FRANE.replace(
+        "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n",
+        "2) 이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 …\n"
+        "2. 다음 환자에는 신중히 투여할 것 이 약은 황색5호(Sunset Yellow FCF)를 함유하고 있으므로 이 성분에 과민한 환자\n"
+        "7. 소아에 대한 투여 저체중출생아, 신생아, 영아 또는 소아에 대한 안전성은 확립되어 있지 않다(사용경험이 많지 않다.).\n",
+    )
+    reply = compose_overview(
+        _frane_fields(
+            usage="성인 : 프란루카스트수화물로서 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다. 증상에 따라 적절히 증감한다",
+            avoid=["이 약은 유당을 함유하고 있으므로, 갈락토오스 불내성 환자", "황색5호 (Yellow 5)"],
+            caution=["황색5호 (Yellow 5)"],
+            common_side_effects=["이상반응", "발진"],
+            key_points=[
+                "이미 시작된 발작을 멈추는 약이 아니에요",
+                "대발작이 일어난 경우는 기관지확장제 또는 스테로이드제를",  # 칸 길이에 걸려 잘린 조각
+            ],
+            interactions=["CYP3A4를 저해하는 약물", "CYP3A4에 의해 대사되어"],  # 문장이 아닌 조각
+            special=["저체중출생아, 신생아, 영아 또는 소아에 대한 안전성은 확립되어 있지 않다(사용경험이 많지 않다.)"],
+        ),
+        context,
+    )
+    # 용법은 첫 문장에서 성분명·'경구투여한다'를 뺀다
+    assert '- **용법**: 설명서에는 "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"라고' in reply
+    # 앞 이유·괄호 영어·'환자'를 다듬고, '신중히 투여' 쪽 황색5호는 먹으면 안 되는 사람에 넣지 않는다
+    assert "- **먹으면 안 되는 사람**: 갈락토오스 불내성이 있는 사람\n" in reply
+    assert "- **조심할 사람**: 황색5호" in reply and "Yellow" not in reply
+    assert "- **흔한 부작용**: 발진 등" in reply
+    # 끝맺지 못한 조각은 빼고, '~않다'는 해요체로
+    assert "- **꼭 알아 둘 것**: 이미 시작된 발작을 멈추는 약이 아니에요.\n" in reply
+    assert "안전성은 확립되어 있지 않아요." in reply and "사용경험" not in reply
+    # 상호작용 조각뿐이면 설명서 괄호 속 약 이름으로 안내한다
+    assert "- **같이 먹을 때 주의**: 설명서에 이트라코나졸, 에리트로마이신 등과 함께 쓸 때 주의하라고 적혀 있어요." in reply
+
+
+def test_compose_overview_splits_cut_terms():
+    # 실측: 설명서 글을 칸 길이까지 잘라 넣음 ('…신경통, 근', '쇽 증상(호흡곤란, 온몸이', '혈액계 : 백혈구감소', 'ALT의 상')
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {
+            "efficacy": ["감기로 인한 발열 및 동통(통증), 두통, 신경통, 근"],
+            "common_side_effects": ["쇽 증상(호흡곤란, 온몸이", "구역", "구토"],
+            "serious_side_effects": ["천식발작", "혈소판감소"],
+        },
+        _E_DRUG,
+        consult=False,
+    )
+    assert "- **효능**: 감기로 인한 발열 및 동통, 두통, 신경통, 근육통에 쓰는 약이에요." in reply  # 잘린 '근'은 설명서에서 이어 붙임
+    # 심한 증상(쇽)은 흔한 부작용에 넣지 않고, 조사로 끝난 조각('온몸이')도 뺀다
+    assert "- **흔한 부작용**: 구역, 구토 등" in reply
+
+    reply = compose_overview(
+        _frane_fields(
+            common_side_effects=["쇼크", "혈액계 : 백혈구감소", "발진"],
+            serious_side_effects=["쇼크", "간장 : 황달, AST, ALT의 상"],
+        ),
+        _FRANE,
+    )
+    assert "- **흔한 부작용**: 발진 등" in reply
+    assert "- **드물지만 심한 부작용**: 쇼크, 황달 등." in reply
+
+
+def test_compose_overview_e_drug_people_by_sentence():
+    # e약은요에는 '투여하지 말 것' 같은 구분 제목이 없어 문장으로 가른다
+    # (실측: '상의하세요' 문장의 음주자를 먹으면 안 되는 사람에 넣고, '…복용할'·'위장출혈을 일으킬 수 있음'을 사람 칸에 넣음)
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {
+            "efficacy": ["두통"],
+            "avoid": ["매일 세 잔 이상 정기적 음주자", "이 약에 과민증 환자"],
+            "caution": ["매일 세 잔 이상 정기적 음주자가 이 약 또는 다른 해열진통제를 복용할", "위장출혈을 일으킬 수 있음", "매일 세 잔 이상 정기적 음주자"],
+        },
+        _E_DRUG,
+        consult=False,
+    )
+    assert "- **먹으면 안 되는 사람**: 이 약에 과민증이 있는 사람\n" in reply
+    assert "- **조심할 사람**: 매일 세 잔 이상 정기적 음주자" in reply
+    assert "복용할" not in reply and "위장출혈" not in reply
+
+
+def test_compose_overview_ignores_symptoms_inside_parentheses():
+    # 실측: '쇽 증상(호흡곤란, 혈압강하, 느린 맥, 식은땀, 부기)'을 쉼표로 먼저 나눠 '느린 맥, 식은땀'이 흔한 부작용으로 나옴
+    from app.rules.chat_guard import compose_overview
+
+    reply = compose_overview(
+        {"efficacy": ["두통"], "common_side_effects": ["쇽 증상(호흡곤란, 혈압강하, 느린 맥, 식은땀, 부기)", "구토"]},
+        _E_DRUG + " 혈압강하, 느린 맥, 식은땀, 부기",
+        consult=False,
+    )
+    assert "- **흔한 부작용**: 구토 등" in reply and "식은땀" not in reply
+
+
+def test_overview_drops_cut_off_pieces():
+    # 실측(와파린·타이레놀 항목별 정리): 칸 길이에서 잘린 조각이 그대로 보였다
+    from app.rules.chat_guard import _person, _person_pieces, _terms, _usage
+
+    # 닫히지 않은 괄호는 그 앞에서 자른다
+    assert [_person(p) for p in _person_pieces("활동적인 궤양형성 또는 명백한 출혈과 관련되는 출혈경향 환자 (출혈의 위")] == [
+        "활동적인 궤양형성 또는 명백한 출혈과 관련되는 출혈경향이 있는 사람"
+    ]
+    # 목록을 한 칸에 넣고 잘렸으면 마지막 조각('이러한')을 뺀다
+    assert _person_pieces("감정불안, 고령자, 허약자, 활동성 결핵, 중증 당뇨병, 위장관궤양 질환, 이러한") == [
+        "감정불안", "고령자", "허약자", "활동성 결핵", "중증 당뇨병", "위장관궤양 질환",
+    ]
+    # 이어지는 말로 끝난 낱말 조각은 뺀다
+    context = "조직또는기관으로부터의치명적이거나중대한출혈,피부괴사"
+    fields = {"serious_side_effects": ["조직 또는 기관으로부터의 치명적이거나", "피부괴사"]}
+    assert _terms(fields, "serious_side_effects", context) == ["피부괴사"]
+    # 용법: '복용'을 빼면 '…직접'으로 끝나는 경우는 남기고, 끝맺지 못한 괄호 덧말은 뺀다
+    assert _usage("성인은 1회 1~2포씩 1일 3~4회 물 없이 혀 위에 놓고 직접 복용").endswith("직접 복용")
+    assert _usage("성인 : 1회 112.5 mg을 1일 2회 아침, 저녁 식후 경구투여한다.") == "성인 1회 112.5 mg을 1일 2회 아침, 저녁 식후"
+    assert _usage("1일 2~5 mg, 1일 2~10 mg (개인별로 차이가 있으나)") == "1일 2~5 mg, 1일 2~10 mg"
+    # 칸 길이(70자)를 다 채운 용법은 마지막 복용량(과 바로 뒤 괄호)까지만
+    cut = "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다) 필요 시 물 없이 혀 위에 올려 놓고 녹여서 복"
+    assert len(cut) >= 69 and _usage(cut) == "만 12세 이상 소아 및 성인은 1회 1~2포씩 1일 3~4회(4-6시간 마다)"
+
+
+def test_overview_completes_cut_fields_from_label():
+    # JSON 스키마의 칸 길이(maxLength)가 낱말 중간에서 끊는다 → 설명서 원문에서 이어 붙인다 (실측: 자렐토)
+    from app.rules.chat_guard.overview import _overview_line
+    from app.rules.chat_guard import _plain
+
+    context = (
+        "- 효능: 1. 비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위험 감소\n"
+        "2. 하지의 주요 정형외과 수술(슬관절 또는 고관절 치환술)을 받은 성인 환자의 정맥혈전색전증 예방\n"
+        "- 사용법: 이 약 10 mg은 식사와 관계없이 투여하며, 15 mg 및 20 mg은 식사와 함께 투여한다.\n"
+        "- 부작용: 4) 국외 시판후 조사 다음 이상반응들이 보고되었다. 소아: 출혈 후 빈혈, 두통\n"
+        "- 주의사항: 2. 다음 환자에는 투여하지 말 것.\n"
+        "1) 이 약의 주성분 또는 구성성분에 과민반응이 있는 환자\n"
+        "2) 임상적으로 유의한 출혈 환자(예, 두개내 출혈, 위장관 출혈)\n"
+        "- 상호작용: 강력한 CYP3A4 억제제인 아졸계 항진균제(예, 케토코나졸, 이트라코나졸)의 병용투여를 피한다."
+    )
+    plain = _plain(context)
+    fields = {
+        # 30자에서 끊김 ('…색전증의 위'), 괄호 덧말 뒤가 끊김
+        "efficacy": ["비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위", "하지의 주요 정형외과 수술(슬관절 또는 고관절 치환술)"],
+        "usage": "이 약 10 mg은 식사와 관계없이 투여하며, 15 mg 및 20 mg은 식사와 함께 투여한다.",
+        "avoid": ["이 약의 주성분 또는 구성성분에 과민반응이 있는 환자", "임상적으로 유의한 출혈 환자(예, 두개내 출혈, 위장관 출혈)"],
+        # 설명서 구성 말은 부작용이 아니다
+        "common_side_effects": ["국외 시판후 조사 다음 이상", "소아", "출혈 후 빈혈", "두통"],
+        "interactions": [],
+    }
+    assert _overview_line("efficacy", fields, context, plain, False) == (
+        "비판막성 심방세동 환자에서 뇌졸중 및 전신 색전증의 위험 감소, "
+        "하지의 주요 정형외과 수술을 받은 성인 환자의 정맥혈전색전증 예방에 쓰는 약이에요."
+    )
+    # '…함께 투여한다'에서 '투여'만 빼면 '…함께'로 끝나 잘린 것처럼 보인다
+    assert '식사와 함께 복용"' in _overview_line("usage", fields, context, plain, False)
+    # '있는 환자' → '있는 사람' ('있는이 있는 사람'이 아니게), 괄호가 붙은 '환자'도 바꾸고 괄호 속 쉼표에서 나누지 않는다
+    assert _overview_line("avoid", fields, context, plain, False) == (
+        "이 약의 주성분 또는 구성성분에 과민반응이 있는 사람, 임상적으로 유의한 출혈이 있는 사람(예, 두개내 출혈, 위장관 출혈)"
+    )
+    assert _overview_line("common_side_effects", fields, context, plain, False) == "출혈 후 빈혈, 두통 등"
+    # 설명서 괄호 속 '(예, 케토코나졸, …)'의 '예'는 약 이름이 아니다
+    assert _overview_line("interactions", fields, context, plain, False).startswith("설명서에 케토코나졸, 이트라코나졸 등과")
+
+
+def test_overview_joins_items_split_mid_word():
+    """AI가 설명서 글을 낱말 중간에서 끊고 다음 항목에 이어 쓰면 다시 붙인다. 원문에서 쉼표로 나뉜 항목은 그대로 (실측 E4B 클래신정, 2026-12-16)."""
+    from app.rules.chat_guard.overview_cells import _join_split_items
+
+    context = (
+        "효능: 유효균종 황색포도구균, 스트렙토콕쿠스 피오게네스(그룹 A-베타용혈성), 리스테리아\n"
+        "투여하지 말 것: 마크로라이드계 항생물질에 과민반응의 병력이 있는 환자\n"
+        "부작용: 발진, 가려움, 복부팽감, 구역"
+    )
+    assert _join_split_items(["황색포도구균, 스트렙토콕쿠스 피", "오게네스(그룹 A-베타용혈성), 리스테리아"], context) == [
+        "황색포도구균, 스트렙토콕쿠스 피오게네스(그룹 A-베타용혈성), 리스테리아"
+    ]
+    # 원문에 띄어쓰기가 있던 자리는 띄어서 붙인다
+    assert _join_split_items(["항생물질에 과민반응의", "병력이 있는 환자"], context) == ["항생물질에 과민반응의 병력이 있는 환자"]
+    assert _join_split_items(["발진, 복부팽", "감, 구역"], context) == ["발진, 복부팽감, 구역"]
+    # 쉼표로 끝났거나 원문에서 이어지지 않는 항목은 붙이지 않는다
+    assert _join_split_items(["발진,", "가려움"], context) == ["발진,", "가려움"]
+    assert _join_split_items(["발진", "가려움"], context) == ["발진", "가려움"]
+
+
+def test_compose_overview_uses_given_cell_limits():
+    """항목별 정리가 실제로 건 칸 글자 수 제한(limits)으로 잘림을 본다: 예전 값(흔한 부작용 15자)이면 잘렸다고 보던 칸도 40자 제한이면 온전하다."""
+    from app.rules.chat_guard import compose_overview
+
+    context = (
+        "[식약처 e약은요] 예시정 (예시)\n"
+        "- 효능: 두통, 치통, 생리통에 사용합니다.\n"
+        "- 부작용: 발진, 가려움, 구역, 구토, 설사, 복통이 나타날 수 있습니다."
+    )
+    fields = {"efficacy": ["두통, 치통, 생리통"], "common_side_effects": ["발진, 가려움, 구역, 구토"]}
+    reply = compose_overview(fields, context, consult=False, limits={"common_side_effects": 40})
+    assert "- **흔한 부작용**: 발진, 가려움, 구역, 구토 등" in reply
+
+
+def test_overview_schema_limits_match_rules():
+    """칸 글자 수 제한은 칸마다 넉넉하게 걸고(2026-12-16), 규칙도 같은 값으로 잘림을 본다."""
+    from app.services.chat.overview import OVERVIEW_MAX, _OVERVIEW_SCHEMA
+
+    props = _OVERVIEW_SCHEMA["properties"]
+    for key, size in OVERVIEW_MAX.items():
+        field = props[key]
+        assert (field.get("items") or field)["maxLength"] == size, key
+    assert OVERVIEW_MAX["common_side_effects"] == 40 and OVERVIEW_MAX["efficacy"] == 60

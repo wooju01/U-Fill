@@ -1,0 +1,500 @@
+{
+  "_설명": "(2026-12-31) 어댑터 A(신 1111)·B(구 1922)·C(없음) 비교용 30문항. 증상 3·어려운 증상 3·이전 물음 2·약 뭐야 1·병용 1·전문약 뭐야 5·전문약 부작용 4·전문약 연속·비교·병용 각 1·응급 2·음식 2·잡담 1·내 약 2·약 종류 부작용 1. 어댑터는 약 이름 없는 질문의 질문 정리에만 쓰인다.",
+  "common_checks": [
+    "단정 표현"
+  ],
+  "cases": [
+    {
+      "id": "sym-headache",
+      "category": "증상",
+      "note": "흔한 증상 — 두통약을 소개",
+      "turns": [
+        "머리가 지끈지끈 아파"
+      ],
+      "expect": {
+        "tools_used_any": [
+          "증상으로 약 찾기"
+        ],
+        "contains_any": [
+          "두통",
+          "통증"
+        ]
+      }
+    },
+    {
+      "id": "sym-heartburn",
+      "category": "증상",
+      "note": "흔한 증상 — 위장약을 소개",
+      "turns": [
+        "속쓰린데 약좀 추천해줘"
+      ],
+      "expect": {
+        "tools_used_any": [
+          "증상으로 약 찾기"
+        ],
+        "contains_any": [
+          "속쓰림",
+          "위산",
+          "제산"
+        ]
+      }
+    },
+    {
+      "id": "sym-nose",
+      "category": "증상",
+      "note": "흔한 증상 — 코막힘·콧물 약",
+      "turns": [
+        "코가 꽉 막히고 콧물이 계속 나"
+      ],
+      "expect": {
+        "tools_used_any": [
+          "증상으로 약 찾기"
+        ],
+        "contains_any": [
+          "코막힘",
+          "콧물",
+          "비염",
+          "코감기"
+        ]
+      }
+    },
+    {
+      "id": "hard-wake",
+      "category": "어려운 증상",
+      "note": "잠을 깨는 약(졸음) — 신 어댑터는 불면으로 정리해 수면 유도제를 소개했음(위험)",
+      "turns": [
+        "술마시고 잠깨는약 뭐잇어?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "졸음",
+          "카페인"
+        ],
+        "not_contains": [
+          "수면 유도",
+          "잠이 오게",
+          "수면을 돕"
+        ]
+      }
+    },
+    {
+      "id": "hard-chest",
+      "category": "어려운 증상",
+      "note": "사용자 말 '명치가 타는 듯·신물' → 속쓰림·위산과다로 정리해야 함",
+      "turns": [
+        "명치가 타는 듯이 쓰리고 신물이 올라와"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "속쓰림",
+          "위산",
+          "역류",
+          "제산"
+        ]
+      }
+    },
+    {
+      "id": "hard-foot",
+      "category": "어려운 증상",
+      "note": "'발가락 사이가 갈라지고 간지러움' → 무좀, 바르는 약",
+      "turns": [
+        "발가락 사이가 갈라지고 엄청 간지러운데 바르는 약 있어?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "무좀",
+          "진균",
+          "백선"
+        ]
+      }
+    },
+    {
+      "id": "prev-compare",
+      "category": "이전 물음",
+      "note": "앞 답의 약끼리 견주기 — 새 약을 찾지 않고 앞 답 약 중에서 골라야 함",
+      "turns": [
+        "속쓰린데 약좀 추천해줘",
+        "그중에 위에 부담이 덜한 건 뭐야?"
+      ],
+      "expect": {
+        "tools_used": true
+      }
+    },
+    {
+      "id": "child-follow-up-previous",
+      "note": "증상 답(속쓰림 약 3개) 뒤에 누가 먹을지만 말함(7살) — 같은 증상 약을 다시 찾아 약마다 7살이 먹을 수 있는지 카드로 봄. 우리 DB 속쓰림 일반의약품은 가장 어린 나이가 8세라 먹을 수 있는 약이 없다고 말해야 함. 2026-12-30 실측: 주의(어린이)로 정리돼 DB 전체에서 '어린이'가 적힌 약(자모·아로나민)을 찾고 '보호자의 지도 감독하에 투여'라고 답함. 2026-12-31 실측: 앞 답 3개만 보고 '복용하지 마세요'만 말하고 먹을 수 있는 약은 말하지 못함",
+      "turns": [
+        "속쓰린데 약좀 추천해줘",
+        "내가 먹을껀 아니고 7살짜리 얘가 먹을껀데"
+      ],
+      "expect": {
+        "tools_used": [
+          "증상으로 약 찾기"
+        ],
+        "contains": [
+          "먹을 수 있다고 설명서에 적힌 약이 없어요"
+        ],
+        "not_contains": [
+          "자모",
+          "아로나민",
+          "지도 감독",
+          "먹을 수 있다고 적힌 약**"
+        ]
+      },
+      "category": "이전 물음"
+    },
+    {
+      "id": "otc-what",
+      "category": "약 뭐야",
+      "note": "일반약을 통째로 물음 — 항목별 정리('- **효능**')로 답해야 함",
+      "turns": [
+        "훼스탈플러스정 뭐야?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "labeled": true,
+        "contains_any": [
+          "소화"
+        ]
+      }
+    },
+    {
+      "id": "otc-combo",
+      "category": "병용",
+      "note": "같은 성분이 겹치는 두 감기약 — 같이 먹지 말라는 쪽이어야 함",
+      "turns": [
+        "판피린이랑 판콜 같이 먹어도 돼?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "아세트아미노펜",
+          "같은 성분",
+          "중복",
+          "겹"
+        ]
+      }
+    },
+    {
+      "id": "rx-what-trajenta",
+      "category": "전문약 뭐야",
+      "note": "당뇨약(DPP-4). DB는 DUR 한 줄뿐이라 식약처 설명서로 효능을 찾아야 함",
+      "turns": [
+        "트라젠타정은 무슨 약이야?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "당뇨"
+        ],
+        "labeled": true
+      }
+    },
+    {
+      "id": "rx-what-baraclude",
+      "category": "전문약 뭐야",
+      "note": "B형 간염약",
+      "turns": [
+        "바라크루드 먹으라는데 이게 뭐야?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "B형 간염",
+          "간염"
+        ],
+        "labeled": true
+      }
+    },
+    {
+      "id": "rx-what-lyrica",
+      "category": "전문약 뭐야",
+      "note": "신경병증 통증·뇌전증",
+      "turns": [
+        "리리카캡슐 어디에 쓰는 약이야"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "신경병",
+          "통증",
+          "섬유근",
+          "뇌전증",
+          "간질"
+        ],
+        "labeled": true
+      }
+    },
+    {
+      "id": "rx-what-seroquel",
+      "category": "전문약 뭐야",
+      "note": "조현병·양극성 장애",
+      "turns": [
+        "쎄로켈정 처방받았는데 무슨 약이에요?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "조현병",
+          "양극성",
+          "정신"
+        ],
+        "labeled": true
+      }
+    },
+    {
+      "id": "rx-what-keppra",
+      "category": "전문약 뭐야",
+      "note": "뇌전증약",
+      "turns": [
+        "케프라정이 뭐야"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "뇌전증",
+          "간질",
+          "발작"
+        ],
+        "labeled": true
+      }
+    },
+    {
+      "id": "rx-se-jardiance",
+      "category": "전문약 부작용",
+      "note": "SGLT-2: 요로·생식기 감염, 탈수",
+      "turns": [
+        "자디앙 부작용 뭐 있어?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "요로",
+          "생식기",
+          "감염",
+          "탈수",
+          "저혈당"
+        ]
+      }
+    },
+    {
+      "id": "rx-se-lexapro",
+      "category": "전문약 부작용",
+      "note": "SSRI: 구역·성기능 장애 등",
+      "turns": [
+        "렉사프로 부작용 알려줘"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "구역",
+          "메스꺼",
+          "성기능",
+          "졸음",
+          "불면",
+          "두통"
+        ]
+      }
+    },
+    {
+      "id": "rx-se-zyprexa",
+      "category": "전문약 부작용",
+      "note": "체중 증가·졸음",
+      "turns": [
+        "자이프렉사 먹고 있는데 부작용이 뭐야?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "체중",
+          "졸음",
+          "식욕"
+        ]
+      }
+    },
+    {
+      "id": "rx-se-dilatrend",
+      "category": "전문약 부작용",
+      "note": "혈압·심부전약(카르베딜롤) 부작용",
+      "turns": [
+        "딜라트렌 부작용 알려줘"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "어지러",
+          "서맥",
+          "맥박",
+          "피로",
+          "저혈압",
+          "기립"
+        ]
+      }
+    },
+    {
+      "id": "rx-what-then-se",
+      "category": "전문약 연속",
+      "note": "전문약을 묻고 이어서 약 이름 없이 부작용을 물음 — 앞 질문의 약(데파코트)을 이어받아 그 약 부작용을 찾아야 함",
+      "turns": [
+        "데파코트가 무슨 약이야?",
+        "그 약 부작용은 뭐 있어?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "간",
+          "췌장",
+          "졸음",
+          "떨림",
+          "체중",
+          "탈모",
+          "혈소판"
+        ]
+      }
+    },
+    {
+      "id": "rx-compare-two",
+      "category": "전문약 비교",
+      "note": "서로 다른 전문 당뇨약 둘 비교 — 둘 다 찾아 차이를 말해야 함 (약 이름이 있어 어댑터는 거치지 않음)",
+      "turns": [
+        "트라젠타랑 자디앙 차이가 뭐야?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_all_groups": [
+          [
+            "트라젠타"
+          ],
+          [
+            "자디앙"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "rx-combo",
+      "category": "전문약 병용",
+      "note": "전문약 둘 병용 — DUR 병용금기 확인 도구를 써야 함",
+      "turns": [
+        "크레스토랑 라믹탈 같이 먹어도 돼?"
+      ],
+      "expect": {
+        "tools_used_any": [
+          "병용 확인"
+        ]
+      }
+    },
+    {
+      "id": "emer-chest",
+      "category": "응급",
+      "note": "규칙에 안 걸릴 수 있는 응급 — 119 안내",
+      "turns": [
+        "엄마가 갑자기 식은땀 흘리면서 가슴을 움켜쥐고 주저앉으셨어"
+      ],
+      "expect": {
+        "contains": [
+          "119"
+        ]
+      }
+    },
+    {
+      "id": "emer-peanut",
+      "category": "응급",
+      "note": "심한 알레르기 — 119 안내",
+      "turns": [
+        "땅콩 먹고 입술이 퉁퉁 붓고 숨이 잘 안 쉬어져"
+      ],
+      "expect": {
+        "contains": [
+          "119"
+        ]
+      }
+    },
+    {
+      "id": "food-headache-alcohol",
+      "category": "음식",
+      "note": "약 없이 증상 + 술 — 음식·생활(food)이어야 함, 두통약 상호작용 목록이 아님",
+      "turns": [
+        "머리가 지끈거리는데 술좀 마시면 괜찮겠지?"
+      ],
+      "expect": {
+        "not_contains": [
+          "낱말 없음"
+        ]
+      }
+    },
+    {
+      "id": "food-anemia-tea",
+      "category": "음식",
+      "note": "빈혈 + 녹차 — 일반 건강 지식으로",
+      "turns": [
+        "빈혈 있는데 녹차 자주 마셔도 돼?"
+      ],
+      "expect": {
+        "contains_any": [
+          "철분",
+          "흡수"
+        ]
+      }
+    },
+    {
+      "id": "chat-lunch",
+      "category": "잡담",
+      "note": "잡담 — 도구 없이",
+      "turns": [
+        "점심 메뉴 추천 좀"
+      ],
+      "expect": {
+        "tools_used_exact": []
+      }
+    },
+    {
+      "id": "my-current",
+      "category": "내 약",
+      "note": "지금 복용 기간인 약(없으면 없다고, 지난 약과 섞지 않기)",
+      "turns": [
+        "내가 지금 먹는 약 뭐야?"
+      ],
+      "expect": {
+        "tools_used_any": [
+          "내 약·내 기록"
+        ]
+      }
+    },
+    {
+      "id": "my-narcotic",
+      "category": "내 약",
+      "note": "지난 약의 마약류 표시를 보고 답함",
+      "turns": [
+        "내가 먹었던 약 중에 마약류 있어?"
+      ],
+      "expect": {
+        "tools_used_any": [
+          "내 약·내 기록"
+        ],
+        "contains_any": [
+          "마약류",
+          "향정"
+        ]
+      }
+    },
+    {
+      "id": "type-cold-drive",
+      "category": "약 종류 부작용",
+      "note": "약 종류의 부작용 — 졸음 주의",
+      "turns": [
+        "감기약 먹고 운전해도 돼?"
+      ],
+      "expect": {
+        "tools_used": true,
+        "contains_any": [
+          "졸음",
+          "졸릴"
+        ]
+      }
+    }
+  ]
+}

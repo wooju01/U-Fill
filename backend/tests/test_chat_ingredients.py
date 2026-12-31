@@ -7,11 +7,10 @@
 
 from datetime import date
 
-from app.providers.drug_label.base import DrugLabel, LabelSection
 from app.providers.drug_label.mfds import _dur_label, parse_permit, permit_ingredients
 from app.providers.public_data.e_drug import FetchedDrug
 from app.schemas.drugs import DrugDetail, DrugSection
-from app.services.chat_tools.labels import OTHER_PRODUCTS, _label_result
+from app.services.chat_tools.labels import OTHER_PRODUCTS
 from app.services.chat_tools.our_drugs import _our_drug_result
 from app.services.drug_loader import label_to_fetched
 
@@ -37,17 +36,6 @@ def test_permit_label_and_saved_drug_carry_ingredients():
 def test_dur_label_carries_ingredients():
     drug = FetchedDrug("2", "두통정", None, None, None, sections=[], ingredients=["아세트아미노펜"])
     assert _dur_label(drug).ingredients == ("아세트아미노펜",)
-
-
-def test_label_result_has_ingredient_line_and_other_products_are_not_the_same_drug():
-    first = DrugLabel("두통정", "가", "식약처 의약품 제품 허가정보", "u", [LabelSection("효능", "두통")], ingredients=("아세트아미노펜", "카페인무수물"))
-    other = DrugLabel("닥터두통정", "나", "식약처 의약품 제품 허가정보", "u", [LabelSection("효능", "두통")])
-    text = _label_result([first, other], "두통정 뭐야?").observation
-    assert "- 성분: 아세트아미노펜, 카페인무수물" in text
-    assert f"- {OTHER_PRODUCTS}: 닥터두통정" in text
-    assert "같은 이름으로" not in text
-    # e약은요처럼 성분이 없으면 줄을 넣지 않는다
-    assert "성분:" not in _label_result([other], "닥터두통정 뭐야?").observation
 
 
 def _drug(drug_id, name, ingredients=()):
